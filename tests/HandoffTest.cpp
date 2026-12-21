@@ -1,0 +1,207 @@
+#include "Movement/MovementHandoff.h"
+
+#include <atomic>
+#include <chrono>
+#include <cstdint>
+#include <cstdio>
+#include <memory>
+#include <thread>
+
+namespace
+{
+	using namespace OSF::Locomotion;
+	using namespace OSF::Locomotion::Movement;
+	using namespace std::chrono_literals;
+
+	constexpr float kTick = 1.0f / 60.0f;
+
+	int g_failures = 0;
+
+	void Check(bool cond, const char* msg)
+	{
+		if (!cond) {
+			std::fprintf(stderr, "FAIL: %s\n", msg);
+			++g_failures;
+		}
+	}
+
+	Config::SettingsSnapshot MakeSettings(bool directional = true)
+	{
+		auto settings = std::make_shared<Config::SettingsRevision>();
+		settings->profile.enabled = true;
+		settings->profile.enableMotionMatching = true;
+		settings->profile.enableDirectional = directional;
+		return settings;
+	}
+
+	MotionSample Moving(float speed)
+	{
+		MotionSample motion{ .hasVelocity = true, .velX = speed, .velY = -speed, .hasMoverState = true };
+		motion.stopHeading.target = 1.0f;
+		return motion;
+	}
+
+	constexpr SteeringState kPivot{
+		.reversalBrake = true,
+		.reversalPivot = true,
+		.walkMode = true,
+		.committedTurnSign = 1.0f,
+		.activeTurnSign = -1.0f,
+		.speedScale = 0.8f,
+		.targetSpeedMps = 2.5f,
+	};
+
+	void TestMotionExpiresButSteeringHolds()
+	{
+		MovementHandoff movement;
+		const auto settings = MakeSettings();
+		movement.SelectSettings(settings);
+		const MovementHandoff::Clock::time_point start{ 10s };
+		movement.PublishTick(kTick, Moving(3.0f), kPivot, true, start);
+
+		const auto fresh = movement.Read(false, start + 65ms);
+		Check(fresh.motion.hasVelocity && fresh.motion.velX == 3.0f && fresh.motion.hasMoverState &&
+			fresh.motion.simDt == kTick && fresh.settings == settings, "A fresh tick reaches animation");
+		Check(fresh.steering == kPivot, "Steering arrives with its tick");
+
+		for (const auto now : { start + 66ms, start - 6ms }) {
+			const auto stale = movement.Read(false, now);
+			Check(!stale.motion.hasVelocity && !stale.motion.hasSimDt && !stale.motion.stopHeading.Active(),
+				"Motion outside its lifetime is dropped");
+			Check(stale.steering == kPivot && stale.settings == settings, "Gait and settings outlive the tick");
+		}
+
+		const auto overridden = movement.Read(true, start);
+		Check(!overridden.motion.hasVelocity && !overridden.motion.hasMoverState && overridden.motion.hasSimDt,
+			"Native movement hides velocity but keeps the clock");
+	}
+
+	void TestYieldedAndExternalTicks()
+	{
+		MovementHandoff movement;
+		movement.SelectSettings(MakeSettings());
+		const MovementHandoff::Clock::time_point start{ 10s };
+		movement.PublishTick(kTick, Moving(3.0f), kPivot, true, start);
+		Check(movement.HasStopHeading(), "A tick arms its stop heading");
+
+		movement.PublishYieldedTick(kTick, start);
+		auto frame = movement.Read(false, start);
+		Check(!frame.motion.hasVelocity && frame.motion.hasSimDt && frame.steering == kPivot,
+			"A yielded tick advances the clock and keeps the gait");
+		Check(movement.Smoothing() && !movement.HasStopHeading(), "A yielded tick drops only its stop heading");
+
+		movement.PublishExternalDriveTick(kTick, start);
+		frame = movement.Read(false, start);
+		Check(!movement.Smoothing() && !frame.steering.reversalBrake && !frame.steering.reversalPivot,
+			"External movement ends smoothing and any pivot");
+		Check(frame.steering.walkMode && frame.steering.speedScale == 0.8f, "External movement keeps the gait");
+
+		movement.PublishTick(kTick, Moving(3.0f), kPivot, true, start);
+		movement.StopSmoothing();
+		Check(!movement.Read(false, start).motion.hasVelocity && !movement.HasStopHeading(),
+			"Stopping smoothing withdraws the current velocity");
+
+		movement.PublishYieldedTick(0.2f, start);
+		Check(!movement.Read(false, start).motion.hasSimDt, "A hitch does not become a simulation step");
+	}
+
+	void TestSettingsStayPairedWithTheirTick()
+	{
+		const MovementHandoff::Clock::time_point start{ 10s };
+		const auto first = MakeSettings();
+		const auto second = MakeSettings();
+		MovementHandoff movement;
+		movement.SelectSettings(first);
+
+		movement.PublishTick(kTick, Moving(3.0f), kPivot, true, start);
+		movement.SelectSettings(second);
+		Check(movement.Settings() == first, "Settings wait for a pivot to finish");
+
+		movement.PublishTick(kTick, Moving(3.0f), {}, true, start);
+		movement.EndCompose(first, true);
+		movement.SelectSettings(second);
+		Check(movement.Settings() == first, "Settings wait for a busy pose");
+
+		movement.EndCompose(first, false);
+		movement.SelectSettings(second);
+		Check(movement.Settings() == second, "Settings change between moves");
+		auto frame = movement.Read(false, start);
+		Check(frame.settings == first && frame.motion.hasVelocity, "A live command keeps the settings that produced it");
+		movement.PublishTick(kTick, Moving(3.0f), {}, true, start);
+		Check(movement.Read(false, start).settings == second, "The next tick adopts the new settings");
+
+		const auto strafe = MakeSettings(/*directional=*/false);
+		movement.SelectSettings(strafe);
+		frame = movement.Read(false, start);
+		Check(frame.settings == strafe && !frame.motion.hasVelocity && !movement.HasStopHeading(),
+			"Changing the movement mode drops the old command");
+	}
+
+	void TestMovementWorldReset()
+	{
+		const MovementHandoff::Clock::time_point start{ 10s };
+		const auto settings = MakeSettings();
+		MovementHandoff movement;
+		movement.SelectSettings(settings);
+		movement.Update([](SteeringState&, CameraState& camera) {
+			camera = { .directionalEnabled = true, .loweredWeapon360 = true, .combatSnapAlign = true,
+				.freeOrbiting = true, .scannerOpen = true, .worldYaw = 1.0f, .worldPitch = 0.5f };
+		});
+		movement.PublishTick(kTick, Moving(3.0f), kPivot, true, start);
+		movement.OnWorldReset();
+
+		const auto frame = movement.Read(false, start);
+		Check(!frame.motion.hasVelocity && !frame.motion.hasSimDt && frame.steering == SteeringState{} &&
+			!movement.Smoothing() && !movement.HasStopHeading(), "A world change clears motion and steering");
+		Check(frame.camera.directionalEnabled && !frame.camera.loweredWeapon360 && !frame.camera.combatSnapAlign &&
+			!frame.camera.freeOrbiting && !frame.camera.scannerOpen && !frame.camera.worldYaw && !frame.camera.worldPitch,
+			"A world change clears the camera but keeps the feature enabled");
+		Check(frame.settings == settings, "Settings survive a world change");
+	}
+
+	// Every field of tick n encodes n. A frame mixing two ticks fails the comparison.
+	void TestMovementFramesNeverMixTicks()
+	{
+		constexpr int kMinTicks = 200'000;
+		constexpr int kMaxTicks = 16'000'000;  // Largest run of integers a float counts exactly.
+		MovementHandoff movement;
+		movement.SelectSettings(MakeSettings());
+		std::atomic_bool done{ false };
+		std::atomic_int torn{ 0 };
+		std::atomic_int seen{ 0 };
+		std::thread reader{ [&] {
+			float last = 0.0f;
+			while (!done) {
+				const auto frame = movement.Read(false);
+				if (!frame.motion.hasVelocity) continue;
+				const float n = frame.motion.velX;
+				torn += frame.motion.velY != -n || frame.steering.targetSpeedMps != n || frame.steering.speedScale != -n ||
+				        frame.steering.walkMode != (static_cast<int>(n) % 2 == 0) || n < last;
+				seen += n != last;
+				last = n;
+			}
+		} };
+		for (int i = 1; i <= kMaxTicks && (i <= kMinTicks || seen < 100); ++i) {
+			const auto n = static_cast<float>(i);
+			movement.PublishTick(kTick, Moving(n),
+				{ .walkMode = i % 2 == 0, .speedScale = -n, .targetSpeedMps = n }, true);
+		}
+		done = true;
+		reader.join();
+		Check(seen >= 100, "The reader overlapped the writer");
+		Check(torn == 0, "A movement frame never mixes two ticks");
+	}
+}
+
+int main()
+{
+	TestMotionExpiresButSteeringHolds();
+	TestYieldedAndExternalTicks();
+	TestSettingsStayPairedWithTheirTick();
+	TestMovementWorldReset();
+	TestMovementFramesNeverMixTicks();
+	if (g_failures == 0) {
+		std::printf("osf-locomotion-handoff-test: PASS\n");
+	}
+	return g_failures;
+}
