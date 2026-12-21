@@ -575,15 +575,8 @@ namespace OSF::Locomotion::Animation
 			const bool combatMode = pass.combatMode;
 			if (sig.stanceChanged && !sig.hasMoveIntent && query.actualSpeedXY < 0.35f) {
 				const std::int32_t transIdx = pass.isSneaking ? bank.standToCrouchClip : bank.crouchToStandClip;
-				if (transIdx >= 0 && static_cast<std::size_t>(transIdx) < db.clips.size()) {
-					self.currentClip = transIdx;
-					self.localTimeSec = 0.0f;
-					self.lastSwitchSec = pass.nowSec;
-					ioSwitchedClip = true;
-					const auto& nextClip = db.clips[static_cast<std::size_t>(transIdx)];
-					self.blendStack.PushClip(self.currentClip, 0.0f, false, nextClip.DurationSec(), 1.0f, 0.14f);
-					self.footLock.SoftReleasePins();
-					self.idleBreak.Reset();
+				if (const auto* clip = db.FindPlayableClip(transIdx)) {
+					SwitchClip(self, pass.nowSec, *clip, { .clipIndex = transIdx, .blendSec = 0.14f }, ioSwitchedClip);
 				}
 			}
 
@@ -719,12 +712,7 @@ namespace OSF::Locomotion::Animation
 				if (self.idleBreak.Tick(sig.curIsIdleLoop, sig.hasMoveIntent || pass.wallBlocked, query.actualSpeedXY, pass.deltaTime, breakClip, {}, curCrouchIdle)) {
 					const auto* nextClip = db.FindPlayableClip(breakClip);
 					if (!nextClip) return false;
-					self.currentClip = breakClip;
-					self.localTimeSec = 0.0f;
-					self.lastSwitchSec = pass.nowSec;
-					ioSwitchedClip = true;
-					self.blendStack.PushClip(self.currentClip, 0.0f, false, nextClip->DurationSec(), 1.0f, 0.48f);
-					self.footLock.SoftReleasePins();
+					SwitchClip(self, pass.nowSec, *nextClip, { .clipIndex = breakClip, .blendSec = 0.48f }, ioSwitchedClip);
 				}
 			}
 			return true;

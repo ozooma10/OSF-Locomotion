@@ -1380,7 +1380,7 @@ banks 263 31209 322 36497
 210 M_Relaxed_Crouch_Stop_F_Lfoot 2.096 0.880 1.448 0.002 -0.014 0
 225 M_Relaxed_Crouch_Stop_F_Lfoot 2.345 1.073 0.000 0.000 0.000 0
 240 M_Relaxed_Crouch_Stop_F_Lfoot 2.615 1.080 0.000 0.000 0.000 0
-252 M_Relaxed_Transition_Crouch_to_Stand 0.000 1.080 0.000 0.000 0.000 0
+252 M_Relaxed_Transition_Crouch_to_Stand 0.000 1.000 0.000 0.000 0.000 0
 255 M_Relaxed_Transition_Crouch_to_Stand 0.050 1.000 0.000 0.000 0.000 0
 270 M_Relaxed_Transition_Crouch_to_Stand 0.300 1.000 0.000 0.000 0.000 0
 285 M_Relaxed_Transition_Crouch_to_Stand 0.550 1.000 0.000 0.000 0.000 0
@@ -1408,7 +1408,7 @@ banks 263 31209 322 36497
 210 M_Relaxed_Crouch_Stop_F_Lfoot 2.096 0.880 1.424 0.006 -0.018 0
 225 M_Relaxed_Crouch_Stop_F_Lfoot 2.336 1.015 0.000 0.000 0.000 0
 240 M_Relaxed_Crouch_Stop_F_Lfoot 2.591 1.020 0.000 0.000 0.000 0
-252 M_Relaxed_Transition_Crouch_to_Stand 0.000 1.020 0.000 0.000 0.000 0
+252 M_Relaxed_Transition_Crouch_to_Stand 0.000 1.000 0.000 0.000 0.000 0
 255 M_Relaxed_Transition_Crouch_to_Stand 0.050 1.000 0.000 0.000 0.000 0
 270 M_Relaxed_Transition_Crouch_to_Stand 0.300 1.000 0.000 0.000 0.000 0
 285 M_Relaxed_Transition_Crouch_to_Stand 0.550 1.000 0.000 0.000 0.000 0
@@ -1437,7 +1437,7 @@ banks 263 31209 322 36497
 210 M_Relaxed_Crouch_Stop_F_Lfoot 2.129 0.880 0.892 0.000 -0.004 0
 225 M_Relaxed_Crouch_Stop_F_Lfoot 2.385 1.076 0.000 0.000 0.000 0
 240 M_Relaxed_Crouch_Stop_F_Lfoot 2.655 1.080 0.000 0.000 0.000 0
-252 M_Relaxed_Transition_Crouch_to_Stand 0.000 1.080 0.000 0.000 0.000 0
+252 M_Relaxed_Transition_Crouch_to_Stand 0.000 1.000 0.000 0.000 0.000 0
 255 M_Relaxed_Transition_Crouch_to_Stand 0.050 1.000 0.000 0.000 0.000 0
 270 M_Relaxed_Transition_Crouch_to_Stand 0.300 1.000 0.000 0.000 0.000 0
 285 M_Relaxed_Transition_Crouch_to_Stand 0.550 1.000 0.000 0.000 0.000 0
@@ -2461,7 +2461,7 @@ banks 263 31209 322 36497
 210 M_Neutral_Crouch_Stop_BR_Lfoot 2.243 0.860 0.969 0.000 0.000 0
 225 M_Neutral_Crouch_Stop_BR_Lfoot 2.487 1.070 0.000 0.000 0.000 0
 240 M_Neutral_Crouch_Stop_BR_Lfoot 2.756 1.080 0.000 0.000 0.000 0
-252 M_Neutral_Transition_Crouch_to_Stand 0.000 1.080 0.000 0.000 0.000 0
+252 M_Neutral_Transition_Crouch_to_Stand 0.000 1.000 0.000 0.000 0.000 0
 255 M_Neutral_Transition_Crouch_to_Stand 0.050 1.000 0.000 0.000 0.000 0
 270 M_Neutral_Transition_Crouch_to_Stand 0.300 1.000 0.000 0.000 0.000 0
 285 M_Neutral_Transition_Crouch_to_Stand 0.550 1.000 0.000 0.000 0.000 0
@@ -2491,7 +2491,7 @@ banks 263 31209 322 36497
 210 M_Neutral_Crouch_Stop_BR_Lfoot 2.243 0.860 1.079 0.000 0.000 0
 225 M_Neutral_Crouch_Stop_BR_Lfoot 2.479 1.013 0.000 0.000 0.000 0
 240 M_Neutral_Crouch_Stop_BR_Lfoot 2.733 1.020 0.000 0.000 0.000 0
-252 M_Neutral_Transition_Crouch_to_Stand 0.000 1.020 0.000 0.000 0.000 0
+252 M_Neutral_Transition_Crouch_to_Stand 0.000 1.000 0.000 0.000 0.000 0
 255 M_Neutral_Transition_Crouch_to_Stand 0.050 1.000 0.000 0.000 0.000 0
 270 M_Neutral_Transition_Crouch_to_Stand 0.300 1.000 0.000 0.000 0.000 0
 285 M_Neutral_Transition_Crouch_to_Stand 0.550 1.000 0.000 0.000 0.000 0
