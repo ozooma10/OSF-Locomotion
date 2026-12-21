@@ -566,9 +566,10 @@ namespace OSF::Locomotion::Animation
 							self.leftLegChain.hips, self.leftLegChain.thigh, self.leftLegChain.calf, self.leftLegChain.foot,
 							self.rightLegChain.thigh, self.rightLegChain.calf, self.rightLegChain.foot },
 					};
-					// The short cancel time suits a return to the same stride. A stop is a new pose,
-					// and reaching it that fast jolts the hips, so it keeps its own blend time.
-					const bool keepBlendTime = matchedTurn || poseIndex != next.clipIndex || (nextClip.isStop && !pass.combatMode);
+					// The short cancel time suits a return to the same stride. A stop or another gait is
+					// a new pose, and reaching it that fast jolts the hips, so it keeps its own blend time.
+					const bool newPose = !pass.combatMode && (nextClip.isStop || reason == SwitchReason::kGaitChanged);
+					const bool keepBlendTime = matchedTurn || poseIndex != next.clipIndex || newPose;
 					next.blendSec = keepBlendTime ? std::max(interrupted.durationSec, blendDur) : interrupted.durationSec;
 				} else if (interrupted.useDeadBlend) {
 					self.blendStack.FreezeDemotedBlendIn();

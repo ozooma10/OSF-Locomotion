@@ -5214,7 +5214,8 @@ namespace
 		struct Trial { float angle; float sprintUntil; };
 		constexpr Trial trials[] = {
 			{ -170, 2 }, { -95, 2 }, { 95, 2 }, { 170, 2 },
-			{ -170, 0.42f }, { -95, 0.23f }, { 95, 0.41f }, { 170, 0.28f }
+			{ -170, 0.42f }, { -95, 0.23f }, { 95, 0.41f }, { 170, 0.28f },
+			{ -95, 0.61f }, { 95, 0.43f }
 		};
 		for (int hz : { 30, 60, 75, 120, 144 }) {
 			const float dt = 1.0f / hz;
@@ -5249,10 +5250,7 @@ namespace
 				const float error = std::abs(WrapPi(facing.back().visual - angle * kDegToRad)) * kRadToDeg;
 				Check(facing[start - 1].loop && sawTurn, "Sprint sweep enters a planted turn from a steady loop");
 				Check(slowest > 1.5f && minCap > 1.5f, "Sprint capsule and body keep turning through the braking stride");
-				// Known defect: dropping to a jog late in this cut makes PrepareInterruption squeeze the rest
-				// of the body turn into about 110 ms. Hold it at today's level until that is fixed.
-				const bool cutShort = angle == 95 && sprintUntil == 0.41f;
-				Check(peak < (cutShort ? 80.0f : 61.0f), "Sprint pose does not snap on turn entry or push-off");
+				Check(peak < 61.0f, "Sprint pose does not snap on turn entry or push-off");
 				if (progress <= 0.30f * std::abs(angle) || error >= 5.0f)
 					std::printf("Sprint sweep: %d Hz %.0f deg sprint %.2f progress %.2f error %.2f\n", hz, angle, sprintUntil, progress, error);
 				Check(progress > 0.30f * std::abs(angle) && error < 5.0f, "Sprint steering reaches the target without excessive lag");
