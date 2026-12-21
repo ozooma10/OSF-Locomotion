@@ -7324,6 +7324,121 @@ namespace
 
 		std::filesystem::remove_all(cacheRoot, ec);
 	}
+	void TestClipKindClassification()
+	{
+		// 1. Verify synthetic roles cover every ClipKind and semantic helper.
+		{
+			auto roleFor = [](auto&& mutator) {
+				ClipRole r{};
+				mutator(r);
+				return r;
+			};
+			Check(roleFor([](ClipRole& r) { r.isLoop = true; r.gait = ClipGait::kRunLoop; }).Kind() == ClipKind::kLoop,
+				"ClipKind: run loop");
+			Check(roleFor([](ClipRole& r) { r.isLoop = true; r.gait = ClipGait::kIdle; }).Kind() == ClipKind::kIdle,
+				"ClipKind: idle loop");
+			Check(roleFor([](ClipRole& r) { r.isIdleBreak = true; r.gait = ClipGait::kIdle; }).Kind() == ClipKind::kIdleBreak,
+				"ClipKind: idle break beats kIdle");
+			Check(roleFor([](ClipRole& r) { r.isStart = true; r.isTurn180 = true; }).Kind() == ClipKind::kStart,
+				"ClipKind: reface start 180 is kStart");
+			Check(!roleFor([](ClipRole& r) { r.isStart = true; r.isTurn180 = true; }).IsTurn180(),
+				"ClipRole::IsTurn180 is false for Reface_Start_180");
+			Check(roleFor([](ClipRole& r) { r.isStop = true; }).Kind() == ClipKind::kStop,
+				"ClipKind: stop");
+			Check(roleFor([](ClipRole& r) { r.isMicroStep = true; }).Kind() == ClipKind::kMicroStep,
+				"ClipKind: micro-step");
+			Check(roleFor([](ClipRole& r) { r.isTurn = true; r.isTurn180 = true; }).Kind() == ClipKind::kTurn,
+				"ClipKind: turn 180");
+			Check(roleFor([](ClipRole& r) { r.isTurn = true; r.isTurn180 = true; }).IsTurn180(),
+				"ClipRole::IsTurn180 is true for moving Turn_180");
+			Check(roleFor([](ClipRole& r) { r.isTurn = true; }).IsTurn90(),
+				"ClipRole::IsTurn90 is true for moving Turn_090");
+			Check(roleFor([](ClipRole& r) { r.isStandTurn = true; }).Kind() == ClipKind::kStandTurn,
+				"ClipKind: stand turn");
+			Check(roleFor([](ClipRole& r) { r.isPivot = true; }).Kind() == ClipKind::kPivot,
+				"ClipKind: pivot");
+			Check(roleFor([](ClipRole& r) { r.isBoxCut = true; }).Kind() == ClipKind::kBoxCut,
+				"ClipKind: box cut");
+			Check(roleFor([](ClipRole& r) { r.isTransition = true; }).Kind() == ClipKind::kGaitTransition,
+				"ClipKind: gait transition");
+			Check(roleFor([](ClipRole& r) { r.isTransition = true; r.isStanceTransition = true; }).Kind() == ClipKind::kStanceTransition,
+				"ClipKind: stance transition takes precedence over isTransition");
+			Check(roleFor([](ClipRole& r) { r.isJump = true; }).Kind() == ClipKind::kJump,
+				"ClipKind: jump");
+			Check(roleFor([](ClipRole& r) { r.isSlide = true; }).Kind() == ClipKind::kSlide,
+				"ClipKind: slide");
+			Check(roleFor([](ClipRole& r) { r.isJump = true; }).IsExcludedFromGroundedSearch(),
+				"ClipRole::IsExcludedFromGroundedSearch excludes jump");
+			Check(roleFor([](ClipRole& r) { r.isSlide = true; }).IsExcludedFromGroundedSearch(),
+				"ClipRole::IsExcludedFromGroundedSearch excludes slide");
+			Check(roleFor([](ClipRole& r) { r.isStanceTransition = true; }).IsExcludedFromGroundedSearch(),
+				"ClipRole::IsExcludedFromGroundedSearch excludes stance transition");
+			Check(roleFor([](ClipRole& r) { r.isIdleBreak = true; }).IsExcludedFromGroundedSearch(),
+				"ClipRole::IsExcludedFromGroundedSearch excludes idle break");
+			Check(roleFor([](ClipRole& r) { r.sprintTrack = 0; }).IsExcludedFromGroundedSearch(),
+				"ClipRole::IsExcludedFromGroundedSearch excludes ground-selector clips");
+			Check(!roleFor([](ClipRole& r) { r.isLoop = true; r.gait = ClipGait::kSprint; }).IsExcludedFromGroundedSearch(),
+				"ClipRole::IsExcludedFromGroundedSearch allows grounded sprint loop");
+		}
+
+		// 2. Verify bank-wide ClipKind exclusivity and invariants across both shipped banks.
+		const char* bankPaths[2]{
+			"assets/gasp_holstered/holstered.mmdb",
+			"assets/gasp_combat/combat.mmdb",
+		};
+		for (const char* path : bankPaths) {
+			MotionDatabase db;
+			std::string err;
+			Check(db.LoadFromFile(path, err), "ClipKind bank audit loaded .mmdb");
+			bool exclusiveOk = true;
+			bool loopKindOk = true;
+			bool turnPartitionOk = true;
+			bool loopGaitOk = true;
+			for (const auto& c : db.clips) {
+				const int primaryCount =
+					(c.isJump ? 1 : 0) +
+					(c.isSlide ? 1 : 0) +
+					(c.isStanceTransition ? 1 : 0) +
+					(c.isIdleBreak ? 1 : 0) +
+					((c.isTransition && !c.isStanceTransition) ? 1 : 0) +
+					(c.isStandTurn ? 1 : 0) +
+					(c.isPivot ? 1 : 0) +
+					(c.isBoxCut ? 1 : 0) +
+					(c.isTurn ? 1 : 0) +
+					(c.isMicroStep ? 1 : 0) +
+					(c.isStop ? 1 : 0) +
+					(c.isStart ? 1 : 0);
+				if (primaryCount > 1) {
+					exclusiveOk = false;
+				}
+				const ClipKind kind = c.Kind();
+				if (c.isStanceTransition && kind != ClipKind::kStanceTransition) {
+					exclusiveOk = false;
+				}
+				if (c.isLoop && kind != ClipKind::kLoop && kind != ClipKind::kIdle &&
+				    kind != ClipKind::kJump && kind != ClipKind::kSlide) {
+					loopKindOk = false;
+				}
+				if (kind == ClipKind::kTurn) {
+					if (c.IsTurn180() == c.IsTurn90()) turnPartitionOk = false;
+				} else {
+					if (c.IsTurn180() || c.IsTurn90()) turnPartitionOk = false;
+				}
+				const std::uint8_t expectedGait =
+					(!c.isLoop) ? 0u :
+					(c.gait == ClipGait::kWalk ? 1u :
+					(c.gait == ClipGait::kRunLoop ? 2u :
+					(c.gait == ClipGait::kSprint ? 3u : 0u)));
+				if (c.LoopGaitId() != expectedGait) {
+					loopGaitOk = false;
+				}
+			}
+			Check(exclusiveOk, "Bank clips have mutually exclusive primary ClipKind");
+			Check(loopKindOk, "All isLoop clips classify as kLoop, kIdle, kJump, or kSlide");
+			Check(turnPartitionOk, "IsTurn180/IsTurn90 cleanly partition ClipKind::kTurn");
+			Check(loopGaitOk, "LoopGaitId matches looping Walk/Run/Sprint gait IDs");
+		}
+	}
 }
 
 int main(int argc, char** argv)
@@ -7378,6 +7493,7 @@ int main(int argc, char** argv)
 		return ReplayCaptureCsv(argv[2], verbose, walk, posePath, packPath);
 	}
 	TestClipTableBounds();
+	TestClipKindClassification();
 	TestQuatMatrixRoundTrip();
 	TestInertializerContinuityAndDecay();
 	TestDatabaseClipLoadAndMatching();

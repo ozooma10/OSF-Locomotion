@@ -159,6 +159,24 @@ namespace OSF::Locomotion::Matching
 		kForward, kLeft, kRight, kBack, kLeft90, kRight90, kLeft180, kRight180
 	};
 
+	enum class ClipKind : std::uint8_t
+	{
+		kLoop = 0,
+		kIdle,
+		kIdleBreak,
+		kStart,
+		kStop,
+		kMicroStep,
+		kTurn,
+		kStandTurn,
+		kPivot,
+		kBoxCut,
+		kGaitTransition,
+		kStanceTransition,
+		kJump,
+		kSlide,
+	};
+
 	enum class JumpDirection : std::uint8_t { kForward, kBack, kLeft, kRight };
 	enum class FootChangeKind : std::uint8_t { kNone, kForward, kSide };
 
@@ -210,6 +228,42 @@ namespace OSF::Locomotion::Matching
 		// Curved-arc loop direction (_Arc_*_L / _R): -1 = left, +1 = right, 0 = straight.
 		std::int8_t   arcDir = 0;
 		ClipGait      gait = ClipGait::kRunLoop;
+
+		// Primary behavioral category derived from the role flags (kStanceTransition takes
+		// precedence over isTransition since Stand_to_Crouch / Crouch_to_Stand set both).
+		[[nodiscard]] ClipKind Kind() const noexcept
+		{
+			if (isJump) return ClipKind::kJump;
+			if (isSlide) return ClipKind::kSlide;
+			if (isStanceTransition) return ClipKind::kStanceTransition;
+			if (isIdleBreak) return ClipKind::kIdleBreak;
+			if (isTransition) return ClipKind::kGaitTransition;
+			if (isStandTurn || gait == ClipGait::kStandTurn) return ClipKind::kStandTurn;
+			if (isPivot) return ClipKind::kPivot;
+			if (isBoxCut) return ClipKind::kBoxCut;
+			if (isTurn) return ClipKind::kTurn;
+			if (isMicroStep) return ClipKind::kMicroStep;
+			if (isStop) return ClipKind::kStop;
+			if (isStart) return ClipKind::kStart;
+			if (gait == ClipGait::kIdle) return ClipKind::kIdle;
+			return ClipKind::kLoop;
+		}
+		[[nodiscard]] bool IsTurn180() const noexcept { return isTurn && isTurn180; }
+		[[nodiscard]] bool IsTurn90() const noexcept { return isTurn && !isTurn180; }
+		[[nodiscard]] bool IsStrafePivotOrCut() const noexcept { return isPivot || isBoxCut; }
+		[[nodiscard]] bool IsStopOrMicroStep() const noexcept { return isStop || isMicroStep; }
+		[[nodiscard]] bool IsExcludedFromGroundedSearch() const noexcept
+		{
+			return RequiresGroundSelector() || isIdleBreak || isStanceTransition || isJump || isSlide;
+		}
+		[[nodiscard]] std::uint8_t LoopGaitId() const noexcept
+		{
+			if (!isLoop) return 0u;
+			if (gait == ClipGait::kWalk) return 1u;
+			if (gait == ClipGait::kRunLoop) return 2u;
+			if (gait == ClipGait::kSprint) return 3u;
+			return 0u;
+		}
 
 		[[nodiscard]] static ClipRole FromLegacyName(const std::string& name, bool loop) noexcept
 		{
