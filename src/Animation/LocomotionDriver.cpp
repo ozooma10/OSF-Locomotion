@@ -3600,10 +3600,6 @@ namespace OSF::Locomotion::Animation
 
 	bool LocomotionDriver::LoadDefaultDatabase(const std::filesystem::path& pluginDir)
 	{
-		if (pluginDir.empty()) {
-			REX::ERROR("[Locomotion] Could not resolve plugin DLL directory");
-			return false;
-		}
 		const auto root = pluginDir / "OSF" / "Locomotion";
 		std::scoped_lock l{ m_impl->lock };
 		m_impl->loaded.store(false, std::memory_order_release);

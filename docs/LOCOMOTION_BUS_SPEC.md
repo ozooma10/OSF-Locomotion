@@ -27,7 +27,7 @@ The [advanced API guide](LOCOMOTION_API_ADVANCED.md) explains how plugins share 
 
 ## Connect once
 
-Add `include` to your include path. Request the `OSFLocomotionAPIv1` table once after SFSE startup and cache it. The table contains every API function. If the DLL or export is missing or the table fails validation, the API is unavailable.
+Request the `OSFLocomotionAPIv1` table once after SFSE startup and cache it. The table contains every API function. If the DLL or export is missing or the table fails validation, the API is unavailable.
 
 ```cpp
 #include <Windows.h>
