@@ -142,6 +142,8 @@ Natural uses the same [braking spring](../../src/Movement/BrakeSpring.h) and str
 
 ### Walls and low obstacles
 
+Movement and animation run on different threads and exchange one snapshot in each direction. The filter tick publishes velocity, gait and turn state together through the [movement handoff](../../src/Movement/MovementHandoff.h), which also holds the camera state. The frame probe reads it once and the driver uses that copy for the whole pose. Velocity expires after 65 ms while gait and camera state hold. At the end of a pose the driver publishes its permissions, body speed and clip drive through the [animation handoff](../../src/Movement/AnimationHandoff.h). The clip drive expires after 120 ms. Add shared values to these snapshots instead of new flags. The input observer owns the sneak flag.
+
 The [wall response](../../src/Animation/WallResponse.h) runs on the advancing player pose in upright, grounded, holstered 360° movement. It uses the existing terrain ray and controller contact reader. The waist ray follows camera-relative intent and looks 0.95–1.60 m ahead depending on closing speed. It refreshes after 40 ms or a direction change of about 20°. A miss can trigger a second ray at 0.50 m above the feet after 80 ms of stalled travel. Vertical progress suppresses that second ray on steps.
 
 A nearby steep face reduces forward lean. The upper spine bends away from the surface and each shoulder can retract a swinging wrist independently. At sprint speed the spine correction increases briefly to counter the incoming lean. A low barrier gets a smaller brace with no wrist correction.
