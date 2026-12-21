@@ -270,6 +270,65 @@ namespace OSF::Locomotion::Animation
 			return sig;
 		}
 
+		struct ClipSwitch
+		{
+			std::int32_t clipIndex = -1;
+			float        startSec = 0.0f;
+			float        playRate = 1.0f;
+			float        blendSec = 0.20f;
+			float        orientWarpCw = 0.0f;
+			BlendCurve   curve = BlendCurve::kQuintic;
+			float        elapsedSec = 0.0f;
+			float        upperBlendScale = 1.0f;
+			float        rootBlendScale = 1.0f;
+		};
+
+		// Every clip change goes through here, so the current clip, its clock and the blend
+		// stack always agree.
+		BlendStackSlot& SwitchClip(
+			ClipSelectionState&        self,
+			double                     nowSec,
+			const Matching::ClipEntry& clip,
+			const ClipSwitch&          next,
+			bool&                      ioSwitchedClip) noexcept
+		{
+			auto& incoming = self.blendStack.PushClip(
+				next.clipIndex, next.startSec, clip.isLoop, clip.DurationSec(), next.playRate, next.blendSec,
+				next.orientWarpCw, next.curve, next.elapsedSec, next.upperBlendScale, next.rootBlendScale);
+			// A full stack drops its faintest clip. Hide the pop if that clip was still visible.
+			if (self.mode == DriveMode::kActive && !self.inertializer.IsActive() &&
+			    self.blendStack.LastEvictedWeight() >= 0.03f) {
+				self.stackInertializer.TriggerTransition(self.displayedPose, 0.09f);
+			}
+			self.currentClip = incoming.clipIndex;
+			self.localTimeSec = incoming.localTimeSec;
+			self.playRate = incoming.playRate;
+			self.lastSwitchSec = nowSec;
+			ioSwitchedClip = true;
+			return incoming;
+		}
+
+		// Plays a clip picked by the airborne or slide controller. `crisp` clips move on their
+		// first frame. The rest ease in.
+		[[nodiscard]] bool SwitchToControllerClip(
+			ClipSelectionState&             self,
+			const ClipSelectionInput&       pass,
+			const Matching::MotionDatabase& db,
+			ClipSwitch                      next,
+			bool                            crisp,
+			bool&                           ioSwitchedClip) noexcept
+		{
+			const auto* clip = db.FindPlayableClip(next.clipIndex);
+			if (!clip) return false;
+			next.curve = crisp ? BlendCurve::kNatural : BlendCurve::kQuintic;
+			next.elapsedSec = crisp ? pass.deltaTime : 0.0f;
+			SwitchClip(self, pass.nowSec, *clip, next, ioSwitchedClip);
+			self.footLock.SoftReleasePins();
+			// The idle timer only ticks on the ground, so it would resume where it left off.
+			self.idleBreak.Reset();
+			return true;
+		}
+
 		[[nodiscard]] bool ApplyAirborneClip(
 			ClipSelectionState&             self,
 			const ClipSelectionInput&       pass,
@@ -277,38 +336,17 @@ namespace OSF::Locomotion::Animation
 			bool                            entering,
 			bool&                           ioSwitchedClip) noexcept
 		{
-			const auto& airStep = pass.airStep;
-			if (airStep.switchedClip) {
-				const auto* selected = db.FindPlayableClip(airStep.clipIndex);
-				if (!selected) return false;
-				self.currentClip = airStep.clipIndex;
-				const auto& nextClip = *selected;
-				self.localTimeSec = std::clamp(airStep.entryTimeSec, 0.0f, nextClip.DurationSec());
-				self.playRate = airStep.playRate;
-				self.lastSwitchSec = pass.nowSec;
-				ioSwitchedClip = true;
-				// Takeoff, StepOff, and PreLand keep crisp C1 frame-0 response; Landing uses C2 kQuintic
-				// so touchdown stacks smoothly with PelvisDynamics's frame-0 vertical impulse.
-				const bool ballisticTakeoff =
-					(airStep.phase == AirbornePhase::kJumpStart) ||
-					(airStep.phase == AirbornePhase::kStepOff) ||
-					(airStep.phase == AirbornePhase::kPreLand);
-				const float airBlend = entering
-					? 0.05f
-					: std::clamp(airStep.blendDurationSec * (0.90f + 0.10f * pass.feelCfg.blendScale), 0.08f, 0.42f);
-				self.blendStack.PushClip(
-					self.currentClip, self.localTimeSec, nextClip.isLoop, nextClip.DurationSec(),
-					airStep.playRate, airBlend, 0.0f,
-					ballisticTakeoff ? BlendCurve::kNatural : BlendCurve::kQuintic,
-					ballisticTakeoff ? pass.deltaTime : 0.0f);
-				if (!entering && !self.inertializer.IsActive() && self.blendStack.LastEvictedWeight() >= 0.03f) {
-					self.stackInertializer.TriggerTransition(self.displayedPose, 0.09f);
-				}
-				self.footLock.SoftReleasePins();
-				self.idleBreak.Reset();
-				self.turnPhase.Reset();
-			}
-			return true;
+			const auto& step = pass.airStep;
+			if (!step.switchedClip) return true;
+			// Landing eases in so touchdown stacks smoothly with PelvisDynamics's first-frame impulse.
+			const bool crisp = step.phase == AirbornePhase::kJumpStart || step.phase == AirbornePhase::kStepOff ||
+				step.phase == AirbornePhase::kPreLand;
+			const float blendSec = entering
+				? 0.05f
+				: std::clamp(step.blendDurationSec * (0.90f + 0.10f * pass.feelCfg.blendScale), 0.08f, 0.42f);
+			return SwitchToControllerClip(self, pass, db,
+				{ .clipIndex = step.clipIndex, .startSec = step.entryTimeSec, .playRate = step.playRate, .blendSec = blendSec },
+				crisp, ioSwitchedClip);
 		}
 
 		[[nodiscard]] bool ApplySlideClip(
@@ -318,33 +356,15 @@ namespace OSF::Locomotion::Animation
 			bool                            entering,
 			bool&                           ioSwitchedClip) noexcept
 		{
-			const auto& slideStep = pass.slideStep;
-			if (slideStep.switchedClip) {
-				const auto* selected = db.FindPlayableClip(slideStep.clipIndex);
-				if (!selected) return false;
-				self.currentClip = slideStep.clipIndex;
-				const auto& nextClip = *selected;
-				self.localTimeSec = std::clamp(slideStep.entryTimeSec, 0.0f, nextClip.DurationSec());
-				self.playRate = slideStep.playRate;
-				self.lastSwitchSec = pass.nowSec;
-				ioSwitchedClip = true;
-				const bool snappyDrop = (slideStep.phase == SlidePhase::kInto);
-				const float slideBlend = entering
-					? 0.05f
-					: std::clamp(slideStep.blendDurationSec * (0.90f + 0.10f * pass.feelCfg.blendScale), 0.07f, 0.28f);
-				self.blendStack.PushClip(
-					self.currentClip, self.localTimeSec, nextClip.isLoop, nextClip.DurationSec(),
-					slideStep.playRate, slideBlend, 0.0f,
-					snappyDrop ? BlendCurve::kNatural : BlendCurve::kQuintic,
-					snappyDrop ? pass.deltaTime : 0.0f);
-				if (!entering && !self.inertializer.IsActive() && self.blendStack.LastEvictedWeight() >= 0.03f) {
-					self.stackInertializer.TriggerTransition(self.displayedPose, 0.09f);
-				}
-				self.footLock.SoftReleasePins();
-				self.idleBreak.Reset();
-				self.turnPhase.Reset();
-			}
-			return true;
+			const auto& step = pass.slideStep;
+			if (!step.switchedClip) return true;
+			const bool crisp = step.phase == SlidePhase::kInto;
+			const float blendSec = entering
+				? 0.05f
+				: std::clamp(step.blendDurationSec * (0.90f + 0.10f * pass.feelCfg.blendScale), 0.07f, 0.28f);
+			return SwitchToControllerClip(self, pass, db,
+				{ .clipIndex = step.clipIndex, .startSec = step.entryTimeSec, .playRate = step.playRate, .blendSec = blendSec },
+				crisp, ioSwitchedClip);
 		}
 
 		[[nodiscard]] float ComputeGroundedBlendDuration(
