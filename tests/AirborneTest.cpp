@@ -825,7 +825,8 @@ namespace
 			auto pGrounded = pose;
 			for (int i = 0; i < 15; ++i) {
 				pGrounded = pose;
-				(void)fl.Apply(pGrounded, leftC, rightC, root, 1.0f, 1.0f, 0.0f, 0.0f, 1.0f / 60.0f, {}, { 0, 1, 0 }, stairTerrain);
+				(void)fl.Apply(pGrounded, leftC, rightC, root, { .contactL = 1.0f, .contactR = 1.0f,
+					.deltaTime = 1.0f / 60.0f, .terrain = &stairTerrain });
 			}
 			// Takeoff frame 0 via ApplyAirborneRelease: COM.z must release smoothly (< 3.5cm/frame, zero 1-frame snap to 1.02m!)
 			auto p0 = pose;
@@ -851,7 +852,8 @@ namespace
 			FootLockController::Config landCfg{};
 			landCfg.lockStrength = 0.0f;
 			auto pLand = pose;
-			const auto dbg = fl.Apply(pLand, leftC, rightC, root, 1.0f, 1.0f, 0.0f, 0.0f, 1.0f / 60.0f, landCfg, { 0, 1, 0 }, penTerrain);
+			const auto dbg = fl.Apply(pLand, leftC, rightC, root, { .contactL = 1.0f, .contactR = 1.0f,
+				.deltaTime = 1.0f / 60.0f, .cfg = &landCfg, .terrain = &penTerrain });
 			Check(dbg.terrainOffL < 0.040f && dbg.terrainOffR < 0.040f,
 				"Post-airborne touchdown smoothly filters transient Havok +8.3cm floor-penetration spike instead of cold-snapping");
 		}
@@ -1043,7 +1045,8 @@ namespace
 			FootLockController::Config cfg{};
 			cfg.lockStrength = 0.0f;
 			cfg.clampAnkleFloor = true;
-			(void)fl.Apply(pose, leftC, rightC, root, 0.0f, 0.0f, 4.5f, 4.5f, dt, cfg);
+			(void)fl.Apply(pose, leftC, rightC, root, { .actualSpeedMps = 4.5f, .effectiveClipSpeedMps = 4.5f,
+				.deltaTime = dt, .cfg = &cfg });
 
 			const auto postL = ComputeLegFk(pose, leftC);
 			const auto postR = ComputeLegFk(pose, rightC);

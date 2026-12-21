@@ -271,9 +271,10 @@ namespace
 					stride = travel * ((Dot(travel, stride) < 0 ? -1.f : 1.f) / LengthXY(travel));
 			}
 			previous = root->pos;
-			const auto dbg = lock.Apply(pose, legs[0], legs[1], *root,
-				std::lerp(a.contactL, b.contactL, t), std::lerp(a.contactR, b.contactR, t),
-				q.actualSpeedXY, frame.effectiveRootSpeed, frame.simDtSec, cfg, stride);
+			const auto dbg = lock.Apply(pose, legs[0], legs[1], *root, { .contactL = std::lerp(a.contactL, b.contactL, t),
+				.contactR = std::lerp(a.contactR, b.contactR, t), .actualSpeedMps = q.actualSpeedXY,
+				.effectiveClipSpeedMps = frame.effectiveRootSpeed, .deltaTime = frame.simDtSec, .cfg = &cfg,
+				.strideDirLocal = stride });
 			for (const auto& leg : legs) {
 				const auto fk = ComputeLegFk(pose, leg);
 				const auto ankle = TransformPoint(*root, fk.footPos);

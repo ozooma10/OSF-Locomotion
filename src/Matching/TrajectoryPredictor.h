@@ -715,57 +715,6 @@ namespace OSF::Locomotion::Matching
 			m_wasReversing = reversingNow;
 		}
 
-		// Legacy positional overload retained for offline tests.
-		void UpdateHistory(
-			double         timeSec,
-			float          capX,
-			float          capY,
-			float          headingRad,
-			float          camYawRad,
-			float          moveX,
-			float          moveY,
-			bool           sprintHeld,
-			bool           walkMode,
-			QueryFeatures& ioQuery,
-			const Config&  cfg = {},
-			bool           inReversalHint = false,
-			bool           isCrouching = false,
-			float          committedTurnSign = 0.0f,
-			bool           hasAuthVel = false,
-			float          authVelX = 0.0f,
-			float          authVelY = 0.0f,
-			float          speedScale = 1.0f,
-			float          desiredPhysSpeedMps = -1.0f,
-			float          capsuleTurnSign = 0.0f,
-			float          simDtSec = -1.0f,
-			const Movement::SmoothMover::PredictionState* moverState = nullptr,
-			const ClipEntry* outgoing = nullptr) noexcept
-		{
-			UpdateHistory(HistoryInput{
-				.timeSec = timeSec,
-				.capX = capX,
-				.capY = capY,
-				.headingRad = headingRad,
-				.camYawRad = camYawRad,
-				.moveX = moveX,
-				.moveY = moveY,
-				.sprintHeld = sprintHeld,
-				.walkMode = walkMode,
-				.inReversalHint = inReversalHint,
-				.isCrouching = isCrouching,
-				.committedTurnSign = committedTurnSign,
-				.hasAuthVel = hasAuthVel,
-				.authVelX = authVelX,
-				.authVelY = authVelY,
-				.speedScale = speedScale,
-				.desiredPhysSpeedMps = desiredPhysSpeedMps,
-				.capsuleTurnSign = capsuleTurnSign,
-				.simDtSec = simDtSec,
-				.moverState = moverState,
-				.outgoing = outgoing,
-			}, ioQuery, cfg);
-		}
-
 		// Populates past (-0.2s) and future (+0.2s, +0.4s, +0.6s, +1.0s) trajectory points on ioQuery
 		// by simulating a cloned SmoothMover with hoisted exp() factors and decay-guarded steering-rate
 		// curve extrapolation, guaranteeing 1:1 agreement with live movement physics.
@@ -1092,49 +1041,6 @@ namespace OSF::Locomotion::Matching
 			ioQuery.moveLocalY = moveLocalY;
 		}
 
-		// Legacy positional overload retained for offline tests.
-		void UpdateHistoryStrafe(
-			double         timeSec,
-			float          capX,
-			float          capY,
-			float          headingRad,
-			float          camYawRad,
-			float          moveX,
-			float          moveY,
-			bool           sprintHeld,
-			bool           walkMode,
-			QueryFeatures& ioQuery,
-			const Config&  cfg = {},
-			bool           isCrouching = false,
-			bool           hasNativeSpeed = false,
-			float          nativeSpeedMps = 0.0f,
-			float          offsetRootYawCw = 0.0f,
-			bool           hasAuthVel = false,
-			float          authVelX = 0.0f,
-			float          authVelY = 0.0f,
-			float          simDtSec = -1.0f) noexcept
-		{
-			UpdateHistoryStrafe(StrafeHistoryInput{
-				.timeSec = timeSec,
-				.capX = capX,
-				.capY = capY,
-				.headingRad = headingRad,
-				.camYawRad = camYawRad,
-				.moveX = moveX,
-				.moveY = moveY,
-				.sprintHeld = sprintHeld,
-				.walkMode = walkMode,
-				.isCrouching = isCrouching,
-				.hasNativeSpeed = hasNativeSpeed,
-				.nativeSpeedMps = nativeSpeedMps,
-				.offsetRootYawCw = offsetRootYawCw,
-				.hasAuthVel = hasAuthVel,
-				.authVelX = authVelX,
-				.authVelY = authVelY,
-				.simDtSec = simDtSec,
-			}, ioQuery, cfg);
-		}
-
 		// Populates past (-0.2s) and future (+0.2, +0.4, +0.6, +1.0s) actor-local 8-way strafe
 		// trajectory (constant forward facing during strafe; yaw rotation during stationary Turn-In-Place).
 		void PredictFutureStrafe(QueryFeatures& ioQuery) const noexcept
@@ -1270,72 +1176,12 @@ namespace OSF::Locomotion::Matching
 			PredictFutureStrafe(ioQuery);
 		}
 
-		void UpdateAndPredictStrafe(
-			double         timeSec,
-			float          capX,
-			float          capY,
-			float          headingRad,
-			float          camYawRad,
-			float          moveX,
-			float          moveY,
-			bool           sprintHeld,
-			bool           walkMode,
-			QueryFeatures& ioQuery,
-			const Config&  cfg = {},
-			bool           isCrouching = false,
-			bool           hasNativeSpeed = false,
-			float          nativeSpeedMps = 0.0f,
-			float          offsetRootYawCw = 0.0f,
-			bool           hasAuthVel = false,
-			float          authVelX = 0.0f,
-			float          authVelY = 0.0f,
-			float          simDtSec = -1.0f) noexcept
-		{
-			UpdateHistoryStrafe(
-				timeSec, capX, capY, headingRad, camYawRad,
-				moveX, moveY, sprintHeld, walkMode, ioQuery,
-				cfg, isCrouching, hasNativeSpeed, nativeSpeedMps, offsetRootYawCw,
-				hasAuthVel, authVelX, authVelY, simDtSec);
-			PredictFutureStrafe(ioQuery);
-		}
-
 		void UpdateAndPredict(
 			const HistoryInput& in,
 			QueryFeatures&      ioQuery,
 			const Config&       cfg = {}) noexcept
 		{
 			UpdateHistory(in, ioQuery, cfg);
-			PredictFuture(ioQuery);
-		}
-
-		// Legacy positional overload retained for offline tests.
-		void UpdateAndPredict(
-			double         timeSec,
-			float          capX,
-			float          capY,
-			float          headingRad,
-			float          camYawRad,
-			float          moveX,
-			float          moveY,
-			bool           sprintHeld,
-			bool           walkMode,
-			QueryFeatures& ioQuery,
-			const Config&  cfg = {},
-			bool           inReversalHint = false,
-			bool           isCrouching = false,
-			float          committedTurnSign = 0.0f,
-			bool           hasAuthVel = false,
-			float          authVelX = 0.0f,
-			float          authVelY = 0.0f,
-			float          capsuleTurnSign = 0.0f,
-			float          simDtSec = -1.0f,
-			const Movement::SmoothMover::PredictionState* moverState = nullptr) noexcept
-		{
-			UpdateHistory(
-				timeSec, capX, capY, headingRad, camYawRad,
-				moveX, moveY, sprintHeld, walkMode, ioQuery,
-				cfg, inReversalHint, isCrouching, committedTurnSign,
-				hasAuthVel, authVelX, authVelY, 1.0f, -1.0f, capsuleTurnSign, simDtSec, moverState);
 			PredictFuture(ioQuery);
 		}
 

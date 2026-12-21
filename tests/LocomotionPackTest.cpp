@@ -779,7 +779,7 @@ namespace
 		Matching::TrajectoryPredictor predictor;
 		Matching::QueryFeatures query{};
 		for (int i = 0; i < 30; ++i)
-			predictor.UpdateAndPredict(i / 60.0, 0, 4.25f * i / 60, 0, 0, 0, 1, false, false, query);
+			predictor.UpdateAndPredict({ .timeSec = i / 60.0, .capY = 4.25f * i / 60, .moveY = 1 }, query);
 		const auto match = Matching::MotionMatcher::Search(women->Database(), query, -1, 0, true);
 		Require(match.clipIndex == run && women->Bindings()[match.clipIndex].provider == "common",
 			"matcher did not select the effective provider");
@@ -883,7 +883,7 @@ namespace
 		QueryFeatures query{};
 		for (int i = 0; i < 30; ++i) {
 			const double t = i / 60.0;
-			predictor.UpdateAndPredict(t, 0, static_cast<float>(4.25 * t), 0, 0, 0, 1, false, false, query);
+			predictor.UpdateAndPredict({ .timeSec = t, .capY = static_cast<float>(4.25 * t), .moveY = 1 }, query);
 		}
 		const auto match = MotionMatcher::Search(db, query, -1, 0, true);
 		Require(match.clipIndex == run && db.clips[match.clipIndex].name == "CustomA" &&

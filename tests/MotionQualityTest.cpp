@@ -514,9 +514,10 @@ namespace
 						h = Wrap2Pi(h + o.yawVelRadS * dt);
 						x += o.velX * dt; y += o.velY * dt;
 						const auto st = sm.CapturePredictionState();
-						tp.UpdateHistory(i * dt, x, y, h, 0.0f, 0.0f, 1.0f, false, false, q,
-							feel.trajectory, o.inReversalPivot, false, o.committedTurnSign,
-							true, o.velX, o.velY, 1.0f, -1.0f, o.activeTurnSign, dt, &st);
+						tp.UpdateHistory({ .timeSec = i * dt, .capX = x, .capY = y, .headingRad = h, .moveY = 1.0f,
+							.inReversalHint = o.inReversalPivot, .committedTurnSign = o.committedTurnSign,
+							.hasAuthVel = true, .authVelX = o.velX, .authVelY = o.velY, .capsuleTurnSign = o.activeTurnSign,
+							.simDtSec = dt, .moverState = &st }, q, feel.trajectory);
 					}
 
 					// Instant keyboard direction shift to turnDeg right (stationary camera = 0)
@@ -527,9 +528,10 @@ namespace
 					h = Wrap2Pi(h + o0.yawVelRadS * dt);
 					x += o0.velX * dt; y += o0.velY * dt;
 					const auto st0 = sm.CapturePredictionState();
-					tp.UpdateHistory(warmSteps * dt, x, y, h, 0.0f, mx, my, false, false, q,
-						feel.trajectory, o0.inReversalPivot, false, o0.committedTurnSign,
-						true, o0.velX, o0.velY, 1.0f, -1.0f, o0.activeTurnSign, dt, &st0);
+					tp.UpdateHistory({ .timeSec = warmSteps * dt, .capX = x, .capY = y, .headingRad = h, .moveX = mx,
+						.moveY = my, .inReversalHint = o0.inReversalPivot, .committedTurnSign = o0.committedTurnSign,
+						.hasAuthVel = true, .authVelX = o0.velX, .authVelY = o0.velY, .capsuleTurnSign = o0.activeTurnSign,
+						.simDtSec = dt, .moverState = &st0 }, q, feel.trajectory);
 					tp.PredictFuture(q);
 
 					Check(std::abs(q.steerYawRateCw) < 1e-4f,
@@ -585,9 +587,10 @@ namespace
 				h = Wrap2Pi(h + o.yawVelRadS * dt);
 				x += o.velX * dt; y += o.velY * dt;
 				const auto st = sm.CapturePredictionState();
-				tp.UpdateHistory(i * dt, x, y, h, cam, 0.0f, 1.0f, false, false, q,
-					feel.trajectory, o.inReversalPivot, false, o.committedTurnSign,
-					true, o.velX, o.velY, 1.0f, -1.0f, o.activeTurnSign, dt, &st);
+				tp.UpdateHistory({ .timeSec = i * dt, .capX = x, .capY = y, .headingRad = h, .camYawRad = cam,
+					.moveY = 1.0f, .inReversalHint = o.inReversalPivot, .committedTurnSign = o.committedTurnSign,
+					.hasAuthVel = true, .authVelX = o.velX, .authVelY = o.velY, .capsuleTurnSign = o.activeTurnSign,
+					.simDtSec = dt, .moverState = &st }, q, feel.trajectory);
 			}
 			tp.PredictFuture(q);
 			std::printf("  Sustained 90d/s warmup state: curveDir=%d headYawRate=%.2f steerRate=%.2f trajDir2=(%.2f,%.2f)\n",
@@ -637,9 +640,10 @@ namespace
 				h = Wrap2Pi(h + o.yawVelRadS * dt);
 				x += o.velX * dt; y += o.velY * dt;
 				const auto st = sm.CapturePredictionState();
-				tp.UpdateHistory((27 + i) * dt, x, y, h, cam, 0.0f, 1.0f, false, false, q,
-					feel.trajectory, o.inReversalPivot, false, o.committedTurnSign,
-					true, o.velX, o.velY, 1.0f, -1.0f, o.activeTurnSign, dt, &st);
+				tp.UpdateHistory({ .timeSec = (27 + i) * dt, .capX = x, .capY = y, .headingRad = h, .camYawRad = cam,
+					.moveY = 1.0f, .inReversalHint = o.inReversalPivot, .committedTurnSign = o.committedTurnSign,
+					.hasAuthVel = true, .authVelX = o.velX, .authVelY = o.velY, .capsuleTurnSign = o.activeTurnSign,
+					.simDtSec = dt, .moverState = &st }, q, feel.trajectory);
 			}
 			Check(std::abs(q.steerYawRateCw) < 0.25f, "Stopping mouse steering rapidly invalidates curve extrapolation (< 85ms)");
 
@@ -655,14 +659,18 @@ namespace
 					const auto o = smRev.Step(0.0f, 1.0f, false, false, rcam, rh, dt, feel.mover);
 					rh = Wrap2Pi(rh + o.yawVelRadS * dt);
 					rx += o.velX * dt; ry += o.velY * dt;
-					tpRev.UpdateHistory(i * dt, rx, ry, rh, rcam, 0.0f, 1.0f, false, false, qRev, feel.trajectory, false, false, 0.0f, true, o.velX, o.velY, 1.0f, -1.0f, o.activeTurnSign, dt);
+					tpRev.UpdateHistory({ .timeSec = i * dt, .capX = rx, .capY = ry, .headingRad = rh, .camYawRad = rcam,
+						.moveY = 1.0f, .hasAuthVel = true, .authVelX = o.velX, .authVelY = o.velY,
+						.capsuleTurnSign = o.activeTurnSign, .simDtSec = dt }, qRev, feel.trajectory);
 				}
 				Check(qRev.steerYawRateCw > 0.8f, "Positive sustained curve charges positive steerYawRateCw");
 				rcam = Wrap2Pi(rcam - omega * dt);
 				const auto oFlip = smRev.Step(0.0f, 1.0f, false, false, rcam, rh, dt, feel.mover);
 				rh = Wrap2Pi(rh + oFlip.yawVelRadS * dt);
 				rx += oFlip.velX * dt; ry += oFlip.velY * dt;
-				tpRev.UpdateHistory(15 * dt, rx, ry, rh, rcam, 0.0f, 1.0f, false, false, qRev, feel.trajectory, false, false, 0.0f, true, oFlip.velX, oFlip.velY, 1.0f, -1.0f, oFlip.activeTurnSign, dt);
+				tpRev.UpdateHistory({ .timeSec = 15 * dt, .capX = rx, .capY = ry, .headingRad = rh, .camYawRad = rcam,
+					.moveY = 1.0f, .hasAuthVel = true, .authVelX = oFlip.velX, .authVelY = oFlip.velY,
+					.capsuleTurnSign = oFlip.activeTurnSign, .simDtSec = dt }, qRev, feel.trajectory);
 				Check(qRev.steerYawRateCw <= 0.0f && qRev.intentVolatility >= 0.50f,
 					"Steering reversal immediately invalidates positive curve extrapolation and raises intentVolatility");
 			}
@@ -693,9 +701,11 @@ namespace
 						x += o.velX * dt;
 						y += o.velY * dt;
 						const auto state = sm.CapturePredictionState();
-						tp.UpdateHistory(i * dt, x, y, h, cam, mx, my, false, false, q,
-							feel.trajectory, o.inReversalPivot, false, o.committedTurnSign,
-							true, o.velX, o.velY, 1.0f, -1.0f, o.activeTurnSign, dt, &state);
+						tp.UpdateHistory({ .timeSec = i * dt, .capX = x, .capY = y, .headingRad = h, .camYawRad = cam,
+							.moveX = mx, .moveY = my, .inReversalHint = o.inReversalPivot,
+							.committedTurnSign = o.committedTurnSign, .hasAuthVel = true, .authVelX = o.velX,
+							.authVelY = o.velY, .capsuleTurnSign = o.activeTurnSign, .simDtSec = dt,
+							.moverState = &state }, q, feel.trajectory);
 					};
 					auto sampledDelta = [&](int i) {
 						return (i + phase) % 2 == 1 ? 2.0f * omega * dt : 0.0f;
@@ -855,9 +865,10 @@ namespace
 
 				QueryFeatures q{};
 				const float preVisH = orb.VisualWorldHeading(hdg);
-				tp.UpdateHistory(now, capX, capY, preVisH, 0.0f, mx, my, false, false, q,
-					feel.trajectory, smOut.inReversalPivot, false, smOut.committedTurnSign,
-					true, smOut.velX, smOut.velY, 1.0f, -1.0f, smOut.activeTurnSign, dt, &smState);
+				tp.UpdateHistory({ .timeSec = now, .capX = capX, .capY = capY, .headingRad = preVisH, .moveX = mx,
+					.moveY = my, .inReversalHint = smOut.inReversalPivot, .committedTurnSign = smOut.committedTurnSign,
+					.hasAuthVel = true, .authVelX = smOut.velX, .authVelY = smOut.velY,
+					.capsuleTurnSign = smOut.activeTurnSign, .simDtSec = dt, .moverState = &smState }, q, feel.trajectory);
 				peakVolatility = std::max(peakVolatility, q.intentVolatility);
 				endVolatility = q.intentVolatility;
 
@@ -996,8 +1007,9 @@ namespace
 				dyn.enabled = settings != nullptr;
 				dyn.wearingSpacesuit = dyn.enabled;
 				dyn.inReversalBrake = smOut.inReversalPivot;
-				const auto ikDbg = footLock.Apply(dispPose, left, right, actorWorld, cL, cR, smOut.speed, rootSpd, dt, ik,
-					{ 0, 1, 0 }, {}, nullptr, nullptr, dyn);
+				const auto ikDbg = footLock.Apply(dispPose, left, right, actorWorld, { .contactL = cL, .contactR = cR,
+					.actualSpeedMps = smOut.speed, .effectiveClipSpeedMps = rootSpd, .deltaTime = dt, .cfg = &ik,
+					.dyn = &dyn });
 
 				const LegFkSnapshot postL = ComputeLegFk(dispPose, left);
 				const LegFkSnapshot postR = ComputeLegFk(dispPose, right);
@@ -1297,8 +1309,9 @@ namespace
 					const auto so = sm.Step(0.0f, stick, false, false, 0.0f, 0.0f, dt, feel.mover);
 					y += so.velY * dt;
 					const auto snap = sm.CapturePredictionState();
-					tp.UpdateAndPredict(f * dt, 0.0f, y, 0.0f, 0.0f, 0.0f, stick, false, false, q,
-						feel.trajectory, false, false, 0.0f, true, so.velX, so.velY, 0.0f, dt, &snap);
+					tp.UpdateAndPredict({ .timeSec = f * dt, .capY = y, .moveY = stick, .hasAuthVel = true,
+						.authVelX = so.velX, .authVelY = so.velY, .simDtSec = dt,
+						.moverState = &snap }, q, feel.trajectory);
 					if (f >= 6) {
 						const auto m = MotionMatcher::Search(db, q, -1, 0, true);
 						if (stick > OSF::Locomotion::Movement::kMoveInputDeadzone && db.clips[m.clipIndex].isStop) {
@@ -1328,8 +1341,8 @@ namespace
 			float yC = 0.0f;
 			for (int f = 0; f < 30; ++f) {
 				yC += 0.55f * dt;
-				tpCustom.UpdateAndPredict(f * dt, 0.0f, yC, 0.0f, 0.0f, 0.0f, 0.10f, false, true, qCustom,
-					customCfg, false, false, 0.0f, true, 0.0f, 0.55f, 0.0f, dt);
+				tpCustom.UpdateAndPredict({ .timeSec = f * dt, .capY = yC, .moveY = 0.10f, .walkMode = true,
+					.hasAuthVel = true, .authVelY = 0.55f, .simDtSec = dt }, qCustom, customCfg);
 			}
 			Check(qCustom.isMoving,
 				"Custom 12% exit threshold still exits Idle when capsule physically moves >= 0.22 m/s at 10% stick");

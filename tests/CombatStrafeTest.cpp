@@ -76,10 +76,9 @@ namespace
 		float y = 0.0f;
 		double t = 0.0;
 		for (int i = 0; i < steps; ++i) {
-			pred.UpdateAndPredictStrafe(
-				t, x, y, headingRad, headingRad,
-				moveX, moveY, sprint, walkMode, q,
-				{}, isCrouch, hasNativeSpeed, nativeSpeed);
+			pred.UpdateAndPredictStrafe({ .timeSec = t, .capX = x, .capY = y, .headingRad = headingRad,
+				.camYawRad = headingRad, .moveX = moveX, .moveY = moveY, .sprintHeld = sprint, .walkMode = walkMode,
+				.isCrouching = isCrouch, .hasNativeSpeed = hasNativeSpeed, .nativeSpeedMps = nativeSpeed }, q);
 			x += vx * dt;
 			y += vy * dt;
 			t += dt;
@@ -464,11 +463,13 @@ namespace
 			double t = 0.0;
 			constexpr float dt = 1.0f / 60.0f;
 			for (int i = 0; i < 20; ++i) {
-				pred.UpdateAndPredictStrafe(t, x, 0.0f, 0.0f, 0.0f, -1.0f, 0.0f, false, false, q, {}, false, true, 3.6f);
+				pred.UpdateAndPredictStrafe({ .timeSec = t, .capX = x, .moveX = -1.0f, .hasNativeSpeed = true,
+					.nativeSpeedMps = 3.6f }, q);
 				x -= 3.5f * dt;
 				t += dt;
 			}
-			pred.UpdateAndPredictStrafe(t, x, 0.0f, 0.0f, 0.0f, +1.0f, 0.0f, false, false, q, {}, false, true, 3.6f);
+			pred.UpdateAndPredictStrafe({ .timeSec = t, .capX = x, .moveX = +1.0f, .hasNativeSpeed = true,
+				.nativeSpeedMps = 3.6f }, q);
 			Check(q.strafeReversal, "A -> D strafe flip sets strafeReversal");
 			const auto rPivLR = MotionMatcher::SearchStrafe(db, q, -1, 0, true);
 			const auto& pivName = db.clips[rPivLR.clipIndex].name;
@@ -484,11 +485,13 @@ namespace
 			float y = 0.0f;
 			t = 0.0;
 			for (int i = 0; i < 20; ++i) {
-				pred.UpdateAndPredictStrafe(t, 0.0f, y, 0.0f, 0.0f, 0.0f, +1.0f, false, false, q, {}, false, true, 4.8f);
+				pred.UpdateAndPredictStrafe({ .timeSec = t, .capY = y, .moveY = +1.0f, .hasNativeSpeed = true,
+					.nativeSpeedMps = 4.8f }, q);
 				y += 4.8f * dt;
 				t += dt;
 			}
-			pred.UpdateAndPredictStrafe(t, 0.0f, y, 0.0f, 0.0f, 0.0f, -1.0f, false, false, q, {}, false, true, 3.1f);
+			pred.UpdateAndPredictStrafe({ .timeSec = t, .capY = y, .moveY = -1.0f, .hasNativeSpeed = true,
+				.nativeSpeedMps = 3.1f }, q);
 			Check(q.strafeReversal, "W -> S strafe flip sets strafeReversal");
 			const auto rPivFB = MotionMatcher::SearchStrafe(db, q, -1, 0, true);
 			Check(db.clips[rPivFB.clipIndex].isPivot && Contains(db.clips[rPivFB.clipIndex].name, "Pivot_F_B"),
@@ -499,12 +502,14 @@ namespace
 			float cx = 0.0f, cy = 0.0f;
 			t = 0.0;
 			for (int i = 0; i < 20; ++i) {
-				pred.UpdateAndPredictStrafe(t, cx, cy, 0.0f, 0.0f, -0.71f, +0.71f, false, false, q, {}, true, true, 2.0f);
+				pred.UpdateAndPredictStrafe({ .timeSec = t, .capX = cx, .capY = cy, .moveX = -0.71f, .moveY = +0.71f,
+					.isCrouching = true, .hasNativeSpeed = true, .nativeSpeedMps = 2.0f }, q);
 				cx -= 0.71f * 2.0f * dt;
 				cy += 0.71f * 2.0f * dt;
 				t += dt;
 			}
-			pred.UpdateAndPredictStrafe(t, cx, cy, 0.0f, 0.0f, +0.71f, -0.71f, false, false, q, {}, true, true, 1.8f);
+			pred.UpdateAndPredictStrafe({ .timeSec = t, .capX = cx, .capY = cy, .moveX = +0.71f, .moveY = -0.71f,
+				.isCrouching = true, .hasNativeSpeed = true, .nativeSpeedMps = 1.8f }, q);
 			Check(q.strafeReversal, "Crouch FL -> BR diagonal flip sets strafeReversal");
 			const auto rCrouchDiag = MotionMatcher::SearchStrafe(db, q, -1, 0, true);
 			Check(db.clips[rCrouchDiag.clipIndex].isPivot && db.clips[rCrouchDiag.clipIndex].isCrouch &&
@@ -521,11 +526,12 @@ namespace
 			double t = 0.0;
 			constexpr float dt = 1.0f / 60.0f;
 			for (int i = 0; i < 18; ++i) {
-				pred.UpdateAndPredictStrafe(t, x, 0.0f, 0.0f, 0.0f, -1.0f, 0.0f, false, false, q, {}, false, true, 3.5f);
+				pred.UpdateAndPredictStrafe({ .timeSec = t, .capX = x, .moveX = -1.0f, .hasNativeSpeed = true,
+					.nativeSpeedMps = 3.5f }, q);
 				x -= 3.4f * dt;
 				t += dt;
 			}
-			pred.UpdateAndPredictStrafe(t, x, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, false, false, q, {}, false, true, 0.0f);
+			pred.UpdateAndPredictStrafe({ .timeSec = t, .capX = x, .hasNativeSpeed = true }, q);
 			const auto rStopL = MotionMatcher::SearchStrafe(db, q, -1, 0, true);
 			Check(db.clips[rStopL.clipIndex].isStop && Contains(db.clips[rStopL.clipIndex].name, "Run_Stop_LL"),
 				"Releasing A while strafing left selects Run_Stop_LL_*");
@@ -535,11 +541,12 @@ namespace
 			float y = 0.0f;
 			t = 0.0;
 			for (int i = 0; i < 18; ++i) {
-				pred.UpdateAndPredictStrafe(t, 0.0f, y, 0.0f, 0.0f, 0.0f, -1.0f, false, false, q, {}, false, true, 3.0f);
+				pred.UpdateAndPredictStrafe({ .timeSec = t, .capY = y, .moveY = -1.0f, .hasNativeSpeed = true,
+					.nativeSpeedMps = 3.0f }, q);
 				y -= 2.9f * dt;
 				t += dt;
 			}
-			pred.UpdateAndPredictStrafe(t, 0.0f, y, 0.0f, 0.0f, 0.0f, 0.0f, false, false, q, {}, false, true, 0.0f);
+			pred.UpdateAndPredictStrafe({ .timeSec = t, .capY = y, .hasNativeSpeed = true }, q);
 			const auto rStopB = MotionMatcher::SearchStrafe(db, q, -1, 0, true);
 			Check(db.clips[rStopB.clipIndex].isStop && Contains(db.clips[rStopB.clipIndex].name, "Run_Stop_B"),
 				"Releasing S while backpedaling selects Run_Stop_B_*");
@@ -548,7 +555,8 @@ namespace
 			pred.Reset();
 			t = 0.0;
 			for (int i = 0; i < 6; ++i) {
-				pred.UpdateAndPredictStrafe(t, 0.0f, 0.0f, 0.0f, 0.0f, -1.0f, 0.0f, false, false, q, {}, false, true, 3.5f);
+				pred.UpdateAndPredictStrafe({ .timeSec = t, .moveX = -1.0f, .hasNativeSpeed = true,
+					.nativeSpeedMps = 3.5f }, q);
 				t += dt;
 			}
 			const auto rStartL = MotionMatcher::SearchStrafe(db, q, -1, 0, true);
@@ -565,12 +573,14 @@ namespace
 				double t = 0.0;
 				constexpr float dt = 1.0f / 60.0f;
 				for (int i = 0; i < 20; ++i) {
-					pred.UpdateAndPredictStrafe(t, x, y, 0.0f, 0.0f, oldMx, oldMy, false, false, q, {}, false, true, spd);
+					pred.UpdateAndPredictStrafe({ .timeSec = t, .capX = x, .capY = y, .moveX = oldMx, .moveY = oldMy,
+						.hasNativeSpeed = true, .nativeSpeedMps = spd }, q);
 					x += oldMx * spd * dt;
 					y += oldMy * spd * dt;
 					t += dt;
 				}
-				pred.UpdateAndPredictStrafe(t, x, y, 0.0f, 0.0f, newMx, newMy, false, false, q, {}, false, true, 3.6f);
+				pred.UpdateAndPredictStrafe({ .timeSec = t, .capX = x, .capY = y, .moveX = newMx, .moveY = newMy,
+					.hasNativeSpeed = true, .nativeSpeedMps = 3.6f }, q);
 				Check(q.strafeCut90, "90-deg strafe cut sets strafeCut90");
 				const auto r = MotionMatcher::SearchStrafe(db, q, -1, 0, true);
 				const auto& c = db.clips[r.clipIndex];
@@ -595,7 +605,8 @@ namespace
 			double t = 0.0;
 			constexpr float dt = 1.0f / 60.0f;
 			for (int i = 0; i < 15; ++i) {
-				pred.UpdateAndPredictStrafe(t, 0.0f, y, 0.0f, 0.0f, 0.0f, 1.0f, false, false, q, {}, false, true, 1.85f);
+				pred.UpdateAndPredictStrafe({ .timeSec = t, .capY = y, .moveY = 1.0f, .hasNativeSpeed = true,
+					.nativeSpeedMps = 1.85f }, q);
 				y += 1.85f * dt;
 				t += dt;
 			}
@@ -605,7 +616,8 @@ namespace
 			float curF = static_cast<float>(initAds.localFrame);
 			int adsSwitches = 0;
 			for (int i = 0; i < 90; ++i) {
-				pred.UpdateAndPredictStrafe(t, 0.0f, y, 0.0f, 0.0f, 0.0f, 1.0f, false, false, q, {}, false, true, 1.85f);
+				pred.UpdateAndPredictStrafe({ .timeSec = t, .capY = y, .moveY = 1.0f, .hasNativeSpeed = true,
+					.nativeSpeedMps = 1.85f }, q);
 				y += 1.85f * dt;
 				t += dt;
 				curF = std::fmod(curF + dt * db.clips[curC].fps, static_cast<float>(db.clips[curC].frameCount));
@@ -621,7 +633,8 @@ namespace
 			Check(adsSwitches == 0, "1.5s steady ADS forward strafing produces 0 clip switches");
 
 			// Releasing RMB (ADS -> Hipfire Run while moving forward at 1.9 m/s) picks Walk_to_Run transition!
-			pred.UpdateAndPredictStrafe(t, 0.0f, y, 0.0f, 0.0f, 0.0f, 1.0f, false, false, q, {}, false, true, 4.6f);
+			pred.UpdateAndPredictStrafe({ .timeSec = t, .capY = y, .moveY = 1.0f, .hasNativeSpeed = true,
+				.nativeSpeedMps = 4.6f }, q);
 			const auto rW2R = MotionMatcher::SearchStrafe(db, q, curC, static_cast<std::int32_t>(curF), true);
 			Check(db.clips[rW2R.clipIndex].isTransition && Contains(db.clips[rW2R.clipIndex].name, "Walk_to_Run"),
 				"Releasing ADS while running forward selects Transition_Walk_to_Run");
@@ -660,7 +673,8 @@ namespace
 					capH -= 4.2f * dt;
 				}
 				const float preOff = orb.AbsorbedYawOffsetCw(capH);
-				pred.UpdateAndPredictStrafe(t, 0.0f, 0.0f, capH, camY, 0.0f, 0.0f, false, false, q, {}, false, true, 0.0f, preOff);
+				pred.UpdateAndPredictStrafe({ .timeSec = t, .headingRad = capH, .camYawRad = camY, .hasNativeSpeed = true,
+					.offsetRootYawCw = preOff }, q);
 				const float postOff = orb.UpdateCombatStationary(capH, camY, 0.0f, false, q.camYawRateCw, dt);
 				const float visH = orb.VisualWorldHeading(capH);
 				Check(std::abs(Math::WrapPi(visH - 0.0f)) < 0.02f,
@@ -709,7 +723,8 @@ namespace
 
 				const float preOff = orb.AbsorbedYawOffsetCw(capH);
 				const float preVisH = Math::Wrap2Pi(capH + preOff);
-				pred.UpdateAndPredictStrafe(t, 0.0f, 0.0f, capH, camY, 0.0f, 0.0f, false, false, q, {}, false, true, 0.0f, preOff);
+				pred.UpdateAndPredictStrafe({ .timeSec = t, .headingRad = capH, .camYawRad = camY, .hasNativeSpeed = true,
+					.offsetRootYawCw = preOff }, q);
 
 				const auto& cEntry = db.clips[curC];
 				float rate = 1.0f;
@@ -774,7 +789,7 @@ namespace
 			const auto initLeftClip = 8;  // M_Neutral_Stand_Turn_090_L
 			for (int i = 0; i < 10; ++i) {
 				const float revCam = 0.85f;  // +49 deg RIGHT while feet face 0 deg!
-				pred.UpdateAndPredictStrafe(t, 0.0f, 0.0f, 0.0f, revCam, 0.0f, 0.0f, false, false, q, {}, false, true, 0.0f, 0.0f);
+				pred.UpdateAndPredictStrafe({ .timeSec = t, .camYawRad = revCam, .hasNativeSpeed = true }, q);
 				t += dt;
 			}
 			const auto rRev = MotionMatcher::SearchStrafe(db, q, initLeftClip, 6, false);
@@ -786,7 +801,8 @@ namespace
 			pred.Reset();
 			t = 0.0;
 			for (int i = 0; i < 10; ++i) {
-				pred.UpdateAndPredictStrafe(t, 0.0f, 0.0f, 0.0f, -1.40f, 0.0f, 0.0f, false, false, q, {}, true, true, 0.0f, 0.0f);
+				pred.UpdateAndPredictStrafe({ .timeSec = t, .camYawRad = -1.40f, .isCrouching = true,
+					.hasNativeSpeed = true }, q);
 				t += dt;
 			}
 			const auto rCrouchTurn = MotionMatcher::SearchStrafe(db, q, -1, 0, true);
@@ -892,7 +908,8 @@ namespace
 				for (int i = 0; i < 240; ++i) {
 					const float preOff = stallOrb.AbsorbedYawOffsetCw(sCapH);
 					const float preVisH = Math::Wrap2Pi(sCapH + preOff);
-					pred.UpdateAndPredictStrafe(st, 0.0f, 0.0f, sCapH, sCamY, 0.0f, 0.0f, false, false, q, {}, false, true, 0.0f, preOff);
+					pred.UpdateAndPredictStrafe({ .timeSec = st, .headingRad = sCapH, .camYawRad = sCamY,
+						.hasNativeSpeed = true, .offsetRootYawCw = preOff }, q);
 
 					const auto& cEntry = db.clips[sCurC];
 					if (cEntry.isStandTurn) {
@@ -945,7 +962,8 @@ namespace
 						sCamY, sCapH, 0.0f, dt, true, false, 0.0f, 0.0f);
 					sCapH = Math::Wrap2Pi(sCapH + w * dt);
 					const float preOff = stallOrb.AbsorbedYawOffsetCw(sCapH);
-					pred.UpdateAndPredictStrafe(st, 0.0f, 0.0f, sCapH, sCamY, 0.0f, 0.0f, false, false, q, {}, false, true, 0.0f, preOff);
+					pred.UpdateAndPredictStrafe({ .timeSec = st, .headingRad = sCapH, .camYawRad = sCamY,
+						.hasNativeSpeed = true, .offsetRootYawCw = preOff }, q);
 
 					const auto& cEntry = db.clips[sCurC];
 					if (cEntry.isStandTurn) {
@@ -980,7 +998,7 @@ namespace
 				// (belt-and-suspenders stalled-turn guard in LocomotionDriver).
 				pred.Reset();
 				QueryFeatures qStall{};
-				pred.UpdateHistoryStrafe(0.0, 0.0f, 0.0f, 0.0f, 1.40f, 0.0f, 0.0f, false, false, qStall, {}, false, true, 0.0f, 0.0f);
+				pred.UpdateHistoryStrafe({ .camYawRad = 1.40f, .hasNativeSpeed = true }, qStall);
 				Check(std::abs(qStall.turnInPlaceDeltaCw) >= 0.45f,
 					"Unclamped off-axis standing query requests Stand_Turn before stall suppression");
 				qStall.turnInPlaceDeltaCw = 0.0f;
@@ -1038,7 +1056,8 @@ namespace
 						++unexpectedGateOpens;
 					}
 					const float preOff = loweredOrb.AbsorbedYawOffsetCw(0.0f);
-					pred.UpdateHistoryStrafe(lt, 0.0f, 0.0f, 0.0f, lookBackCam, 0.0f, 0.0f, false, false, q, {}, false, true, 0.0f, preOff);
+					pred.UpdateHistoryStrafe({ .timeSec = lt, .camYawRad = lookBackCam, .hasNativeSpeed = true,
+						.offsetRootYawCw = preOff }, q);
 					if (noBodyTwist) {
 						q.turnInPlaceDeltaCw = 0.0f;
 					}
@@ -1174,7 +1193,8 @@ namespace
 					}
 
 					const float preOff = spinOrb.AbsorbedYawOffsetCw(spinCapH);
-					pred.UpdateHistoryStrafe(st, 0.0f, 0.0f, spinCapH, spinCamY, 0.0f, 0.0f, false, false, q, {}, false, true, 0.0f, preOff);
+					pred.UpdateHistoryStrafe({ .timeSec = st, .headingRad = spinCapH, .camYawRad = spinCamY,
+						.hasNativeSpeed = true, .offsetRootYawCw = preOff }, q);
 					if (combatNoBodyTwist) {
 						q.turnInPlaceDeltaCw = 0.0f;
 					}
@@ -1282,7 +1302,8 @@ namespace
 						slowCapH, dt, /*isFreeOrbiting=*/false, /*isWeaponLowered=*/true,
 						/*isStationaryGrounded=*/true, cEntry.isStandTurn);
 					const float preOff = slowOrb.AbsorbedYawOffsetCw(slowCapH);
-					pred.UpdateHistoryStrafe(slt, 0.0f, 0.0f, slowCapH, slowCamY, 0.0f, 0.0f, false, false, q, {}, false, true, 0.0f, preOff);
+					pred.UpdateHistoryStrafe({ .timeSec = slt, .headingRad = slowCapH, .camYawRad = slowCamY,
+						.hasNativeSpeed = true, .offsetRootYawCw = preOff }, q);
 					if (noTwist) {
 						q.turnInPlaceDeltaCw = 0.0f;
 					}
@@ -1369,19 +1390,20 @@ namespace
 				double t = 0.0;
 				float px = 0.0f, py = 0.0f;
 				for (int i = 0; i < 18; ++i) {
-					pred.UpdateAndPredictStrafe(t, px, py, 0.0f, 0.0f, 0.0f, 0.0f, false, false, q, {}, false, true, 0.0f);
+					pred.UpdateAndPredictStrafe({ .timeSec = t, .capX = px, .capY = py, .hasNativeSpeed = true }, q);
 					t += dt;
 				}
 				for (int i = 0; i < 8; ++i) {
 					const auto so = sm.StepStrafe(0.0f, 1.0f, 3.60f, 0.0f, dt);
 					px += so.velX * dt; py += so.velY * dt;
-					pred.UpdateAndPredictStrafe(t, px, py, 0.0f, 0.0f, 0.0f, 1.0f, false, false, q, {}, false, true, 3.60f);
+					pred.UpdateAndPredictStrafe({ .timeSec = t, .capX = px, .capY = py, .moveY = 1.0f,
+						.hasNativeSpeed = true, .nativeSpeedMps = 3.60f }, q);
 					t += dt;
 				}
 				const auto startMatch = MotionMatcher::SearchStrafe(db, q, 0, 0, true);
 				const auto soRel = sm.StepStrafe(0.0f, 0.0f, 0.0f, 0.0f, dt);
 				px += soRel.velX * dt; py += soRel.velY * dt;
-				pred.UpdateAndPredictStrafe(t, px, py, 0.0f, 0.0f, 0.0f, 0.0f, false, false, q, {}, false, true, 0.0f);
+				pred.UpdateAndPredictStrafe({ .timeSec = t, .capX = px, .capY = py, .hasNativeSpeed = true }, q);
 				const auto shortRel = MotionMatcher::SearchStrafe(db, q, startMatch.clipIndex, startMatch.localFrame, true);
 				const auto& sc = db.clips[shortRel.clipIndex];
 				Check(!sc.isMicroStep && (sc.isStop || sc.gait == ClipGait::kIdle),
@@ -1461,10 +1483,12 @@ namespace
 				float py = 0.0f;
 				for (int i = 0; i < 30; ++i) {
 					py += 1.80f * dt;
-					pred.UpdateAndPredictStrafe(t, 0.0f, py, 0.0f, 0.0f, 0.0f, 1.0f, false, true, q, {}, false, true, 1.80f);
+					pred.UpdateAndPredictStrafe({ .timeSec = t, .capY = py, .moveY = 1.0f, .walkMode = true,
+						.hasNativeSpeed = true, .nativeSpeedMps = 1.80f }, q);
 					t += dt;
 				}
-				pred.UpdateAndPredictStrafe(t, 0.0f, py + 1.60f * dt, 0.0f, 0.0f, 0.0f, 0.0f, false, true, q, {}, false, true, 0.0f);
+				pred.UpdateAndPredictStrafe({ .timeSec = t, .capY = py + 1.60f * dt, .walkMode = true,
+					.hasNativeSpeed = true }, q);
 				const auto stopRes = MotionMatcher::SearchStrafe(db, q, walkLoopF, 12, true);
 				Check(db.clips[stopRes.clipIndex].isStop && !db.clips[stopRes.clipIndex].isMicroStep,
 					"Releasing sustained Walk_Loop_F still selects Walk_Stop (never hijacked by micro-step)");
@@ -1640,16 +1664,19 @@ namespace
 					for (int i = 0; i < 40; ++i) {
 						const auto so = sm.StepStrafe(moveX, moveY, targetSpd, 0.0f, dt, prof.mover, crouch);
 						px += so.velX * dt; py += so.velY * dt;
-						tp.UpdateHistoryStrafe(t, px, py, 0.0f, 0.0f, moveX, moveY, sprint, walk, q, prof.trajectory,
-							crouch, true, targetSpd, 0.0f, true, so.velX, so.velY);
+						tp.UpdateHistoryStrafe({ .timeSec = t, .capX = px, .capY = py, .moveX = moveX, .moveY = moveY,
+							.sprintHeld = sprint, .walkMode = walk, .isCrouching = crouch, .hasNativeSpeed = true,
+							.nativeSpeedMps = targetSpd, .hasAuthVel = true, .authVelX = so.velX,
+							.authVelY = so.velY }, q, prof.trajectory);
 						tp.PredictFutureStrafe(q);
 						t += dt;
 					}
 					for (int i = 0; i < 2; ++i) {
 						const auto so = sm.StepStrafe(0.0f, 0.0f, 0.0f, 0.0f, dt, prof.mover, crouch);
 						px += so.velX * dt; py += so.velY * dt;
-						tp.UpdateHistoryStrafe(t, px, py, 0.0f, 0.0f, 0.0f, 0.0f, false, false, q, prof.trajectory,
-							crouch, true, 0.0f, 0.0f, true, so.velX, so.velY);
+						tp.UpdateHistoryStrafe({ .timeSec = t, .capX = px, .capY = py, .isCrouching = crouch,
+							.hasNativeSpeed = true, .hasAuthVel = true, .authVelX = so.velX,
+							.authVelY = so.velY }, q, prof.trajectory);
 						tp.PredictFutureStrafe(q);
 						t += dt;
 					}
@@ -1667,8 +1694,9 @@ namespace
 					for (int i = 0; i < 80; ++i) {
 						const auto so = sm.StepStrafe(0.0f, 0.0f, 0.0f, 0.0f, dt, prof.mover, crouch);
 						px += so.velX * dt; py += so.velY * dt;
-						tp.UpdateHistoryStrafe(t, px, py, 0.0f, 0.0f, 0.0f, 0.0f, false, false, q, prof.trajectory,
-							crouch, true, 0.0f, 0.0f, true, so.velX, so.velY);
+						tp.UpdateHistoryStrafe({ .timeSec = t, .capX = px, .capY = py, .isCrouching = crouch,
+							.hasNativeSpeed = true, .hasAuthVel = true, .authVelX = so.velX,
+							.authVelY = so.velY }, q, prof.trajectory);
 						tp.PredictFutureStrafe(q);
 						t += dt;
 
@@ -1719,14 +1747,16 @@ namespace
 						float pxS = 0.0f;
 						for (int i = 0; i < 12; ++i) {
 							pxS += latSpd * dt;
-							tpSpr.UpdateAndPredictStrafe(tS, pxS, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f,
-								false, false, qSpr, {}, false, true, latSpd, 0.0f, true, latSpd, 0.0f);
+							tpSpr.UpdateAndPredictStrafe({ .timeSec = tS, .capX = pxS, .moveX = 1.0f,
+								.hasNativeSpeed = true, .nativeSpeedMps = latSpd, .hasAuthVel = true,
+								.authVelX = latSpd }, qSpr);
 							tS += dt;
 						}
 						// Request forward Sprint while carrying lateral speed `latSpd`
 						pxS += latSpd * dt;
-						tpSpr.UpdateAndPredictStrafe(tS, pxS, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f,
-							/*sprintHeld=*/true, false, qSpr, {}, false, true, 6.35f, 0.0f, true, latSpd, 0.0f);
+						tpSpr.UpdateAndPredictStrafe({ .timeSec = tS, .capX = pxS, .moveY = 1.0f, .sprintHeld = true,
+							.hasNativeSpeed = true, .nativeSpeedMps = 6.35f, .hasAuthVel = true,
+							.authVelX = latSpd }, qSpr);
 
 						std::size_t eligibleCount = 0u;
 						for (const auto& c : cdb.clips) {

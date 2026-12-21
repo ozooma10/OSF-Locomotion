@@ -90,8 +90,10 @@ namespace
 				x += move.velX * dt;
 				y += move.velY * dt;
 				heading += move.yawVelRadS * dt;
-				trajectory.UpdateHistory(i * dt, x, y, heading, 0.f, axis, ahead, true, false,
-					q, {}, move.inReversalPivot, false, move.committedTurnSign, true, move.velX, move.velY);
+				trajectory.UpdateHistory({ .timeSec = i * dt, .capX = x, .capY = y, .headingRad = heading, .moveX = axis,
+					.moveY = ahead, .sprintHeld = true, .inReversalHint = move.inReversalPivot,
+					.committedTurnSign = move.committedTurnSign, .hasAuthVel = true, .authVelX = move.velX,
+					.authVelY = move.velY }, q);
 				float right, forward;
 				Math::WorldDeltaToActorLocal(trajectory.SmoothedVelX(), trajectory.SmoothedVelY(), heading, right, forward);
 				const auto result = curve.Select(db, q,

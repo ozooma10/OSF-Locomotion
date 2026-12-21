@@ -275,9 +275,7 @@ namespace OSF::Locomotion::Animation
 		UpdateTerrainFootSample(m_feet[0].terrain, terrain.left, contactL, m_feet[0].weight, terrParams);
 		UpdateTerrainFootSample(m_feet[1].terrain, terrain.right, contactR, m_feet[1].weight, terrParams);
 
-		const float effSlopeW = (cfg.slopeClipWeight > 1e-4f)
-			? std::clamp(cfg.slopeClipWeight, 0.0f, 1.0f)
-			: (cfg.isSlopeClip ? 1.0f : 0.0f);
+		const float effSlopeW = std::clamp(cfg.slopeClipWeight, 0.0f, 1.0f);
 		const bool hasTerrainZ =
 			std::abs(m_feet[0].terrain.terrainZ) > 0.004f || std::abs(m_feet[1].terrain.terrainZ) > 0.004f ||
 			(effSlopeW > 1e-3f);

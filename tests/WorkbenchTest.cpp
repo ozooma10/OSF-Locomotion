@@ -40,8 +40,8 @@ namespace
 				[&](float, float, float reach, float) {
 					return 0.37f - y <= reach ? Animation::WallHit{ 0.37f - y, 0, -1 } : Animation::WallHit{};
 				});
-			trajectory.UpdateHistory(i / double(hz), 0, y, 0, 0, mx, my, false, false, q,
-				profile.trajectory, false, false, 0, true, vx, vy, 1, vy, 0, dt);
+			trajectory.UpdateHistory({ .timeSec = i / double(hz), .capY = y, .moveX = mx, .moveY = my, .hasAuthVel = true,
+				.authVelX = vx, .authVelY = vy, .desiredPhysSpeedMps = vy, .simDtSec = dt }, q, profile.trajectory);
 			if (wall.Blocked()) q.stopFacing = {};
 			trajectory.PredictFuture(q);
 			if (i == hz - 1 || i == hz + hz / 5 || i == hz * 2) {

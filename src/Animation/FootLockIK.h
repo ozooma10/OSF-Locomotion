@@ -51,7 +51,6 @@ namespace OSF::Locomotion::Animation
 			float stopSupportStrength = 0.0f;
 			RigMath::Vec3 stopPlantLocal{};     // where the clip's support ankle will be when the capsule stops
 			float stopReturnDistance = 0.0f;    // authored XY distance to the final plant
-			bool  isSlopeClip = false;           // legacy boolean alias (sets slopeClipWeight = 1.0 when slopeClipWeight == 0)
 			float slopeClipWeight = 0.0f;        // [0..1] continuous BlendStack weight of active Slope_up/down clips (prevents crossfade Z pops)
 			float uphillSlopeClipWeight = 0.0f;  // [0..1] continuous BlendStack weight of active _Slope_up_ clips only
 			float downhillSlopeClipWeight = 0.0f;// [0..1] continuous BlendStack weight of active _Slope_down_ clips only
@@ -174,39 +173,6 @@ namespace OSF::Locomotion::Animation
 			const LegChainIndices&                    right,
 			const RigMath::Transform&                 actorWorld,
 			const ApplyParams&                        params) noexcept;
-
-		// Legacy positional overload retained for offline tests.
-		DebugState Apply(
-			std::vector<Matching::InertialPoseJoint>& ioPose,
-			const LegChainIndices&                    left,
-			const LegChainIndices&                    right,
-			const RigMath::Transform&                 actorWorld,
-			float                                     contactL,
-			float                                     contactR,
-			float                                     actualSpeedMps,
-			float                                     effectiveClipSpeedMps,
-			float                                     deltaTime,
-			const Config&                             cfg = {},
-			const RigMath::Vec3&                      strideDirLocal = { 0.0f, 1.0f, 0.0f },
-			const TerrainInput&                       terrain = {},
-			const LegFkSnapshot*                      preFkL = nullptr,
-			const LegFkSnapshot*                      preFkR = nullptr,
-			const PelvisDynamicsInput&                dyn = {}) noexcept
-		{
-			return Apply(ioPose, left, right, actorWorld, ApplyParams{
-				.contactL = contactL,
-				.contactR = contactR,
-				.actualSpeedMps = actualSpeedMps,
-				.effectiveClipSpeedMps = effectiveClipSpeedMps,
-				.deltaTime = deltaTime,
-				.cfg = &cfg,
-				.strideDirLocal = strideDirLocal,
-				.terrain = &terrain,
-				.preFkL = preFkL,
-				.preFkR = preFkR,
-				.dyn = &dyn,
-			});
-		}
 
 	private:
 		struct FootState

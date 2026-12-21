@@ -379,18 +379,6 @@ namespace OSF::Locomotion::Animation
 			RecomputeWeights();
 		}
 
-		// Legacy single-rate helper: sets primary slot playRate and advances all active slots.
-		void Advance(float deltaTime, float primaryPlayRate) noexcept
-		{
-			for (auto& s : m_slots) {
-				if (s.active && s.isPrimary) {
-					s.playRate = primaryPlayRate;
-					break;
-				}
-			}
-			AdvanceSlots(deltaTime);
-		}
-
 		[[nodiscard]] const std::array<BlendStackSlot, kMaxSlots>& Slots() const noexcept { return m_slots; }
 		[[nodiscard]] std::array<BlendStackSlot, kMaxSlots>& MutableSlots() noexcept { return m_slots; }
 

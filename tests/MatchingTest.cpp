@@ -366,7 +366,7 @@ namespace
 			q.lFootLocal[0] = -0.12f; q.lFootLocal[1] = 0.0f; q.lFootLocal[2] = 0.115f;
 			q.rFootLocal[0] =  0.12f; q.rFootLocal[1] = 0.0f; q.rFootLocal[2] = 0.115f;
 			for (int i = 0; i < 30; ++i) {
-				tp.UpdateAndPredict(i / 60.0, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, false, false, q);
+				tp.UpdateAndPredict({ .timeSec = i / 60.0 }, q);
 			}
 			const auto res = MotionMatcher::Search(db, q, -1, 0, true);
 			const auto& name = db.clips[res.clipIndex].name;
@@ -382,7 +382,7 @@ namespace
 			q.rFootLocal[0] =  0.10f; q.rFootLocal[1] = -0.25f; q.rFootLocal[2] = 0.15f;
 			for (int i = 0; i < 30; ++i) {
 				const double t = i / 60.0;
-				tp.UpdateAndPredict(t, 0.0f, static_cast<float>(4.25 * t), 0.0f, 0.0f, 0.0f, 1.0f, false, false, q);
+				tp.UpdateAndPredict({ .timeSec = t, .capY = static_cast<float>(4.25 * t), .moveY = 1.0f }, q);
 			}
 			const auto res = MotionMatcher::Search(db, q, -1, 0, true);
 			const auto& name = db.clips[res.clipIndex].name;
@@ -404,7 +404,7 @@ namespace
 				std::memcpy(q.lFootVel, mf.lFootVel, sizeof(q.lFootVel));
 				std::memcpy(q.rFootVel, mf.rFootVel, sizeof(q.rFootVel));
 				std::memcpy(q.hipsVel, mf.hipsVel, sizeof(q.hipsVel));
-				tp.UpdateAndPredict(t, 0.0f, static_cast<float>(4.25 * t), 0.0f, 0.0f, 0.0f, 1.0f, false, false, q);
+				tp.UpdateAndPredict({ .timeSec = t, .capY = static_cast<float>(4.25 * t), .moveY = 1.0f }, q);
 				if (step % 5 == 0) {
 					const auto m = MotionMatcher::Search(db, q, curClip, cf, false);
 					if (m.switched) {
@@ -426,11 +426,11 @@ namespace
 			q.rFootLocal[0] =  0.10f; q.rFootLocal[1] = -0.20f; q.rFootLocal[2] = 0.14f;
 			for (int i = 0; i < 30; ++i) {
 				const double t = i / 60.0;
-				tp.UpdateAndPredict(t, 0.0f, static_cast<float>(4.25 * t), 0.0f, 0.0f, 0.0f, 1.0f, false, false, q);
+				tp.UpdateAndPredict({ .timeSec = t, .capY = static_cast<float>(4.25 * t), .moveY = 1.0f }, q);
 			}
 			// Release W on frame 30
 			const double t = 30.0 / 60.0;
-			tp.UpdateAndPredict(t, 0.0f, static_cast<float>(4.25 * t), 0.0f, 0.0f, 0.0f, 0.0f, false, false, q);
+			tp.UpdateAndPredict({ .timeSec = t, .capY = static_cast<float>(4.25 * t) }, q);
 			const auto res = MotionMatcher::Search(db, q, -1, 0, true);
 			const auto& name = db.clips[res.clipIndex].name;
 			std::printf("  Jog stop query -> %s (frame %u, cost %.3f)\n", name.c_str(), res.localFrame, res.cost);
@@ -449,10 +449,10 @@ namespace
 				qB.rFootLocal[0] =  0.12f; qB.rFootLocal[1] = -0.10f; qB.rFootLocal[2] = 0.12f;
 				for (int i = 0; i < 30; ++i) {
 					const double ti = i / 60.0;
-					tpB.UpdateAndPredict(ti, 0.0f, static_cast<float>(speedMps * ti), 0.0f, 0.0f, 0.0f, 1.0f, false, false, qB);
+					tpB.UpdateAndPredict({ .timeSec = ti, .capY = static_cast<float>(speedMps * ti), .moveY = 1.0f }, qB);
 				}
 				const double tr = 30.0 / 60.0;
-				tpB.UpdateAndPredict(tr, 0.0f, static_cast<float>(speedMps * tr), 0.0f, 0.0f, 0.0f, 0.0f, false, false, qB);
+				tpB.UpdateAndPredict({ .timeSec = tr, .capY = static_cast<float>(speedMps * tr) }, qB);
 				const auto rB = MotionMatcher::Search(db, qB, -1, 0, true);
 				std::printf("  Stop bucket %.2f m/s -> %s (f=%u)\n", speedMps, db.clips[rB.clipIndex].name.c_str(), rB.localFrame);
 				Check(Contains(db.clips[rB.clipIndex].name, expectedSubstr), msg);
@@ -474,11 +474,11 @@ namespace
 			for (int i = 0; i < 30; ++i) {
 				const double t = i / 60.0;
 				capY = static_cast<float>(4.25 * t);
-				tp.UpdateAndPredict(t, 0.0f, capY, 0.0f, 0.0f, 0.0f, 1.0f, false, false, q);
+				tp.UpdateAndPredict({ .timeSec = t, .capY = capY, .moveY = 1.0f }, q);
 			}
 			// Reverse input (S held) on frame 30
 			const double t0 = 30.0 / 60.0;
-			tp.UpdateAndPredict(t0, 0.0f, capY, 0.0f, 0.0f, 0.0f, -1.0f, false, false, q, {}, true);
+			tp.UpdateAndPredict({ .timeSec = t0, .capY = capY, .moveY = -1.0f, .inReversalHint = true }, q);
 			const auto res = MotionMatcher::Search(db, q, -1, 0, true);
 			const auto& name = db.clips[res.clipIndex].name;
 			std::printf("  180-deg reverse query -> %s (frame %u, cost %.3f)\n", name.c_str(), res.localFrame, res.cost);
@@ -509,7 +509,8 @@ namespace
 				std::memcpy(q.rFootVel, mf.rFootVel, sizeof(q.rFootVel));
 				std::memcpy(q.hipsVel, mf.hipsVel, sizeof(q.hipsVel));
 				const bool inRev = (step < 34);
-				tp.UpdateAndPredict(t, 0.0f, capY, visHead, 0.0f, 0.0f, -1.0f, false, false, q, {}, inRev);
+				tp.UpdateAndPredict({ .timeSec = t, .capY = capY, .headingRad = visHead, .moveY = -1.0f,
+					.inReversalHint = inRev }, q);
 				if (step % 5 == 0) {
 					const auto m = MotionMatcher::Search(db, q, curClip, cf, false);
 					if (m.switched) {
@@ -551,7 +552,8 @@ namespace
 				heading = OSF::Locomotion::Movement::Wrap2Pi(heading + out.yawVelRadS * dt);
 				capX += out.velX * dt;
 				capY += out.velY * dt;
-				tp.UpdateAndPredict(i * dt, capX, capY, heading, camYaw, 0.0f, 1.0f, false, false, q);
+				tp.UpdateAndPredict({ .timeSec = i * dt, .capX = capX, .capY = capY, .headingRad = heading,
+					.camYawRad = camYaw, .moveY = 1.0f }, q);
 			}
 			const auto initRes = MotionMatcher::Search(db, q, -1, 0, true);
 			std::int32_t curClip = initRes.clipIndex;
@@ -584,7 +586,8 @@ namespace
 				std::memcpy(q.lFootVel, mf.lFootVel, sizeof(q.lFootVel));
 				std::memcpy(q.rFootVel, mf.rFootVel, sizeof(q.rFootVel));
 				std::memcpy(q.hipsVel, mf.hipsVel, sizeof(q.hipsVel));
-				tp.UpdateAndPredict(t, capX, capY, heading, camYaw, 0.0f, 1.0f, false, false, q, {}, out.inReversalPivot);
+				tp.UpdateAndPredict({ .timeSec = t, .capX = capX, .capY = capY, .headingRad = heading, .camYawRad = camYaw,
+					.moveY = 1.0f, .inReversalHint = out.inReversalPivot }, q);
 				maxTurnDeg = std::max(maxTurnDeg, q.turnAngleRad * 57.29578f);
 
 				if (step % 5 == 0) {
@@ -629,7 +632,8 @@ namespace
 					const auto o = smCirc.Step(0.0f, 1.0f, false, false, camC, hC, dt);
 					hC = OSF::Locomotion::Movement::Wrap2Pi(hC + o.yawVelRadS * dt);
 					xC += o.velX * dt; yC += o.velY * dt;
-					tpCirc.UpdateAndPredict(i * dt, xC, yC, hC, camC, 0.0f, 1.0f, false, false, qCirc);
+					tpCirc.UpdateAndPredict({ .timeSec = i * dt, .capX = xC, .capY = yC, .headingRad = hC,
+						.camYawRad = camC, .moveY = 1.0f }, qCirc);
 				}
 				const auto startC = MotionMatcher::Search(db, qCirc, -1, 0, true);
 				std::int32_t cClip = startC.clipIndex;
@@ -650,7 +654,8 @@ namespace
 					std::memcpy(qCirc.lFootVel, mf.lFootVel, sizeof(qCirc.lFootVel));
 					std::memcpy(qCirc.rFootVel, mf.rFootVel, sizeof(qCirc.rFootVel));
 					std::memcpy(qCirc.hipsVel, mf.hipsVel, sizeof(qCirc.hipsVel));
-					tpCirc.UpdateAndPredict((20 + step) * dt, xC, yC, hC, camC, 0.0f, 1.0f, false, false, qCirc, {}, o.inReversalPivot);
+					tpCirc.UpdateAndPredict({ .timeSec = (20 + step) * dt, .capX = xC, .capY = yC, .headingRad = hC,
+						.camYawRad = camC, .moveY = 1.0f, .inReversalHint = o.inReversalPivot }, qCirc);
 					if (qCirc.isCircling) sawCircling = true;
 					if (step % 5 == 0) {
 						const auto m = MotionMatcher::Search(db, qCirc, cClip, cf, false);
@@ -684,7 +689,8 @@ namespace
 					const auto out = sm90.Step(0.0f, 1.0f, false, false, 0.0f, h90, dt);
 					h90 = OSF::Locomotion::Movement::Wrap2Pi(h90 + out.yawVelRadS * dt);
 					x90 += out.velX * dt; y90 += out.velY * dt;
-					tp90.UpdateAndPredict(i * dt, x90, y90, h90, 0.0f, 0.0f, 1.0f, false, false, q90);
+					tp90.UpdateAndPredict({ .timeSec = i * dt, .capX = x90, .capY = y90, .headingRad = h90,
+						.moveY = 1.0f }, q90);
 				}
 				const auto runLoopRes = MotionMatcher::Search(db, q90, -1, 0, true);
 				// First 3 frames (50 ms) of holding D -> must NOT prematurely fire Run_Turn_090!
@@ -693,7 +699,8 @@ namespace
 					const auto out = sm90.Step(1.0f, 0.0f, false, false, 0.0f, h90, dt);
 					h90 = OSF::Locomotion::Movement::Wrap2Pi(h90 + out.yawVelRadS * dt);
 					x90 += out.velX * dt; y90 += out.velY * dt;
-					tp90.UpdateAndPredict((30 + i) * dt, x90, y90, h90, 0.0f, 1.0f, 0.0f, false, false, q90);
+					tp90.UpdateAndPredict({ .timeSec = (30 + i) * dt, .capX = x90, .capY = y90, .headingRad = h90,
+						.moveX = 1.0f }, q90);
 					const auto m = MotionMatcher::Search(db, q90, runLoopRes.clipIndex, 10, false);
 					if (m.switched && db.clips[m.clipIndex].isTurn) {
 						prematureTurn = true;
@@ -706,7 +713,8 @@ namespace
 					const auto out = sm90.Step(1.0f, 0.0f, false, false, 0.0f, h90, dt);
 					h90 = OSF::Locomotion::Movement::Wrap2Pi(h90 + out.yawVelRadS * dt);
 					x90 += out.velX * dt; y90 += out.velY * dt;
-					tp90.UpdateAndPredict((30 + i) * dt, x90, y90, h90, 0.0f, 1.0f, 0.0f, false, false, q90);
+					tp90.UpdateAndPredict({ .timeSec = (30 + i) * dt, .capX = x90, .capY = y90, .headingRad = h90,
+						.moveX = 1.0f }, q90);
 				}
 				const auto res90 = MotionMatcher::Search(db, q90, -1, 0, true);
 				const auto& name90 = db.clips[res90.clipIndex].name;
@@ -722,7 +730,7 @@ namespace
 			qIdle.lFootLocal[0] = -0.12f; qIdle.lFootLocal[1] = 0.0f; qIdle.lFootLocal[2] = 0.115f;
 			qIdle.rFootLocal[0] =  0.12f; qIdle.rFootLocal[1] = 0.0f; qIdle.rFootLocal[2] = 0.115f;
 			for (int i = 0; i < 30; ++i) {
-				tpIdle.UpdateAndPredict(i * dt, 0.0f, 0.0f, 0.0f, 1.57f, 0.0f, 0.0f, false, false, qIdle);
+				tpIdle.UpdateAndPredict({ .timeSec = i * dt, .camYawRad = 1.57f }, qIdle);
 			}
 			const auto resIdle = MotionMatcher::Search(db, qIdle, -1, 0, true);
 			const auto& nameIdle = db.clips[resIdle.clipIndex].name;
@@ -742,7 +750,8 @@ namespace
 					const auto out = smTap.Step(0.0f, 1.0f, false, false, 0.0f, hTap, dt);
 					hTap = OSF::Locomotion::Movement::Wrap2Pi(hTap + out.yawVelRadS * dt);
 					xTap += out.velX * dt; yTap += out.velY * dt;
-					tpTap.UpdateAndPredict(i * dt, xTap, yTap, hTap, 0.0f, 0.0f, 1.0f, false, false, qTap);
+					tpTap.UpdateAndPredict({ .timeSec = i * dt, .capX = xTap, .capY = yTap, .headingRad = hTap,
+						.moveY = 1.0f }, qTap);
 				}
 				const auto startLoop = MotionMatcher::Search(db, qTap, -1, 0, true);
 				std::int32_t tapClip = startLoop.clipIndex;
@@ -779,7 +788,8 @@ namespace
 					std::memcpy(qTap.lFootVel, mf.lFootVel, sizeof(qTap.lFootVel));
 					std::memcpy(qTap.rFootVel, mf.rFootVel, sizeof(qTap.rFootVel));
 					std::memcpy(qTap.hipsVel, mf.hipsVel, sizeof(qTap.hipsVel));
-					tpTap.UpdateAndPredict((30 + step) * dt, xTap, yTap, hTap, 0.0f, mx, 1.0f, false, false, qTap, {}, out.inReversalPivot);
+					tpTap.UpdateAndPredict({ .timeSec = (30 + step) * dt, .capX = xTap, .capY = yTap, .headingRad = hTap,
+						.moveX = mx, .moveY = 1.0f, .inReversalHint = out.inReversalPivot }, qTap);
 
 					// Search on EVERY key edge and every 5th frame (exact LocomotionDriver cadence).
 					const bool keyEdge = (step < 60 && ((step % 20) == 0 || (step % 20) == 6 || (step % 20) == 10 || (step % 20) == 16)) ||
@@ -823,13 +833,13 @@ namespace
 				for (int i = 0; i < 30; ++i) {
 					const auto out = smSpr.Step(0.0f, 1.0f, true, false, 0.0f, 0.0f, dt);
 					ySpr += out.velY * dt;
-					tpSpr.UpdateAndPredict(i * dt, 0.0f, ySpr, 0.0f, 0.0f, 0.0f, 1.0f, true, false, qSpr);
+					tpSpr.UpdateAndPredict({ .timeSec = i * dt, .capY = ySpr, .moveY = 1.0f, .sprintHeld = true }, qSpr);
 				}
 				// Release BOTH Shift and W at step 30, wait 75ms (5 frames) stop debounce, then force-match stop.
 				for (int i = 0; i < 5; ++i) {
 					const auto out = smSpr.Step(0.0f, 0.0f, false, false, 0.0f, 0.0f, dt);
 					ySpr += out.velY * dt;
-					tpSpr.UpdateAndPredict((30 + i) * dt, 0.0f, ySpr, 0.0f, 0.0f, 0.0f, 0.0f, false, false, qSpr);
+					tpSpr.UpdateAndPredict({ .timeSec = (30 + i) * dt, .capY = ySpr }, qSpr);
 				}
 				const auto stopRes = MotionMatcher::Search(db, qSpr, -1, 0, true);
 				std::int32_t stopClip = stopRes.clipIndex;
@@ -852,7 +862,7 @@ namespace
 					std::memcpy(qSpr.lFootVel, mf.lFootVel, sizeof(qSpr.lFootVel));
 					std::memcpy(qSpr.rFootVel, mf.rFootVel, sizeof(qSpr.rFootVel));
 					std::memcpy(qSpr.hipsVel, mf.hipsVel, sizeof(qSpr.hipsVel));
-					tpSpr.UpdateAndPredict((30 + step) * dt, 0.0f, ySpr, 0.0f, 0.0f, 0.0f, 0.0f, false, false, qSpr);
+					tpSpr.UpdateAndPredict({ .timeSec = (30 + step) * dt, .capY = ySpr }, qSpr);
 					if (step % 5 == 0 && out.speed > 0.15f) {
 						const auto m = MotionMatcher::Search(db, qSpr, stopClip, cf, false);
 						if (m.switched) {
@@ -880,12 +890,14 @@ namespace
 					const auto out = smRev.Step(0.0f, 1.0f, true, false, 0.0f, hRev, dt);
 					hRev = OSF::Locomotion::Movement::Wrap2Pi(hRev + out.yawVelRadS * dt);
 					yRev += out.velY * dt;
-					tpRev.UpdateAndPredict(i * dt, 0.0f, yRev, hRev, 0.0f, 0.0f, 1.0f, true, false, qRev);
+					tpRev.UpdateAndPredict({ .timeSec = i * dt, .capY = yRev, .headingRad = hRev, .moveY = 1.0f,
+						.sprintHeld = true }, qRev);
 				}
 				const auto rev0 = smRev.Step(0.0f, -1.0f, true, false, 0.0f, hRev, dt);
 				hRev = OSF::Locomotion::Movement::Wrap2Pi(hRev + rev0.yawVelRadS * dt);
 				yRev += rev0.velY * dt;
-				tpRev.UpdateAndPredict(30 * dt, 0.0f, yRev, hRev, 0.0f, 0.0f, -1.0f, true, false, qRev, {}, rev0.inReversalPivot);
+				tpRev.UpdateAndPredict({ .timeSec = 30 * dt, .capY = yRev, .headingRad = hRev, .moveY = -1.0f,
+					.sprintHeld = true, .inReversalHint = rev0.inReversalPivot }, qRev);
 				const auto r180 = MotionMatcher::Search(db, qRev, -1, 0, true);
 				std::int32_t curC = r180.clipIndex;
 				float curT = static_cast<float>(r180.localFrame) / db.clips[curC].fps;
@@ -909,7 +921,8 @@ namespace
 					std::memcpy(qRev.lFootVel, mf.lFootVel, sizeof(qRev.lFootVel));
 					std::memcpy(qRev.rFootVel, mf.rFootVel, sizeof(qRev.rFootVel));
 					std::memcpy(qRev.hipsVel, mf.hipsVel, sizeof(qRev.hipsVel));
-					tpRev.UpdateAndPredict((30 + step) * dt, 0.0f, yRev, hRev, 0.0f, 0.0f, -1.0f, true, false, qRev, {}, out.inReversalPivot);
+					tpRev.UpdateAndPredict({ .timeSec = (30 + step) * dt, .capY = yRev, .headingRad = hRev, .moveY = -1.0f,
+						.sprintHeld = true, .inReversalHint = out.inReversalPivot }, qRev);
 					if (step % 5 == 0) {
 						const auto m = MotionMatcher::Search(db, qRev, curC, cf, false);
 						if (m.switched) {
@@ -941,11 +954,11 @@ namespace
 				float y = 0.0f;
 				for (int i = 0; i < 30; ++i) {
 					y = static_cast<float>(4.25 * i * dt);
-					tp.UpdateAndPredict(i * dt, 0.0f, y, 0.0f, 0.0f, 0.0f, 1.0f, false, false, q);
+					tp.UpdateAndPredict({ .timeSec = i * dt, .capY = y, .moveY = 1.0f }, q);
 				}
 				// Press Shift while moving at 4.25 m/s -> gaitChanged force-searches.
 				y += 4.25f * dt;
-				tp.UpdateAndPredict(30 * dt, 0.0f, y, 0.0f, 0.0f, 0.0f, 1.0f, true, false, q);
+				tp.UpdateAndPredict({ .timeSec = 30 * dt, .capY = y, .moveY = 1.0f, .sprintHeld = true }, q);
 				const auto tr = MotionMatcher::Search(db, q, -1, 0, true);
 				std::printf("  Run -> Sprint transition query -> %s (f=%u)\n", db.clips[tr.clipIndex].name.c_str(), tr.localFrame);
 				Check(Contains(db.clips[tr.clipIndex].name, "Transition_Run_to_Sprint"),
@@ -971,10 +984,10 @@ namespace
 				float y = 0.0f;
 				for (int i = 0; i < 30; ++i) {
 					y = static_cast<float>(sprint * i * dt);
-					tp.UpdateAndPredict(i * dt, 0.0f, y, 0.0f, 0.0f, 0.0f, 1.0f, true, false, q);
+					tp.UpdateAndPredict({ .timeSec = i * dt, .capY = y, .moveY = 1.0f, .sprintHeld = true }, q);
 				}
 				y += sprint * dt;
-				tp.UpdateAndPredict(30 * dt, 0.0f, y, 0.0f, 0.0f, 0.0f, 1.0f, false, false, q);
+				tp.UpdateAndPredict({ .timeSec = 30 * dt, .capY = y, .moveY = 1.0f }, q);
 				const auto tr = MotionMatcher::Search(db, q, -1, 0, true);
 				std::printf("  Sprint -> Run transition query -> %s (f=%u)\n", db.clips[tr.clipIndex].name.c_str(), tr.localFrame);
 				Check(Contains(db.clips[tr.clipIndex].name, "Transition_Sprint_to_Run"),
@@ -990,10 +1003,10 @@ namespace
 				float y = 0.0f;
 				for (int i = 0; i < 30; ++i) {
 					y = static_cast<float>(4.25 * i * dt);
-					tp.UpdateAndPredict(i * dt, 0.0f, y, 0.0f, 0.0f, 0.0f, 1.0f, false, false, q);
+					tp.UpdateAndPredict({ .timeSec = i * dt, .capY = y, .moveY = 1.0f }, q);
 				}
 				y += 4.25f * dt;
-				tp.UpdateAndPredict(30 * dt, 0.0f, y, 0.0f, 0.0f, 0.0f, 1.0f, false, true, q);
+				tp.UpdateAndPredict({ .timeSec = 30 * dt, .capY = y, .moveY = 1.0f, .walkMode = true }, q);
 				const auto tr = MotionMatcher::Search(db, q, -1, 0, true);
 				std::printf("  Run -> Walk transition query -> %s (f=%u)\n", db.clips[tr.clipIndex].name.c_str(), tr.localFrame);
 				Check(Contains(db.clips[tr.clipIndex].name, "Transition_Run_to_Walk"),
@@ -1015,7 +1028,7 @@ namespace
 					TrajectoryPredictor tp;
 					QueryFeatures q{};
 					for (int i = 0; i < 30; ++i) {
-						tp.UpdateAndPredict(i * dt, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, false, false, q);
+						tp.UpdateAndPredict({ .timeSec = i * dt }, q);
 					}
 					const auto& mf55 = db.frames[db.clips[static_cast<std::size_t>(runStopIdx)].startFrameIndex + 55];
 					std::memcpy(q.lFootLocal, mf55.lFootLocal, sizeof(q.lFootLocal));
@@ -1034,7 +1047,7 @@ namespace
 						"Run_Stop_F transitions cleanly to Stand_Idle_Loop once settled (f=68)");
 
 					// Press W during settle (f=55) -> must immediately abort Stop into a moving Start clip!
-					tp.UpdateAndPredict(30 * dt, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, false, false, q);
+					tp.UpdateAndPredict({ .timeSec = 30 * dt, .moveY = 1.0f }, q);
 					const auto abort55 = MotionMatcher::Search(db, q, runStopIdx, 55, true);
 					Check(abort55.switched && !db.clips[abort55.clipIndex].isStop,
 						"Pressing W during Stop settle immediately aborts Stop into Start/Run");
@@ -1050,7 +1063,7 @@ namespace
 				float y = 0.0f;
 				for (int i = 0; i < 30; ++i) {
 					y += 6.35f * dt;
-					tp.UpdateAndPredict(i * dt, 0.0f, y, 0.0f, 0.0f, 0.0f, 1.0f, true, false, q);
+					tp.UpdateAndPredict({ .timeSec = i * dt, .capY = y, .moveY = 1.0f, .sprintHeld = true }, q);
 				}
 				const auto initSpr = MotionMatcher::Search(db, q, -1, 0, true);
 				std::int32_t curC = initSpr.clipIndex;
@@ -1072,7 +1085,7 @@ namespace
 					std::memcpy(q.lFootVel, mf.lFootVel, sizeof(q.lFootVel));
 					std::memcpy(q.rFootVel, mf.rFootVel, sizeof(q.rFootVel));
 					std::memcpy(q.hipsVel, mf.hipsVel, sizeof(q.hipsVel));
-					tp.UpdateAndPredict((30 + step) * dt, 0.0f, y, 0.0f, 0.0f, 0.0f, 1.0f, true, false, q);
+					tp.UpdateAndPredict({ .timeSec = (30 + step) * dt, .capY = y, .moveY = 1.0f, .sprintHeld = true }, q);
 					if (step % 5 == 0) {
 						const auto m = MotionMatcher::Search(db, q, curC, cf, false);
 						if (m.switched) {
@@ -1099,7 +1112,8 @@ namespace
 					float y = 0.0f;
 					for (int i = 0; i < 30; ++i) {
 						y += spd * dt;
-						tp.UpdateAndPredict(i * dt, 0.0f, y, 0.0f, 0.0f, 0.0f, 1.0f, sprint, walk, q);
+						tp.UpdateAndPredict({ .timeSec = i * dt, .capY = y, .moveY = 1.0f, .sprintHeld = sprint,
+							.walkMode = walk }, q);
 					}
 					q.slopeState = slopeState;
 					const auto res = MotionMatcher::Search(db, q, -1, 0, true);
@@ -1142,7 +1156,8 @@ namespace
 						const auto out = sm.Step(0.0f, 1.0f, true, false, 0.0f, h, dt);
 						h = OSF::Locomotion::Movement::Wrap2Pi(h + out.yawVelRadS * dt);
 						x += out.velX * dt; y += out.velY * dt;
-						tp.UpdateAndPredict(i * dt, x, y, h, 0.0f, 0.0f, 1.0f, true, false, q);
+						tp.UpdateAndPredict({ .timeSec = i * dt, .capX = x, .capY = y, .headingRad = h, .moveY = 1.0f,
+							.sprintHeld = true }, q);
 					}
 					const auto init = MotionMatcher::Search(db, q, -1, 0, true);
 					std::int32_t curC = init.clipIndex;
@@ -1167,7 +1182,9 @@ namespace
 						std::memcpy(q.lFootVel, mf.lFootVel, sizeof(q.lFootVel));
 						std::memcpy(q.rFootVel, mf.rFootVel, sizeof(q.rFootVel));
 						std::memcpy(q.hipsVel, mf.hipsVel, sizeof(q.hipsVel));
-						tp.UpdateAndPredict((30 + step) * dt, x, y, h, cam, mx, my, true, false, q, {}, out.inReversalPivot);
+						tp.UpdateAndPredict({ .timeSec = (30 + step) * dt, .capX = x, .capY = y, .headingRad = h,
+							.camYawRad = cam, .moveX = mx, .moveY = my, .sprintHeld = true,
+							.inReversalHint = out.inReversalPivot }, q);
 
 						const bool cut90Trig = q.sustainedCut90 && !prevSust;
 						prevSust = q.sustainedCut90;
@@ -1346,10 +1363,10 @@ namespace
 				TrajectoryPredictor tpBreak;
 				QueryFeatures startQ{};
 				for (int i = 0; i < 6; ++i) {
-					tpBreak.UpdateAndPredict(i * (1.0 / 60.0), 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, false, false, startQ);
+					tpBreak.UpdateAndPredict({ .timeSec = i * (1.0 / 60.0) }, startQ);
 				}
 				for (int i = 6; i < 8; ++i) {
-					tpBreak.UpdateAndPredict(i * (1.0 / 60.0), 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, false, false, startQ);
+					tpBreak.UpdateAndPredict({ .timeSec = i * (1.0 / 60.0), .moveY = 1.0f }, startQ);
 				}
 				const auto cancelMatch = MotionMatcher::Search(db, startQ, prevBreak, 40, /*forceImmediateSwitch=*/true);
 				Check(cancelMatch.switched && !db.clips[cancelMatch.clipIndex].isIdleBreak &&
@@ -1381,10 +1398,10 @@ namespace
 				TrajectoryPredictor tpC;
 				QueryFeatures cStartQ{};
 				for (int i = 0; i < 6; ++i) {
-					tpC.UpdateAndPredict(i * (1.0 / 60.0), 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, false, false, cStartQ, {}, false, true);
+					tpC.UpdateAndPredict({ .timeSec = i * (1.0 / 60.0), .isCrouching = true }, cStartQ);
 				}
 				for (int i = 6; i < 8; ++i) {
-					tpC.UpdateAndPredict(i * (1.0 / 60.0), 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, false, false, cStartQ, {}, false, true);
+					tpC.UpdateAndPredict({ .timeSec = i * (1.0 / 60.0), .moveY = 1.0f, .isCrouching = true }, cStartQ);
 				}
 				const auto cStartM = MotionMatcher::Search(db, cStartQ, cIdleM.clipIndex, 0, true);
 				Check(db.clips[cStartM.clipIndex].isCrouch && Contains(db.clips[cStartM.clipIndex].name, "Crouch_Start_F"),
@@ -1401,8 +1418,8 @@ namespace
 					const auto step = smC.Step(0.0f, 1.0f, /*sprintHeld=*/true, false, 0.0f, 0.0f, cDt, {}, /*crouchMode=*/true);
 					cx += step.velX * cDt;
 					cy += step.velY * cDt;
-					tpLoop.UpdateAndPredict(s * static_cast<double>(cDt), cx, cy, 0.0f, 0.0f,
-						0.0f, 1.0f, true, false, cLoopQ, {}, false, true);
+					tpLoop.UpdateAndPredict({ .timeSec = s * static_cast<double>(cDt), .capX = cx, .capY = cy,
+						.moveY = 1.0f, .sprintHeld = true, .isCrouching = true }, cLoopQ);
 				}
 				Check(cLoopQ.actualSpeedXY > 1.90f && cLoopQ.actualSpeedXY < 2.05f,
 					"SmoothMover caps crouching speed smoothly at ~2.00 m/s");
@@ -1413,8 +1430,8 @@ namespace
 				// 15d. Crouch stop -> M_Relaxed_Crouch_Stop_F, settling back to Crouch_Idle_Loop after f=96.
 				QueryFeatures cStopQ = cLoopQ;
 				cy += 2.0f * cDt;
-				tpLoop.UpdateAndPredict(60 * static_cast<double>(cDt), cx, cy, 0.0f, 0.0f,
-					0.0f, 0.0f, false, false, cStopQ, {}, false, true);
+				tpLoop.UpdateAndPredict({ .timeSec = 60 * static_cast<double>(cDt), .capX = cx, .capY = cy,
+					.isCrouching = true }, cStopQ);
 				const auto cStopM = MotionMatcher::Search(db, cStopQ, cLoopM.clipIndex, 30, true);
 				Check(db.clips[cStopM.clipIndex].isCrouch && Contains(db.clips[cStopM.clipIndex].name, "Crouch_Stop_F"),
 					"Releasing W while crouching selects M_Relaxed_Crouch_Stop_F");
@@ -1431,8 +1448,8 @@ namespace
 				QueryFeatures cCutQ{};
 				for (int s = 0; s < 8; ++s) {
 					cy += 2.0f * cDt;
-					tpLoop.UpdateAndPredict((61 + s) * static_cast<double>(cDt), cx, cy, 0.0f, 0.0f,
-						1.0f, 0.0f, false, false, cCutQ, {}, false, true);
+					tpLoop.UpdateAndPredict({ .timeSec = (61 + s) * static_cast<double>(cDt), .capX = cx, .capY = cy,
+						.moveX = 1.0f, .isCrouching = true }, cCutQ);
 				}
 				Check(cCutQ.sustainedCut90, "Crouch sustained 90-deg cut latches sustainedCut90");
 				const auto cCutM = MotionMatcher::Search(db, cCutQ, cLoopM.clipIndex, 30, false);
@@ -1446,8 +1463,8 @@ namespace
 				// 15f. Crouch 180-deg reversal -> M_Relaxed_Crouch_Turn_180.
 				QueryFeatures cRevQ{};
 				cy += 2.0f * cDt;
-				tpLoop.UpdateAndPredict(70 * static_cast<double>(cDt), cx, cy, 0.0f, 0.0f,
-					0.0f, -1.0f, false, false, cRevQ, {}, true, true);
+				tpLoop.UpdateAndPredict({ .timeSec = 70 * static_cast<double>(cDt), .capX = cx, .capY = cy, .moveY = -1.0f,
+					.inReversalHint = true, .isCrouching = true }, cRevQ);
 				const auto cRevM = MotionMatcher::Search(db, cRevQ, cLoopM.clipIndex, 30, true);
 				Check(db.clips[cRevM.clipIndex].isCrouch && Contains(db.clips[cRevM.clipIndex].name, "Crouch_Turn_180"),
 					"Crouch 180-deg reversal selects M_Relaxed_Crouch_Turn_180");
@@ -1491,7 +1508,8 @@ namespace
 						for (int i = 0; i < 30; ++i) {
 							const auto step = sm.Step(0.0f, 1.0f, true, false, 0.0f, 0.0f, dt);
 							y += step.velY * dt;
-							tp.UpdateAndPredict(i * static_cast<double>(dt), 0.0f, y, 0.0f, 0.0f, 0.0f, 1.0f, true, false, q);
+							tp.UpdateAndPredict({ .timeSec = i * static_cast<double>(dt), .capY = y, .moveY = 1.0f,
+								.sprintHeld = true }, q);
 						}
 						const auto revStep = sm.Step(0.0f, -1.0f, true, false, 0.0f, 0.0f, dt);
 						y += revStep.velY * dt;
@@ -1501,7 +1519,8 @@ namespace
 						std::memcpy(q.lFootVel, srcF.lFootVel, sizeof(q.lFootVel));
 						std::memcpy(q.rFootVel, srcF.rFootVel, sizeof(q.rFootVel));
 						std::memcpy(q.hipsVel, srcF.hipsVel, sizeof(q.hipsVel));
-						tp.UpdateAndPredict(30 * static_cast<double>(dt), 0.0f, y, 0.0f, 0.0f, 0.0f, -1.0f, true, false, q, {}, revStep.inReversalPivot);
+						tp.UpdateAndPredict({ .timeSec = 30 * static_cast<double>(dt), .capY = y, .moveY = -1.0f,
+							.sprintHeld = true, .inReversalHint = revStep.inReversalPivot }, q);
 
 						const auto m = MotionMatcher::Search(db, q, sprintLoopIdx, static_cast<std::int32_t>(ph), true);
 						const auto& dstClip = db.clips[m.clipIndex];
@@ -1547,7 +1566,8 @@ namespace
 						h = OSF::Locomotion::Movement::Wrap2Pi(h + step.yawVelRadS * dt);
 						x += step.velX * dt;
 						y += step.velY * dt;
-						tp.UpdateAndPredict(i * static_cast<double>(dt), x, y, h, 0.0f, 0.0f, 1.0f, true, false, q);
+						tp.UpdateAndPredict({ .timeSec = i * static_cast<double>(dt), .capX = x, .capY = y,
+							.headingRad = h, .moveY = 1.0f, .sprintHeld = true }, q);
 					}
 					const auto rev0 = sm.Step(0.0f, -1.0f, true, false, 0.0f, h, dt);
 					h = OSF::Locomotion::Movement::Wrap2Pi(h + rev0.yawVelRadS * dt);
@@ -1559,7 +1579,8 @@ namespace
 					std::memcpy(q.lFootVel, mf0.lFootVel, sizeof(q.lFootVel));
 					std::memcpy(q.rFootVel, mf0.rFootVel, sizeof(q.rFootVel));
 					std::memcpy(q.hipsVel, mf0.hipsVel, sizeof(q.hipsVel));
-					tp.UpdateAndPredict(30 * static_cast<double>(dt), x, y, h, 0.0f, 0.0f, -1.0f, true, false, q, {}, rev0.inReversalPivot);
+					tp.UpdateAndPredict({ .timeSec = 30 * static_cast<double>(dt), .capX = x, .capY = y, .headingRad = h,
+						.moveY = -1.0f, .sprintHeld = true, .inReversalHint = rev0.inReversalPivot }, q);
 					const auto enter180 = MotionMatcher::Search(db, q, sprintLoopIdx, 15, true);
 					std::int32_t curC = enter180.clipIndex;
 					float curT = static_cast<float>(enter180.localFrame) / db.clips[static_cast<std::size_t>(curC)].fps;
@@ -1580,7 +1601,9 @@ namespace
 						std::memcpy(q.lFootVel, mf.lFootVel, sizeof(q.lFootVel));
 						std::memcpy(q.rFootVel, mf.rFootVel, sizeof(q.rFootVel));
 						std::memcpy(q.hipsVel, mf.hipsVel, sizeof(q.hipsVel));
-						tp.UpdateAndPredict((30 + step) * static_cast<double>(dt), x, y, h, 0.0f, 0.0f, -1.0f, sprActive, false, q, {}, out.inReversalPivot);
+						tp.UpdateAndPredict({ .timeSec = (30 + step) * static_cast<double>(dt), .capX = x, .capY = y,
+							.headingRad = h, .moveY = -1.0f, .sprintHeld = sprActive,
+							.inReversalHint = out.inReversalPivot }, q);
 
 						if (step % 5 == 0) {
 							const auto m = MotionMatcher::Search(db, q, curC, cf, false);
@@ -1613,7 +1636,8 @@ namespace
 							hm = OSF::Locomotion::Movement::Wrap2Pi(hm + st.yawVelRadS * dt);
 							xm += st.velX * dt;
 							ym += st.velY * dt;
-							tpM.UpdateAndPredict(i * static_cast<double>(dt), xm, ym, hm, 0.0f, 0.0f, 1.0f, true, false, qM);
+							tpM.UpdateAndPredict({ .timeSec = i * static_cast<double>(dt), .capX = xm, .capY = ym,
+								.headingRad = hm, .moveY = 1.0f, .sprintHeld = true }, qM);
 						}
 						std::int32_t curCM = sprintLoopIdx;
 						float curTM = 15.0f / sprClip.fps;
@@ -1644,8 +1668,9 @@ namespace
 							std::memcpy(qM.lFootVel, mf.lFootVel, sizeof(qM.lFootVel));
 							std::memcpy(qM.rFootVel, mf.rFootVel, sizeof(qM.rFootVel));
 							std::memcpy(qM.hipsVel, mf.hipsVel, sizeof(qM.hipsVel));
-							tpM.UpdateAndPredict((30 + step) * static_cast<double>(dt), xm, ym, hm, cam,
-								0.0f, 1.0f, true, false, qM, {}, out.inReversalPivot);
+							tpM.UpdateAndPredict({ .timeSec = (30 + step) * static_cast<double>(dt), .capX = xm,
+								.capY = ym, .headingRad = hm, .camYawRad = cam, .moveY = 1.0f, .sprintHeld = true,
+								.inReversalHint = out.inReversalPivot }, qM);
 
 							const bool effRev = out.inReversalPivot || qM.inReversal;
 							const bool revTrig = effRev && !prevRev;
@@ -1933,24 +1958,27 @@ namespace
 									const auto o = smDir.Step(0.0f, 1.0f, false, false, 0.0f, hD, dt);
 									hD = OSF::Locomotion::Movement::Wrap2Pi(hD + o.yawVelRadS * dt);
 									xD += o.velX * dt; yD += o.velY * dt; tNow += dt;
-									tpDir.UpdateAndPredict(tNow, xD, yD, hD, 0.0f, 0.0f, 1.0f, false, false, qDir, {},
-										o.inReversalPivot, false, o.committedTurnSign);
+									tpDir.UpdateAndPredict({ .timeSec = tNow, .capX = xD, .capY = yD, .headingRad = hD,
+										.moveY = 1.0f, .inReversalHint = o.inReversalPivot,
+										.committedTurnSign = o.committedTurnSign }, qDir);
 								}
 								// 2 frames brief LEFT tap (-43 deg)
 								for (int i = 0; i < 2; ++i) {
 									const auto o = smDir.Step(-0.682f, 0.731f, false, false, 0.0f, hD, dt);
 									hD = OSF::Locomotion::Movement::Wrap2Pi(hD + o.yawVelRadS * dt);
 									xD += o.velX * dt; yD += o.velY * dt; tNow += dt;
-									tpDir.UpdateAndPredict(tNow, xD, yD, hD, 0.0f, -0.682f, 0.731f, false, false, qDir, {},
-										o.inReversalPivot, false, o.committedTurnSign);
+									tpDir.UpdateAndPredict({ .timeSec = tNow, .capX = xD, .capY = yD, .headingRad = hD,
+										.moveX = -0.682f, .moveY = 0.731f, .inReversalHint = o.inReversalPivot,
+										.committedTurnSign = o.committedTurnSign }, qDir);
 								}
 								// 4 frames key-transition release gap
 								for (int i = 0; i < 4; ++i) {
 									const auto o = smDir.Step(0.0f, 0.0f, false, false, 0.0f, hD, dt);
 									hD = OSF::Locomotion::Movement::Wrap2Pi(hD + o.yawVelRadS * dt);
 									xD += o.velX * dt; yD += o.velY * dt; tNow += dt;
-									tpDir.UpdateAndPredict(tNow, xD, yD, hD, 0.0f, 0.0f, 0.0f, false, false, qDir, {},
-										o.inReversalPivot, false, o.committedTurnSign);
+									tpDir.UpdateAndPredict({ .timeSec = tNow, .capX = xD, .capY = yD, .headingRad = hD,
+										.inReversalHint = o.inReversalPivot,
+										.committedTurnSign = o.committedTurnSign }, qDir);
 								}
 								// Frame 0 of RIGHT (+134 deg) reversal!
 								const float angR = 134.0f * OSF::Locomotion::Movement::kPi / 180.0f;
@@ -1958,8 +1986,9 @@ namespace
 								const auto oRev = smDir.Step(mxR, myR, false, false, 0.0f, hD, dt);
 								hD = OSF::Locomotion::Movement::Wrap2Pi(hD + oRev.yawVelRadS * dt);
 								xD += oRev.velX * dt; yD += oRev.velY * dt; tNow += dt;
-								tpDir.UpdateAndPredict(tNow, xD, yD, hD, 0.0f, mxR, myR, false, false, qDir, {},
-									oRev.inReversalPivot, false, oRev.committedTurnSign);
+								tpDir.UpdateAndPredict({ .timeSec = tNow, .capX = xD, .capY = yD, .headingRad = hD,
+									.moveX = mxR, .moveY = myR, .inReversalHint = oRev.inReversalPivot,
+									.committedTurnSign = oRev.committedTurnSign }, qDir);
 								const auto mRev = MotionMatcher::Search(db, qDir, -1, 0, true);
 								const auto& picked = db.clips[static_cast<std::size_t>(mRev.clipIndex)];
 								std::printf("  Stale -43d tap -> +134d RIGHT reversal: turnDirHint=%+d picked=%s (turnDir=%+d)\n",
@@ -2188,9 +2217,9 @@ namespace
 											std::memcpy(qAD.hipsVel, mf.hipsVel, sizeof(qAD.hipsVel));
 										}
 
-										tpAD.UpdateAndPredict(
-											step * dt, xAD, yAD, hAD, 0.0f, mx, 0.0f, false, false, qAD, {},
-											out.inReversalPivot, false, smAD.CommittedTurnSign());
+										tpAD.UpdateAndPredict({ .timeSec = step * dt, .capX = xAD, .capY = yAD,
+											.headingRad = hAD, .moveX = mx, .inReversalHint = out.inReversalPivot,
+											.committedTurnSign = smAD.CommittedTurnSign() }, qAD);
 
 										const bool curIsT180 = (curC >= 0) &&
 											db.clips[static_cast<std::size_t>(curC)].isTurn &&
@@ -2361,9 +2390,10 @@ namespace
 										}
 
 										const float preVis = orbSp.VisualWorldHeading(hSp);
-										tpSp.UpdateAndPredict(
-											step * dt, xSp, ySp, preVis, 1.015f, mx, 0.0f, false, false, qSp, tpCfgSp,
-											out.inReversalPivot, false, smSp.CommittedTurnSign());
+										tpSp.UpdateAndPredict({ .timeSec = step * dt, .capX = xSp, .capY = ySp,
+											.headingRad = preVis, .camYawRad = 1.015f, .moveX = mx,
+											.inReversalHint = out.inReversalPivot,
+											.committedTurnSign = smSp.CommittedTurnSign() }, qSp, tpCfgSp);
 
 										const bool curIsIdle = (curC >= 0) && (db.clips[static_cast<std::size_t>(curC)].gait == ClipGait::kIdle);
 										const bool nearEnd = (curC >= 0) && !db.clips[static_cast<std::size_t>(curC)].isLoop &&
@@ -2451,7 +2481,8 @@ namespace
 											std::memcpy(qL.rFootVel, mf.rFootVel, sizeof(qL.rFootVel));
 											std::memcpy(qL.hipsVel, mf.hipsVel, sizeof(qL.hipsVel));
 										}
-										tpL.UpdateAndPredict(step * dt, xL, yL, hL, 0.0f, 1.0f, 0.0f, false, false, qL);
+										tpL.UpdateAndPredict({ .timeSec = step * dt, .capX = xL, .capY = yL,
+											.headingRad = hL, .moveX = 1.0f }, qL);
 										if (step == 0 || (step % 5 == 0)) {
 											const auto m = MotionMatcher::Search(db, qL, curCL, cf, step == 0);
 											if (m.switched || curCL < 0) {
@@ -2512,8 +2543,10 @@ namespace
 			const double t = i / 60.0;
 			const float x = static_cast<float>(0.8 * t);
 			const float y = static_cast<float>(3.5 * t);
-			tpCombined.UpdateAndPredict(t, x, y, 0.2f, 0.5f, 0.7f, 0.7f, false, false, qCombined);
-			tpSplit.UpdateHistory(t, x, y, 0.2f, 0.5f, 0.7f, 0.7f, false, false, qSplit);
+			tpCombined.UpdateAndPredict({ .timeSec = t, .capX = x, .capY = y, .headingRad = 0.2f, .camYawRad = 0.5f,
+				.moveX = 0.7f, .moveY = 0.7f }, qCombined);
+			tpSplit.UpdateHistory({ .timeSec = t, .capX = x, .capY = y, .headingRad = 0.2f, .camYawRad = 0.5f,
+				.moveX = 0.7f, .moveY = 0.7f }, qSplit);
 		}
 		tpSplit.PredictFuture(qSplit);
 		for (std::uint32_t s = 0; s < kMmdbTrajSamples; ++s) {
@@ -2643,7 +2676,7 @@ namespace
 
 			// Prime standstill Idle for 0.15s.
 			for (int i = 0; i < 9; ++i) {
-				tpIdle.UpdateAndPredict(t, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, false, false, q, smoothTp);
+				tpIdle.UpdateAndPredict({ .timeSec = t }, q, smoothTp);
 				t += dt;
 			}
 			Check(!q.isMoving && q.desiredSpeedXY == 0.0f, "Standstill Idle reports isMoving=false");
@@ -2653,7 +2686,7 @@ namespace
 			// 4a. Analog stick jitter below Schmitt exit threshold (0.10 < 0.12) for 0.20s stays calm in Idle!
 			bool jitterBrokeIdle = false;
 			for (int i = 0; i < 12; ++i) {
-				tpIdle.UpdateAndPredict(t, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.10f, false, false, q, smoothTp);
+				tpIdle.UpdateAndPredict({ .timeSec = t, .moveY = 0.10f }, q, smoothTp);
 				if (q.isMoving || q.desiredSpeedXY > 0.01f) jitterBrokeIdle = true;
 				t += dt;
 			}
@@ -2662,7 +2695,8 @@ namespace
 			// 4b. Accidental 33 ms micro-tap (2 frames @ 60 Hz < 40 ms Smooth debounce) stays in Stand_Idle_Loop!
 			bool tapBrokeIdle = false;
 			for (int i = 0; i < 2; ++i) {
-				tpIdle.UpdateAndPredict(t, 0.0f, 0.002f * static_cast<float>(i + 1), 0.0f, 0.0f, 0.0f, 1.0f, false, false, q, smoothTp);
+				tpIdle.UpdateAndPredict({ .timeSec = t, .capY = 0.002f * static_cast<float>(i + 1),
+					.moveY = 1.0f }, q, smoothTp);
 				if (q.isMoving || q.desiredSpeedXY > 0.01f) tapBrokeIdle = true;
 				const auto mTap = MotionMatcher::Search(db, q, idleBase.clipIndex, idleBase.localFrame, true, w);
 				if (!Contains(db.clips[mTap.clipIndex].name, "Stand_Idle")) tapBrokeIdle = true;
@@ -2671,12 +2705,13 @@ namespace
 			Check(!tapBrokeIdle, "Accidental 33ms micro-tap from Idle stays rock-solid in Stand_Idle_Loop (no Start twitch)");
 
 			// Release tap -> hold counter resets cleanly.
-			tpIdle.UpdateAndPredict(t, 0.0f, 0.004f, 0.0f, 0.0f, 0.0f, 0.0f, false, false, q, smoothTp);
+			tpIdle.UpdateAndPredict({ .timeSec = t, .capY = 0.004f }, q, smoothTp);
 			t += dt;
 
 			// 4c. Intentional hold (>= 50 ms = 3 frames @ 60 Hz) raises isMoving=true and launches Run_Start_F!
 			for (int i = 0; i < 3; ++i) {
-				tpIdle.UpdateAndPredict(t, 0.0f, 0.004f + 0.003f * static_cast<float>(i + 1), 0.0f, 0.0f, 0.0f, 1.0f, false, false, q, smoothTp);
+				tpIdle.UpdateAndPredict({ .timeSec = t, .capY = 0.004f + 0.003f * static_cast<float>(i + 1),
+					.moveY = 1.0f }, q, smoothTp);
 				t += dt;
 			}
 			Check(q.isMoving && q.desiredSpeedXY > 3.0f, "Intentional >=50ms hold exits Idle immediately (isMoving=true)");
@@ -2685,7 +2720,7 @@ namespace
 				"Intentional hold out of Idle launches cleanly into Run_Start");
 
 			// 4d. Once already moving, direction changes have 0 ms latency!
-			tpIdle.UpdateAndPredict(t, 0.0f, 0.04f, 0.0f, 0.0f, 1.0f, 0.0f, false, false, q, smoothTp);
+			tpIdle.UpdateAndPredict({ .timeSec = t, .capY = 0.04f, .moveX = 1.0f }, q, smoothTp);
 			Check(q.isMoving && q.desiredSpeedXY > 3.0f, "Active movement direction change has 0 ms latency");
 
 			// 4e. PSS_Relaxed_Idle 0.0 trajectory weight: past trajectory noise must NOT alter Idle pose cost!
@@ -2818,8 +2853,8 @@ namespace
 			constexpr float camYaw = 235.4f * (3.14159265f / 180.0f);
 			constexpr float preVis = 304.4f * (3.14159265f / 180.0f);
 			for (int i = 0; i < 6; ++i) {
-				tp.UpdateAndPredict(i / 60.0, 0.0f, 0.0f, preVis, camYaw, -1.0f, 0.0f,
-					false, false, q, {}, false, false, 0.0f, true, 0.5f, 0.2f, /*capsuleTurnSign=*/+1.0f);
+				tp.UpdateAndPredict({ .timeSec = i / 60.0, .headingRad = preVis, .camYawRad = camYaw, .moveX = -1.0f,
+					.hasAuthVel = true, .authVelX = 0.5f, .authVelY = 0.2f, .capsuleTurnSign = +1.0f }, q);
 			}
 			const auto res = MotionMatcher::Search(db, q, -1, 0, true);
 			const auto& picked = db.clips[res.clipIndex];
@@ -2973,9 +3008,10 @@ namespace
 					}
 
 					const float preVis = orb.VisualWorldHeading(hdg);
-					tp.UpdateAndPredict(now, capX, capY, preVis, camYaw, mx, my, false, false, q,
-						feel.trajectory, out.inReversalPivot, false, out.committedTurnSign,
-						true, out.velX, out.velY, out.activeTurnSign);
+					tp.UpdateAndPredict({ .timeSec = now, .capX = capX, .capY = capY, .headingRad = preVis,
+						.camYawRad = camYaw, .moveX = mx, .moveY = my, .inReversalHint = out.inReversalPivot,
+						.committedTurnSign = out.committedTurnSign, .hasAuthVel = true, .authVelX = out.velX,
+						.authVelY = out.velY, .capsuleTurnSign = out.activeTurnSign }, q, feel.trajectory);
 
 					const bool curIsT180 = (curC >= 0) && db.clips[curC].isTurn && db.clips[curC].isTurn180;
 					const bool t180Canc = curIsT180 && q.isMoving &&
@@ -3093,9 +3129,10 @@ namespace
 					const float mag = i < 26 ? 1.0f : 0.0f;
 					const float intent = i == 25 ? 0.0f : angle - camera;
 					// Move the camera again during debounce. The release target must persist.
-					pred.UpdateHistory(i * dt, i * dt * vx, i * dt * vy, 0, i > 26 ? -camera : camera,
-						mag * std::sin(intent), mag * std::cos(intent), false, walking, q,
-						{}, false, false, 0, true, vx, vy);
+					pred.UpdateHistory({ .timeSec = i * dt, .capX = i * dt * vx, .capY = i * dt * vy,
+						.camYawRad = i > 26 ? -camera : camera, .moveX = mag * std::sin(intent),
+						.moveY = mag * std::cos(intent), .walkMode = walking, .hasAuthVel = true, .authVelX = vx,
+						.authVelY = vy }, q);
 				}
 				pred.PredictFuture(q);
 				Check(q.stopFacing.style == style && Near(q.trajDirXY[4][0], std::sin(camera)) &&
@@ -3139,9 +3176,9 @@ namespace
 				const float vx = speed * std::sin(heading), vy = speed * std::cos(heading);
 				for (int i = 0; i <= held + 3; ++i) {
 					const float mag = i < held ? 1.0f : 0.0f;
-					pred.UpdateHistory(i / 60.0, i * vx / 60, i * vy / 60, heading, camera,
-						mag * std::sin(keyYaw), mag * std::cos(keyYaw), false, false, q,
-						{}, false, false, 0, true, vx, vy);
+					pred.UpdateHistory({ .timeSec = i / 60.0, .capX = i * vx / 60, .capY = i * vy / 60,
+						.headingRad = heading, .camYawRad = camera, .moveX = mag * std::sin(keyYaw),
+						.moveY = mag * std::cos(keyYaw), .hasAuthVel = true, .authVelX = vx, .authVelY = vy }, q);
 				}
 				pred.PredictFuture(q);
 				const auto match = MotionMatcher::Search(db, q, -1, 0, true);
@@ -3235,9 +3272,9 @@ namespace
 				QueryFeatures q{};
 				for (int i = 0; i <= 24; ++i) {
 					const float input = i < 24 ? 1.0f : 0.0f;
-					tp.UpdateHistory(i / 60.0, 0, 0, 0, 0, input * std::sin(angle), input * std::cos(angle),
-						false, i < 24, q, natural.trajectory, false, false, 0, true, 0, 0, 1, -1, 0,
-						1.0f / 60, nullptr, &*it);
+					tp.UpdateHistory({ .timeSec = i / 60.0, .moveX = input * std::sin(angle),
+						.moveY = input * std::cos(angle), .walkMode = i < 24, .hasAuthVel = true, .simDtSec = 1.0f / 60,
+						.outgoing = &*it }, q, natural.trajectory);
 				}
 				tp.PredictFuture(q);
 				Check(q.stopFacing.fromTurn && Near(q.stopFacing.turnCw, angle),
@@ -3269,8 +3306,9 @@ namespace
 				const float dt = 1.0f / hz;
 				int onset = -1;
 				for (int i = -hz / 2; i <= hz / 10; ++i) {
-					tp.UpdateHistory(1.0 + i * dt, 0, i * dt, 0, 0, i >= 0 ? float(side) : 0.0f,
-						i < 0 ? 1.0f : 0.0f, false, true, q, natural.trajectory, false, false, 0, true, 0, 1);
+					tp.UpdateHistory({ .timeSec = 1.0 + i * dt, .capY = i * dt, .moveX = i >= 0 ? float(side) : 0.0f,
+						.moveY = i < 0 ? 1.0f : 0.0f, .walkMode = true, .hasAuthVel = true,
+						.authVelY = 1 }, q, natural.trajectory);
 					if (q.sustainedCut90 && onset < 0) onset = i;
 				}
 				Check(onset > 0 && onset * dt <= 0.032f + dt,
@@ -3283,9 +3321,9 @@ namespace
 			const float speed = sprint ? 7.0f : 1.0f;
 			for (int i = 0; i < heldFrames + neutralFrames; ++i) {
 				const bool moving = i < heldFrames;
-				pred.UpdateHistory(i / 60.0, 0.0f, std::min(i, heldFrames) * speed / 60.0f,
-					0.0f, 1.57f, 0.0f, moving ? 1.0f : 0.0f, moving && sprint, false, q,
-					{}, false, crouch, 0, true, 0.0f, moving ? speed : 0.0f);
+				pred.UpdateHistory({ .timeSec = i / 60.0, .capY = std::min(i, heldFrames) * speed / 60.0f,
+					.camYawRad = 1.57f, .moveY = moving ? 1.0f : 0.0f, .sprintHeld = moving && sprint,
+					.isCrouching = crouch, .hasAuthVel = true, .authVelY = moving ? speed : 0.0f }, q);
 			}
 			return q.stopFacing.style;
 		};
@@ -3448,7 +3486,7 @@ namespace
 				float y = 0.0f;
 				for (int i = 0; i < 20; ++i) {
 					y += 2.60f * dt;
-					tp.UpdateAndPredict(i * dt, 0.0f, y, 0.0f, 0.0f, 0.0f, 0.0f, false, false, q, smoothCfg.trajectory);
+					tp.UpdateAndPredict({ .timeSec = i * dt, .capY = y }, q, smoothCfg.trajectory);
 				}
 				std::memcpy(q.lFootLocal, rl24.lFootLocal, sizeof(q.lFootLocal));
 				std::memcpy(q.rFootLocal, rl24.rFootLocal, sizeof(q.rFootLocal));
@@ -3478,8 +3516,8 @@ namespace
 					const auto o = sm.Step(0.0f, 0.0f, false, false, 0.0f, 0.0f, dt, respCfg.mover);
 					capY += o.velY * dt;
 					const auto brakeState = sm.CapturePredictionState();
-					tp.UpdateAndPredict(i * dt, 0.0f, capY, 0.0f, 0.0f, 0.0f, 0.0f, false, false, q,
-						respCfg.trajectory, false, false, 0.0f, true, o.velX, o.velY, 0.0f, dt, &brakeState);
+					tp.UpdateAndPredict({ .timeSec = i * dt, .capY = capY, .hasAuthVel = true, .authVelX = o.velX,
+						.authVelY = o.velY, .simDtSec = dt, .moverState = &brakeState }, q, respCfg.trajectory);
 				}
 				std::memcpy(q.lFootLocal, pose.lFootLocal, sizeof(q.lFootLocal));
 				std::memcpy(q.rFootLocal, pose.rFootLocal, sizeof(q.rFootLocal));
@@ -3513,8 +3551,8 @@ namespace
 				for (int i = 0; i < debFrames; ++i) {
 					const auto o = sm.Step(0.0f, 0.0f, false, false, 0.0f, 0.0f, dt, snapCfg.mover);
 					capY += o.velY * dt;
-					tp.UpdateAndPredict(i * dt, 0.0f, capY, 0.0f, 0.0f, 0.0f, 0.0f, false, false, q,
-						snapCfg.trajectory, false, false, 0.0f, true, o.velX, o.velY);
+					tp.UpdateAndPredict({ .timeSec = i * dt, .capY = capY, .hasAuthVel = true, .authVelX = o.velX,
+						.authVelY = o.velY }, q, snapCfg.trajectory);
 				}
 				std::memcpy(q.lFootLocal, rl24.lFootLocal, sizeof(q.lFootLocal));
 				std::memcpy(q.rFootLocal, rl24.rFootLocal, sizeof(q.rFootLocal));
@@ -3537,15 +3575,15 @@ namespace
 				sm.SyncFromActual(0.0f, 0.0f, 0.0f, approach);
 				QueryFeatures q{};
 				float capY = 0.0f;
-				tp.UpdateAndPredict(0.0, 0.0f, capY, 0.0f, 0.0f, 0.0f, 1.0f, true, false, q,
-					respCfg.trajectory, false, false, 0.0f, true, 0.0f, approach);
+				tp.UpdateAndPredict({ .capY = capY, .moveY = 1.0f, .sprintHeld = true, .hasAuthVel = true,
+					.authVelY = approach }, q, respCfg.trajectory);
 				const int debFrames = std::max(1, static_cast<int>(std::ceil(respCfg.stopDebounceSec / dt)));
 				for (int i = 0; i < debFrames; ++i) {
 					const auto o = sm.Step(0.0f, 0.0f, false, false, 0.0f, 0.0f, dt, respCfg.mover);
 					capY += o.velY * dt;
 					const auto brakeState = sm.CapturePredictionState();
-					tp.UpdateAndPredict((i + 1) * dt, 0.0f, capY, 0.0f, 0.0f, 0.0f, 0.0f, false, false, q,
-						respCfg.trajectory, false, false, 0.0f, true, o.velX, o.velY, 0.0f, dt, &brakeState);
+					tp.UpdateAndPredict({ .timeSec = (i + 1) * dt, .capY = capY, .hasAuthVel = true, .authVelX = o.velX,
+						.authVelY = o.velY, .simDtSec = dt, .moverState = &brakeState }, q, respCfg.trajectory);
 				}
 				const auto res = MotionMatcher::Search(db, q, runLoopIdx, 24, /*forceImmediateSwitch=*/true);
 				std::printf("  Natural Sprint stop (spd=%.2f) -> %s f=%u\n",
@@ -4440,9 +4478,10 @@ namespace
 			q.rFootLocal[0] =  0.12f; q.rFootLocal[1] = -0.12f; q.rFootLocal[2] = 0.115f;
 			for (int i = 0; i < 30; ++i) {
 				const double ti = i / 60.0;
-				tp.UpdateAndPredict(ti, 0.0f, static_cast<float>(1.65 * ti), 0.0f, 0.0f, 0.0f, 1.0f, false, true, q);
+				tp.UpdateAndPredict({ .timeSec = ti, .capY = static_cast<float>(1.65 * ti), .moveY = 1.0f,
+					.walkMode = true }, q);
 			}
-			tp.UpdateAndPredict(30.0 / 60.0, 0.0f, 1.65f * 0.5f, 0.0f, 0.0f, 0.0f, 0.0f, false, true, q);
+			tp.UpdateAndPredict({ .timeSec = 30.0 / 60.0, .capY = 1.65f * 0.5f, .walkMode = true }, q);
 			const auto stopRes = MotionMatcher::Search(db, q, walkLoopClip, 15, true);
 			Check(db.clips[stopRes.clipIndex].isStop && !db.clips[stopRes.clipIndex].isMicroStep &&
 			      Contains(db.clips[stopRes.clipIndex].name, "Walk_Stop"),
@@ -4479,14 +4518,15 @@ namespace
 			double t = 0.0;
 			float px = 0.0f, py = 0.0f, hdg = 0.0f;
 			for (int i = 0; i < 12; ++i) {
-				tp.UpdateAndPredict(t, px, py, hdg, 0.0f, 0.0f, 0.0f, false, false, q, prof.trajectory);
+				tp.UpdateAndPredict({ .timeSec = t, .capX = px, .capY = py, .headingRad = hdg }, q, prof.trajectory);
 				t += dt;
 			}
 			// 7-frame (~117 ms) tap forward
 			for (int i = 0; i < 7; ++i) {
 				const auto so = sm.Step(0.0f, 1.0f, false, false, 0.0f, hdg, dt, prof.mover);
 				px += so.velX * dt; py += so.velY * dt;
-				tp.UpdateAndPredict(t, px, py, hdg, 0.0f, 0.0f, 1.0f, false, false, q, prof.trajectory);
+				tp.UpdateAndPredict({ .timeSec = t, .capX = px, .capY = py, .headingRad = hdg,
+					.moveY = 1.0f }, q, prof.trajectory);
 				t += dt;
 			}
 			const auto launchRes = MotionMatcher::Search(db, q, idleClip, 0, true);
@@ -4494,7 +4534,7 @@ namespace
 			for (int i = 0; i < 2; ++i) {
 				const auto so = sm.Step(0.0f, 0.0f, false, false, 0.0f, hdg, dt, prof.mover);
 				px += so.velX * dt; py += so.velY * dt;
-				tp.UpdateAndPredict(t, px, py, hdg, 0.0f, 0.0f, 0.0f, false, false, q, prof.trajectory);
+				tp.UpdateAndPredict({ .timeSec = t, .capX = px, .capY = py, .headingRad = hdg }, q, prof.trajectory);
 				t += dt;
 			}
 			const auto tapRel = MotionMatcher::Search(db, q, launchRes.clipIndex, launchRes.localFrame, true);
@@ -4613,8 +4653,9 @@ namespace
 				for (int i = 0; i < accelFrames; ++i) {
 					const auto so = sm.Step(0.0f, 1.0f, sprint, false, 0.0f, 0.0f, dt, prof.mover, false, {}, speedScale, targetSpd);
 					px += so.velX * dt; py += so.velY * dt;
-					tp.UpdateHistory(t, px, py, 0.0f, 0.0f, 0.0f, 1.0f, sprint, false, q, prof.trajectory,
-						false, false, 0.0f, true, so.velX, so.velY, speedScale, targetSpd);
+					tp.UpdateHistory({ .timeSec = t, .capX = px, .capY = py, .moveY = 1.0f, .sprintHeld = sprint,
+						.hasAuthVel = true, .authVelX = so.velX, .authVelY = so.velY, .speedScale = speedScale,
+						.desiredPhysSpeedMps = targetSpd }, q, prof.trajectory);
 					tp.PredictFuture(q);
 					t += dt;
 				}
@@ -4625,8 +4666,9 @@ namespace
 					const auto so = sm.Step(0.0f, 0.0f, false, false, 0.0f, 0.0f, dt, prof.mover, false, {}, speedScale);
 					px += so.velX * dt; py += so.velY * dt;
 					const auto movement = sm.CapturePredictionState();
-					tp.UpdateHistory(t, px, py, 0.0f, 0.0f, 0.0f, 0.0f, false, false, q, prof.trajectory,
-						false, false, 0.0f, true, so.velX, so.velY, speedScale, -1.0f, 0.0f, dt, &movement);
+					tp.UpdateHistory({ .timeSec = t, .capX = px, .capY = py, .hasAuthVel = true, .authVelX = so.velX,
+						.authVelY = so.velY, .speedScale = speedScale, .simDtSec = dt,
+						.moverState = &movement }, q, prof.trajectory);
 					tp.PredictFuture(q);
 					t += dt;
 				}
@@ -4647,8 +4689,9 @@ namespace
 					const auto so = sm.Step(0.0f, 0.0f, false, false, 0.0f, 0.0f, dt, prof.mover, false, {}, speedScale);
 					px += so.velX * dt; py += so.velY * dt;
 					const auto movement = sm.CapturePredictionState();
-					tp.UpdateHistory(t, px, py, 0.0f, 0.0f, 0.0f, 0.0f, false, false, q, prof.trajectory,
-						false, false, 0.0f, true, so.velX, so.velY, speedScale, -1.0f, 0.0f, dt, &movement);
+					tp.UpdateHistory({ .timeSec = t, .capX = px, .capY = py, .hasAuthVel = true, .authVelX = so.velX,
+						.authVelY = so.velY, .speedScale = speedScale, .simDtSec = dt,
+						.moverState = &movement }, q, prof.trajectory);
 					tp.PredictFuture(q);
 					t += dt;
 
@@ -4816,12 +4859,12 @@ namespace
 				const float my = braking ? 0.0f : 1.0f;
 
 				QueryFeatures qFree{}, qStrafe{}, qRef{};
-				tpFree.UpdateHistory(tJitter, 0.0f, y, 0.0f, 0.0f, 0.0f, my, false, false, qFree, cfg,
-					false, false, 0.0f, true, 0.0f, v, 1.0f, -1.0f, 0.0f, simDt);
-				tpStrafe.UpdateHistoryStrafe(tJitter, 0.0f, y, 0.0f, 0.0f, 0.0f, my, false, false, qStrafe, cfg,
-					false, false, 0.0f, 0.0f, true, 0.0f, v, simDt);
-				tpRef.UpdateHistory(tConst, 0.0f, y, 0.0f, 0.0f, 0.0f, my, false, false, qRef, cfg,
-					false, false, 0.0f, true, 0.0f, v, 1.0f, -1.0f, 0.0f, simDt);
+				tpFree.UpdateHistory({ .timeSec = tJitter, .capY = y, .moveY = my, .hasAuthVel = true, .authVelY = v,
+					.simDtSec = simDt }, qFree, cfg);
+				tpStrafe.UpdateHistoryStrafe({ .timeSec = tJitter, .capY = y, .moveY = my, .hasAuthVel = true,
+					.authVelY = v, .simDtSec = simDt }, qStrafe, cfg);
+				tpRef.UpdateHistory({ .timeSec = tConst, .capY = y, .moveY = my, .hasAuthVel = true, .authVelY = v,
+					.simDtSec = simDt }, qRef, cfg);
 
 				if (braking && v > 0.10f) {
 					if (qFree.predictedStopDistM > prevDistFree + 1e-5f || qFree.predictedStopTimeSec > prevTimeFree + 1e-5f) {

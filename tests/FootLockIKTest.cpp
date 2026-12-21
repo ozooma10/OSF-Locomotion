@@ -184,7 +184,8 @@ namespace
 				dyn.justTouchedDown = i == 0;
 				dyn.isLandingPose = i >= 0;
 				dyn.impactSpeedMps = 6.6f;
-				const auto state = feet.Apply(pose, left, right, {}, 1, 1, 0, 0, dt, ik, { 0, 1, 0 }, stair, nullptr, nullptr, dyn);
+				const auto state = feet.Apply(pose, left, right, {}, { .contactL = 1, .contactR = 1, .deltaTime = dt,
+					.cfg = &ik, .terrain = &stair, .dyn = &dyn });
 				if (i == 1) Check((state.pelvisDynZ < 0) == (profile.pelvisDynamicsScale > 0),
 					"Split stance exercises the selected landing dip");
 				if (i < 0) continue;
@@ -302,11 +303,13 @@ namespace
 				SolveTwoBoneLeg(stride, right, { .10f, .05f, height });
 				auto pose = stride;
 				root.pos.y = 0.f;
-				ctrl.Apply(pose, left, right, root, 0, 0, 5.f, 5.f, 1.f / 60.f, cfg);
+				ctrl.Apply(pose, left, right, root, { .actualSpeedMps = 5.f, .effectiveClipSpeedMps = 5.f,
+					.deltaTime = 1.f / 60.f, .cfg = &cfg });
 				const auto pin = ComputeLegFk(pose, right).footPos;
 				root.pos.y = .06f;
 				pose = stride;
-				ctrl.Apply(pose, left, right, root, 0, 0, 5.f, 5.f, 1.f / 60.f, cfg);
+				ctrl.Apply(pose, left, right, root, { .actualSpeedMps = 5.f, .effectiveClipSpeedMps = 5.f,
+					.deltaTime = 1.f / 60.f, .cfg = &cfg });
 				const float drift = LengthXY(TransformPoint(root, ComputeLegFk(pose, right).footPos) - pin);
 				Check(height < .13f ? drift < .01f : drift > .05f, "Crossover anticipates a low plant without trapping the swing");
 			}
@@ -330,7 +333,8 @@ namespace
 			auto pose = stride;
 			for (int i = 0; i < 2; ++i) {
 				pose = stride;
-				ctrl.Apply(pose, left, right, root, 0, 0, 1.09f, 1.09f, dt, cfg);
+				ctrl.Apply(pose, left, right, root, { .actualSpeedMps = 1.09f, .effectiveClipSpeedMps = 1.09f,
+					.deltaTime = dt, .cfg = &cfg });
 			}
 			const auto pin = TransformPoint(root, ComputeLegFk(pose, right).footPos);
 			Check(ctrl.WalkSupport() == 1, "Walk detects a low right heel before the clip contact flag");
@@ -341,7 +345,7 @@ namespace
 				root.pos.x = std::min(0.10f, 0.01f * (i + 1));
 				pose = i < 4 ? stride : basePose;
 				cfg.walkStop.framesLeft = i < 4 ? -1.0f : std::max(0.0f, (32 - i) * 0.5f);
-				ctrl.Apply(pose, left, right, root, 1, 1, 0, 0, dt, cfg);
+				ctrl.Apply(pose, left, right, root, { .contactL = 1, .contactR = 1, .deltaTime = dt, .cfg = &cfg });
 				worst = std::max(worst, LengthXY(TransformPoint(root, ComputeLegFk(pose, right).footPos) - pin));
 			}
 			Check(worst < 0.01f && std::abs(TransformPoint(root, ComputeLegFk(pose, left).footPos).x - pin.x) < 0.05f,
@@ -353,7 +357,7 @@ namespace
 				for (int i = 0; i < 25; ++i) {
 					auto next = basePose;
 					if (jump) interrupted.ApplyAirborneRelease(next, left, right, root, dt);
-					else interrupted.Apply(next, left, right, root, 0, 0, 0, 0, dt, {});
+					else interrupted.Apply(next, left, right, root, { .deltaTime = dt });
 					const auto current = ComputeLegFk(next, right).footPos;
 					step = std::max(step, LengthXY(current - prev));
 					prev = current;
@@ -381,7 +385,8 @@ namespace
 				auto stride = basePose;
 				stride[left.com].pos[2] -= 0.10f;
 				SolveTwoBoneLeg(stride, right, { sample.x, sample.y + 0.10f, 0.12f });
-				ctrl.Apply(stride, left, right, root, 0, 1, 1.09f, 1.09f, dt, cfg);
+				ctrl.Apply(stride, left, right, root, { .contactR = 1, .actualSpeedMps = 1.09f,
+					.effectiveClipSpeedMps = 1.09f, .deltaTime = dt, .cfg = &cfg });
 			}
 			// Also cover a restart just before the authored contact marker.
 			cfg.walkStop = { .hold = true, .framesLeft = 18.0f };
@@ -390,7 +395,7 @@ namespace
 			for (int i = 0; i < 60; ++i) {
 				auto pose = basePose;
 				cfg.walkStop.framesLeft = std::max(sample.heading > 3.0f ? 2.0f : 0.0f, 18.0f - 0.5f * i);
-				ctrl.Apply(pose, left, right, root, 1, 1, 0, 0, dt, cfg);
+				ctrl.Apply(pose, left, right, root, { .contactL = 1, .contactR = 1, .deltaTime = dt, .cfg = &cfg });
 			}
 			Check(ctrl.WalkSupport() == 1, "Right support established before the recorded restart");
 			cfg.lockStrength = 1.0f;
@@ -402,7 +407,8 @@ namespace
 				// The capsule moves about 16 cm in the first 0.31 seconds.
 				root.pos = root.row1 * (0.10f + 1.65f * t * t);
 				auto pose = basePose;
-				ctrl.Apply(pose, left, right, root, 0, 1, 3.3f * t, 0, dt, cfg);
+				ctrl.Apply(pose, left, right, root, { .contactR = 1, .actualSpeedMps = 3.3f * t, .deltaTime = dt,
+					.cfg = &cfg });
 				drift = std::max(drift, LengthXY(TransformPoint(root, ComputeLegFk(pose, right).footPos) - anchor));
 			}
 			std::printf("  Right walk restart at %.2f rad: %.2f cm support drift\n", sample.heading, 100 * drift);
@@ -413,7 +419,7 @@ namespace
 				for (int i = 0; i < 40; ++i) {
 					pose = basePose;
 					if (jump) interrupted.ApplyAirborneRelease(pose, left, right, root, dt);
-					else interrupted.Apply(pose, left, right, root, 0, 0, 0, 0, dt, {});
+					else interrupted.Apply(pose, left, right, root, { .deltaTime = dt });
 				}
 				Check(LengthXY(ComputeLegFk(pose, right).footPos - ComputeLegFk(basePose, right).footPos) < 0.003f,
 					"Jumping or cancelling a restart clears its support correction");
@@ -435,13 +441,15 @@ namespace
 			cfg.stopReturnDistance = 0.15f;
 			Transform actor{};
 			auto pose = basePose;
-			auto dbg = ctrl.Apply(pose, left, right, actor, 1.0f, 0.0f, 1.0f, 1.0f, dt, cfg);
+			auto dbg = ctrl.Apply(pose, left, right, actor, { .contactL = 1.0f, .actualSpeedMps = 1.0f,
+				.effectiveClipSpeedMps = 1.0f, .deltaTime = dt, .cfg = &cfg });
 			Check(dbg.lockedL, "Acquire reachable braking foot");
 			for (int i = 1; i <= hz / 2; ++i) {
 				pose = basePose;
 				actor.pos.y = std::min(0.15f, i * dt);
 				const float speed = actor.pos.y < 0.15f ? 1.0f : 0.0f;
-				ctrl.Apply(pose, left, right, actor, 1.0f, 1.0f, speed, speed, dt, cfg);
+				ctrl.Apply(pose, left, right, actor, { .contactL = 1.0f, .contactR = 1.0f, .actualSpeedMps = speed,
+					.effectiveClipSpeedMps = speed, .deltaTime = dt, .cfg = &cfg });
 				const auto ankle = TransformPoint(actor, ComputeLegFk(pose, left).footPos);
 				Check(LengthXY(ankle - anchor) < 0.001f, "Support stays planted as the trailing foot descends");
 				Check(LengthXY(ComputeLegFk(pose, right).footPos - ComputeLegFk(basePose, right).footPos) < 0.001f,
@@ -452,7 +460,7 @@ namespace
 				pose = basePose;
 				pose[left.com].pos[1] -= 0.15f * progress;
 				cfg.stopReturnDistance = 0.15f * (1.0f - progress);
-				dbg = ctrl.Apply(pose, left, right, actor, 0.0f, 1.0f, 0.0f, 0.0f, dt, cfg);
+				dbg = ctrl.Apply(pose, left, right, actor, { .contactR = 1.0f, .deltaTime = dt, .cfg = &cfg });
 				const auto ankle = TransformPoint(actor, ComputeLegFk(pose, left).footPos);
 				Check(!dbg.lockedL && !dbg.lockedR && LengthXY(ankle - anchor) < 0.002f,
 					"Toe-off follows the authored return without a forward kick");
@@ -463,7 +471,7 @@ namespace
 					idle.lockStrength = 0.0f;
 					for (int j = 0; j < hz / 2; ++j) {
 						pose = basePose;
-						interrupted.Apply(pose, left, right, actor, 0.0f, 1.0f, 0.0f, 0.0f, dt, idle);
+						interrupted.Apply(pose, left, right, actor, { .contactR = 1.0f, .deltaTime = dt, .cfg = &idle });
 					}
 					Check(LengthXY(ComputeLegFk(pose, left).footPos - anchor) < 0.002f,
 						"Interrupted stop releases the remaining correction without further clip samples");
@@ -489,7 +497,8 @@ namespace
 				const float height = i < 0 ? .10f : i == 0 ? .15f : .18f;
 				SolveTwoBoneLeg(pose, left, { -.10f, 0.f, height });
 				root.pos.x = std::clamp(.40f + i * .02f, 0.f, .40f);
-				ctrl.Apply(pose, left, right, root, i < 0 ? 1.f : 0.f, 0.f, 5.f, 5.f, .02f, cfg);
+				ctrl.Apply(pose, left, right, root, { .contactL = i < 0 ? 1.f : 0.f, .actualSpeedMps = 5.f,
+					.effectiveClipSpeedMps = 5.f, .deltaTime = .02f, .cfg = &cfg });
 				const auto next = TransformPoint(root, ComputeLegFk(pose, left).footPos);
 				if (i == -25) pin = next;
 				if (i == -1) Check(LengthXY(next - pin) < .02f, "A loaded sprint foot holds its plant");
@@ -511,7 +520,8 @@ namespace
 			for (int step = 0; step < 10; ++step) {
 				auto pose = basePose;
 				actorWorld.pos = { 0.0f, 0.020f * static_cast<float>(step), 0.0f };
-				ctrl.Apply(pose, left, right, actorWorld, 1.0f, 0.0f, 1.5f, 1.5f, 1.0f / 60.0f);
+				ctrl.Apply(pose, left, right, actorWorld, { .contactL = 1.0f, .actualSpeedMps = 1.5f,
+					.effectiveClipSpeedMps = 1.5f, .deltaTime = 1.0f / 60.0f });
 				const LegFkSnapshot fk = ComputeLegFk(pose, left);
 				const Vec3 footW = TransformPoint(actorWorld, fk.footPos);
 				if (step == 0) {
@@ -535,7 +545,8 @@ namespace
 				for (int s = 0; s < 16; ++s) {
 					auto pose = basePose;
 					aw.pos = { 0.0f, 0.03f * static_cast<float>(s), 0.0f };  // reaches 0.45m (crosses 0.25m tether at s=9)
-					const auto dbg = ctrl2.Apply(pose, left, right, aw, 1.0f, 0.0f, 3.0f, 3.0f, 1.0f / 60.0f);
+					const auto dbg = ctrl2.Apply(pose, left, right, aw, { .contactL = 1.0f, .actualSpeedMps = 3.0f,
+						.effectiveClipSpeedMps = 3.0f, .deltaTime = 1.0f / 60.0f });
 					const LegFkSnapshot fk = ComputeLegFk(pose, left);
 					if (s > 0) {
 						const float stepJump = LengthXY(fk.footPos - prevFoot);
@@ -549,10 +560,12 @@ namespace
 				// Now simulate foot lift (contact=0) then fresh plant (contact=1): must acquire cleanly!
 				for (int s = 0; s < 8; ++s) {
 					auto pose = basePose;
-					ctrl2.Apply(pose, left, right, aw, 0.0f, 0.0f, 3.0f, 3.0f, 1.0f / 60.0f);
+					ctrl2.Apply(pose, left, right, aw, { .actualSpeedMps = 3.0f, .effectiveClipSpeedMps = 3.0f,
+						.deltaTime = 1.0f / 60.0f });
 				}
 				auto pose = basePose;
-				const auto dbgRe = ctrl2.Apply(pose, left, right, aw, 1.0f, 0.0f, 3.0f, 3.0f, 1.0f / 60.0f);
+				const auto dbgRe = ctrl2.Apply(pose, left, right, aw, { .contactL = 1.0f, .actualSpeedMps = 3.0f,
+					.effectiveClipSpeedMps = 3.0f, .deltaTime = 1.0f / 60.0f });
 				Check(dbgRe.lockedL, "Foot cleanly acquires a new pin after lifting into swing");
 			}
 
@@ -938,7 +951,8 @@ namespace
 				Transform aw{};
 				auto pose = basePose;
 				const LegFkSnapshot beforeL = ComputeLegFk(pose, left);
-				const auto dbg = ctrl3.Apply(pose, left, right, aw, 0.0f, 0.0f, 4.25f, 4.25f, 1.0f / 60.0f, {}, { 0.0f, 1.0f, 0.0f });
+				const auto dbg = ctrl3.Apply(pose, left, right, aw, { .actualSpeedMps = 4.25f,
+					.effectiveClipSpeedMps = 4.25f, .deltaTime = 1.0f / 60.0f });
 				const LegFkSnapshot afterL = ComputeLegFk(pose, left);
 				const float swingDelta = Length(afterL.footPos - beforeL.footPos);
 				std::printf("  Calibrated jog (4.25 vs 4.25 m/s) -> strideScale=%.3fx, swingDelta=%.4f mm\n",
@@ -954,13 +968,15 @@ namespace
 				for (int s = 0; s < 4; ++s) {
 					auto p = basePose;
 					awRel.pos = { 0.0f, 0.02f * static_cast<float>(s), 0.0f };
-					ctrlRel.Apply(p, left, right, awRel, 1.0f, 0.0f, 4.25f, 4.25f, 1.0f / 60.0f);
+					ctrlRel.Apply(p, left, right, awRel, { .contactL = 1.0f, .actualSpeedMps = 4.25f,
+						.effectiveClipSpeedMps = 4.25f, .deltaTime = 1.0f / 60.0f });
 				}
 				float prevOff = 999.0f;
 				for (int s = 4; s < 14; ++s) {
 					auto p = basePose;
 					awRel.pos = { 0.0f, 0.06f + 0.071f * static_cast<float>(s - 3), 0.0f };  // 4.25 m/s!
-					ctrlRel.Apply(p, left, right, awRel, 0.0f, 0.0f, 4.25f, 4.25f, 1.0f / 60.0f);
+					ctrlRel.Apply(p, left, right, awRel, { .actualSpeedMps = 4.25f, .effectiveClipSpeedMps = 4.25f,
+						.deltaTime = 1.0f / 60.0f });
 					const LegFkSnapshot fkNow = ComputeLegFk(p, left);
 					const float off = LengthXY(fkNow.footPos - beforeL.footPos);
 					Check(off <= prevOff + 1e-4f, "Unlocked running foot decays strictly monotonically (zero receding-pin rubber-band)");
@@ -977,7 +993,8 @@ namespace
 				FootLockController::DebugState dbgLow{};
 				for (int s = 0; s < 30; ++s) {
 					auto p = basePose;
-					dbgLow = ctrlLowSpd.Apply(p, left, right, awLow, 0.0f, 0.0f, 0.20f, 2.50f, 1.0f / 60.0f);
+					dbgLow = ctrlLowSpd.Apply(p, left, right, awLow, { .actualSpeedMps = 0.20f,
+						.effectiveClipSpeedMps = 2.50f, .deltaTime = 1.0f / 60.0f });
 				}
 				std::printf("  Low-speed stride compression (0.20 vs 2.50 m/s) -> strideScale=%.3fx\n", dbgLow.strideScale);
 				Check(dbgLow.strideScale < 0.45f, "Low-speed mismatch compresses horizontal stride cleanly (< 0.45x instead of 1.00x)");
@@ -988,10 +1005,10 @@ namespace
 				BlendStack bs;
 				bs.PushClip(0, 0.0f, true, 2.0f, 1.0f, 0.20f);
 				Check(bs.ActiveCount() == 1, "BlendStack has 1 active slot after initial push");
-				bs.Advance(0.10f, 1.0f);
+				bs.AdvanceSlots(0.10f);
 				bs.PushClip(1, 0.5f, false, 1.5f, 1.0f, 0.20f);
 				Check(bs.ActiveCount() == 2, "BlendStack holds outgoing + incoming slots concurrently");
-				bs.Advance(0.10f, 1.0f);  // midpoint u=0.5 -> both slots at ~0.5 weight AND clip 0 kept advancing to 0.20s!
+				bs.AdvanceSlots(0.10f);  // midpoint u=0.5 -> both slots at ~0.5 weight AND clip 0 kept advancing to 0.20s!
 				float wSum = 0.0f;
 				float tClip0 = -1.0f;
 				for (const auto& s : bs.Slots()) {
@@ -1001,7 +1018,7 @@ namespace
 				}
 				Check(std::abs(wSum - 1.0f) < 1e-4f, "BlendStack weights remain normalized to 1.0");
 				Check(std::abs(tClip0 - 0.20f) < 1e-3f, "BlendStack outgoing clip continues advancing while fading out");
-				bs.Advance(0.12f, 1.0f);  // past 0.20s blendDuration -> old slot cleanly pruned
+				bs.AdvanceSlots(0.12f);  // past 0.20s blendDuration -> old slot cleanly pruned
 				Check(bs.ActiveCount() == 1 && bs.PrimarySlot()->clipIndex == 1, "BlendStack prunes faded-out clip cleanly");
 			}
 
@@ -1178,7 +1195,8 @@ namespace
 					FootLockController::DebugState dbg{};
 					for (int s = 0; s < 30; ++s) {
 						pose = basePose;
-						dbg = ctrlStair.Apply(pose, left, right, aw, 1.0f, 1.0f, 0.0f, 0.0f, 1.0f / 60.0f, {}, { 0.0f, 1.0f, 0.0f }, stair);
+						dbg = ctrlStair.Apply(pose, left, right, aw, { .contactL = 1.0f, .contactR = 1.0f,
+							.deltaTime = 1.0f / 60.0f, .terrain = &stair });
 					}
 					const LegFkSnapshot fkL = ComputeLegFk(pose, left);
 					const LegFkSnapshot fkR = ComputeLegFk(pose, right);
@@ -1207,7 +1225,8 @@ namespace
 					auto pose = basePose;
 					for (int s = 0; s < 30; ++s) {
 						pose = basePose;
-						ctrlRamp.Apply(pose, left, right, aw, 1.0f, 1.0f, 0.0f, 0.0f, 1.0f / 60.0f, {}, { 0.0f, 1.0f, 0.0f }, ramp);
+						ctrlRamp.Apply(pose, left, right, aw, { .contactL = 1.0f, .contactR = 1.0f,
+							.deltaTime = 1.0f / 60.0f, .terrain = &ramp });
 					}
 					const LegFkSnapshot fkL = ComputeLegFk(pose, left);
 					const LegFkSnapshot fkR = ComputeLegFk(pose, right);
@@ -1237,7 +1256,8 @@ namespace
 					flat.left = { true, 0.0f, { 0.0f, 0.0f, 1.0f } };
 					flat.right = { true, 0.0f, { 0.0f, 0.0f, 1.0f } };
 					auto pose = basePose;
-					ctrlFlat.Apply(pose, left, right, aw, 0.0f, 0.0f, 4.25f, 4.25f, 1.0f / 60.0f, {}, { 0.0f, 1.0f, 0.0f }, flat);
+					ctrlFlat.Apply(pose, left, right, aw, { .actualSpeedMps = 4.25f, .effectiveClipSpeedMps = 4.25f,
+						.deltaTime = 1.0f / 60.0f, .terrain = &flat });
 					const LegFkSnapshot afterL = ComputeLegFk(pose, left);
 					Check(Length(afterL.footPos - baseL.footPos) < 1e-4f,
 						"Valid flat-ground terrain raycast leaves unlocked running swing legs 100% pure GASP FK");
@@ -1255,7 +1275,8 @@ namespace
 					for (int s = 0; s < 12; ++s) {
 						auto p = basePose;
 						aw.pos = { 0.0f, 0.012f * static_cast<float>(s), 0.0f };
-						(void)ctrlStop.Apply(p, left, right, aw, 1.0f, 1.0f, 0.2f, 0.2f, 1.0f / 60.0f);
+						(void)ctrlStop.Apply(p, left, right, aw, { .contactL = 1.0f, .contactR = 1.0f,
+							.actualSpeedMps = 0.2f, .effectiveClipSpeedMps = 0.2f, .deltaTime = 1.0f / 60.0f });
 					}
 					// Now come to a complete stop (speed=0) and release R_Foot (contactR=0.0, low clearance),
 					// wait for release offset to decay completely, then re-acquire R_Foot (contactR=1.0).
@@ -1266,7 +1287,8 @@ namespace
 					for (int s = 0; s < 35; ++s) {
 						auto p = basePose;
 						const float cR = (s < 22) ? 0.0f : 1.0f;
-						const auto dbg = ctrlStop.Apply(p, left, right, aw, 1.0f, cR, 0.0f, 0.0f, 1.0f / 60.0f);
+						const auto dbg = ctrlStop.Apply(p, left, right, aw, { .contactL = 1.0f, .contactR = cR,
+							.deltaTime = 1.0f / 60.0f });
 						peakDropCm = std::max(peakDropCm, dbg.pelvisDrop * 100.0f);
 						if (s >= 1 && s < 22 && !dbg.lockedR) {
 							sawRUnlocked = true;
@@ -2149,12 +2171,14 @@ namespace
 					LegFkSnapshot prevFk{};
 					for (int s = 0; s < 12; ++s) {
 						auto p = pAxis;
-						(void)ctrlAxis.Apply(p, left, right, aw, 0.0f, 0.0f, 0.35f, 2.5f, dt, {}, { 0.0f, 1.0f, 0.0f });
+						(void)ctrlAxis.Apply(p, left, right, aw, { .actualSpeedMps = 0.35f, .effectiveClipSpeedMps = 2.5f,
+							.deltaTime = dt });
 						prevFk = ComputeLegFk(p, left);
 					}
 					// Abruptly flip incoming strideDirLocal by 90 deg to (+1, 0, 0) in a single frame!
 					auto pFlip = pAxis;
-					(void)ctrlAxis.Apply(pFlip, left, right, aw, 0.0f, 0.0f, 0.36f, 2.5f, dt, {}, { 1.0f, 0.0f, 0.0f });
+					(void)ctrlAxis.Apply(pFlip, left, right, aw, { .actualSpeedMps = 0.36f, .effectiveClipSpeedMps = 2.5f,
+						.deltaTime = dt, .strideDirLocal = { 1.0f, 0.0f, 0.0f } });
 					const LegFkSnapshot afterFlip = ComputeLegFk(pFlip, left);
 					const float footSnapM = Length(afterFlip.footPos - prevFk.footPos);
 					std::printf("  StrideWarping 90-deg axis flip 1-frame foot delta: %.2f cm\n", footSnapM * 100.0f);
@@ -2206,7 +2230,8 @@ namespace
 						std::vector<InertialPoseJoint> disp;
 						for (int s = 0; s < 40; ++s) {
 							idleInert.Update(basePose, dt, disp, false);
-							(void)ctrlIdleEntry.Apply(disp, left, right, awIdle, 1.0f, 1.0f, 0.0f, 0.0f, dt, idleCfg, { 0.0f, 1.0f, 0.0f }, flat);
+							(void)ctrlIdleEntry.Apply(disp, left, right, awIdle, { .contactL = 1.0f, .contactR = 1.0f,
+								.deltaTime = dt, .cfg = &idleCfg, .terrain = &flat });
 						}
 						const LegFkSnapshot settledL = ComputeLegFk(disp, left);
 						const LegFkSnapshot settledR = ComputeLegFk(disp, right);
@@ -2224,7 +2249,8 @@ namespace
 						FootLockController::DebugState dbgStairIdle{};
 						for (int s = 0; s < 30; ++s) {
 							disp = basePose;
-							dbgStairIdle = ctrlIdleEntry.Apply(disp, left, right, awIdle, 1.0f, 1.0f, 0.0f, 0.0f, dt, idleCfg, { 0.0f, 1.0f, 0.0f }, stairIdle);
+							dbgStairIdle = ctrlIdleEntry.Apply(disp, left, right, awIdle, { .contactL = 1.0f,
+								.contactR = 1.0f, .deltaTime = dt, .cfg = &idleCfg, .terrain = &stairIdle });
 						}
 						const LegFkSnapshot stairR = ComputeLegFk(disp, right);
 						Check(dbgStairIdle.pelvisDrop > 0.14f && std::abs(stairR.footPos.z - (gaspIdleR.footPos.z - 0.18f)) < 0.004f,
@@ -2238,7 +2264,8 @@ namespace
 						stopPose[left.com].pos[1] += 0.09f;
 						for (int s = 0; s < 6; ++s) {
 							auto p = stopPose;
-							(void)ctrlStopIdle.Apply(p, left, right, awStop, 1.0f, 1.0f, 0.15f, 0.15f, dt);
+							(void)ctrlStopIdle.Apply(p, left, right, awStop, { .contactL = 1.0f, .contactR = 1.0f,
+								.actualSpeedMps = 0.15f, .effectiveClipSpeedMps = 0.15f, .deltaTime = dt });
 						}
 						ctrlStopIdle.SoftReleasePins();
 						LegFkSnapshot prevRel = ComputeLegFk(stopPose, left);
@@ -2246,7 +2273,8 @@ namespace
 						LegFkSnapshot finalRelL{}, finalRelR{};
 						for (int s = 0; s < 30; ++s) {
 							auto p = basePose;
-							(void)ctrlStopIdle.Apply(p, left, right, awStop, 1.0f, 1.0f, 0.0f, 0.0f, dt, idleCfg);
+							(void)ctrlStopIdle.Apply(p, left, right, awStop, { .contactL = 1.0f, .contactR = 1.0f,
+								.deltaTime = dt, .cfg = &idleCfg });
 							finalRelL = ComputeLegFk(p, left);
 							finalRelR = ComputeLegFk(p, right);
 							worstRelStep = std::max(worstRelStep, LengthXY(finalRelL.footPos - prevRel.footPos));
@@ -2272,7 +2300,8 @@ namespace
 						for (int s = 0; s < 5; ++s) {
 							auto p = basePose;
 							awSw.pos = { 0.0f, 0.025f * static_cast<float>(s), 0.0f };
-							(void)ctrlSw.Apply(p, left, right, awSw, 1.0f, 0.0f, 1.5f, 1.5f, dt);
+							(void)ctrlSw.Apply(p, left, right, awSw, { .contactL = 1.0f, .actualSpeedMps = 1.5f,
+								.effectiveClipSpeedMps = 1.5f, .deltaTime = dt });
 						}
 						ctrlSw.SoftReleasePins();
 						bool reacquired = false;
@@ -2280,7 +2309,8 @@ namespace
 						for (int s = 0; s < 12; ++s) {
 							auto p = basePose;
 							awSw.pos.y += 0.025f;
-							const auto dbgSw = ctrlSw.Apply(p, left, right, awSw, 1.0f, 0.0f, 1.5f, 1.5f, dt);
+							const auto dbgSw = ctrlSw.Apply(p, left, right, awSw, { .contactL = 1.0f,
+								.actualSpeedMps = 1.5f, .effectiveClipSpeedMps = 1.5f, .deltaTime = dt });
 							if (dbgSw.lockedL) {
 								reacquired = true;
 								reacquireFrame = s;
@@ -2306,7 +2336,8 @@ namespace
 						FootLockController ctrlCalSwing;
 						Transform awCal{};
 						auto pCal = swingPose;
-						(void)ctrlCalSwing.Apply(pCal, left, right, awCal, 0.0f, 0.0f, 4.25f, 4.25f, dt);
+						(void)ctrlCalSwing.Apply(pCal, left, right, awCal, { .actualSpeedMps = 4.25f,
+							.effectiveClipSpeedMps = 4.25f, .deltaTime = dt });
 						const LegFkSnapshot swingCalAfter = ComputeLegFk(pCal, left);
 						Check(Length(swingCalAfter.footPos - swingBefore.footPos) < 1e-4f,
 							"Calibrated 1.00x running keeps lifted mid-air swing foot 100% untouched GASP FK");
@@ -2316,7 +2347,8 @@ namespace
 						auto pComp = swingPose;
 						for (int s = 0; s < 25; ++s) {
 							pComp = swingPose;
-							(void)ctrlCompSwing.Apply(pComp, left, right, awCal, 0.0f, 0.0f, 0.20f, 2.50f, dt);
+							(void)ctrlCompSwing.Apply(pComp, left, right, awCal, { .actualSpeedMps = 0.20f,
+								.effectiveClipSpeedMps = 2.50f, .deltaTime = dt });
 						}
 						const LegFkSnapshot swingCompAfter = ComputeLegFk(pComp, left);
 						const float origExtent = std::abs(swingBefore.footPos.y - swingBefore.hipsPos.y);
@@ -2334,7 +2366,8 @@ namespace
 						FootLockController::Config floorCfg{};
 						floorCfg.minAnkleFloorZ = 0.095f;
 						floorCfg.lockStrength = 0.0f;
-						(void)ctrlFloor.Apply(dippedPose, left, right, awCal, 0.0f, 0.0f, 1.0f, 1.0f, dt, floorCfg);
+						(void)ctrlFloor.Apply(dippedPose, left, right, awCal, { .actualSpeedMps = 1.0f,
+							.effectiveClipSpeedMps = 1.0f, .deltaTime = dt, .cfg = &floorCfg });
 						const LegFkSnapshot floorAfter = ComputeLegFk(dippedPose, left);
 						Check(floorAfter.footPos.z >= 0.094f,
 							"Grounded minAnkleFloorZ prevents SLERP crossfade ankle dips from penetrating below the floor");
@@ -2346,7 +2379,8 @@ namespace
 						for (int s = 0; s < 16; ++s) {
 							auto p = basePose;
 							awStale.pos = { 0.0f, 0.03f * static_cast<float>(s), 0.0f };
-							(void)ctrlStale.Apply(p, left, right, awStale, 1.0f, 0.0f, 3.0f, 3.0f, dt);
+							(void)ctrlStale.Apply(p, left, right, awStale, { .contactL = 1.0f, .actualSpeedMps = 3.0f,
+								.effectiveClipSpeedMps = 3.0f, .deltaTime = dt });
 						}
 						// Now simulate clip switch while foot stays continuously planted (c=1.0) and capsule slows:
 						ctrlStale.SoftReleasePins();
@@ -2354,7 +2388,8 @@ namespace
 						for (int s = 0; s < 25; ++s) {
 							auto p = basePose;
 							awStale.pos.y += 0.008f;
-							const auto d = ctrlStale.Apply(p, left, right, awStale, 1.0f, 0.0f, 0.50f, 0.50f, dt);
+							const auto d = ctrlStale.Apply(p, left, right, awStale, { .contactL = 1.0f,
+								.actualSpeedMps = 0.50f, .effectiveClipSpeedMps = 0.50f, .deltaTime = dt });
 							if (d.lockedL) {
 								reacquiredAfterStale = true;
 								break;
@@ -2363,12 +2398,12 @@ namespace
 						Check(reacquiredAfterStale,
 							"SoftReleasePins clears stale previous-clip awaitingLift so incoming planted foot re-acquires cleanly");
 
-						// (e) Slope-loop (isSlopeClip) mild-ramp pelvis plunge & floor-clearance regression
+						// (e) Slope-loop mild-ramp pelvis plunge & floor-clearance regression
 						//     (locomotion_20261209_170534.csv: Run_Slope_up baked +0.33 m front foot on a mild
 						//     +0.05 m ramp must NOT drive a phantom 20 cm pelvis plunge or let trailing foot clip floor).
 						FootLockController ctrlSlope;
 						FootLockController::Config slopeCfg{};
-						slopeCfg.isSlopeClip = true;
+						slopeCfg.slopeClipWeight = 1.0f;
 						slopeCfg.minAnkleFloorZ = 0.095f;
 						slopeCfg.lockStrength = 0.0f;
 						auto slopePose = basePose;
@@ -2384,8 +2419,9 @@ namespace
 						float minTrailZ = 9.0f;
 						for (int s = 0; s < 15; ++s) {
 							auto p = slopePose;
-							const auto d = ctrlSlope.Apply(p, left, right, awStale, 1.0f, 0.0f, 3.8f, 3.8f, dt, slopeCfg,
-								{ 0.0f, 1.0f, 0.0f }, mildRamp);
+							const auto d = ctrlSlope.Apply(p, left, right, awStale, { .contactL = 1.0f,
+								.actualSpeedMps = 3.8f, .effectiveClipSpeedMps = 3.8f, .deltaTime = dt, .cfg = &slopeCfg,
+								.terrain = &mildRamp });
 							maxSlopePelvisDrop = std::max(maxSlopePelvisDrop, d.pelvisDrop);
 							minTrailZ = std::min(minTrailZ, ComputeLegFk(p, right).footPos.z);
 						}
@@ -2403,15 +2439,18 @@ namespace
 						Transform awPush{};
 						for (int s = 0; s < 4; ++s) {
 							auto p = basePose;
-							(void)ctrlPush.Apply(p, left, right, awPush, 1.0f, 0.0f, 4.0f, 4.0f, dt);
+							(void)ctrlPush.Apply(p, left, right, awPush, { .contactL = 1.0f, .actualSpeedMps = 4.0f,
+								.effectiveClipSpeedMps = 4.0f, .deltaTime = dt });
 						}
 						auto pushOffPose = basePose;
 						Check(SolveTwoBoneLeg(pushOffPose, left, { baseL.footPos.x, baseL.footPos.y - 0.08f, 0.195f }),
 							"Build synthetic ball-of-foot push-off pose (ankle z=0.195m)");
 						auto pHold = pushOffPose;
-						const auto dbgHold = ctrlPush.Apply(pHold, left, right, awPush, 0.98f, 0.0f, 4.0f, 4.0f, dt);
+						const auto dbgHold = ctrlPush.Apply(pHold, left, right, awPush, { .contactL = 0.98f,
+							.actualSpeedMps = 4.0f, .effectiveClipSpeedMps = 4.0f, .deltaTime = dt });
 						auto pToeOff = pushOffPose;
-						const auto dbgToeOff = ctrlPush.Apply(pToeOff, left, right, awPush, 0.22f, 0.0f, 4.0f, 4.0f, dt);
+						const auto dbgToeOff = ctrlPush.Apply(pToeOff, left, right, awPush, { .contactL = 0.22f,
+							.actualSpeedMps = 4.0f, .effectiveClipSpeedMps = 4.0f, .deltaTime = dt });
 						Check(dbgHold.lockedL && !dbgToeOff.lockedL,
 							"Ball-of-foot push-off (z=0.195m, c=0.98) stays locked and unlocks promptly on toe-off (c=0.22)");
 
@@ -2422,24 +2461,28 @@ namespace
 						Transform awPhase{};
 						for (int s = 0; s < 4; ++s) {
 							auto p = basePose;
-							(void)ctrlPhase.Apply(p, left, right, awPhase, 1.0f, 1.0f, 3.0f, 3.0f, dt);
+							(void)ctrlPhase.Apply(p, left, right, awPhase, { .contactL = 1.0f, .contactR = 1.0f,
+								.actualSpeedMps = 3.0f, .effectiveClipSpeedMps = 3.0f, .deltaTime = dt });
 						}
 						// Break both tethers with a 35 cm jump -> both feet enter awaitingLift.
 						awPhase.pos = { 0.0f, 0.35f, 0.0f };
 						{
 							auto p = basePose;
-							(void)ctrlPhase.Apply(p, left, right, awPhase, 1.0f, 1.0f, 3.0f, 3.0f, dt);
+							(void)ctrlPhase.Apply(p, left, right, awPhase, { .contactL = 1.0f, .contactR = 1.0f,
+								.actualSpeedMps = 3.0f, .effectiveClipSpeedMps = 3.0f, .deltaTime = dt });
 						}
 						// Lift left briefly to clear left's awaitingLift and decay both release weights below 0.05,
 						// while keeping right continuously planted (c=1.0) so right stays blocked by awaitingLift!
 						for (int s = 0; s < 45; ++s) {
 							auto p = basePose;
-							(void)ctrlPhase.Apply(p, left, right, awPhase, 0.0f, 1.0f, 3.0f, 3.0f, dt);
+							(void)ctrlPhase.Apply(p, left, right, awPhase, { .contactR = 1.0f, .actualSpeedMps = 3.0f,
+								.effectiveClipSpeedMps = 3.0f, .deltaTime = dt });
 						}
 						FootLockController::DebugState dbgPre{};
 						for (int s = 0; s < 5; ++s) {
 							auto p = basePose;
-							dbgPre = ctrlPhase.Apply(p, left, right, awPhase, 1.0f, 1.0f, 3.0f, 3.0f, dt);
+							dbgPre = ctrlPhase.Apply(p, left, right, awPhase, { .contactL = 1.0f, .contactR = 1.0f,
+								.actualSpeedMps = 3.0f, .effectiveClipSpeedMps = 3.0f, .deltaTime = dt });
 						}
 						Check(dbgPre.lockedL && dbgPre.lockWeightL >= 0.85f && !dbgPre.lockedR,
 							"Before ClearAwaitingLift: left is locked while right remains blocked by stale awaitingLift");
@@ -2447,7 +2490,8 @@ namespace
 						// while right immediately unblocks and acquires a fresh pin!
 						ctrlPhase.ClearAwaitingLift();
 						auto pKeep = basePose;
-						const auto dbgKeep = ctrlPhase.Apply(pKeep, left, right, awPhase, 1.0f, 1.0f, 3.0f, 3.0f, dt);
+						const auto dbgKeep = ctrlPhase.Apply(pKeep, left, right, awPhase, { .contactL = 1.0f,
+							.contactR = 1.0f, .actualSpeedMps = 3.0f, .effectiveClipSpeedMps = 3.0f, .deltaTime = dt });
 						Check(dbgKeep.lockedL && dbgKeep.lockWeightL >= 0.85f && dbgKeep.lockedR,
 							"ClearAwaitingLift preserves active planted stance lock while unblocking stale awaitingLift foot");
 					}
@@ -2561,7 +2605,8 @@ namespace
 					dyn.isHeavyLanding = (impactSpd >= 9.8f);
 					dyn.wearingSpacesuit = suit;
 					dyn.isCombatLowerOnly = combat;
-					const auto dbg = ctrl.Apply(p, left, right, aw, 1.0f, 1.0f, 0.0f, 0.0f, dt, cfg, { 0, 1, 0 }, {}, nullptr, nullptr, dyn);
+					const auto dbg = ctrl.Apply(p, left, right, aw, { .contactL = 1.0f, .contactR = 1.0f, .deltaTime = dt,
+						.cfg = &cfg, .dyn = &dyn });
 					const float dipMm = -dbg.pelvisDynZ * 1000.0f;
 					const LegFkSnapshot fkL = ComputeLegFk(p, left);
 					const LegFkSnapshot fkR = ComputeLegFk(p, right);
@@ -2629,7 +2674,8 @@ namespace
 						dyn.justTouchedDown = (s == 0);
 						dyn.isLandingPose = (s < 24);
 						dyn.impactSpeedMps = 6.6f;
-						const auto dbg = ctrl.Apply(p, left, right, aw, 1.0f, 1.0f, 0.0f, 0.0f, dt, cfg, { 0, 1, 0 }, {}, nullptr, nullptr, dyn);
+						const auto dbg = ctrl.Apply(p, left, right, aw, { .contactL = 1.0f, .contactR = 1.0f,
+							.deltaTime = dt, .cfg = &cfg, .dyn = &dyn });
 						outPeakMm = std::max(outPeakMm, -dbg.pelvisDynZ * 1000.0f);
 						const LegFkSnapshot fkL = ComputeLegFk(p, left);
 						const LegFkSnapshot fkR = ComputeLegFk(p, right);
@@ -2664,8 +2710,8 @@ namespace
 					cfg.pelvisDynamicsScale = strength;
 					PelvisDynamicsInput dyn{};
 					dyn.enabled = true;
-					return ctrl.Apply(p, left, right, aw, contact, 1, 5, 5, dt, cfg,
-						{ 0, 1, 0 }, {}, nullptr, nullptr, dyn).pelvisDynZ;
+					return ctrl.Apply(p, left, right, aw, { .contactL = contact, .contactR = 1, .actualSpeedMps = 5,
+						.effectiveClipSpeedMps = 5, .deltaTime = dt, .cfg = &cfg, .dyn = &dyn }).pelvisDynZ;
 				};
 				for (int i = 0; i < 16; ++i) step(1, 0);
 				step(0, 1);
@@ -2689,7 +2735,8 @@ namespace
 				dyn.gravityScaleG = 1.0f;
 				dyn.inReversalBrake = true;
 				dyn.forwardDecelMps2 = 18.0f;
-				const auto dbg = ctrlBrake.Apply(p, left, right, aw, 1.0f, 1.0f, 2.5f, 2.5f, dt, cfg, { 0, 1, 0 }, {}, nullptr, nullptr, dyn);
+				const auto dbg = ctrlBrake.Apply(p, left, right, aw, { .contactL = 1.0f, .contactR = 1.0f,
+					.actualSpeedMps = 2.5f, .effectiveClipSpeedMps = 2.5f, .deltaTime = dt, .cfg = &cfg, .dyn = &dyn });
 				peakBrakeMm = std::max(peakBrakeMm, -dbg.pelvisDynZ * 1000.0f);
 				const LegFkSnapshot fkL = ComputeLegFk(p, left);
 				maxBrakeFootErrMm = std::max(maxBrakeFootErrMm, std::abs(fkL.footPos.z - baseL.footPos.z) * 1000.0f);
@@ -2700,7 +2747,8 @@ namespace
 				PelvisDynamicsInput dyn{};
 				dyn.enabled = true;
 				dyn.gravityScaleG = 1.0f;
-				const auto dbg = ctrlBrake.Apply(p, left, right, aw, 1.0f, 1.0f, 0.0f, 0.0f, dt, cfg, { 0, 1, 0 }, {}, nullptr, nullptr, dyn);
+				const auto dbg = ctrlBrake.Apply(p, left, right, aw, { .contactL = 1.0f, .contactR = 1.0f, .deltaTime = dt,
+					.cfg = &cfg, .dyn = &dyn });
 				recoveredMm = std::abs(dbg.pelvisDynZ) * 1000.0f;
 			}
 			std::printf("  PelvisBrake 18 m/s^2: peakDip=%.1fmm, footErr=%.2fmm, recovered=%.2fmm\n",
@@ -2723,7 +2771,9 @@ namespace
 					PelvisDynamicsInput dyn{};
 					dyn.enabled = true;
 					dyn.gravityScaleG = gravityG;
-					const auto dbg = ctrlStep.Apply(p, left, right, aw, cL, cR, speed, speed, dt, scfg, { 0, 1, 0 }, {}, nullptr, nullptr, dyn);
+					const auto dbg = ctrlStep.Apply(p, left, right, aw, { .contactL = cL, .contactR = cR,
+						.actualSpeedMps = speed, .effectiveClipSpeedMps = speed, .deltaTime = dt, .cfg = &scfg,
+						.dyn = &dyn });
 					if (s == 0) {
 						Check(std::abs(dbg.pelvisDynZ) < 1e-4f, "Foot-strike detector never emits a phantom frame-0 pulse");
 					}
@@ -2755,7 +2805,8 @@ namespace
 				dyn.justTouchedDown = (s == 0);
 				dyn.isLandingPose = true;
 				dyn.impactSpeedMps = 9.5f;
-				(void)ctrlAir.Apply(pImpact, left, right, aw, 1.0f, 1.0f, 0.0f, 0.0f, dt, cfg, { 0, 1, 0 }, {}, nullptr, nullptr, dyn);
+				(void)ctrlAir.Apply(pImpact, left, right, aw, { .contactL = 1.0f, .contactR = 1.0f, .deltaTime = dt,
+					.cfg = &cfg, .dyn = &dyn });
 			}
 			const float preTakeoffComZ = pImpact[static_cast<std::size_t>(left.com)].pos[2];
 			Check(preTakeoffComZ < idlePose[static_cast<std::size_t>(left.com)].pos[2] - 0.025f,
@@ -2803,7 +2854,8 @@ namespace
 			FootLockController::Config cfg{};
 			cfg.lockStrength = 0.0f;
 			auto pIdle = idlePose;
-			const auto dbg = ctrlIdle.Apply(pIdle, left, right, aw, 1.0f, 1.0f, 0.0f, 0.0f, dt, cfg);
+			const auto dbg = ctrlIdle.Apply(pIdle, left, right, aw, { .contactL = 1.0f, .contactR = 1.0f, .deltaTime = dt,
+				.cfg = &cfg });
 			Check(std::abs(dbg.toeBendDegL) < 0.05f && std::abs(dbg.toeBendDegR) < 0.05f,
 				"Flat Stand_Idle_Loop produces 0.0 deg toe articulation (leaves neutral flat sole untouched)");
 		}
@@ -2842,7 +2894,8 @@ namespace
 						rawMinTipZ = std::min(rawMinTipZ, rawTipZ);
 					}
 
-					const auto dbg = ctrl.Apply(p, left, right, aw, mf.contactL, mf.contactR, speedMps, speedMps, dt, cfg);
+					const auto dbg = ctrl.Apply(p, left, right, aw, { .contactL = mf.contactL, .contactR = mf.contactR,
+						.actualSpeedMps = speedMps, .effectiveClipSpeedMps = speedMps, .deltaTime = dt, .cfg = &cfg });
 
 					Vec3 artToePos, artToeFwd;
 					computeToeState(p, left, artToePos, artToeFwd);
@@ -2907,8 +2960,9 @@ namespace
 					FootLockController::Config cfg{};
 					cfg.followToeRoll = j == 1 && limits.followToeRoll;
 					cfg.maxStrideScale = limits.maxStrideScale;
-					const auto dbg = controllers[j].Apply(p, left, right, world, frame.contactL, frame.contactR,
-						speed, rate * root, 1.0f / 120, cfg);
+					const auto dbg = controllers[j].Apply(p, left, right, world, { .contactL = frame.contactL,
+						.contactR = frame.contactR, .actualSpeedMps = speed, .effectiveClipSpeedMps = rate * root,
+						.deltaTime = 1.0f / 120, .cfg = &cfg });
 					if (j == 1 && i >= 120) {
 						Check(std::abs(dbg.strideScale * rate * root - speed) < 0.01f, "Stride covers ground at reduced cadence");
 						for (const auto& leg : { left, right }) {
@@ -2957,7 +3011,8 @@ namespace
 			const auto runPushPose = samplePose(2, std::clamp(0.15f / runDur, 0.0f, 1.0f));
 			for (int s = 0; s < 16; ++s) {
 				pUp = runPushPose;
-				dbgUp = ctrlUp.Apply(pUp, left, right, aw, 0.10f, 0.10f, 2.5f, 2.5f, dt, cfg, { 0, 1, 0 }, upRamp);
+				dbgUp = ctrlUp.Apply(pUp, left, right, aw, { .contactL = 0.10f, .contactR = 0.10f, .actualSpeedMps = 2.5f,
+					.effectiveClipSpeedMps = 2.5f, .deltaTime = dt, .cfg = &cfg, .terrain = &upRamp });
 			}
 			std::printf("  ToeArticulation 22d uphill push-off: bendL=%+.1fd\n", dbgUp.toeBendDegL);
 			Check(dbgUp.toeBendDegL > 12.0f, "22-deg uphill ramp push-off dorsiflexes L_Toe strongly to clear slope");
@@ -2985,7 +3040,8 @@ namespace
 			FootLockController::DebugState dbgDn{};
 			for (int s = 0; s < 20; ++s) {
 				auto pDn = toeUpPose;
-				dbgDn = ctrlDn.Apply(pDn, left, right, aw, 1.0f, 1.0f, 1.0f, 1.0f, dt, cfg, { 0, 1, 0 }, dnRamp);
+				dbgDn = ctrlDn.Apply(pDn, left, right, aw, { .contactL = 1.0f, .contactR = 1.0f, .actualSpeedMps = 1.0f,
+					.effectiveClipSpeedMps = 1.0f, .deltaTime = dt, .cfg = &cfg, .terrain = &dnRamp });
 			}
 			std::printf("  ToeArticulation 22d downhill planted: bendL=%+.1fd\n", dbgDn.toeBendDegL);
 			Check(dbgDn.toeBendDegL < -3.0f && dbgDn.toeBendDegL >= -13.0f,
@@ -3152,7 +3208,8 @@ namespace
 			capY += spd * dt;
 			aw.pos = { 0.0f, capY, 0.0f };
 
-			(void)fl.Apply(pose, left, right, aw, cL, cR, spd, clipSpd, dt, cfg);
+			(void)fl.Apply(pose, left, right, aw, { .contactL = cL, .contactR = cR, .actualSpeedMps = spd,
+				.effectiveClipSpeedMps = clipSpd, .deltaTime = dt, .cfg = &cfg });
 			const LegFkSnapshot fkR = ComputeLegFk(pose, right);
 			const float legReach = fkR.upperLen + fkR.lowerLen;
 			const float reachR = Length(fkR.footPos - fkR.thighPos) / std::max(legReach, 1e-4f);
@@ -3254,7 +3311,8 @@ namespace
 			FootLockController::DebugState dbg{};
 			for (int s = 0; s < 25; ++s) {
 				auto p = idlePose;
-				dbg = fl.Apply(p, left, right, aw, 1.0f, 1.0f, 3.0f, 3.0f, dt, cfg, { 0, 1, 0 }, stair);
+				dbg = fl.Apply(p, left, right, aw, { .contactL = 1.0f, .contactR = 1.0f, .actualSpeedMps = 3.0f,
+					.effectiveClipSpeedMps = 3.0f, .deltaTime = dt, .cfg = &cfg, .terrain = &stair });
 			}
 			const float dropOnStair = dbg.pelvisDrop;
 			Check(dropOnStair > 0.16f, "Stair split builds ~20 cm pelvisDrop before step-off");
@@ -3268,7 +3326,8 @@ namespace
 			float max1fRebound = 0.0f;
 			for (int s = 0; s < 35; ++s) {
 				auto p = idlePose;
-				dbg = fl.Apply(p, left, right, aw, 1.0f, 1.0f, 3.0f, 3.0f, dt, cfg, { 0, 1, 0 }, flat);
+				dbg = fl.Apply(p, left, right, aw, { .contactL = 1.0f, .contactR = 1.0f, .actualSpeedMps = 3.0f,
+					.effectiveClipSpeedMps = 3.0f, .deltaTime = dt, .cfg = &cfg, .terrain = &flat });
 				max1fRebound = std::max(max1fRebound, std::abs(prevDrop - dbg.pelvisDrop));
 				prevDrop = dbg.pelvisDrop;
 			}
@@ -3289,7 +3348,8 @@ namespace
 			float maxCreviceDrop = 0.0f;
 			for (int s = 0; s < 15; ++s) {
 				auto p = swingPose;
-				const auto d = flCrevice.Apply(p, left, right, aw, 1.0f, 0.0f, 4.2f, 4.2f, dt, cfg, { 0, 1, 0 }, crevice);
+				const auto d = flCrevice.Apply(p, left, right, aw, { .contactL = 1.0f, .actualSpeedMps = 4.2f,
+					.effectiveClipSpeedMps = 4.2f, .deltaTime = dt, .cfg = &cfg, .terrain = &crevice });
 				maxCreviceDrop = std::max(maxCreviceDrop, d.pelvisDrop);
 			}
 			Check(maxCreviceDrop < 0.005f,
@@ -3337,7 +3397,8 @@ namespace
 
 				capY += 6.35f * dt;
 				aw.pos = { 0.0f, capY, 0.0f };
-				const auto dbg = fl.Apply(pose, left, right, aw, cL, cR, 6.35f, cSpd, dt, cfg, { 0, 1, 0 }, {}, nullptr, nullptr, dyn);
+				const auto dbg = fl.Apply(pose, left, right, aw, { .contactL = cL, .contactR = cR, .actualSpeedMps = 6.35f,
+					.effectiveClipSpeedMps = cSpd, .deltaTime = dt, .cfg = &cfg, .dyn = &dyn });
 				minPelDyn = std::min(minPelDyn, dbg.pelvisDynZ);
 				if (highTuck) {
 					++highTuckFrames;
@@ -3425,7 +3486,6 @@ namespace
 						const float crossU = (s >= 80) ? std::clamp(static_cast<float>(s - 80) / 14.0f, 0.0f, 1.0f) : 0.0f;
 						const float slopeW = 1.0f - crossU;
 						sCfg.slopeClipWeight = slopeW;
-						sCfg.isSlopeClip = false;
 
 						const float dur = std::max(sc.DurationSec(), 1e-4f);
 						const float tWrap = std::fmod(clipT, dur);
@@ -3466,8 +3526,9 @@ namespace
 						awS.row0 = { 1, 0, 0 }; awS.row1 = { 0, 1, 0 }; awS.row2 = { 0, 0, 1 };
 						awS.pos = { 0.0f, capY, capZ };
 
-						const auto dbg = flStair.Apply(
-							pose, left, right, awS, cL, cR, 1.46f, cSpd, dt, sCfg, { 0, 1, 0 }, stairTerr, &preL, &preR);
+						const auto dbg = flStair.Apply(pose, left, right, awS, { .contactL = cL, .contactR = cR,
+							.actualSpeedMps = 1.46f, .effectiveClipSpeedMps = cSpd, .deltaTime = dt, .cfg = &sCfg,
+							.terrain = &stairTerr, .preFkL = &preL, .preFkR = &preR });
 
 						const LegFkSnapshot postL = ComputeLegFk(pose, left);
 						const LegFkSnapshot postR = ComputeLegFk(pose, right);
@@ -3610,7 +3671,8 @@ namespace
 			for (int s = 0; s < 30; ++s) {
 				std::vector<InertialPoseJoint> p;
 				samplePose(0, 0.0f, p);
-				const auto dbg = fl.Apply(p, left, right, aw, 1.0f, 1.0f, 0.0f, 0.0f, 1.0f / 60.0f, cfg, { 0, 1, 0 }, stepTerr);
+				const auto dbg = fl.Apply(p, left, right, aw, { .contactL = 1.0f, .contactR = 1.0f,
+					.deltaTime = 1.0f / 60.0f, .cfg = &cfg, .terrain = &stepTerr });
 				const LegFkSnapshot postR = ComputeLegFk(p, right);
 				maxDrop = std::max(maxDrop, dbg.pelvisDrop);
 				minRKneeZ = std::min(minRKneeZ, postR.calfPos.z);
@@ -3664,7 +3726,9 @@ namespace
 					Transform aw{};
 					aw.row0 = { 1, 0, 0 }; aw.row1 = { 0, 1, 0 }; aw.row2 = { 0, 0, 1 };
 					aw.pos = { 0.0f, capY, capZ };
-					const auto dbg = fl.Apply(p, left, right, aw, cL, cR, 1.46f, cSpd, dt, cfg, { 0, 1, 0 }, terr, &preL, &preR);
+					const auto dbg = fl.Apply(p, left, right, aw, { .contactL = cL, .contactR = cR,
+						.actualSpeedMps = 1.46f, .effectiveClipSpeedMps = cSpd, .deltaTime = dt, .cfg = &cfg,
+						.terrain = &terr, .preFkL = &preL, .preFkR = &preR });
 					const LegFkSnapshot postL = ComputeLegFk(p, left);
 					const LegFkSnapshot postR = ComputeLegFk(p, right);
 					outMaxFootZ = std::max(outMaxFootZ, std::max(postL.footPos.z, postR.footPos.z));
@@ -3747,7 +3811,8 @@ namespace
 						} else {
 							t.right.valid = false;
 						}
-						const auto dbg = flCliff.Apply(p, left, right, aw, 1.0f, 1.0f, 0.0f, 0.0f, 1.0f / 60.0f, cCfg, { 0, 1, 0 }, t);
+						const auto dbg = flCliff.Apply(p, left, right, aw, { .contactL = 1.0f, .contactR = 1.0f,
+							.deltaTime = 1.0f / 60.0f, .cfg = &cCfg, .terrain = &t });
 						const LegFkSnapshot postR = ComputeLegFk(p, right);
 						maxCliffDrop = std::max(maxCliffDrop, dbg.pelvisDrop);
 						minOverhangFootZ = std::min(minOverhangFootZ, postR.footPos.z);
@@ -3780,7 +3845,9 @@ namespace
 						TerrainInput t{};
 						t.left.valid = true;  t.left.groundLocalZ = -0.26f;
 						t.right.valid = true; t.right.groundLocalZ = +0.35f;
-						(void)flDesc.Apply(p, left, right, aw, 1.0f, 1.0f, 2.0f, 2.0f, 1.0f / 60.0f, dCfg, { 0, 1, 0 }, t, nullptr, nullptr, brakeDyn);
+						(void)flDesc.Apply(p, left, right, aw, { .contactL = 1.0f, .contactR = 1.0f,
+							.actualSpeedMps = 2.0f, .effectiveClipSpeedMps = 2.0f, .deltaTime = 1.0f / 60.0f, .cfg = &dCfg,
+							.terrain = &t, .dyn = &brakeDyn });
 						const LegFkSnapshot postL = ComputeLegFk(p, left);
 						minDescHipsZ = std::min(minDescHipsZ, postL.hipsPos.z);
 					}
@@ -3896,7 +3963,8 @@ namespace
 					const LegFkSnapshot preR = ComputeLegFk(p, right);
 					Transform aw{};
 					aw.pos.y = 3.83f * s * dt;
-					const auto dbg = ctrl.Apply(p, left, right, aw, mf.contactL, mf.contactR, 3.83f, 3.83f, dt, cfg);
+					const auto dbg = ctrl.Apply(p, left, right, aw, { .contactL = mf.contactL, .contactR = mf.contactR,
+						.actualSpeedMps = 3.83f, .effectiveClipSpeedMps = 3.83f, .deltaTime = dt, .cfg = &cfg });
 					const LegFkSnapshot postL = ComputeLegFk(p, left);
 					const LegFkSnapshot postR = ComputeLegFk(p, right);
 					const LegFkSnapshot pres[2]{ preL, preR };
@@ -4029,14 +4097,16 @@ namespace
 			Transform aw{};
 			auto highPose = idlePose;
 			Check(SolveTwoBoneLeg(highPose, left, { ComputeLegFk(idlePose, left).footPos.x, 0.0f, 0.30f }), "Build high swing pose");
-			const auto d0 = ctrlToe.Apply(highPose, left, right, aw, 0.0f, 0.0f, 3.0f, 3.0f, dt, cfg);
+			const auto d0 = ctrlToe.Apply(highPose, left, right, aw, { .actualSpeedMps = 3.0f,
+				.effectiveClipSpeedMps = 3.0f, .deltaTime = dt, .cfg = &cfg });
 			auto lowSkim = idlePose;
 			const auto baseL = ComputeLegFk(idlePose, left);
 			Check(SolveTwoBoneLeg(lowSkim, left, { baseL.footPos.x, baseL.footPos.y, 0.135f }), "Build low skim pose");
 			const auto lowFk = ComputeLegFk(lowSkim, left);
 			// Pitch toe sharply downward (-35 deg) as in fast turn swing skim.
 			(void)ApplyToeBendActorSpace(lowSkim, left, lowFk.footRot, { 0.0f, 0.0f, 1.0f }, -35.0f * 0.0174532925f);
-			const auto d1 = ctrlToe.Apply(lowSkim, left, right, aw, 0.0f, 0.0f, 3.0f, 3.0f, dt, cfg);
+			const auto d1 = ctrlToe.Apply(lowSkim, left, right, aw, { .actualSpeedMps = 3.0f,
+				.effectiveClipSpeedMps = 3.0f, .deltaTime = dt, .cfg = &cfg });
 			const float toeJumpDeg = std::abs(d1.toeBendDegL - d0.toeBendDegL);
 			std::printf("  ToeArticulation low-skim 1-frame step: %.2f deg\n", toeJumpDeg);
 			Check(toeJumpDeg < 8.5f, "Fast swing low-skim never snaps toe by +17.5 deg in a single frame");
@@ -4054,7 +4124,8 @@ namespace
 			TerrainInput lowT{};
 			lowT.left = { true, -0.07f, { 0, 0, 1 } };
 			auto p0 = swingPose;
-			const auto d0 = ctrlCurb.Apply(p0, left, right, aw, 0.0f, 1.0f, 2.5f, 2.5f, dt, cfg, { 0, 1, 0 }, lowT);
+			const auto d0 = ctrlCurb.Apply(p0, left, right, aw, { .contactR = 1.0f, .actualSpeedMps = 2.5f,
+				.effectiveClipSpeedMps = 2.5f, .deltaTime = dt, .cfg = &cfg, .terrain = &lowT });
 			float prevOff = d0.terrainOffL;
 			float maxStepCm = 0.0f;
 			float minReach = 1.0f;
@@ -4062,7 +4133,8 @@ namespace
 			curbT.left = { true, +0.38f, { 0, 0, 1 } };
 			for (int s = 0; s < 12; ++s) {
 				auto p = swingPose;
-				const auto d = ctrlCurb.Apply(p, left, right, aw, 0.0f, 1.0f, 2.5f, 2.5f, dt, cfg, { 0, 1, 0 }, curbT);
+				const auto d = ctrlCurb.Apply(p, left, right, aw, { .contactR = 1.0f, .actualSpeedMps = 2.5f,
+					.effectiveClipSpeedMps = 2.5f, .deltaTime = dt, .cfg = &cfg, .terrain = &curbT });
 				const auto fk = ComputeLegFk(p, left);
 				maxStepCm = std::max(maxStepCm, std::abs(d.terrainOffL - prevOff) * 100.0f);
 				minReach = std::min(minReach, Length(fk.footPos - fk.thighPos) / (fk.upperLen + fk.lowerLen));
@@ -4127,7 +4199,9 @@ namespace
 					aw.pos = { strideDirLocal.x * actualSpeed * s * dt,
 					           strideDirLocal.y * actualSpeed * s * dt, 0.0f };
 					const float clipSpd = std::max(0.1f, mf.rootSpeedXY * playRate);
-					const auto dbg = ctrl.Apply(p, l, r, aw, mf.contactL, mf.contactR, actualSpeed, clipSpd, dt, cfg, strideDirLocal);
+					const auto dbg = ctrl.Apply(p, l, r, aw, { .contactL = mf.contactL, .contactR = mf.contactR,
+						.actualSpeedMps = actualSpeed, .effectiveClipSpeedMps = clipSpd, .deltaTime = dt, .cfg = &cfg,
+						.strideDirLocal = strideDirLocal });
 					const LegFkSnapshot postL = ComputeLegFk(p, l);
 					const LegFkSnapshot postR = ComputeLegFk(p, r);
 					const LegFkSnapshot pres[2]{ preL, preR };
@@ -4471,7 +4545,9 @@ namespace
 				aw.row0 = { 1, 0, 0 }; aw.row1 = { 0, 1, 0 }; aw.row2 = { 0, 0, 1 };
 				aw.pos = { 0.0f, capY, capZ };
 
-				const auto dbg = fl.Apply(p, left, right, aw, cL, cR, speed, cSpd, dt, cfg, { 0, 1, 0 }, terr, &preL, &preR, dyn);
+				const auto dbg = fl.Apply(p, left, right, aw, { .contactL = cL, .contactR = cR, .actualSpeedMps = speed,
+					.effectiveClipSpeedMps = cSpd, .deltaTime = dt, .cfg = &cfg, .terrain = &terr, .preFkL = &preL,
+					.preFkR = &preR, .dyn = &dyn });
 				const LegFkSnapshot postL = ComputeLegFk(p, left);
 				const LegFkSnapshot postR = ComputeLegFk(p, right);
 
@@ -4643,7 +4719,9 @@ namespace
 				terr.left = sampleStairWithForefoot(0u, preL, cL);
 				terr.right = sampleStairWithForefoot(1u, preR, cR);
 
-				const auto dbg = fl.Apply(p, left, right, aw, cL, cR, speed, cSpd, dt, cfg, { 0, 1, 0 }, terr, &preL, &preR, dyn);
+				const auto dbg = fl.Apply(p, left, right, aw, { .contactL = cL, .contactR = cR, .actualSpeedMps = speed,
+					.effectiveClipSpeedMps = cSpd, .deltaTime = dt, .cfg = &cfg, .terrain = &terr, .preFkL = &preL,
+					.preFkR = &preR, .dyn = &dyn });
 				if (s >= 20) {
 					const LegFkSnapshot postL = ComputeLegFk(p, left);
 					const LegFkSnapshot postR = ComputeLegFk(p, right);
@@ -4745,7 +4823,9 @@ namespace
 					TerrainInput terr{};
 					terr.left  = sampleRamp(0u, preL);
 					terr.right = sampleRamp(1u, preR);
-					(void)fl.Apply(p, left, right, aw, mf.contactL, mf.contactR, 1.69f, mf.rootSpeedXY, dt, cfg, { 0, 1, 0 }, terr, &preL, &preR);
+					(void)fl.Apply(p, left, right, aw, { .contactL = mf.contactL, .contactR = mf.contactR,
+						.actualSpeedMps = 1.69f, .effectiveClipSpeedMps = mf.rootSpeedXY, .deltaTime = dt, .cfg = &cfg,
+						.terrain = &terr, .preFkL = &preL, .preFkR = &preR });
 					if (s >= 20) {
 						auto inspect = [&](const LegChainIndices& ch, float c, float gAnkle) {
 							if (c < 0.70f) return;

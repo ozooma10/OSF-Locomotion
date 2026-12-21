@@ -1181,9 +1181,11 @@ namespace
 				px += step.velX * dt;
 				py += step.velY * dt;
 				const auto state = mover.CapturePredictionState();
-				trajectory.UpdateHistory((i + 180) * dt, px, py, heading, 0.0f, x, y, false, false, query,
-					profile.trajectory, step.inReversalPivot, false, step.committedTurnSign,
-					true, step.velX, step.velY, 1.0f, -1.0f, step.activeTurnSign, dt, &state);
+				trajectory.UpdateHistory({ .timeSec = (i + 180) * dt, .capX = px, .capY = py, .headingRad = heading,
+					.moveX = x, .moveY = y, .inReversalHint = step.inReversalPivot,
+					.committedTurnSign = step.committedTurnSign, .hasAuthVel = true, .authVelX = step.velX,
+					.authVelY = step.velY, .capsuleTurnSign = step.activeTurnSign, .simDtSec = dt,
+					.moverState = &state }, query, profile.trajectory);
 				if (i < rapidStart && state.jogCurveActive) ++curveFrames;
 				if (i >= 0 && i < sweepStart && query.sustainedCurveDir != 0) ++falseArcFrames;
 				if (i == rapidStart - 1) {
@@ -1301,8 +1303,7 @@ namespace
 		for (int i = 0; i < 6; ++i) {
 			t += dt;
 			capY += 4.25f * dt;
-			tp.UpdateHistory(t, 0.0f, capY, 0.0f, 0.0f, 0.0f, 1.0f, false, false, q, {}, false, false, 0.0f,
-				/*hasAuthVel=*/true, 0.0f, 4.25f);
+			tp.UpdateHistory({ .timeSec = t, .capY = capY, .moveY = 1.0f, .hasAuthVel = true, .authVelY = 4.25f }, q);
 		}
 		Check(Near(tp.SmoothedVelY(), 4.25f, 1e-3f),
 			"TrajectoryPredictor uses authoritative SmoothMover velocity at 0ms phase lag when unobstructed");
@@ -1310,8 +1311,7 @@ namespace
 		// Simulate wall block (capsule stops moving for 6 frames while SmoothMover hasn't bled yet):
 		for (int i = 0; i < 6; ++i) {
 			t += dt;
-			tp.UpdateHistory(t, 0.0f, capY, 0.0f, 0.0f, 0.0f, 1.0f, false, false, q, {}, false, false, 0.0f,
-				/*hasAuthVel=*/true, 0.0f, 4.25f);
+			tp.UpdateHistory({ .timeSec = t, .capY = capY, .moveY = 1.0f, .hasAuthVel = true, .authVelY = 4.25f }, q);
 		}
 		Check(tp.SmoothedVelY() < 2.5f,
 			"TrajectoryPredictor wall-honesty guard blends down when physical capsule is pinned against a wall");
@@ -1504,8 +1504,8 @@ namespace
 			const auto brake = BrakeSpring::Begin(speed, 1.0f, feel.mover.brakeSmoothingSec);
 			const float stop = brake.DistanceLeft() * distanceScale;
 			// A first-frame release can arrive before the mover publishes its spring.
-			predictor.UpdateHistory(0, 0, 0, 0, 0, 0, 0, false, false, q, feel.trajectory,
-				false, false, 0, true, 0, speed, 1, 0, 0, 1.0f / 60);
+			predictor.UpdateHistory({ .hasAuthVel = true, .authVelY = speed, .desiredPhysSpeedMps = 0,
+				.simDtSec = 1.0f / 60 }, q, feel.trajectory);
 			Check(Near(q.predictedStopDistM, stop), "First release prediction includes the style's momentum");
 			for (int i = 0; i < 120 && speed > 0; ++i) {
 				const float dt = hz ? 1.0f / hz : (i % 5 == 3 ? 0.05f : 0.008f);
@@ -1521,8 +1521,8 @@ namespace
 				peakDecel = std::max(decel, peakDecel);
 				speed = out.speed;
 				const auto state = mover.CapturePredictionState();
-				predictor.UpdateHistory(time, 0, pos, 0, 0, 0, 0, false, false, q, feel.trajectory,
-					false, false, 0, true, 0, speed, 1, 0, 0, dt, &state);
+				predictor.UpdateHistory({ .timeSec = time, .capY = pos, .hasAuthVel = true, .authVelY = speed,
+					.desiredPhysSpeedMps = 0, .simDtSec = dt, .moverState = &state }, q, feel.trajectory);
 				Check(std::abs(q.predictedStopDistM + pos - stop) < 0.001f,
 					"Live spring snapshot and stop prediction agree within one millimetre");
 				if (i == 2) {
@@ -1726,8 +1726,9 @@ namespace
 			const auto out = smAmp.Step(0.0f, 1.0f, false, false, 0.0f, 0.0f, dt, respProf.mover, false, {}, 1.35f, ampJogKb.targetSpeedMps);
 			tAmp += dt;
 			yAmp += out.velY * dt;
-			tpAmp.UpdateHistory(tAmp, 0.0f, yAmp, 0.0f, 0.0f, 0.0f, 1.0f, false, false, qAmp,
-				respProf.trajectory, false, false, 0.0f, true, out.velX, out.velY, 1.35f, ampJogKb.targetSpeedMps);
+			tpAmp.UpdateHistory({ .timeSec = tAmp, .capY = yAmp, .moveY = 1.0f, .hasAuthVel = true, .authVelX = out.velX,
+				.authVelY = out.velY, .speedScale = 1.35f,
+				.desiredPhysSpeedMps = ampJogKb.targetSpeedMps }, qAmp, respProf.trajectory);
 		}
 		Check(Near(smAmp.Speed(), ampJogKb.targetSpeedMps, 0.01f),
 			"SmoothMover reaches the boosted jog speed under Amp (+35% SpeedMult)");
