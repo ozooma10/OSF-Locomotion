@@ -725,7 +725,7 @@ namespace OSF::Locomotion::Animation
 				HandleBankModeTransition(*m_impl, ctx, localBuf, targetBankMode, prevStampedUpper);
 			}
 
-			// Start smooth upper-body yield/reacquire before SelectAndSampleClips overwrites displayedPose.
+			// Start smooth upper-body yield/reacquire before SelectClip overwrites displayedPose.
 			if (targetBankMode != BankMode::kNone && !lowerBodyOnly && prevMode == DriveMode::kActive) {
 				const bool leaseYieldUpperNow = (ctx.externalLeaseMask & kOSFLease_YieldUpperBody) != 0u;
 				const bool vanillaUpperYieldNow = interactYield.animObjHeld || interactYield.powerCastHeld;
@@ -990,8 +990,8 @@ namespace OSF::Locomotion::Animation
 					.combatMode = combatMode,
 					.lowerBodyOnly = lowerBodyOnly,
 				};
-				Impl::SampledFrame sampled{};
-				sampledClip = m_impl->SelectAndSampleClips(pass, query, sampled);
+				SampledFrame sampled{};
+				sampledClip = m_impl->SelectClip(pass, query, sampled);
 				if (sampledClip) {
 					pendingFootstep = m_impl->ApplyPoseWarpingAndIK(pass, query, *sampledClip, sampled);
 

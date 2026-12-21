@@ -36,6 +36,12 @@ namespace OSF::Locomotion::Animation
 			m_variant = nullptr;
 			airborne.Configure(m_base.Database());
 			BindGroundSelectors();
+			standToCrouchClip = crouchToStandClip = -1;
+			const auto& bound = m_base.Database().clips;
+			for (std::size_t i = 0; i < bound.size(); ++i) {
+				if (!bound[i].isStanceTransition) continue;
+				(bound[i].isCrouch ? standToCrouchClip : crouchToStandClip) = static_cast<std::int32_t>(i);
+			}
 		}
 
 		// Base slots keep their roles across variants. Entry frames and steering

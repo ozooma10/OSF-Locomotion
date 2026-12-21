@@ -1,0 +1,595 @@
+// Drives the shipped clip-selection code (Animation/ClipSelection.cpp) with scripted input
+// on the real banks and compares what it plays with tests/traces/clip_selection.txt.
+//
+//   (no arguments)   check invariants and compare with the recorded trace
+//   --record         rewrite the recorded trace after an intended behavior change
+//   --dump <file>    write every frame at full precision, for comparing two builds
+
+#include "Animation/ClipSelection.h"
+#include "Animation/ClipLoader.h"
+#include "Animation/StopFootLock.h"
+#include "Math/LocomotionMath.h"
+
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <fstream>
+#include <functional>
+#include <numbers>
+#include <sstream>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace
+{
+	using namespace OSF::Locomotion;
+	using namespace OSF::Locomotion::Animation;
+	using Config::FeelPreset;
+	using Matching::QueryFeatures;
+	using Matching::TrajectoryPredictor;
+
+	constexpr float kDt = 1.0f / 60.0f;
+	constexpr const char* kTracePath = "tests/traces/clip_selection.txt";
+	constexpr float kPi = std::numbers::pi_v<float>;
+
+	int g_failures = 0;
+
+	void Fail(const std::string& message)
+	{
+		std::fprintf(stderr, "FAIL: %s\n", message.c_str());
+		++g_failures;
+	}
+
+	struct Bank
+	{
+		Matching::MotionDatabase db;
+		ClipLibrary              clips;
+
+		[[nodiscard]] bool Load(const char* path)
+		{
+			std::string error;
+			std::vector<std::string> files;
+			if (db.LoadFromFile(path, error)) {
+				for (const auto& clip : db.clips) files.push_back(clip.glbRelPath);
+				if (LoadClipLibrary(db.rootDir, files, clips, error)) return true;
+			}
+			Fail(std::string("load ") + path + ": " + error);
+			return false;
+		}
+	};
+
+	struct Banks
+	{
+		Bank holstered;
+		Bank combat;
+	};
+
+	// What the player and the game do on one frame.
+	struct Frame
+	{
+		float moveX = 0.0f;
+		float moveY = 0.0f;
+		float camYaw = 0.0f;
+		bool  sprint = false;
+		bool  walk = false;
+		bool  crouch = false;
+		bool  airborne = false;
+		bool  sliding = false;
+		bool  wallBlocked = false;
+	};
+
+	struct Scenario
+	{
+		const char*                 name;
+		float                       seconds;
+		bool                        combat;
+		std::function<Frame(float)> at;
+	};
+
+	const std::vector<Scenario>& Scenarios()
+	{
+		static const std::vector<Scenario> list{
+			{ "jog_stop", 4.0f, false, [](float t) { return Frame{ .moveY = t > 0.4f && t < 2.4f ? 1.0f : 0.0f }; } },
+			{ "jog_tap", 1.6f, false, [](float t) { return Frame{ .moveY = t > 0.4f && t < 0.55f ? 1.0f : 0.0f }; } },
+			{ "walk_stop", 4.0f, false, [](float t) { return Frame{ .moveY = t > 0.4f && t < 2.4f ? 1.0f : 0.0f, .walk = true }; } },
+			{ "jog_reversal", 5.0f, false, [](float t) {
+				return Frame{ .moveY = t < 0.4f || t > 3.8f ? 0.0f : t < 2.0f ? 1.0f : -1.0f };
+			} },
+			{ "jog_cuts", 5.0f, false, [](float t) {
+				Frame f{};
+				if (t > 0.4f && t < 4.2f) (static_cast<int>(t / 0.9f) % 2 ? f.moveX : f.moveY) = 1.0f;
+				return f;
+			} },
+			{ "camera_arc", 5.0f, false, [](float t) {
+				return Frame{ .moveY = t > 0.4f && t < 4.2f ? 1.0f : 0.0f, .camYaw = t > 1.5f ? (t - 1.5f) * 1.1f : 0.0f };
+			} },
+			{ "sprint_reversal", 5.5f, false, [](float t) {
+				return Frame{ .moveY = t < 0.4f || t > 4.4f ? 0.0f : t < 2.6f ? 1.0f : -1.0f, .sprint = t > 0.8f };
+			} },
+			{ "crouch", 6.0f, false, [](float t) {
+				return Frame{ .moveY = t > 2.2f && t < 3.8f ? 1.0f : 0.0f, .crouch = t > 0.6f && t < 5.0f };
+			} },
+			{ "jog_jump", 4.5f, false, [](float t) {
+				return Frame{ .moveY = t > 0.4f && t < 3.4f ? 1.0f : 0.0f, .airborne = t > 1.8f && t < 2.5f };
+			} },
+			{ "sprint_slide", 5.0f, false, [](float t) {
+				return Frame{ .moveY = t > 0.4f && t < 3.8f ? 1.0f : 0.0f, .sprint = true, .sliding = t > 2.0f && t < 2.8f };
+			} },
+			{ "wall", 3.5f, false, [](float t) {
+				return Frame{ .moveY = t > 0.4f && t < 2.8f ? 1.0f : 0.0f, .wallBlocked = t > 1.6f && t < 2.8f };
+			} },
+			{ "idle_break", 40.0f, false, [](float) { return Frame{}; } },
+			{ "crouch_reversal", 5.0f, false, [](float t) {
+				return Frame{ .moveY = t < 0.4f || t > 3.4f ? 0.0f : t < 2.0f ? 1.0f : -1.0f, .crouch = t < 4.2f };
+			} },
+			{ "crouch_pivot", 5.0f, false, [](float t) {
+				Frame f{ .crouch = t < 4.2f };
+				if (t > 0.8f && t < 0.95f) f.moveY = -1.0f;
+				if (t > 2.4f && t < 2.55f) f.moveX = 1.0f;
+				return f;
+			} },
+			{ "steered_reversal", 5.5f, false, [](float t) {
+				return Frame{ .moveY = t < 0.4f || t > 4.4f ? 0.0f : t < 2.4f ? 1.0f : -1.0f,
+					.camYaw = t > 2.4f ? std::min(t - 2.4f, 1.0f) * 0.9f : 0.0f, .sprint = true };
+			} },
+			{ "idle_jump", 3.5f, false, [](float t) { return Frame{ .airborne = t > 0.6f && t < 1.3f }; } },
+			{ "short_taps", 5.0f, false, [](float t) {
+				Frame f{ .walk = t < 2.0f };
+				if (t > 0.4f && t < 0.45f) f.moveY = 1.0f;
+				if (t > 2.4f && t < 2.45f) f.moveX = 1.0f;
+				return f;
+			} },
+			{ "mashing", 5.0f, false, [](float t) {
+				static constexpr float x[] = { 0, 1, 0, -1, 1, 0, 0, -1 };
+				static constexpr float y[] = { 1, 0, -1, 0, 1, 0, 1, -1 };
+				const int i = static_cast<int>(t / 0.19f) % 8;
+				return t > 0.4f && t < 3.8f ? Frame{ .moveX = x[i], .moveY = y[i], .sprint = t > 2.0f } : Frame{};
+			} },
+			{ "strafe_jump", 4.5f, true, [](float t) {
+				return Frame{ .moveX = t > 0.4f && t < 3.2f ? 1.0f : 0.0f, .airborne = t > 1.6f && t < 2.3f };
+			} },
+			{ "strafe_mashing", 5.0f, true, [](float t) {
+				const int i = static_cast<int>(t / 0.27f) % 4;
+				return t > 0.4f && t < 3.8f ? Frame{ .moveX = i == 0 ? 1.0f : i == 2 ? -1.0f : 0.0f,
+					.moveY = i == 1 ? 1.0f : i == 3 ? -1.0f : 0.0f, .camYaw = t * 0.5f } : Frame{ .camYaw = t < 1 ? t * 0.5f : 1.9f };
+			} },
+			{ "crouch_turn_release", 5.0f, false, [](float t) {
+				return Frame{ .moveY = t < 0.4f || t > 2.3f ? 0.0f : t < 2.0f ? 1.0f : -1.0f, .crouch = t < 4.2f };
+			} },
+			{ "early_sprint_reversal", 5.0f, false, [](float t) {
+				return Frame{ .moveY = t < 0.4f || t > 3.8f ? 0.0f : t < 1.0f || t > 2.6f ? 1.0f : -1.0f, .sprint = true };
+			} },
+			{ "sprint_side_cut", 5.0f, false, [](float t) {
+				Frame f{ .sprint = true };
+				if (t > 0.4f && t < 2.0f) f.moveY = 1.0f;
+				if (t >= 2.0f && t < 3.8f) { f.moveX = 1.0f; f.moveY = -1.0f; }
+				return f;
+			} },
+			{ "strafe", 6.0f, true, [](float t) {
+				Frame f{};
+				if (t > 0.4f && t < 1.6f) f.moveY = 1.0f;
+				else if (t >= 1.6f && t < 2.8f) f.moveX = -1.0f;
+				else if (t >= 2.8f && t < 4.0f) f.moveX = 1.0f;
+				return f;
+			} },
+			{ "strafe_turn", 4.0f, true, [](float t) { return Frame{ .camYaw = t > 0.8f ? kPi * 0.6f : 0.0f }; } },
+			{ "strafe_crouch", 5.0f, true, [](float t) {
+				return Frame{ .moveY = t > 1.8f && t < 3.4f ? -1.0f : 0.0f, .crouch = t > 0.6f && t < 4.2f };
+			} },
+		};
+		return list;
+	}
+
+	// Stands in for the game: moves a capsule with the shipped SmoothMover and feeds each
+	// frame to the shipped trajectory, airborne, slide and clip-selection code.
+	class Player
+	{
+	public:
+		Player(const Banks& banks, FeelPreset preset, bool combat) :
+			m_feel(Config::FeelProfile::MakePreset(preset)),
+			m_combat(combat)
+		{
+			auto holsteredDb = banks.holstered.db;
+			auto holsteredClips = banks.holstered.clips;
+			auto combatDb = banks.combat.db;
+			auto combatClips = banks.combat.clips;
+			state.holsteredBank.BindBase(BankKind::Holstered, std::move(holsteredDb), std::move(holsteredClips));
+			state.combatBank.BindBase(BankKind::Combat, std::move(combatDb), std::move(combatClips));
+			state.holsteredBank.loaded = state.combatBank.loaded = true;
+			const auto& clips = state.holsteredBank.Motion().Clips();
+			state.BindSkeleton(clips);
+			state.idleBreak.Configure(state.holsteredBank.Motion().Database());
+			state.activeBankMode = combat ? BankMode::kCombatLowerBody : BankMode::kHolsteredFullBody;
+
+			const auto names = clips.skeleton->joint_names();
+			for (std::size_t i = 0; i < static_cast<std::size_t>(clips.NumJoints()); ++i) {
+				const auto& rest = clips.restPose[i];
+				auto& joint = m_vanillaPose.emplace_back();
+				std::memcpy(joint.pos, rest.pos, sizeof(joint.pos));
+				std::memcpy(joint.rot, rest.rot, sizeof(joint.rot));
+				if (!combat || BlendTier(Math::ToLower(names[i])) < 2) {
+					m_recordJoints.push_back(static_cast<std::uint16_t>(i));
+				}
+			}
+		}
+
+		[[nodiscard]] const Matching::ClipEntry* Step(const Frame& in)
+		{
+			m_nowSec += kDt;
+			if (in.moveX != m_last.moveX || in.moveY != m_last.moveY) {
+				m_inputChangeNs = static_cast<std::uint64_t>(m_nowSec * 1e9);
+			}
+			m_last = in;
+
+			const float visualHeading = Move(in);
+			QueryFeatures query{};
+			UpdateTrajectory(in, visualHeading, query);
+
+			auto& bank = state.ActiveBank();
+			const auto& db = bank.Motion().Database();
+			const float nextTime = state.localTimeSec + kDt * state.playRate;
+			const AirborneStepResult air = bank.airborne.Update(db, AirInput(in, query), state.currentClip, nextTime);
+			SlideStepResult slide{};
+			if (bank.slide.IsConfigured() && bank.slide.NeedsUpdate(in.sliding)) {
+				slide = bank.slide.Update(db, SlideInputFor(in, query), state.currentClip, nextTime);
+			}
+			return Select(in, visualHeading, air, slide, query);
+		}
+
+		ClipSelectionState state;
+		SampledFrame       sampled{};
+		float              capX = 0.0f;
+		float              capY = 0.0f;
+		float              heading = 0.0f;
+
+	private:
+		[[nodiscard]] float Move(const Frame& in)
+		{
+			const bool active = state.mode == DriveMode::kActive;
+			if (m_combat) {
+				m_move = m_mover.StepStrafe(in.moveX, in.moveY, in.crouch ? 2.0f : 3.75f, in.camYaw, kDt, m_feel.mover,
+					in.crouch, sampled.rootMotion);
+				heading = in.camYaw;
+			} else {
+				m_move = m_mover.Step(in.moveX, in.moveY, in.sprint, in.walk, in.camYaw, heading, kDt, m_feel.mover,
+					in.crouch, sampled.rootMotion);
+				float yaw = m_move.yawVelRadS * kDt;
+				(void)m_move.stopHeading.Resolve(heading, kDt, std::hypot(in.moveX, in.moveY), yaw);
+				heading = Math::Wrap2Pi(heading + yaw);
+			}
+			if (in.wallBlocked) m_move.velX = m_move.velY = 0.0f;
+			capX += m_move.velX * kDt;
+			capY += m_move.velY * kDt;
+			m_mover.ObserveCapsulePosition(capX, capY, kDt, false);
+			m_offsetCw = active ? state.offsetRoot.VisualYawOffsetCw() : 0.0f;
+			if (!active) return heading;
+			return m_combat ? Math::Wrap2Pi(heading + m_offsetCw) : state.offsetRoot.VisualWorldHeading(heading);
+		}
+
+		void UpdateTrajectory(const Frame& in, float visualHeading, QueryFeatures& query)
+		{
+			const auto speeds = state.ActiveBank().Motion().ClipSpeeds();
+			auto cfg = m_feel.trajectory;
+			cfg.walkClipSpeedMps = speeds.walk;
+			cfg.jogClipSpeedMps = speeds.jog;
+			cfg.sprintClipSpeedMps = speeds.sprint;
+			if (m_combat) {
+				state.trajectory.UpdateHistoryStrafe(TrajectoryPredictor::StrafeHistoryInput{
+					.timeSec = m_nowSec,
+					.capX = capX,
+					.capY = capY,
+					.headingRad = heading,
+					.camYawRad = in.camYaw,
+					.moveX = in.moveX,
+					.moveY = in.moveY,
+					.sprintHeld = in.sprint,
+					.walkMode = in.walk,
+					.isCrouching = in.crouch,
+					.hasNativeSpeed = true,
+					.nativeSpeedMps = 3.75f,
+					.offsetRootYawCw = m_offsetCw,
+					.hasAuthVel = true,
+					.authVelX = m_move.velX,
+					.authVelY = m_move.velY,
+					.simDtSec = kDt,
+				}, query, cfg);
+				return;
+			}
+			const auto prediction = m_mover.CapturePredictionState();
+			state.trajectory.UpdateHistory(TrajectoryPredictor::HistoryInput{
+				.timeSec = m_nowSec,
+				.capX = capX,
+				.capY = capY,
+				.headingRad = visualHeading,
+				.camYawRad = in.camYaw,
+				.moveX = in.wallBlocked ? 0.0f : in.moveX,
+				.moveY = in.wallBlocked ? 0.0f : in.moveY,
+				.sprintHeld = in.sprint && !in.crouch,
+				.walkMode = in.walk,
+				.inReversalHint = m_move.inReversalPivot,
+				.isCrouching = in.crouch,
+				.committedTurnSign = m_move.committedTurnSign,
+				.hasAuthVel = true,
+				.authVelX = m_move.velX,
+				.authVelY = m_move.velY,
+				.desiredPhysSpeedMps = m_move.targetSpeed,
+				.capsuleTurnSign = m_move.activeTurnSign,
+				.simDtSec = kDt,
+				.moverState = in.wallBlocked ? nullptr : &prediction,
+				.outgoing = state.ActiveBank().Motion().Database().FindPlayableClip(state.currentClip),
+			}, query, cfg);
+			CarryWalkSupport(query, state.footLock);
+		}
+
+		template <class T>
+		void SetFeet(T& out) const
+		{
+			const auto& feet = state.poseHistory;
+			out.hasLiveFeet3D = feet.valid;
+			if (!feet.valid) return;
+			out.liveLFootY = feet.lFoot.y;
+			out.liveRFootY = feet.rFoot.y;
+			const float left[3]{ feet.lFoot.x, feet.lFoot.y, feet.lFoot.z };
+			const float right[3]{ feet.rFoot.x, feet.rFoot.y, feet.rFoot.z };
+			std::memcpy(out.liveLFootLocal, left, sizeof(left));
+			std::memcpy(out.liveRFootLocal, right, sizeof(right));
+		}
+
+		[[nodiscard]] AirborneInput AirInput(const Frame& in, const QueryFeatures& query)
+		{
+			// A 0.7 s hop: up and down along a parabola.
+			m_airSec = in.airborne ? m_airSec + kDt : 0.0f;
+			AirborneInput out{};
+			out.nowSec = m_nowSec;
+			out.dt = kDt;
+			out.capsuleZ = std::max(0.0f, m_airSec * (0.7f - m_airSec) * 4.9f);
+			out.actualSpeedXY = query.actualSpeedXY;
+			out.desiredSpeedXY = query.desiredSpeedXY;
+			out.hasMoveIntent = query.isMoving;
+			out.walkMode = in.walk;
+			out.sprintHeld = in.sprint;
+			out.isSneaking = in.crouch;
+			out.jumpPressed = in.airborne && m_airSec < 0.1f;
+			out.inReversal = m_combat ? query.strafeReversal : (m_move.inReversalPivot || query.inReversal);
+			out.enteringFromYield = state.mode != DriveMode::kActive;
+			out.inJumpState = in.airborne;
+			out.hasSyncJumpState = true;
+			out.syncJumpState = !in.airborne ? 0 : m_airSec < 0.2f ? 1 : 2;
+			out.hasIsTouchingGround = true;
+			out.isTouchingGround = !in.airborne;
+			out.isInAir = in.airborne;
+			out.hasGroundDistance = in.airborne;
+			out.groundDistanceM = out.capsuleZ;
+			SetFeet(out);
+			return out;
+		}
+
+		[[nodiscard]] SlideInput SlideInputFor(const Frame& in, const QueryFeatures& query) const
+		{
+			SlideInput out{};
+			out.dt = kDt;
+			out.isSliding = in.sliding;
+			out.isSneaking = in.crouch;
+			out.hasMoveIntent = query.isMoving;
+			out.walkMode = in.walk;
+			out.sprintHeld = in.sprint;
+			out.actualSpeedXY = query.actualSpeedXY;
+			out.desiredSpeedXY = query.desiredSpeedXY;
+			out.headingRad = heading;
+			SetFeet(out);
+			return out;
+		}
+
+		[[nodiscard]] const Matching::ClipEntry* Select(
+			const Frame&              in,
+			float                     visualHeading,
+			const AirborneStepResult& air,
+			const SlideStepResult&    slide,
+			QueryFeatures&            query)
+		{
+			(void)state.CopyFootPoseFeatures(query);
+			const float moveX = in.wallBlocked ? 0.0f : in.moveX;
+			const float moveY = in.wallBlocked ? 0.0f : in.moveY;
+			const ClipSelectionInput input{
+				.feelCfg = m_feel,
+				.airStep = air,
+				.slideStep = slide,
+				.nowSec = m_nowSec,
+				.deltaTime = kDt,
+				.capsulePos = { capX, capY, 0.0f },
+				.headingRad = heading,
+				.preVisualHeading = visualHeading,
+				.cameraYawRad = in.camYaw,
+				.moveX = moveX,
+				.moveY = moveY,
+				.moveMag = std::hypot(moveX, moveY),
+				.lastInputChangeNs = m_inputChangeNs,
+				.isSneaking = in.crouch,
+				.effectiveSprint = in.sprint && !in.crouch && std::hypot(moveX, moveY) > 0.08f,
+				.walkMode = in.walk,
+				.inReversalPivot = !m_combat && m_move.inReversalPivot,
+				.combatMode = m_combat,
+				.lowerBodyOnly = m_combat,
+				.wallBlocked = in.wallBlocked,
+				.entryPose = &m_vanillaPose,
+				.recordJoints = m_recordJoints,
+			};
+			return SelectAndSampleClips(state, input, query, sampled);
+		}
+
+		Config::FeelProfile                      m_feel;
+		bool                                     m_combat;
+		Movement::SmoothMover                    m_mover;
+		Movement::SmoothMover::StepOutput        m_move{};
+		std::vector<Matching::InertialPoseJoint> m_vanillaPose;
+		std::vector<std::uint16_t>               m_recordJoints;
+		Frame                                    m_last{};
+		double                                   m_nowSec = 0.0;
+		std::uint64_t                            m_inputChangeNs = 1;
+		float                                    m_offsetCw = 0.0f;
+		float                                    m_airSec = 0.0f;
+	};
+
+	struct Traces
+	{
+		std::ostringstream summary;  // Clip switches and a sample every quarter second.
+		std::ostringstream full;     // Every frame, exact.
+	};
+
+	[[nodiscard]] std::uint64_t PoseHash(const std::vector<Matching::InertialPoseJoint>& pose)
+	{
+		std::uint64_t hash = 14695981039346656037ull;
+		const auto add = [&](const float* values, int count) {
+			for (int i = 0; i < count; ++i) {
+				std::uint32_t bits = 0;
+				std::memcpy(&bits, values + i, sizeof(bits));
+				hash = (hash ^ bits) * 1099511628211ull;
+			}
+		};
+		for (const auto& joint : pose) {
+			add(joint.pos, 3);
+			add(joint.rot, 4);
+		}
+		return hash;
+	}
+
+	void Run(const Banks& banks, const Scenario& scenario, FeelPreset preset, const char* presetName, bool full, Traces& out)
+	{
+		const std::string label = std::string(scenario.name) + "/" + presetName;
+		out.summary << "# " << label << '\n';
+		if (full) out.full << "# " << label << '\n';
+		Player player(banks, preset, scenario.combat);
+		const auto& state = player.state;
+		std::int32_t previous = -1;
+		const int scripted = static_cast<int>(std::lround(scenario.seconds / kDt));
+		const auto idling = [&] {
+			const auto* clip = state.ActiveBank().Motion().Database().FindPlayableClip(state.currentClip);
+			return clip && clip->gait == Matching::ClipGait::kIdle && clip->isLoop;
+		};
+		// Every script ends standing still. Let the last stop or stance change play out.
+		int i = 0;
+		for (; i < scripted || (!idling() && i < scripted + 360); ++i) {
+			const auto* clip = player.Step(scenario.at(static_cast<float>(i) * kDt));
+			if (!clip) return Fail(label + ": no clip on frame " + std::to_string(i));
+			const auto* primary = state.blendStack.PrimarySlot();
+			if (!primary || primary->clipIndex != state.currentClip) {
+				return Fail(label + ": blend stack and current clip disagree on frame " + std::to_string(i));
+			}
+			for (const auto& joint : state.displayedPose) {
+				const float length = joint.rot[0] * joint.rot[0] + joint.rot[1] * joint.rot[1] +
+					joint.rot[2] * joint.rot[2] + joint.rot[3] * joint.rot[3];
+				if (!(std::abs(length - 1.0f) < 0.01f) || !std::isfinite(joint.pos[0] + joint.pos[1] + joint.pos[2])) {
+					return Fail(label + ": invalid pose on frame " + std::to_string(i));
+				}
+			}
+			const auto& s = player.sampled;
+			const auto& rm = s.rootMotion;
+			const bool switched = state.currentClip != previous || s.switchedClip;
+			previous = state.currentClip;
+			char line[512];
+			if (switched || i % 15 == 0) {
+				std::snprintf(line, sizeof(line), "%d %s %.3f %.3f %.3f %.3f %.3f %d\n", i, clip->name.c_str(),
+					state.localTimeSec, state.playRate, s.effectiveRootSpeed, s.offsetRootCw, s.orientWarpCw,
+					static_cast<int>(rm.mode));
+				out.summary << line;
+			}
+			if (full) {
+				std::snprintf(line, sizeof(line),
+					"%d %s %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %d %.9g %d %.9g %d %.9g %.9g %.9g %.9g %016llx\n",
+					i, clip->name.c_str(), state.localTimeSec, state.playRate, s.clipRootSpeed, s.effectiveRootSpeed,
+					s.effectiveYawRateCcw, s.contactL, s.contactR, s.offsetRootCw, s.orientWarpCw,
+					static_cast<int>(rm.mode), rm.speedMps, rm.postApex, rm.yawRateCw, rm.hasYawRate, rm.stopHeadingRad,
+					player.capX, player.capY, player.heading,
+					static_cast<unsigned long long>(PoseHash(state.displayedPose)));
+				out.full << line;
+			}
+		}
+		if (!idling()) Fail(label + ": did not settle to idle");
+	}
+
+	[[nodiscard]] bool SameLine(const std::string& expected, const std::string& actual)
+	{
+		std::istringstream a(expected), b(actual);
+		std::string x, y;
+		while (true) {
+			const bool hasA = static_cast<bool>(a >> x);
+			const bool hasB = static_cast<bool>(b >> y);
+			if (hasA != hasB) return false;
+			if (!hasA) return true;
+			if (x == y) continue;
+			char* endX = nullptr;
+			char* endY = nullptr;
+			const float fx = std::strtof(x.c_str(), &endX);
+			const float fy = std::strtof(y.c_str(), &endY);
+			// Integers and names must match exactly. Allow last-digit rounding in the rest.
+			if (*endX || *endY || x.find('.') == std::string::npos || !(std::abs(fx - fy) <= 0.0021f)) return false;
+		}
+	}
+
+	void Compare(const std::string& actual)
+	{
+		std::ifstream file(kTracePath);
+		if (!file) return Fail(std::string("missing ") + kTracePath + " (create it with --record)");
+		std::istringstream lines(actual);
+		std::string want, got, section;
+		int differences = 0;
+		std::string failedSection;
+		while (true) {
+			const bool hasWant = static_cast<bool>(std::getline(file, want));
+			const bool hasGot = static_cast<bool>(std::getline(lines, got));
+			if (!hasWant && !hasGot) break;
+			if (hasWant && want.starts_with("banks ") && want != got) {
+				return Fail("the motion banks differ from the recorded ones (" + want + " vs " + got +
+					"). Check the change, then use --record");
+			}
+			if (hasWant && want.starts_with("#")) section = want;
+			if (hasWant && hasGot && SameLine(want, got)) continue;
+			if (section != failedSection) {
+				failedSection = section;
+				if (++differences <= 8) {
+					std::fprintf(stderr, "%s\n  recorded: %s\n  now:      %s\n", section.c_str(),
+						hasWant ? want.c_str() : "<end>", hasGot ? got.c_str() : "<end>");
+				}
+			}
+			if (hasWant != hasGot) break;
+		}
+		if (differences) Fail(std::to_string(differences) + " traces changed. If intended, use --record");
+	}
+}
+
+int main(int argc, char** argv)
+{
+	const std::string_view command = argc > 1 ? argv[1] : "";
+	const bool dump = command == "--dump" && argc == 3;
+	if (argc > 1 && !dump && !(command == "--record" && argc == 2)) {
+		std::fprintf(stderr, "Usage: [--record | --dump <file>]\n");
+		return 2;
+	}
+
+	Banks banks;
+	if (!banks.holstered.Load("assets/gasp_holstered/holstered.mmdb") ||
+	    !banks.combat.Load("assets/gasp_combat/combat.mmdb")) {
+		return 1;
+	}
+	Traces traces;
+	traces.summary << "banks " << banks.holstered.db.clips.size() << ' ' << banks.holstered.db.frames.size() << ' '
+	               << banks.combat.db.clips.size() << ' ' << banks.combat.db.frames.size() << '\n';
+	const std::pair<FeelPreset, const char*> presets[] = {
+		{ FeelPreset::kNatural, "natural" }, { FeelPreset::kSmooth, "weighted" }, { FeelPreset::kSnappy, "snappy" }
+	};
+	for (const auto& scenario : Scenarios()) {
+		for (const auto& [preset, name] : presets) Run(banks, scenario, preset, name, dump, traces);
+	}
+
+	if (dump) {
+		std::ofstream(argv[2], std::ios::binary) << traces.full.str();
+	} else if (command == "--record") {
+		if (g_failures == 0) std::ofstream(kTracePath, std::ios::binary) << traces.summary.str();
+	} else {
+		Compare(traces.summary.str());
+	}
+	if (g_failures == 0) std::printf("osf-locomotion-clip-selection-test: PASS\n");
+	return g_failures ? 1 : 0;
+}

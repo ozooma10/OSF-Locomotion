@@ -210,27 +210,19 @@ namespace OSF::Locomotion::Movement
 		return out;
 	}
 
-	void Directional::UpdateRootMotionDrive(
-		RootMotionMode mode,
-		float          speedMps,
-		bool           postApex,
-		float          yawRateCw,
-		bool           hasYawRate,
-		float          stopHeadingRad) noexcept
+	void Directional::UpdateRootMotionDrive(const RootMotionDrive& drive) noexcept
 	{
-		if (mode == RootMotionMode::kNone || !std::isfinite(speedMps) || !std::isfinite(stopHeadingRad)) {
+		if (drive.mode == RootMotionMode::kNone || !std::isfinite(drive.speedMps) || !std::isfinite(drive.stopHeadingRad)) {
 			ClearRootMotionDrive();
 			return;
 		}
 		LARGE_INTEGER nowQpc{};
 		QueryPerformanceCounter(&nowQpc);
 		RootMotionSlot next{};
-		next.drive.mode = mode;
-		next.drive.speedMps = std::clamp(speedMps, 0.0f, 10.0f);
-		next.drive.postApex = postApex;
-		next.drive.yawRateCw = std::isfinite(yawRateCw) ? std::clamp(yawRateCw, -12.0f, 12.0f) : 0.0f;
-		next.drive.hasYawRate = hasYawRate && std::isfinite(yawRateCw);
-		next.drive.stopHeadingRad = stopHeadingRad;
+		next.drive = drive;
+		next.drive.speedMps = std::clamp(drive.speedMps, 0.0f, 10.0f);
+		next.drive.yawRateCw = std::isfinite(drive.yawRateCw) ? std::clamp(drive.yawRateCw, -12.0f, 12.0f) : 0.0f;
+		next.drive.hasYawRate = drive.hasYawRate && std::isfinite(drive.yawRateCw);
 		next.qpc = nowQpc.QuadPart;
 		auto& rt = Runtime();
 		std::scoped_lock rml{ rt.rmLock };

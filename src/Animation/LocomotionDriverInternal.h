@@ -8,33 +8,19 @@
 
 #include "Animation/AerialBodyDynamics.h"
 #include "Animation/AnimPacks.h"
-#include "Animation/BlendSampleCache.h"
-#include "Animation/BlendStack.h"
 #include "Animation/BodyDynamics.h"
-#include "Animation/FootLockIK.h"
+#include "Animation/ClipSelection.h"
 #include "Animation/HandbackFootIK.h"
-#include "Animation/LocomotionBank.h"
 #include "Animation/LocomotionGate.h"
 #include "Animation/LowerBodyMask.h"
 #include "Animation/PackEquipment.h"
-#include "Animation/PoseWarping.h"
 #include "Animation/SlopeEstimator.h"
 #include "Animation/TerrainProbe.h"
 #include "Animation/WallReach.h"
 #include "Animation/WallResponse.h"
 #include "Animation/WallStep.h"
 #include "Audio/FootstepController.h"
-#include "Config/LocomotionConfig.h"
-#include "Matching/IdleBreakScheduler.h"
-#include "Matching/Inertializer.h"
-#include "Matching/MotionDatabase.h"
-#include "Matching/TrajectoryPredictor.h"
-#include "Matching/TurnPhaseMatcher.h"
 #include "Movement/DirectionalMath.h"
-
-#include "ozz/animation/runtime/sampling_job.h"
-#include "ozz/base/maths/simd_math.h"
-#include "ozz/base/maths/soa_transform.h"
 
 #include <algorithm>
 #include <array>
@@ -48,13 +34,6 @@
 
 namespace OSF::Locomotion::Animation
 {
-	enum class DriveMode : std::uint8_t
-	{
-		kInactive = 0,
-		kActive = 1,
-		kReleasing = 2,
-	};
-
 	[[nodiscard]] inline bool IsHeadNeckBoneName(const std::string& lower) noexcept
 	{
 		return lower == "c_neck" ||
@@ -111,62 +90,6 @@ namespace OSF::Locomotion::Animation
 		}
 	};
 
-	// Actor-local foot/hips FK positions and smoothed velocities in unwarped .mmdb feature space.
-	struct FootPoseHistory
-	{
-		bool          valid = false;
-		RigMath::Vec3 lFoot{};
-		RigMath::Vec3 rFoot{};
-		RigMath::Vec3 hips{};
-		RigMath::Vec3 lFootVel{};
-		RigMath::Vec3 rFootVel{};
-		RigMath::Vec3 hipsVel{};
-
-		void Reset() noexcept { *this = {}; }
-
-		void Update(
-			const std::vector<Matching::InertialPoseJoint>& pose,
-			const LegChainIndices&                          left,
-			const LegChainIndices&                          right,
-			float                                           velDt) noexcept
-		{
-			if (!left.Valid() || !right.Valid()) return;
-			const LegFkSnapshot fkL = ComputeLegFk(pose, left);
-			const LegFkSnapshot fkR = ComputeLegFk(pose, right);
-			if (valid && velDt > 1e-3f && velDt < 0.25f) {
-				const float invDt = 1.0f / velDt;
-				const auto blendVel = [invDt](RigMath::Vec3& vel, const RigMath::Vec3& cur, const RigMath::Vec3& prev) noexcept {
-					const float vx = std::clamp((cur.x - prev.x) * invDt, -8.0f, 8.0f);
-					const float vy = std::clamp((cur.y - prev.y) * invDt, -8.0f, 8.0f);
-					const float vz = std::clamp((cur.z - prev.z) * invDt, -8.0f, 8.0f);
-					vel.x += (vx - vel.x) * 0.70f;
-					vel.y += (vy - vel.y) * 0.70f;
-					vel.z += (vz - vel.z) * 0.70f;
-				};
-				blendVel(lFootVel, fkL.footPos, lFoot);
-				blendVel(rFootVel, fkR.footPos, rFoot);
-				blendVel(hipsVel, fkL.hipsPos, hips);
-			} else {
-				lFootVel = {};
-				rFootVel = {};
-				hipsVel = {};
-			}
-			lFoot = fkL.footPos;
-			rFoot = fkR.footPos;
-			hips = fkL.hipsPos;
-			valid = true;
-		}
-
-		void CopyTo(Matching::QueryFeatures& q) const noexcept
-		{
-			q.lFootLocal[0] = lFoot.x; q.lFootLocal[1] = lFoot.y; q.lFootLocal[2] = lFoot.z;
-			q.rFootLocal[0] = rFoot.x; q.rFootLocal[1] = rFoot.y; q.rFootLocal[2] = rFoot.z;
-			q.lFootVel[0] = lFootVel.x; q.lFootVel[1] = lFootVel.y; q.lFootVel[2] = lFootVel.z;
-			q.rFootVel[0] = rFootVel.x; q.rFootVel[1] = rFootVel.y; q.rFootVel[2] = rFootVel.z;
-			q.hipsVel[0] = hipsVel.x; q.hipsVel[1] = hipsVel.y; q.hipsVel[2] = hipsVel.z;
-		}
-	};
-
 	// Two-way external full-body handback cache (Stage 50 ActionOverride / PostLocomotion).
 	struct ExternalHandbackCache
 	{
@@ -215,7 +138,7 @@ namespace OSF::Locomotion::Animation
 	};
 #endif
 
-	struct LocomotionDriver::Impl
+	struct LocomotionDriver::Impl : ClipSelectionState
 	{
 		std::mutex lock;
 
@@ -224,57 +147,19 @@ namespace OSF::Locomotion::Animation
 		AnimPacks                          packs;
 		bool                               selectByState = false;
 		const PackEquipment::TypeKeywords* weaponTypes = nullptr;
-		LocomotionBank                     holsteredBank;
-		LocomotionBank                     combatBank;
-		BankMode                           activeBankMode = BankMode::kNone;
 		BankMode                           releaseBankMode = BankMode::kNone;
 		bool                               lastStampedUpperBody = true;
 		bool                               lastStampedHeadNeck = true;
 		std::unordered_map<std::string, std::uint16_t> ozzJointByLower;
-		std::uint16_t                      comOzzIndex = UINT16_MAX;
 
-		[[nodiscard]] LocomotionBank& ActiveBank() noexcept
-		{
-			return (IsStrafeBankMode(activeBankMode) && combatBank.loaded)
-				? combatBank
-				: holsteredBank;
-		}
+		std::vector<Matching::InertialPoseJoint> livePose;
 
-		[[nodiscard]] const LocomotionBank& ActiveBank() const noexcept
-		{
-			return (IsStrafeBankMode(activeBankMode) && combatBank.loaded)
-				? combatBank
-				: holsteredBank;
-		}
-
-		// Per-slot ozz sampling contexts & SoA scratch (prevents keyframe cursor cache thrashing
-		// during crossfades and blends active BlendStack slots in SIMD SoA before unpacking).
-		std::array<ozz::animation::SamplingJob::Context, BlendStack::kMaxSlots> samplingCtxs;
-		BlendSampleCache                                                        sampleCache;
-		std::array<std::vector<ozz::math::SoaTransform>, BlendStack::kMaxSlots> slotSoa;
-		std::array<std::vector<ozz::math::SimdFloat4>, BlendStack::kMaxSlots>   slotJointWeights;
-		std::vector<std::uint8_t>                                               ozzJointBlendTier;   // 0=lower, 1=spine feather, 2=upper
-		std::vector<ozz::math::SimdFloat4>                                      ozzBlendTierFactor;  // precomputed SIMD (0.0, 0.5, 1.0) per 4 joints
-		std::vector<ozz::math::SoaTransform>                                    blendedSoa;
-		std::vector<Matching::InertialPoseJoint>                                livePose;
-		std::vector<Matching::InertialPoseJoint>                                targetPose;
-		std::vector<Matching::InertialPoseJoint>                                displayedPose;
-
-		// Matching, BlendStack, Dead Blending, Pose Warping, and Foot-Lock IK state.
-		Matching::TrajectoryPredictor  trajectory;
-		Matching::TurnPhaseMatcher     turnPhase;
-		Matching::StopRotation         stopRotation;
 		WallResponse                   wall;
 		JumpHandoff                    jumpHandoff;
 		SlideHandoff                   slideHandoff;
 		WallReach                      wallReach;
 		WallStep                       wallStep;
-		Matching::IdleBreakScheduler   idleBreak;
-		BlendStack                     blendStack;
-		Matching::Inertializer         inertializer;       // post-warp vanilla <-> GASP entry/release Dead-Blending
-		Matching::Inertializer         stackInertializer;  // pre-warp BlendStack slot-eviction Dead-Blending
 		UpperBodyReleaseBlender        upperBodyRelease;
-		OffsetRootBoneController       offsetRoot;
 		AdditiveLeanLibrary            leanLib;
 		AdditiveAimOffsetLibrary       aimOffsetLib;
 		AdditiveLeanAndLookController  leanAndLook;
@@ -285,53 +170,23 @@ namespace OSF::Locomotion::Animation
 		SecondaryMotionDebug           secondaryDbg{};
 		std::array<std::int16_t, Telemetry::kBoneTraceBoneCount> traceOzzJoints{};
 #endif
-		FootLockController             footLock;
 		HandbackFootIK                 handbackFeet;
 		Audio::FootstepController      footstepCtrl;
-		LegChainIndices                leftLegChain{};
-		LegChainIndices                rightLegChain{};
-		SpineChainIndices              spineChain{};
 		WaistBridgeIndices             waistBridge{};
 		UpperBodyChainIndices          upperBodyChain{};
 		GroundedBodyChainIndices       groundedBodyChain{};
 		AerialBodyChainIndices         aerialChain{};
 		ArmClearanceChainIndices       armClearanceChain{};
 		RigBinding                     binding;
-		DriveMode                      mode = DriveMode::kInactive;
 
-		std::int32_t  currentClip = -1;
-		float         localTimeSec = 0.0f;
-		float         playRate = 1.0f;
-		double        lastFrameSec = -1.0;
-		double        lastSearchSec = -1.0;
-		double        lastSwitchSec = -1.0;
-		std::uint64_t lastInputChangeNs = 0;
-
+		double                     lastFrameSec = -1.0;
 		Math::RollingDtSmoother<4> dtSmoother;
-
-		double        zeroInputSinceSec = -1.0;
-		bool          stopDebouncePending = false;
-		bool          prevEffectiveSprint = false;
-		bool          prevWalkMode = false;
-		bool          prevIsSneaking = false;
-		bool          prevSustainedCut90 = false;
-		bool          prevEffectiveReversal = false;
-		bool          prevStrafeReversal = false;
-		bool          prevStrafeCut90 = false;
-		bool          prevIsMoving = false;
-		bool                     standTurnStalled = false;
-		float                    standTurnStartHeading = 0.0f;
-		float                    standTurnStartVisualHeading = 0.0f;
-		float                    standTurnStallHeading = 0.0f;
-		float                    standTurnStallCamYaw = 0.0f;
-		CombatStationaryTurnGate combatTurnGate;
 
 		SlopeEstimator                          slopeEstimator;
 		bool                                    hasPrevLiveFk = false;
 		RigMath::Vec3                           prevLiveLFoot{};
 		RigMath::Vec3                           prevLiveRFoot{};
 		RigMath::Vec3                           prevLiveHips{};
-		FootPoseHistory                         poseHistory{};
 		RigMath::FailedRigBinding               failedRig{};
 		bool                                    rigIncompatible = false;
 		bool                                    warnedIncompatibleRig = false;
@@ -386,27 +241,6 @@ namespace OSF::Locomotion::Animation
 			bool                       lowerBodyOnly = false;
 		};
 
-		struct SampledFrame
-		{
-			float                            clipRootSpeed = 0.0f;
-			float                            effectiveRootSpeed = 0.0f;
-			float                            effectiveYawRateCcw = 0.0f;
-			float                            contactL = 0.0f;
-			float                            contactR = 0.0f;
-			float                            enableWarping = 0.0f;
-			float                            disableAdditiveLeans = 0.0f;
-			float                            offsetRootCw = 0.0f;
-			float                            postVisualHeading = 0.0f;
-			float                            orientWarpCw = 0.0f;
-			float                            desiredWorldYaw = 0.0f;
-			bool                             effectiveReversal = false;
-			bool                             hasMoveInput = false;
-			bool                             entering = false;
-			bool                             combatFreeOrbit = false;
-			bool                             switchedClip = false;
-			Matching::TurnPhaseMatcher::Output turnMatch{};
-		};
-
 		// RigBinding.cpp
 		static float MeasureLegSpan(
 			const std::vector<Matching::InertialPoseJoint>& pose,
@@ -419,12 +253,6 @@ namespace OSF::Locomotion::Animation
 		void CaptureLivePose(const float* localBuf) noexcept;
 		void CaptureExternalHandbackSnapshot(const float* localBuf, double nowSec, float deltaTime) noexcept;
 		void CaptureWaistLivePose(const float* localBuf) noexcept;
-		bool SampleClipIntoSoa(
-			std::size_t                           slotIdx,
-			std::int32_t                          clipIdx,
-			float                                 timeSec,
-			bool                                  interrupted,
-			std::vector<ozz::math::SoaTransform>& outSoa) noexcept;
 		bool StampDisplayedPose(const RE::BGSModelNode* model, float* localBuf,
 			bool stampUpperBody, bool stampHeadNeck,
 			const OSFLocomotionBlackboardV1* replay = nullptr) const noexcept;
@@ -475,7 +303,14 @@ namespace OSF::Locomotion::Animation
 			DriverStatus&                 status) noexcept;
 
 		// ClipSelectionPass.cpp & PoseWarpingPass.cpp
-		[[nodiscard]] const Matching::ClipEntry* SelectAndSampleClips(
+#if OSF_LOCOMOTION_DEV_TELEMETRY
+		void LogSelection(
+			const PosePassInput&           pass,
+			const Matching::QueryFeatures& query,
+			const Matching::ClipEntry&     clip,
+			bool                           stanceChanged) noexcept;
+#endif
+		[[nodiscard]] const Matching::ClipEntry* SelectClip(
 			const PosePassInput&     pass,
 			Matching::QueryFeatures& query,
 			SampledFrame&            out) noexcept;

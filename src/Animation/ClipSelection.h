@@ -1,0 +1,249 @@
+#pragma once
+
+// Engine-free clip selection: chooses the clip for this frame, advances the blend
+// stack, and produces the blended pose before warping and IK. Everything read from
+// the game arrives in ClipSelectionInput. Everything the caller must act on leaves
+// in SampledFrame. ClipSelectionPass.cpp connects both to the engine.
+
+#include "Animation/AirborneController.h"
+#include "Animation/BlendSampleCache.h"
+#include "Animation/BlendStack.h"
+#include "Animation/CombatTurnGate.h"
+#include "Animation/FootLockIK.h"
+#include "Animation/LocomotionBank.h"
+#include "Animation/LocomotionGate.h"
+#include "Animation/PoseWarping.h"
+#include "Animation/SlideController.h"
+#include "Config/LocomotionConfig.h"
+#include "Matching/IdleBreakScheduler.h"
+#include "Matching/Inertializer.h"
+#include "Matching/MotionDatabase.h"
+#include "Matching/TrajectoryPredictor.h"
+#include "Matching/TurnPhaseMatcher.h"
+#include "Movement/SmoothMover.h"
+#include "Telemetry/RigMath.h"
+
+#include "ozz/animation/runtime/sampling_job.h"
+#include "ozz/base/maths/simd_math.h"
+#include "ozz/base/maths/soa_transform.h"
+
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <span>
+#include <vector>
+
+namespace OSF::Locomotion::Animation
+{
+	enum class DriveMode : std::uint8_t
+	{
+		kInactive = 0,
+		kActive = 1,
+		kReleasing = 2,
+	};
+
+	// Actor-local foot/hips FK positions and smoothed velocities in unwarped .mmdb feature space.
+	struct FootPoseHistory
+	{
+		bool          valid = false;
+		RigMath::Vec3 lFoot{};
+		RigMath::Vec3 rFoot{};
+		RigMath::Vec3 hips{};
+		RigMath::Vec3 lFootVel{};
+		RigMath::Vec3 rFootVel{};
+		RigMath::Vec3 hipsVel{};
+
+		void Reset() noexcept { *this = {}; }
+
+		void Update(
+			const std::vector<Matching::InertialPoseJoint>& pose,
+			const LegChainIndices&                          left,
+			const LegChainIndices&                          right,
+			float                                           velDt) noexcept
+		{
+			if (!left.Valid() || !right.Valid()) return;
+			const LegFkSnapshot fkL = ComputeLegFk(pose, left);
+			const LegFkSnapshot fkR = ComputeLegFk(pose, right);
+			if (valid && velDt > 1e-3f && velDt < 0.25f) {
+				const float invDt = 1.0f / velDt;
+				const auto blendVel = [invDt](RigMath::Vec3& vel, const RigMath::Vec3& cur, const RigMath::Vec3& prev) noexcept {
+					const float vx = std::clamp((cur.x - prev.x) * invDt, -8.0f, 8.0f);
+					const float vy = std::clamp((cur.y - prev.y) * invDt, -8.0f, 8.0f);
+					const float vz = std::clamp((cur.z - prev.z) * invDt, -8.0f, 8.0f);
+					vel.x += (vx - vel.x) * 0.70f;
+					vel.y += (vy - vel.y) * 0.70f;
+					vel.z += (vz - vel.z) * 0.70f;
+				};
+				blendVel(lFootVel, fkL.footPos, lFoot);
+				blendVel(rFootVel, fkR.footPos, rFoot);
+				blendVel(hipsVel, fkL.hipsPos, hips);
+			} else {
+				lFootVel = {};
+				rFootVel = {};
+				hipsVel = {};
+			}
+			lFoot = fkL.footPos;
+			rFoot = fkR.footPos;
+			hips = fkL.hipsPos;
+			valid = true;
+		}
+
+		void CopyTo(Matching::QueryFeatures& q) const noexcept
+		{
+			q.lFootLocal[0] = lFoot.x; q.lFootLocal[1] = lFoot.y; q.lFootLocal[2] = lFoot.z;
+			q.rFootLocal[0] = rFoot.x; q.rFootLocal[1] = rFoot.y; q.rFootLocal[2] = rFoot.z;
+			q.lFootVel[0] = lFootVel.x; q.lFootVel[1] = lFootVel.y; q.lFootVel[2] = lFootVel.z;
+			q.rFootVel[0] = rFootVel.x; q.rFootVel[1] = rFootVel.y; q.rFootVel[2] = rFootVel.z;
+			q.hipsVel[0] = hipsVel.x; q.hipsVel[1] = hipsVel.y; q.hipsVel[2] = hipsVel.z;
+		}
+	};
+
+	struct ClipSelectionInput
+	{
+		const Config::FeelProfile& feelCfg;
+		const AirborneStepResult&  airStep;
+		const SlideStepResult&     slideStep;
+		double                     nowSec = 0.0;
+		float                      deltaTime = 0.0f;
+		RigMath::Vec3              capsulePos{};
+		float                      headingRad = 0.0f;
+		float                      preVisualHeading = 0.0f;
+		float                      cameraYawRad = 0.0f;
+		float                      moveX = 0.0f;
+		float                      moveY = 0.0f;
+		float                      moveMag = 0.0f;
+		std::uint64_t              lastInputChangeNs = 0;
+		bool                       isSneaking = false;
+		bool                       effectiveSprint = false;
+		bool                       walkMode = false;
+		bool                       inReversalPivot = false;
+		bool                       combatMode = false;
+		bool                       lowerBodyOnly = false;
+		bool                       loweredWeapon = false;
+		bool                       cameraFreeOrbiting = false;
+		bool                       combatSnapAlign = false;
+		bool                       wallBlocked = false;
+		bool                       wallPlanted = false;  // Hands are planted on a wall within reach.
+		// Read only when entering from vanilla (DriveMode::kInactive).
+		const std::vector<Matching::InertialPoseJoint>* entryPose = nullptr;
+		std::optional<float>           entryBlendSec;
+		// Joints that keep pose history for dead blending.
+		std::span<const std::uint16_t> recordJoints;
+	};
+
+	struct SampledFrame
+	{
+		float                              clipRootSpeed = 0.0f;
+		float                              effectiveRootSpeed = 0.0f;
+		float                              effectiveYawRateCcw = 0.0f;
+		float                              contactL = 0.0f;
+		float                              contactR = 0.0f;
+		float                              enableWarping = 0.0f;
+		float                              disableAdditiveLeans = 0.0f;
+		float                              offsetRootCw = 0.0f;
+		float                              postVisualHeading = 0.0f;
+		float                              orientWarpCw = 0.0f;
+		float                              desiredWorldYaw = 0.0f;
+		float                              entryBlendSec = 0.0f;  // Meaningful only while entering.
+		bool                               effectiveReversal = false;
+		bool                               hasMoveInput = false;
+		bool                               entering = false;
+		bool                               combatFreeOrbit = false;
+		bool                               switchedClip = false;
+		Matching::TurnPhaseMatcher::Output turnMatch{};
+		Movement::RootMotionDrive          rootMotion{};  // kNone releases the mover from clip root motion.
+	};
+
+	// State that clip selection advances from frame to frame. The driver extends it
+	// with engine bindings and the warping and IK controllers.
+	struct ClipSelectionState
+	{
+		LocomotionBank holsteredBank;
+		LocomotionBank combatBank;
+		BankMode       activeBankMode = BankMode::kNone;
+		DriveMode      mode = DriveMode::kInactive;
+
+		[[nodiscard]] LocomotionBank& ActiveBank() noexcept
+		{
+			return (IsStrafeBankMode(activeBankMode) && combatBank.loaded)
+				? combatBank
+				: holsteredBank;
+		}
+
+		[[nodiscard]] const LocomotionBank& ActiveBank() const noexcept
+		{
+			return (IsStrafeBankMode(activeBankMode) && combatBank.loaded)
+				? combatBank
+				: holsteredBank;
+		}
+
+		// Bound once per skeleton by BindSkeleton.
+		std::uint16_t                      comOzzIndex = UINT16_MAX;
+		LegChainIndices                    leftLegChain{};
+		LegChainIndices                    rightLegChain{};
+		SpineChainIndices                  spineChain{};
+		std::vector<ozz::math::SimdFloat4> ozzBlendTierFactor;  // SIMD (0.0, 0.5, 1.0) per 4 joints
+
+		// Per-slot ozz sampling contexts & SoA scratch (prevents keyframe cursor cache thrashing
+		// during crossfades and blends active BlendStack slots in SIMD SoA before unpacking).
+		std::array<ozz::animation::SamplingJob::Context, BlendStack::kMaxSlots> samplingCtxs;
+		BlendSampleCache                                                        sampleCache;
+		std::array<std::vector<ozz::math::SoaTransform>, BlendStack::kMaxSlots> slotSoa;
+		std::array<std::vector<ozz::math::SimdFloat4>, BlendStack::kMaxSlots>   slotJointWeights;
+		std::vector<ozz::math::SoaTransform>                                    blendedSoa;
+		std::vector<Matching::InertialPoseJoint>                                targetPose;
+		std::vector<Matching::InertialPoseJoint>                                displayedPose;
+
+		Matching::TrajectoryPredictor trajectory;
+		Matching::TurnPhaseMatcher    turnPhase;
+		Matching::StopRotation        stopRotation;
+		Matching::IdleBreakScheduler  idleBreak;
+		BlendStack                    blendStack;
+		Matching::Inertializer        inertializer;       // post-warp vanilla <-> GASP entry/release Dead-Blending
+		Matching::Inertializer        stackInertializer;  // pre-warp BlendStack slot-eviction Dead-Blending
+		OffsetRootBoneController      offsetRoot;
+		FootLockController            footLock;
+		FootPoseHistory               poseHistory{};
+
+		std::int32_t  currentClip = -1;
+		float         localTimeSec = 0.0f;
+		float         playRate = 1.0f;
+		double        lastSearchSec = -1.0;
+		double        lastSwitchSec = -1.0;
+		std::uint64_t lastInputChangeNs = 0;
+
+		double zeroInputSinceSec = -1.0;
+		bool   stopDebouncePending = false;
+		bool   prevEffectiveSprint = false;
+		bool   prevWalkMode = false;
+		bool   prevIsSneaking = false;
+		bool   prevSustainedCut90 = false;
+		bool   prevEffectiveReversal = false;
+		bool   prevStrafeReversal = false;
+		bool   prevStrafeCut90 = false;
+		bool   prevIsMoving = false;
+
+		bool                     standTurnStalled = false;
+		float                    standTurnStartHeading = 0.0f;
+		float                    standTurnStartVisualHeading = 0.0f;
+		float                    standTurnStallHeading = 0.0f;
+		float                    standTurnStallCamYaw = 0.0f;
+		CombatStationaryTurnGate combatTurnGate;
+
+		// Size the pose buffers and find the joints used here. Both banks share one skeleton.
+		void BindSkeleton(const ClipLibrary& clips);
+
+		// Copy foot and hip features from the pose already being driven. False when no such
+		// pose exists, so the caller must supply them from the live rig or a handback.
+		[[nodiscard]] bool CopyFootPoseFeatures(Matching::QueryFeatures& query) const noexcept;
+	};
+
+	// Returns null, leaving the caller to yield to vanilla, if a clip or pose cannot be sampled.
+	[[nodiscard]] const Matching::ClipEntry* SelectAndSampleClips(
+		ClipSelectionState&       state,
+		const ClipSelectionInput& pass,
+		Matching::QueryFeatures&  query,
+		SampledFrame&             out) noexcept;
+}

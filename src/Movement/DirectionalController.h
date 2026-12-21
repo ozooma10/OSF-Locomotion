@@ -75,13 +75,7 @@ namespace OSF::Locomotion::Movement::Directional
 	void ResetSettingsPose() noexcept;
 
 	// Publishes live clip root-motion speed, apex phase, and scaled CW yaw rate for 1:1 SmoothMover Turn_180 / Stop coupling.
-	void UpdateRootMotionDrive(
-		RootMotionMode mode,
-		float          speedMps,
-		bool           postApex,
-		float          yawRateCw = 0.0f,
-		bool           hasYawRate = false,
-		float          stopHeadingRad = 0.0f) noexcept;
+	void UpdateRootMotionDrive(const RootMotionDrive& drive) noexcept;
 	void ClearRootMotionDrive() noexcept;
 
 	// Returns the cached world heading in radians. It already includes any orbit rotation.

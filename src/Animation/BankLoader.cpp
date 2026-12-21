@@ -197,23 +197,11 @@ namespace OSF::Locomotion::Animation
 		const auto& hDb = m_impl->holsteredBank.Motion().Database();
 		const auto& hClips = m_impl->holsteredBank.Motion().Clips();
 		const int numJoints = hClips.NumJoints();
-		const auto numSoaJoints = static_cast<std::size_t>(hClips.skeleton->num_soa_joints());
-		for (auto& ctx : m_impl->samplingCtxs) ctx.Resize(numJoints);
-		m_impl->sampleCache.Resize(numSoaJoints);
-		for (auto& soa : m_impl->slotSoa) soa.resize(numSoaJoints);
-		for (auto& jw : m_impl->slotJointWeights) jw.assign(numSoaJoints, ozz::math::simd_float4::one());
-		m_impl->ozzJointBlendTier.assign(static_cast<std::size_t>(numJoints), 0u);
-		m_impl->blendedSoa.resize(numSoaJoints);
+		m_impl->BindSkeleton(hClips);
 		m_impl->livePose.resize(static_cast<std::size_t>(numJoints));
-		m_impl->targetPose.resize(static_cast<std::size_t>(numJoints));
-		m_impl->displayedPose.resize(static_cast<std::size_t>(numJoints));
-		m_impl->blendStack.Reset();
-		m_impl->inertializer.Resize(static_cast<std::size_t>(numJoints));
-		m_impl->stackInertializer.Resize(static_cast<std::size_t>(numJoints));
 		m_impl->upperBodyRelease.Reset();
 
 		m_impl->ozzJointByLower.clear();
-		m_impl->comOzzIndex = UINT16_MAX;
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 		m_impl->traceOzzJoints.fill(-1);
 #endif
@@ -221,48 +209,17 @@ namespace OSF::Locomotion::Animation
 		for (int i = 0; i < numJoints; ++i) {
 			const auto lower = Math::ToLower(names[i]);
 			m_impl->ozzJointByLower[lower] = static_cast<std::uint16_t>(i);
-			if (lower == "com") {
-				m_impl->comOzzIndex = static_cast<std::uint16_t>(i);
-			}
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 			const auto tb = Telemetry::FindTrackedBoneIndex(lower);
 			if (tb >= 0) {
 				m_impl->traceOzzJoints[static_cast<std::size_t>(tb)] = static_cast<std::int16_t>(i);
 			}
 #endif
-			m_impl->ozzJointBlendTier[static_cast<std::size_t>(i)] = BlendTier(lower);
 		}
-		BuildBlendTierFactors(m_impl->ozzJointBlendTier, numSoaJoints, m_impl->ozzBlendTierFactor);
 
 		auto findJoint = [&](const char* name) -> int {
 			const auto it = m_impl->ozzJointByLower.find(name);
 			return it != m_impl->ozzJointByLower.end() ? static_cast<int>(it->second) : -1;
-		};
-		m_impl->leftLegChain = {
-			.com = findJoint("com"),
-			.hips = findJoint("c_hips"),
-			.thigh = findJoint("l_thigh"),
-			.calf = findJoint("l_calf"),
-			.foot = findJoint("l_foot"),
-			.toe = findJoint("l_toe"),
-		};
-		m_impl->rightLegChain = {
-			.com = findJoint("com"),
-			.hips = findJoint("c_hips"),
-			.thigh = findJoint("r_thigh"),
-			.calf = findJoint("r_calf"),
-			.foot = findJoint("r_foot"),
-			.toe = findJoint("r_toe"),
-		};
-		m_impl->spineChain = {
-			.com = findJoint("com"),
-			.hips = findJoint("c_hips"),
-			.spine = {
-				findJoint("c_spine"),
-				findJoint("c_spine1"),
-				findJoint("c_spine2"),
-				findJoint("c_chest"),
-			},
 		};
 		m_impl->waistBridge = {
 			.com = findJoint("com"),
@@ -366,16 +323,6 @@ namespace OSF::Locomotion::Animation
 #else
 		m_impl->idleBreak.Configure(hDb, static_cast<std::uint32_t>(GetTickCount64() ^ 0x5A17E3C1u));
 #endif
-		m_impl->holsteredBank.standToCrouchClip = -1;
-		m_impl->holsteredBank.crouchToStandClip = -1;
-		for (std::size_t i = 0; i < hDb.clips.size(); ++i) {
-			const auto& c = hDb.clips[i];
-			if (c.isStanceTransition) {
-				if (c.isCrouch) m_impl->holsteredBank.standToCrouchClip = static_cast<std::int32_t>(i);
-				else m_impl->holsteredBank.crouchToStandClip = static_cast<std::int32_t>(i);
-			}
-		}
-
 		m_impl->holsteredBank.loaded = true;
 		m_impl->binding.Invalidate();
 		m_impl->mode = DriveMode::kInactive;
@@ -417,8 +364,6 @@ namespace OSF::Locomotion::Animation
 
 		m_impl->combatBank.BindBase(BankKind::Combat, std::move(assets.combatDb), std::move(newClips));
 		const auto& cDb = m_impl->combatBank.Motion().Database();
-		m_impl->combatBank.standToCrouchClip = -1;
-		m_impl->combatBank.crouchToStandClip = -1;
 		auto& standIdleClip = m_impl->combatBank.standIdle;
 		auto& crouchIdleClip = m_impl->combatBank.crouchIdle;
 		standIdleClip = crouchIdleClip = -1;
@@ -427,10 +372,6 @@ namespace OSF::Locomotion::Animation
 		std::size_t standTurnCount = 0;
 		for (std::size_t i = 0; i < cDb.clips.size(); ++i) {
 			const auto& c = cDb.clips[i];
-			if (c.isStanceTransition) {
-				if (c.isCrouch) m_impl->combatBank.standToCrouchClip = static_cast<std::int32_t>(i);
-				else m_impl->combatBank.crouchToStandClip = static_cast<std::int32_t>(i);
-			}
 			if (c.gait == Matching::ClipGait::kIdle && c.isLoop) {
 				if (c.isCrouch && crouchIdleClip < 0) crouchIdleClip = static_cast<std::int32_t>(i);
 				else if (!c.isCrouch && standIdleClip < 0) standIdleClip = static_cast<std::int32_t>(i);

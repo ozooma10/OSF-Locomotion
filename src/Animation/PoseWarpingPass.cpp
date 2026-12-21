@@ -18,7 +18,6 @@ namespace OSF::Locomotion::Animation
 	{
 		using Impl = LocomotionDriver::Impl;
 		using PosePassInput = Impl::PosePassInput;
-		using SampledFrame = Impl::SampledFrame;
 
 		// Syncs live non-COM local translations, calibrates leg height scale once per rig,
 		// captures kPostBlend trace, and returns applied touchdown penetration compensation.

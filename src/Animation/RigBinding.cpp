@@ -388,31 +388,6 @@ namespace OSF::Locomotion::Animation
 		readOne(waistBridge.chest, binding.chestRig);
 	}
 
-	bool LocomotionDriver::Impl::SampleClipIntoSoa(
-		std::size_t                           slotIdx,
-		std::int32_t                          clipIdx,
-		float                                 timeSec,
-		bool                                  interrupted,
-		std::vector<ozz::math::SoaTransform>& outSoa) noexcept
-	{
-		const auto& bankClips = ActiveBank().Motion().Clips();
-		if (slotIdx >= BlendStack::kMaxSlots ||
-			clipIdx < 0 || static_cast<std::size_t>(clipIdx) >= bankClips.animations.size()) {
-			return false;
-		}
-		const auto* anim = bankClips.animations[clipIdx].get();
-		if (!anim) return false;
-		const float dur = anim->duration();
-		const float ratio = dur > 1e-5f ? std::clamp(timeSec / dur, 0.0f, 1.0f) : 0.0f;
-
-		ozz::animation::SamplingJob job;
-		job.animation = anim;
-		job.context = &samplingCtxs[slotIdx];
-		job.ratio = ratio;
-		job.output = ozz::make_span(outSoa);
-		return sampleCache.Sample(job, interrupted);
-	}
-
 	bool LocomotionDriver::Impl::StampDisplayedPose(
 		const RE::BGSModelNode*          model,
 		float*                           localBuf,
