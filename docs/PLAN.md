@@ -298,6 +298,8 @@ Only the matching copy of input and velocity changes. A wall stop cannot drive t
 
 [The build script](../xmake.lua) uses `XSE_SF_MODS_PATH` for deployment. Point it at the MO2 `mods` directory if you want automatic installation.
 
+The root file defines the development and release DLLs. Edit [plugin settings](../xmake/plugin.lua) for compiler and install rules shared by all five DLL variants, [assets](../xmake/assets.lua) for generated headers and loose development files, and [packaging](../packaging/xmake.lua) for the release file list and ZIP.
+
 | Command | Result |
 | --- | --- |
 | `xmake` or `xmake dev` | Development DLL, symbols, INI and loose assets. Deploys to `OSF Locomotion` when a mod path is configured. |

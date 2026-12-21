@@ -2,12 +2,7 @@
 -- never contain the synthetic stick source.
 local function add_workbench(name, folder, packed)
     target(name)
-        set_default(false)
-        set_basename("OSF Locomotion")
-        set_targetdir("$(builddir)/" .. folder .. "/bin")
-        set_values("commonlib.plugin.install", false)
-        add_rules("commonlibsf.plugin", kPluginMeta)
-        add_common_plugin_config()
+        add_locomotion_plugin(folder)
         if packed then
             use_packed_assets()
         end

@@ -2,12 +2,7 @@
 --   Zero CSV telemetry / [PoseDiag] log noise, full RuntimeProfiler (stats + Perfetto trace ring +
 --   per-stage heap allocation hooks + remote command.json IPC). Never packaged by `xmake release`.
 target("OSF Locomotion Profiling")
-    set_default(false)
-    set_basename("OSF Locomotion")
-    set_targetdir("$(builddir)/profiling/bin")
-    set_values("commonlib.plugin.install", false)
-    add_rules("commonlibsf.plugin", kPluginMeta)
-    add_common_plugin_config()
+    add_locomotion_plugin("profiling")
     add_defines("OSF_LOCOMOTION_DEV_TELEMETRY=0", "OSF_LOCOMOTION_PROFILING=1", "OSF_LOCOMOTION_PROFILING_ALLOC_HOOKS=1")
 target_end()
 
