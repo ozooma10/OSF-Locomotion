@@ -2,7 +2,7 @@
 
 Start with a set of GLB animations and the [standalone pack tool](../tools/pack/README.md). Choose when the set should play.
 
-- **[Replace the default movement set](#replace-the-default-movement-set)** for everyone.
+- **[Replace animations in the default movement set](#replace-the-default-movement-set)**
 - **[Add a set for a game state](#conditional-animation-packs)**, such as wearing a spacesuit, carrying a rifle or moving in low gravity.
 
 You can ship either set on its own or both in the same pack.
