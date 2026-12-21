@@ -1,0 +1,495 @@
+#include "Movement/DirectionalState.h"
+
+#include "API/CharacterBus.h"
+#include "Audio/FootstepAudioBridge.h"
+#include "Math/LocomotionMath.h"
+#include "RE/P/ThirdPersonState.h"
+#include "State/ActorState.h"
+#include "State/EngineBindings.h"
+#include "State/EntryPoints.h"
+#include "State/InterOp.h"
+#include "Telemetry/RuntimeProfiler.h"
+
+#include <cmath>
+#include <intrin.h>
+
+namespace OSF::Locomotion::Movement::DirectionalDetail
+{
+	namespace
+	{
+		struct ScreenSpaceMovement
+		{
+			static bool Modified(RE::Actor* actor)
+			{
+				auto& rt = Runtime();
+				if (actor && rt.loweredWeapon360Active.load(std::memory_order_relaxed) &&
+					rt.active.load(std::memory_order_relaxed) && IsInThirdPersonCameraNow() &&
+					actor == RE::PlayerCharacter::GetSingleton()) {
+					return true;
+				}
+				return Original(actor);
+			}
+
+			inline static REL::TEntryHook Original{ Entry::kIsUsingScreenSpaceMovement, Modified };
+
+			static void Install()
+			{
+				auto& rt = Runtime();
+				if (rt.screenSpaceHookInstalled.load()) return;
+				if (!State::OptionalBinding::Code(Entry::kIsUsingScreenSpaceMovement.id)) {
+					REX::WARN("[Directional] Lowered-weapon free rotation unavailable");
+					return;
+				}
+				const auto result = REL::InstallEntryHooks(Original);
+				if (!result) {
+					REX::WARN("[Directional] Lowered-weapon free rotation unavailable ({})", result.error().reason);
+					return;
+				}
+				rt.screenSpaceHookInstalled.store(true);
+			}
+		};
+
+		bool ShouldSuppressPlayerTurnWithCamera(const void* actor) noexcept
+		{
+			if (!Runtime().active.load(std::memory_order_relaxed) || !IsInThirdPersonCameraNow()) {
+				return false;
+			}
+			const auto* player = RE::PlayerCharacter::GetSingleton();
+			return player && actor == static_cast<const void*>(player);
+		}
+
+		// ApplyMovement needs yaw velocity on the first stride; other callers must allow free orbit.
+		struct TurnWithCamera
+		{
+			static auto& Original()
+			{
+				static REL::THookVFT hook{ "[Directional] PlayerCharacter::ShouldTurnWithCamera (VFT)",
+					kPlayerCharacterVtbl, 382, Modified };
+				return hook;
+			}
+
+			static bool Modified(void* actor)
+			{
+				if (reinterpret_cast<std::uintptr_t>(_ReturnAddress()) == Runtime().applyMoveShouldTurnRetAddr) {
+					if (ShouldSuppressPlayerTurnWithCamera(actor)) {
+						return true;
+					}
+					const auto* player = RE::PlayerCharacter::GetSingleton();
+					if (player && actor == static_cast<const void*>(player)) {
+						const auto extDrive = API::CharacterBus::GetSingleton().QueryActiveMovementDrive();
+						if (extDrive.active &&
+						    ((extDrive.flags & (kOSFMoveDrive_TargetHeading | kOSFMoveDrive_YawRate)) != 0u)) {
+							return true;
+						}
+					}
+					return Original()(actor);
+				}
+				if (ShouldSuppressPlayerTurnWithCamera(actor)) {
+					return false;
+				}
+				return Original()(actor);
+			}
+		};
+
+		struct TurnWithCameraCalls
+		{
+			using Hook = REL::THook<bool(void*)>;
+
+			static Hook& OriginalFilter()
+			{
+				static Hook hook{ "[Directional] ShouldTurnWithCamera (FilterMovementData CALL5)",
+					kFilterMovementDataId, 0x334, Modified<OriginalFilter> };
+				return hook;
+			}
+
+			static Hook& OriginalSmooth()
+			{
+				static Hook hook{ "[Directional] ShouldTurnWithCamera (SmoothScreenSpaceTurn CALL5)",
+					kSmoothScreenSpaceTurnId, 0x25, Modified<OriginalSmooth> };
+				return hook;
+			}
+
+			static Hook& OriginalYawRate()
+			{
+				static Hook hook{ "[Directional] ShouldTurnWithCamera (YawRateHelper CALL5)",
+					kYawRateHelperId, 0x20, Modified<OriginalYawRate> };
+				return hook;
+			}
+
+			static Hook& OriginalCameraNode()
+			{
+				static Hook hook{ "[Directional] ShouldTurnWithCamera (TpCamNode CALL5)",
+					kTpCameraNodeUpdateId, 0x86f, Modified<OriginalCameraNode> };
+				return hook;
+			}
+
+			static Hook& OriginalGraphVars()
+			{
+				static Hook hook{ "[Directional] ShouldTurnWithCamera (GraphVarsUpdate CALL5)",
+					kGraphVarsUpdateId, 0x253, Modified<OriginalGraphVars> };
+				return hook;
+			}
+
+			template <auto Original>
+			static bool Modified(void* actor)
+			{
+				if (ShouldSuppressPlayerTurnWithCamera(actor)) {
+					return false;
+				}
+				return Original()(actor);
+			}
+		};
+
+		// Keep extracted root motion aligned with character heading while the camera orbits.
+		struct SetLookHeadingOffset
+		{
+			static auto& Original()
+			{
+				static REL::THook hook{ "[Directional] SetGraphVarFloat (LookHeadingOffset CALL5)",
+					kGraphVarsUpdateId, 0x837, Modified };
+				return hook;
+			}
+
+			static bool Modified(void* graphHolder, const void* varName, float value, bool flag)
+			{
+				if (graphHolder && Runtime().active.load(std::memory_order_relaxed) && IsInThirdPersonCameraNow()) {
+					const auto* player = RE::PlayerCharacter::GetSingleton();
+					if (player && graphHolder == static_cast<const RE::IAnimationGraphManagerHolder*>(player)) {
+						return Original()(graphHolder, varName, 0.0f, flag);
+					}
+				}
+				return Original()(graphHolder, varName, value, flag);
+			}
+		};
+
+		struct SetLookHeading
+		{
+			static auto& Original()
+			{
+				static REL::THook hook{ "[Directional] SetGraphVarFloat (LookHeading CALL5)",
+					kGraphVarsUpdateId, 0x85B, Modified };
+				return hook;
+			}
+
+			static bool Modified(void* graphHolder, const void* varName, float value, bool flag)
+			{
+				if (graphHolder && Runtime().active.load(std::memory_order_relaxed) && IsInThirdPersonCameraNow()) {
+					const auto* player = RE::PlayerCharacter::GetSingleton();
+					if (player && graphHolder == static_cast<const RE::IAnimationGraphManagerHolder*>(player)) {
+						return Original()(graphHolder, varName, WrapPi(player->data.angle.z), flag);
+					}
+				}
+				return Original()(graphHolder, varName, value, flag);
+			}
+		};
+
+		struct ThirdPersonEnd
+		{
+			static auto& Original()
+			{
+				static REL::THookVFT hook{ "[Directional] ThirdPersonState::End",
+					kThirdPersonStateVtbl, 11, Modified };
+				return hook;
+			}
+
+			static void Modified(void* self)
+			{
+				if (State::IsThirdPersonState(self)) {
+					DisarmThirdPersonOwnership(self);
+				}
+				Original()(self);
+			}
+		};
+
+		struct ThirdPersonPreResult
+		{
+			bool                              inThirdPersonNow = false;
+			bool                              paused = false;
+			bool                              facingBlocked = false;
+			bool                              masterEnabled = false;
+			bool                              enabledNow = false;
+			bool                              motionMatchingEnabled = false;
+			bool                              combatLocomotionEnabled = false;
+			bool                              weaponDrawn = false;
+			std::uint8_t                      weaponState = 0u;
+			bool                              activeNow = false;
+			LoweredWeapon360Controller::Output lowered360Out{};
+		};
+
+		ThirdPersonPreResult PrepareThirdPersonUpdate(
+			RE::ThirdPersonState& third,
+			std::byte*            bytes,
+			RE::PlayerCharacter*  player,
+			RE::PlayerCamera*     cam) noexcept
+		{
+			auto& rt = Runtime();
+			ThirdPersonPreResult out{};
+			out.inThirdPersonNow = cam && cam->QCameraEquals(RE::CameraState::kThirdPerson);
+			const auto input = Input::ReadSnapshot();
+			out.paused = (RE::Main::GetSingleton() && RE::Main::GetSingleton()->isGameMenuPaused);
+			const auto osfQuery = player ? State::InterOp::QueryOSFPlaybackOn(player) : State::OSFPlaybackQuery{};
+			const auto osfDecision = EvaluateOsfPlayback(
+				osfQuery.flags, osfQuery.hasDetailedFlags, osfQuery.legacyPlaying);
+			const bool osfScene = osfDecision.playing;
+			const bool holstered = player && IsPlayerHolstered(player, input);
+			const bool scannerOpen = ProbeHandScannerOpenMainThread();
+			rt.scannerOpen.store(scannerOpen, std::memory_order_relaxed);
+
+			if (player && !out.paused && rt.extDrive3DActive.load(std::memory_order_acquire)) {
+				const auto liveDrive = API::CharacterBus::GetSingleton().QueryActiveMovementDrive();
+				const bool wants3DNow = liveDrive.active &&
+					((liveDrive.flags & (kOSFMoveDrive_OverrideZ | kOSFMoveDrive_AdditiveZ)) != 0u);
+				if (!wants3DNow && rt.extDrive3DActive.exchange(false, std::memory_order_acq_rel)) {
+					rt.extDriveLeftGround.store(false, std::memory_order_relaxed);
+					ClearPlayerCharCtrl3DVelFlag(player);
+				}
+			}
+
+			bool isSittingOrSleeping = false;
+			if (player) {
+				isSittingOrSleeping = State::IsSittingOrSleeping(*player);
+				out.weaponState = State::WeaponState(*player);
+				out.weaponDrawn = (out.weaponState != 0u);
+			}
+
+			const auto nowNs = Math::NowSteadyNs();
+			const double nowSec = static_cast<double>(nowNs) * 1e-9;
+			const bool preIsAiming = (*reinterpret_cast<const std::uint8_t*>(bytes + kTpIsAimingOffset) != 0u) ||
+			                         ProbePlayerNativeAiming(player);
+			const auto weaponPosture = out.weaponDrawn
+				? ProbePlayerWeaponPosture(player, out.weaponState, preIsAiming)
+				: WeaponPostureProbe{};
+			const bool recentCombatInput =
+				input.lastCombatInputNs != 0ull &&
+				nowNs >= input.lastCombatInputNs &&
+				(nowNs - input.lastCombatInputNs) <= 150'000'000ull;
+			const bool combatEventNow = Audio::Footsteps::IsCombatRaiseEventActive() || weaponPosture.combatGraphBusy;
+			const bool powerTargetAimNow = Audio::Footsteps::IsPowerTargetAimActive();
+
+			out.facingBlocked = ShouldYieldFacing(isSittingOrSleeping, scannerOpen, osfDecision);
+			{
+				std::scoped_lock l{ rt.stateLock };
+				SelectSettingsLocked(out.paused);
+				const auto& feel = rt.settings.Active()->profile;
+				out.masterEnabled = rt.settings.CanDrive(State::InterOp::GameplayReady(), rt.rigCompatible.load());
+				out.enabledNow = out.masterEnabled && feel.enableDirectional;
+				out.motionMatchingEnabled = feel.enableMotionMatching;
+				out.combatLocomotionEnabled = feel.enableCombatLocomotion;
+				const bool loweredFeatureEnabled =
+					out.enabledNow &&
+					feel.enableLoweredWeapon360 &&
+					rt.screenSpaceHookInstalled.load();
+				out.lowered360Out = rt.lowered360Ctrl.Update({
+					.nowSec = nowSec,
+					.featureEnabled = loweredFeatureEnabled,
+					.inThirdPerson = out.inThirdPersonNow,
+					.paused = out.paused,
+					.weaponState = out.weaponState,
+					.isWeaponLowered = weaponPosture.isWeaponLowered,
+					.isAimingNative = preIsAiming,
+					.aimHeld = input.IsHeld(Input::Action::kSecondaryAttack),
+					.attackHeld = input.IsHeld(Input::Action::kPrimaryAttack),
+					.meleeHeld = input.IsHeld(Input::Action::kMelee),
+					.altAttackHeld = input.IsHeld(Input::Action::kAltAttack),
+					.recentCombatInput = recentCombatInput,
+					.combatEventActive = combatEventNow,
+					.blockedBySpecialState = rt.lowered360Blocked.load(std::memory_order_relaxed),
+					.powerTargetAim = powerTargetAimNow,
+					.isSittingOrSleeping = isSittingOrSleeping,
+					.osfBlocksLocomotion = out.facingBlocked,
+				});
+			}
+			rt.effectiveDirectionalEnabled.store(out.enabledNow, std::memory_order_relaxed);
+
+			const auto gate = EvaluateDirectionalGate({
+				.enabled = out.enabledNow,
+				.inThirdPersonState = out.inThirdPersonNow,
+				.holstered = holstered,
+				.loweredWeapon360 = out.lowered360Out.active,
+				.paused = out.paused,
+				.facingBlocked = out.facingBlocked,
+			});
+			const bool wantsSettingOn = gate.wantsScreenSpaceSetting;
+			out.activeNow = gate.active;
+			const bool lowered360ActiveNow = out.activeNow && !holstered && out.lowered360Out.active;
+
+			if (!osfDecision.locksMovement && !osfScene) {
+				rt.osfMovementLocked.store(false, std::memory_order_relaxed);
+			}
+
+			const bool holsteredCameraStrafeEligible = !out.weaponDrawn && !out.enabledNow;
+			const bool strafeMovementEligible =
+				(out.weaponDrawn && out.combatLocomotionEnabled) || holsteredCameraStrafeEligible;
+			const bool combatSmoothGateNow =
+				!out.activeNow && out.masterEnabled && out.motionMatchingEnabled && strafeMovementEligible &&
+				out.inThirdPersonNow && !out.paused && !out.facingBlocked &&
+				rt.combatSmoothAllowed.load(std::memory_order_relaxed);
+
+			float preCamWorldYaw = 0.0f;
+			{
+				std::scoped_lock l{ rt.stateLock };
+				auto tpFreeRot = ReadThirdPersonFreeRot(third);
+				bool tpFreeRotModified = false;
+
+				if (wantsSettingOn != rt.wasScreenSpaceApplied) {
+					ScreenSpaceSetting().SetBool(wantsSettingOn);
+					if (!wantsSettingOn) {
+						DisarmScreenSpaceFreeRotation(tpFreeRot);
+						tpFreeRotModified = true;
+						rt.math.Reset();
+					}
+					rt.wasScreenSpaceApplied = wantsSettingOn;
+				} else if (!out.activeNow && rt.was360ActiveIn3P) {
+					DisarmScreenSpaceFreeRotation(tpFreeRot);
+					tpFreeRotModified = true;
+					rt.math.Reset();
+				}
+
+				// Seed freeRotX with world yaw when entering 360 movement; set freeRotEnabled,
+				// prevFreeRotEnabled, and isScreenSpaceFreeRot (+0x28F) together so Update skips
+				// heading subtraction and SetFreeRotationMode never double-adds heading.
+				if (out.activeNow && (!rt.was360ActiveIn3P || !tpFreeRot.freeRotEnabled || !tpFreeRot.isScreenSpaceFreeRot)) {
+					ArmScreenSpaceFreeRotation(tpFreeRot);
+					tpFreeRotModified = true;
+					if (!rt.was360ActiveIn3P) {
+						rt.math.Reset();
+					}
+				}
+				if (tpFreeRotModified) {
+					WriteThirdPersonFreeRot(third, tpFreeRot);
+				}
+				preCamWorldYaw = tpFreeRot.ResolveWorldYaw();
+				if (!out.activeNow && !combatSmoothGateNow) {
+					rt.wasSmoothDriving = false;
+				}
+				rt.was360ActiveIn3P = out.activeNow;
+			}
+
+			if (out.inThirdPersonNow && !rt.hasCamWorldYaw.load(std::memory_order_relaxed)) {
+				rt.camWorldYaw.store(preCamWorldYaw, std::memory_order_relaxed);
+				rt.hasCamWorldYaw.store(true, std::memory_order_release);
+			}
+			rt.active.store(out.activeNow, std::memory_order_relaxed);
+			rt.loweredWeapon360Active.store(lowered360ActiveNow, std::memory_order_relaxed);
+			rt.combatSmoothActive.store(combatSmoothGateNow, std::memory_order_relaxed);
+			rt.thirdPersonStateDirty.store(out.inThirdPersonNow, std::memory_order_release);
+			if (!out.activeNow && !combatSmoothGateNow) {
+				rt.inReversalBrake.store(false, std::memory_order_relaxed);
+				rt.inReversalPivot.store(false, std::memory_order_relaxed);
+				rt.committedTurnSign.store(0.0f, std::memory_order_relaxed);
+				rt.activeTurnSign.store(0.0f, std::memory_order_relaxed);
+				rt.smoothValid.store(false, std::memory_order_relaxed);
+				rt.walkMode.store(false, std::memory_order_relaxed);
+				rt.sprinting.store(false, std::memory_order_relaxed);
+				std::scoped_lock rml{ rt.rmLock };
+				rt.rmSlot.drive = {};
+				rt.rmSlot.qpc = 0;
+			} else if (!out.activeNow) {
+				rt.inReversalBrake.store(false, std::memory_order_relaxed);
+				rt.inReversalPivot.store(false, std::memory_order_relaxed);
+				rt.committedTurnSign.store(0.0f, std::memory_order_relaxed);
+				rt.activeTurnSign.store(0.0f, std::memory_order_relaxed);
+			}
+			return out;
+		}
+
+		void FinalizeThirdPersonUpdate(
+			void*                       self,
+			const RE::ThirdPersonState& third,
+			const std::byte*            bytes,
+			RE::PlayerCharacter*        player,
+			RE::PlayerCamera*           cam,
+			const ThirdPersonPreResult& pre) noexcept
+		{
+			auto& rt = Runtime();
+			const auto freeRotEnabled = *reinterpret_cast<const std::uint8_t*>(bytes + kTpFreeRotEnabledOffset);
+			const float postCamWorldYaw = Wrap2Pi(third.currentYaw);
+			if (pre.inThirdPersonNow) {
+				rt.camWorldYaw.store(postCamWorldYaw, std::memory_order_relaxed);
+				rt.hasCamWorldYaw.store(true, std::memory_order_release);
+				using IsFreeRotFn = bool (*)(const void*);
+				const auto* tpVtbl = *reinterpret_cast<const std::uintptr_t* const*>(self);
+				const bool nativeFreeRot = tpVtbl && reinterpret_cast<IsFreeRotFn>(tpVtbl[kThirdPersonIsFreeRotSlot])(self);
+				const float postVanityBlend = *reinterpret_cast<const float*>(bytes + kTpVanityBlendOffset);
+				const bool postFreeOrbit = nativeFreeRot || (freeRotEnabled != 0u) || (postVanityBlend >= 0.01f);
+				const bool postIsAiming = (*reinterpret_cast<const std::uint8_t*>(bytes + kTpIsAimingOffset) != 0u) ||
+				                          ProbePlayerNativeAiming(player);
+				rt.cameraFreeOrbiting.store(postFreeOrbit, std::memory_order_relaxed);
+				const bool aimCatchUpNow =
+					!pre.activeNow && pre.masterEnabled && pre.weaponDrawn && !pre.paused && !pre.facingBlocked && !postFreeOrbit &&
+					(postIsAiming || pre.weaponState == 2u || pre.lowered360Out.combatRaiseHeld || pre.lowered360Out.combatSnapAlignActive) &&
+					CanCorrectCombatAim(pre.enabledNow, pre.motionMatchingEnabled, pre.combatLocomotionEnabled);
+				rt.combatAimCatchUpActive.store(aimCatchUpNow, std::memory_order_relaxed);
+				rt.combatSnapAlignActive.store(aimCatchUpNow && pre.lowered360Out.combatSnapAlignActive, std::memory_order_relaxed);
+			} else {
+				rt.combatAimCatchUpActive.store(false, std::memory_order_relaxed);
+				rt.combatSnapAlignActive.store(false, std::memory_order_relaxed);
+			}
+
+			if (auto* camRoot = cam ? cam->cameraRoot.get() : nullptr) {
+				// Row 1 of Starfield's row-vector NiMatrix3 is world forward (+Y).
+				const auto& fwd = camRoot->local.rotate.entry[1];
+				if (std::isfinite(fwd.x) && std::isfinite(fwd.y) && std::isfinite(fwd.z)) {
+					const float horiz = std::hypot(fwd.x, fwd.y);
+					if (horiz > 1e-4f || std::abs(fwd.z) > 1e-4f) {
+						rt.camWorldPitch.store(std::atan2(fwd.z, horiz), std::memory_order_relaxed);
+						rt.hasCamWorldPitch.store(true, std::memory_order_relaxed);
+					}
+				}
+			}
+		}
+
+		struct ThirdPersonUpdate
+		{
+			static void Modified(void* self, void* cameraNode)
+			{
+				if (!State::IsThirdPersonState(self)) {
+					Original()(self, cameraNode);
+					return;
+				}
+#if OSF_LOCOMOTION_PROFILING
+				Telemetry::RuntimeProfiler::ScopedTimer tpPreScope(Telemetry::PerfStage::kHookDirThirdPersonUpdate);
+#endif
+				auto* player = RE::PlayerCharacter::GetSingleton();
+				auto* cam = RE::PlayerCamera::GetSingleton();
+				auto* bytes = reinterpret_cast<std::byte*>(self);
+				auto& third = *static_cast<RE::ThirdPersonState*>(self);
+
+				const ThirdPersonPreResult pre = PrepareThirdPersonUpdate(third, bytes, player, cam);
+#if OSF_LOCOMOTION_PROFILING
+				tpPreScope.FinishNow();
+#endif
+				Original()(self, cameraNode);
+
+				OSF_PERF_SCOPE(Telemetry::PerfStage::kHookDirThirdPersonUpdate);
+				FinalizeThirdPersonUpdate(self, third, bytes, player, cam, pre);
+			}
+
+			static auto& Original()
+			{
+				static REL::THookVFT hook{ "[Directional] ThirdPersonState::Update",
+					kThirdPersonStateVtbl, 12, Modified };
+				return hook;
+			}
+		};
+	}
+
+	void CollectCameraSteeringHooks(std::vector<REL::IHook*>& out)
+	{
+		out.push_back(&ThirdPersonEnd::Original());
+		out.push_back(&ThirdPersonUpdate::Original());
+		out.push_back(&TurnWithCamera::Original());
+		out.push_back(&TurnWithCameraCalls::OriginalFilter());
+		out.push_back(&TurnWithCameraCalls::OriginalSmooth());
+		out.push_back(&TurnWithCameraCalls::OriginalYawRate());
+		out.push_back(&TurnWithCameraCalls::OriginalCameraNode());
+		out.push_back(&TurnWithCameraCalls::OriginalGraphVars());
+		out.push_back(&SetLookHeadingOffset::Original());
+		out.push_back(&SetLookHeading::Original());
+	}
+
+	void InstallScreenSpaceEntryHook()
+	{
+		ScreenSpaceMovement::Install();
+	}
+}
