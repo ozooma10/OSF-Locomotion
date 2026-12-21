@@ -5582,6 +5582,10 @@ namespace
 				Check(std::abs(duration - target) < .01f + 1.f / hz,
 					"Reversal brakes through the gait's plant before changing direction");
 				Check(speed > .62f * entry && speed < .98f * entry, "The first braking stride carries its approach momentum");
+				// Measured 100 ms into the 60 Hz GASP W -> S reversals.
+				if (hz == 60 && (gait == ClipGait::kWalk || gait == ClipGait::kRunTurn))
+					Check(std::abs(speed - (slow ? 1.26f : 2.92f)) < .06f,
+						"Walk and jog keep the Mover approach speed through the first braking step");
 			}
 		}
 	}
@@ -5623,6 +5627,7 @@ namespace
 			}
 			return frames;
 		};
+		float exitSpeed = 0.f;
 		for (bool crouch : { false, true }) {
 			for (const auto& route : routes) {
 				const auto& reference = crouch ? low : route.late ? late : early;
@@ -5630,6 +5635,7 @@ namespace
 					const auto frames = replay(crouch, route.approach, direction, 105);
 					if (frames.empty()) continue;
 					const int change = 89 + route.approach;
+					if (!crouch) exitSpeed -= direction * frames[change + 60].forwardSpeed;
 					float error = 0.f;
 					for (int j = 0; j < 6; ++j) {
 						const float heading = frames[change + 12 * (j + 1)].visual - frames.front().visual;
@@ -5655,6 +5661,10 @@ namespace
 					"Releasing a committed half turn finishes the plant and settles facing back");
 			}
 		}
+		exitSpeed /= 2.f * std::size(routes);
+		std::printf("  Mean sprint speed 1 s into held reversals %.3f m/s (Mover 4.55)\n", exitSpeed);
+		Check(std::abs(exitSpeed - 4.55f) < .12f, "Held sprint recovers Mover push-off speed on both lead feet");
+
 		// Mover key-up samples at 60 Hz. Travel is positive toward the
 		// original approach. Yaw is relative to it at 250 ms intervals.
 		struct SprintRelease

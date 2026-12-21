@@ -126,6 +126,7 @@ namespace OSF::Locomotion::Config
 			cfg.minRate = (jog ? 0.98f : 0.90f) * scale;
 			cfg.maxRate = (jog ? 1.05f : 1.30f) * scale;
 			cfg.matchPushOffYaw = jog;
+			cfg.restorePushOffCadence = preset == FeelPreset::kResponsive && sprintPlant;
 			if (sprintPlant && clip.turnsAfterPlant) {
 				cfg.maxYawScale = 0.92f;
 				cfg.minRemainingClipYawRad = 0.04f;

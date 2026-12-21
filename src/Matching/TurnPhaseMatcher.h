@@ -50,6 +50,7 @@ namespace OSF::Locomotion::Matching
 			bool finishAtRest = false;
 			float baseRate = 1.0f;          // nominal playback rate (1.0=Smooth/Responsive, ~1.25=Snappy)
 			float minRate = 0.35f;          // clip ahead of capsule -> slow down (never reverse)
+			bool restorePushOffCadence = false;
 			float maxRate = 2.40f;          // clip behind capsule -> catch up quickly through the plant
 			float postApexVelDot = 0.25f;   // capsule moving >= 25% along new direction -> post-apex
 			float postApexMinSpeed = 0.30f; // mocap-space speed at which capsule is effectively at apex
@@ -249,10 +250,13 @@ namespace OSF::Locomotion::Matching
 			const float baseRate = std::isfinite(cfg.baseRate) ? std::clamp(cfg.baseRate, 0.50f, 2.00f) : 1.0f;
 			const float matched = MatchedTimeSec(db, clip, m_apexFrame, exitFrame, capMocapSpeed / baseRate, m_postApex);
 			const float err = matched - timeSec;
-			// If post-apex push-off is wall-blocked (clip well past apex trying to accelerate out, yet
-			// capsule stays pinned < 0.45 m/s against a cliff/wall), relax minRate smoothly down to 0.35x
-			// so Turn_180 never churns full-speed strides in place at 0.90x against solid geometry.
 			float effMinRate = cfg.minRate;
+			// Leave the plant and its initial rotation alone. As the free foot
+			// accelerates, ease back to authored cadence instead of feeding
+			// the slower capsule speed back into the next push-off sample.
+			if (m_postApex && cfg.restorePushOffCadence)
+				effMinRate = std::lerp(cfg.minRate, baseRate, Math::Smoothstep(1.8f, 3.5f, capMocapSpeed));
+			// A blocked push-off can still slow to 0.35x against a wall.
 			if (m_postApex && curFrame >= static_cast<float>(m_apexFrame) + 5.0f && capMocapSpeed < 0.45f) {
 				const float blockT = 1.0f - Math::Smoothstep(0.10f, 0.45f, capMocapSpeed);
 				effMinRate = std::min(effMinRate, cfg.minRate + (0.35f - cfg.minRate) * blockT);
