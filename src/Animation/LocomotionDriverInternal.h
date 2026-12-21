@@ -10,6 +10,7 @@
 #include "Animation/AnimPacks.h"
 #include "Animation/BodyDynamics.h"
 #include "Animation/ClipSelection.h"
+#include "Animation/GroundContact.h"
 #include "Animation/HandbackFootIK.h"
 #include "Animation/LocomotionGate.h"
 #include "Animation/LowerBodyMask.h"
@@ -199,9 +200,7 @@ namespace OSF::Locomotion::Animation
 		bool          loggedLegCalib = false;
 		DiagLogState  diag{};
 #endif
-		float         prevGroundedSpeedXY = 0.0f;
-		float         smoothedForwardDecelMps2 = 0.0f;
-		bool          hasPrevGroundedSpeed = false;
+		BrakeTracker  brake;
 		float         combatCrouchLiftAlpha = 0.0f;
 		RigMath::Vec3 lastGroundNormalWorld{ 0.0f, 0.0f, 1.0f };
 		bool          hasLastGroundNormal = false;

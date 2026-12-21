@@ -225,8 +225,7 @@ namespace OSF::Locomotion::Animation
 			footLock.SoftReleasePins();
 		} else {
 			footLock.Reset();
-			hasPrevGroundedSpeed = false;
-			smoothedForwardDecelMps2 = 0.0f;
+			brake.Reset();
 			combatCrouchLiftAlpha = 0.0f;
 		}
 		currentClip = -1;

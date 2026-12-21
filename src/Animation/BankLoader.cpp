@@ -308,8 +308,7 @@ namespace OSF::Locomotion::Animation
 		m_impl->aerialDynamics.Reset();
 		m_impl->armClearance.Reset();
 		m_impl->footLock.Reset();
-		m_impl->hasPrevGroundedSpeed = false;
-		m_impl->smoothedForwardDecelMps2 = 0.0f;
+		m_impl->brake.Reset();
 		m_impl->combatCrouchLiftAlpha = 0.0f;
 		m_impl->footstepCtrl.Reset();
 		m_impl->turnPhase.Reset();

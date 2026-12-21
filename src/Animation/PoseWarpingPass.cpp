@@ -1,7 +1,6 @@
 #include "Animation/LocomotionDriverInternal.h"
 
 #include "API/CharacterBus.h"
-#include "Animation/StopFootLock.h"
 #include "Audio/FootstepAudioBridge.h"
 #include "Matching/MotionMatcher.h"
 #include "Movement/DirectionalController.h"
@@ -18,6 +17,22 @@ namespace OSF::Locomotion::Animation
 	{
 		using Impl = LocomotionDriver::Impl;
 		using PosePassInput = Impl::PosePassInput;
+
+		[[nodiscard]] GroundContactInput GroundContactFor(const PosePassInput& pass) noexcept
+		{
+			return {
+				.feelCfg = pass.feelCfg,
+				.airStep = pass.airStep,
+				.slideStep = pass.slideStep,
+				.capsulePos = pass.ctx.capsulePos,
+				.headingRad = pass.ctx.headingRad,
+				.deltaTime = pass.deltaTime,
+				.isSneaking = pass.ctx.isSneaking,
+				.combatMode = pass.combatMode,
+				.lowerBodyOnly = pass.lowerBodyOnly,
+				.wearingSpacesuit = pass.ctx.isWearingSpacesuit,
+			};
+		}
 
 		// Syncs live non-COM local translations, calibrates leg height scale once per rig,
 		// captures kPostBlend trace, and returns applied touchdown penetration compensation.
@@ -83,11 +98,8 @@ namespace OSF::Locomotion::Animation
 			float&                         outOffsetRootPosM) noexcept
 		{
 			const auto& ctx = pass.ctx;
-			const auto& feelCfg = pass.feelCfg;
 			const auto& airStep = pass.airStep;
 			const auto& slideStep = pass.slideStep;
-			const bool isIdleOrStopping = (activeClip.gait == Matching::ClipGait::kIdle) ||
-			                              activeClip.isStop || activeClip.isMicroStep;
 
 			// Clamp world pelvis yaw including authored hip lag so 135/180 turns cannot over-twist the spine.
 			outOffsetRootCw = sampled.offsetRootCw;
@@ -117,82 +129,7 @@ namespace OSF::Locomotion::Animation
 				self.offsetRoot.ApplyToPose(self.displayedPose, static_cast<int>(self.comOzzIndex));
 			}
 
-			outOffsetRootPosM = 0.0f;
-			if (pass.combatMode) {
-				auto combatPosCfg = feelCfg.offsetRoot;
-				combatPosCfg.maxPosOffsetTurnM = 0.12f;
-				combatPosCfg.maxPosOffsetNormalM = 0.07f;
-				combatPosCfg.maxPosOffsetIdleM = 0.03f;
-				combatPosCfg.posAccumulateHalfLifeSec = 0.10f;
-				combatPosCfg.posInterpolateHalfLifeSec = 0.065f;
-				combatPosCfg.posIdleStopHalfLifeSec = 0.055f;
-
-				const bool adsOrAir = airStep.isAirbornePose || slideStep.isSlidingPose || query.walkMode || activeClip.isStandTurn;
-				const float speedGapMps = std::abs(query.actualSpeedXY - sampled.effectiveRootSpeed);
-				const float speedGapThresh = activeClip.isLoop ? 0.85f : 0.45f;
-				const bool activeStopBrake = (activeClip.isStop || activeClip.isMicroStep) && query.actualSpeedXY >= 0.20f;
-				const bool accumulatePosOffset = !adsOrAir && !airStep.isLandingPose && !slideStep.isExitingPose && (
-					activeClip.isPivot || activeClip.isBoxCut || activeClip.isStart ||
-					activeStopBrake || activeClip.isTransition ||
-					(speedGapMps > speedGapThresh && query.actualSpeedXY > 0.35f));
-				const bool allowWidePosOffset = !adsOrAir && !airStep.isLandingPose && !slideStep.isExitingPose && (
-					activeClip.isPivot || activeClip.isBoxCut || activeClip.isStart || activeStopBrake);
-				outOffsetRootPosM = self.offsetRoot.UpdateTranslation(
-					ctx.capsulePos.x, ctx.capsulePos.y,
-					adsOrAir ? 0.0f : sampled.effectiveRootSpeed, 1.0f,
-					accumulatePosOffset ? OffsetRootMode::kAccumulate : OffsetRootMode::kInterpolate,
-					allowWidePosOffset, pass.deltaTime, combatPosCfg,
-					adsOrAir || isIdleOrStopping || airStep.isLandingPose || slideStep.isExitingPose);
-				if (self.comOzzIndex < self.displayedPose.size() && outOffsetRootPosM > 1e-4f) {
-					self.offsetRoot.ApplyTranslationToPose(self.displayedPose, static_cast<int>(self.comOzzIndex), ctx.headingRad);
-				}
-				return;
-			}
-
-			if (airStep.isAirbornePose || slideStep.isSlidingPose) {
-				outOffsetRootPosM = self.offsetRoot.UpdateTranslation(
-					ctx.capsulePos.x, ctx.capsulePos.y,
-					0.0f, 1.0f,
-					OffsetRootMode::kInterpolate,
-					false, pass.deltaTime, feelCfg.offsetRoot,
-					/*isIdleOrStopping=*/true);
-				if (self.comOzzIndex < self.displayedPose.size() && outOffsetRootPosM > 1e-4f) {
-					self.offsetRoot.ApplyTranslationToPose(self.displayedPose, static_cast<int>(self.comOzzIndex), ctx.headingRad);
-				}
-			} else {
-				const float translationSpeed = Matching::MotionMatcher::GetGroundedLimits(activeClip, query, false)
-					.TranslationSpeed(sampled.effectiveRootSpeed, query.actualSpeedXY);
-				const float speedGapMps = std::abs(query.actualSpeedXY - translationSpeed);
-				const float speedGapThresh = activeClip.isLoop ? 0.85f : 0.35f;
-				const bool isTurn180 = activeClip.isTurn && activeClip.isTurn180;
-				const bool stoppingDecel = !sampled.hasMoveInput && query.desiredSpeedXY < 0.15f && !activeClip.isMicroStep;
-				const bool activeMicroBrake = activeClip.isMicroStep && query.actualSpeedXY >= 0.20f;
-				const bool isMovingLand = airStep.isLandingPose && activeClip.jumpTargetGait >= 1u;
-				const bool movingLandSettle = isMovingLand && (airStep.landingElapsedSec >= 0.06f);
-				const bool accumulatePosOffset = !isTurn180 && !stoppingDecel && !activeClip.isStop &&
-					!slideStep.isExitingPose && (!airStep.isLandingPose || movingLandSettle) && (
-					sampled.effectiveReversal || activeClip.isTurn || activeClip.isStart ||
-					activeMicroBrake || activeClip.isTransition || movingLandSettle ||
-					(speedGapMps > speedGapThresh && query.actualSpeedXY > 0.25f));
-				const bool allowWidePosOffset = !isTurn180 && !stoppingDecel && !activeClip.isStop &&
-					!airStep.isLandingPose && !slideStep.isExitingPose && (
-					sampled.effectiveReversal || activeClip.isTurn || activeClip.isStart || activeMicroBrake);
-				auto posOffCfg = feelCfg.offsetRoot;
-				if (pass.lowerBodyOnly) {
-					posOffCfg.maxPosOffsetTurnM = std::min(posOffCfg.maxPosOffsetTurnM, 0.16f);
-					posOffCfg.maxPosOffsetNormalM = std::min(posOffCfg.maxPosOffsetNormalM, 0.10f);
-					posOffCfg.maxPosOffsetIdleM = std::min(posOffCfg.maxPosOffsetIdleM, 0.05f);
-				}
-				outOffsetRootPosM = self.offsetRoot.UpdateTranslation(
-					ctx.capsulePos.x, ctx.capsulePos.y,
-					translationSpeed, 1.0f,
-					accumulatePosOffset ? OffsetRootMode::kAccumulate : OffsetRootMode::kInterpolate,
-					allowWidePosOffset, pass.deltaTime, posOffCfg,
-					isIdleOrStopping || stoppingDecel || slideStep.isExitingPose || (airStep.isLandingPose && !isMovingLand));
-				if (self.comOzzIndex < self.displayedPose.size()) {
-					self.offsetRoot.ApplyTranslationToPose(self.displayedPose, static_cast<int>(self.comOzzIndex), ctx.headingRad);
-				}
-			}
+			outOffsetRootPosM = ApplyRootTranslation(self, GroundContactFor(pass), query, activeClip, sampled);
 		}
 
 		void ApplyAdditiveLeansAndLook(
@@ -591,7 +528,6 @@ namespace OSF::Locomotion::Animation
 		[[nodiscard]] FootLockController::DebugState SolveFootIK(
 			Impl&                           self,
 			const PosePassInput&            pass,
-			const Matching::MotionDatabase& db,
 			const Matching::QueryFeatures&  query,
 			const Matching::ClipEntry&      activeClip,
 			const SampledFrame&             sampled,
@@ -607,8 +543,7 @@ namespace OSF::Locomotion::Animation
 
 			FootLockController::DebugState ikDbg{};
 			if (airStep.isAirbornePose || slideStep.isSlidingPose) {
-				self.hasPrevGroundedSpeed = false;
-				self.smoothedForwardDecelMps2 = 0.0f;
+				self.brake.Reset();
 				self.footLock.ApplyAirborneRelease(self.displayedPose, self.leftLegChain, self.rightLegChain, ctx.preRoot, pass.deltaTime);
 				return ikDbg;
 			}
@@ -616,81 +551,12 @@ namespace OSF::Locomotion::Animation
 				return ikDbg;
 			}
 
-			const bool isIdleClip = (activeClip.gait == Matching::ClipGait::kIdle);
-			const bool isTurn180 = activeClip.isTurn && activeClip.isTurn180;
-			FootLockController::Config ikCfg{};
-			ikCfg.pelvisDynamicsScale = pass.feelCfg.pelvisDynamicsScale;
-			if (!pass.combatMode && (activeClip.isStop || isIdleClip)) {
-				ConfigureStopRecovery(ikCfg, db, self.blendStack, query);
-			}
-			const auto limits = Matching::MotionMatcher::GetGroundedLimits(activeClip, query, pass.combatMode);
-			ikCfg.maxStrideScale = limits.maxStrideScale;
-			ikCfg.followToeRoll = limits.followToeRoll;
-			if (!pass.combatMode && !pass.lowerBodyOnly && !airStep.ownsPose && !query.slopeState &&
-			    query.sprintHeld && activeClip.gait == Matching::ClipGait::kSprint &&
-			    (activeClip.RequiresGroundSelector() || (activeClip.isLoop && self.blendStack.ActiveCount() > 1))) {
-				const auto& curve = self.ActiveBank().sprintCurve;
-				for (const auto& slot : self.blendStack.Slots()) {
-					if (!slot.active || slot.weight <= 0.f || !curve.Diamond(slot.clipIndex)) continue;
-					ConfigureCrossoverContact(ikCfg, db, activeClip, self.localTimeSec);
-					break;
-				}
-			}
+			const auto contact = GroundContactFor(pass);
+			auto ikCfg = MakeFootLockConfig(self, contact, query, activeClip, sampled);
 			ikCfg.slopeClipWeight = slopeClipWeight;
 			ikCfg.uphillSlopeClipWeight = uphillSlopeClipWeight;
 			ikCfg.downhillSlopeClipWeight = downhillSlopeClipWeight;
 			ikCfg.travelSlopeRad = self.slopeEstimator.SmoothedSlopeRad();
-			ikCfg.isSlopeClip = false;
-			ikCfg.isCrouching = ctx.isSneaking;
-			ikCfg.rapidDescentBlend = Math::Smoothstep(1.6f, 3.6f, -airStep.verticalVelMps);
-			ikCfg.clampAnkleFloor = airStep.isLandingPose;
-			ikCfg.minAnkleFloorZ = 0.095f;
-
-			if (isTurn180 || activeClip.isPivot || activeClip.isBoxCut || activeClip.isStandTurn ||
-			    activeClip.isStop ||
-			    (airStep.isLandingPose && activeClip.jumpTargetGait == 0u)) {
-				ikCfg.minStrideScale = 1.0f;
-				ikCfg.maxStrideScale = 1.0f;
-			} else if (airStep.isLandingPose) {
-				ikCfg.minStrideScale = 0.55f;
-				ikCfg.maxStrideScale = 1.18f;
-			} else if (slideStep.isExitingPose) {
-				ikCfg.minStrideScale = 0.65f;
-				ikCfg.maxStrideScale = 1.15f;
-			} else if (activeClip.isMicroStep || activeClip.isStanceTransition ||
-			           activeClip.gait == Matching::ClipGait::kIdle ||
-			           activeClip.gait == Matching::ClipGait::kStandTurn) {
-				ikCfg.maxStrideScale = 1.0f;
-			}
-
-			const bool turningInPlace = activeClip.isStandTurn ||
-			                            (!activeClip.isStop && !pass.combatMode && !sampled.hasMoveInput && query.actualSpeedXY < 0.30f &&
-			                             std::abs(query.headingYawRateCw) >= 0.55f);
-			const bool idleSettlingOrStill = isIdleClip &&
-			                                 (self.blendStack.ActiveCount() > 1u || self.stackInertializer.IsActive() ||
-			                                  query.actualSpeedXY < 0.08f);
-			if (activeClip.isIdleBreak || activeClip.isStanceTransition || turningInPlace ||
-			    self.inertializer.IsActive() || idleSettlingOrStill) {
-				ikCfg.lockStrength = 0.0f;
-			} else if (airStep.isLandingPose) {
-				ikCfg.lockStrength = (activeClip.jumpTargetGait == 0u)
-					? std::clamp((airStep.landingElapsedSec - 0.025f) / 0.055f, 0.0f, 1.0f)
-					: std::clamp((airStep.landingElapsedSec - 0.06f) / 0.08f, 0.0f, 1.0f);
-			} else if (slideStep.isExitingPose) {
-				ikCfg.lockStrength = std::clamp((slideStep.exitElapsedSec - 0.08f) / 0.10f, 0.0f, 1.0f);
-			} else if (activeClip.isStop) {
-				const auto* primSlot = self.blendStack.PrimarySlot();
-				ConfigureStopFootLock(ikCfg, db, activeClip, query, self.localTimeSec, primSlot ? primSlot->weight : 1.0f,
-					self.stopRotation.plan.SprintPivot());
-			} else if (activeClip.isMicroStep || activeClip.isTurn || activeClip.isPivot || activeClip.isBoxCut) {
-				ConfigurePivotFootLock(ikCfg, activeClip, query);
-				if (isTurn180 && !pass.combatMode && !pass.lowerBodyOnly) {
-					ConfigureSprintPivotClearance(ikCfg, db, activeClip, query, self.blendStack);
-				}
-			}
-			if (!pass.combatMode && !pass.lowerBodyOnly && !airStep.isLandingPose && !slideStep.isExitingPose && !turningInPlace) {
-				ConfigureWalkStop(ikCfg, db, activeClip, query, self.localTimeSec);
-			}
 
 			// Match Starfield's live crouched COM height in lower-body combat crouch to avoid vertical bob.
 			const float wantCombatCrouchLift = (pass.lowerBodyOnly && ctx.isSneaking && !slideStep.ownsPose) ? 1.0f : 0.0f;
@@ -712,56 +578,12 @@ namespace OSF::Locomotion::Animation
 			const LegFkSnapshot preL = ComputeLegFk(self.displayedPose, self.leftLegChain);
 			const LegFkSnapshot preR = ComputeLegFk(self.displayedPose, self.rightLegChain);
 
-			RigMath::Vec3 strideDirLocal{ std::sin(offsetRootCw), std::cos(offsetRootCw), 0.0f };
-			const float velBlend = Math::Smoothstep(0.25f, 0.85f, query.actualSpeedXY);
-			if (velBlend > 1e-4f) {
-				float vLx = 0.0f, vLy = 1.0f;
-				Math::WorldDeltaToActorLocal(
-					self.trajectory.SmoothedVelX(), self.trajectory.SmoothedVelY(),
-					ctx.headingRad, vLx, vLy);
-				const float vLen = Math::FastHypot(vLx, vLy);
-				if (vLen > 1e-4f) {
-					vLx /= vLen;
-					vLy /= vLen;
-					if (vLx * strideDirLocal.x + vLy * strideDirLocal.y < 0.0f) {
-						vLx = -vLx;
-						vLy = -vLy;
-					}
-					strideDirLocal.x += (vLx - strideDirLocal.x) * velBlend;
-					strideDirLocal.y += (vLy - strideDirLocal.y) * velBlend;
-				}
-			}
-			const float strideDirLen = Math::FastHypot(strideDirLocal.x, strideDirLocal.y);
-			const RigMath::Vec3 unitStrideLocal = (strideDirLen > 1e-4f)
-				? RigMath::Vec3{ strideDirLocal.x / strideDirLen, strideDirLocal.y / strideDirLen, 0.0f }
-				: RigMath::Vec3{ 0.0f, 1.0f, 0.0f };
-
+			const RigMath::Vec3 unitStrideLocal = StrideDirection(self, ctx.headingRad, query, offsetRootCw);
 			const TerrainInput terrain = ProbeFootTerrain(
 				self, pass, query, sampled, preL, preR, unitStrideLocal, appliedPenCompM);
 
-			if (self.hasPrevGroundedSpeed && pass.deltaTime > 1e-4f) {
-				const float rawDecel = std::clamp((self.prevGroundedSpeedXY - query.actualSpeedXY) / pass.deltaTime, 0.0f, 24.0f);
-				self.smoothedForwardDecelMps2 += (rawDecel - self.smoothedForwardDecelMps2) * Math::ExpAlpha(pass.deltaTime, 0.030f);
-			} else {
-				self.smoothedForwardDecelMps2 = 0.0f;
-			}
-			self.prevGroundedSpeedXY = query.actualSpeedXY;
-			self.hasPrevGroundedSpeed = true;
-
-			PelvisDynamicsInput pelDyn{};
-			pelDyn.enabled = true;
-			pelDyn.gravityScaleG = airStep.effectiveGravityG;
-			pelDyn.justTouchedDown = airStep.justTouchedDown;
-			pelDyn.isLandingPose = airStep.isLandingPose;
-			pelDyn.impactSpeedMps = airStep.peakImpactSpeedMps;
-			pelDyn.isHeavyLanding = airStep.isHeavyLanding;
-			pelDyn.inReversalBrake = sampled.effectiveReversal || isTurn180 || activeClip.isPivot;
-			pelDyn.isStopping = activeClip.isStop || activeClip.isMicroStep ||
-			                    (!sampled.hasMoveInput && query.desiredSpeedXY < 0.15f);
-			pelDyn.forwardDecelMps2 = self.smoothedForwardDecelMps2;
-			pelDyn.isCrouching = ctx.isSneaking;
-			pelDyn.isCombatLowerOnly = pass.lowerBodyOnly;
-			pelDyn.wearingSpacesuit = ctx.isWearingSpacesuit;
+			self.brake.Update(query.actualSpeedXY, pass.deltaTime);
+			const auto pelDyn = MakePelvisInput(contact, query, activeClip, sampled, self.brake.DecelMps2());
 
 			{
 				OSF_PERF_SCOPE(Telemetry::PerfStage::kDriverFootLockIK);
@@ -774,7 +596,7 @@ namespace OSF::Locomotion::Animation
 						.effectiveClipSpeedMps = sampled.effectiveRootSpeed,
 						.deltaTime = pass.deltaTime,
 						.cfg = &ikCfg,
-						.strideDirLocal = strideDirLocal,
+						.strideDirLocal = unitStrideLocal,
 						.terrain = &terrain,
 						.preFkL = &preL,
 						.preFkR = &preR,
@@ -935,7 +757,7 @@ namespace OSF::Locomotion::Animation
 		CaptureBoneTraceStage(pass.ctx.boneTrace, Telemetry::BoneTraceStage::kPostWarp);
 #endif
 		const FootLockController::DebugState ikDbg = SolveFootIK(
-			*this, pass, db, query, activeClip, sampled,
+			*this, pass, query, activeClip, sampled,
 			offsetRootCw, appliedPenCompM,
 			slopeClipWeight, uphillSlopeClipWeight, downhillSlopeClipWeight);
 
