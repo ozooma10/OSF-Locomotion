@@ -514,9 +514,12 @@ namespace OSF::Locomotion::Animation
 					self.leftLegChain.hips, self.leftLegChain.thigh, self.leftLegChain.calf, self.leftLegChain.foot,
 					self.rightLegChain.thigh, self.rightLegChain.calf, self.rightLegChain.foot
 				};
-				const float duration = (!matchedTurn && poseIndex == self.currentClip)
-					? interruptDec.durationSec
-					: std::max(interruptDec.durationSec, blendDur);
+				// The short cancel time suits a return to the same stride. A stop is a new pose,
+				// and reaching it that fast jolts the hips, so it keeps its own blend time.
+				const bool keepBlendTime = matchedTurn || poseIndex != self.currentClip || (nextClip.isStop && !pass.combatMode);
+				const float duration = keepBlendTime
+					? std::max(interruptDec.durationSec, blendDur)
+					: interruptDec.durationSec;
 				self.stackInertializer.TriggerTransition(self.displayedPose, duration, deadCfg);
 			} else if (!stopBlend) {
 				if (interruptDec.useDeadBlend) {

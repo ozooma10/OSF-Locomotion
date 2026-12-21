@@ -6022,7 +6022,8 @@ namespace
 		auto runFullStop = [&](const char* label, FeelPreset preset, bool walkMode, int cruiseFrames,
 			bool verbose = true, int hz = 60, float camera = 0.0f, int resumeFrame = 0,
 			SpeedProfile speedProfile = SpeedProfile::kMatched, const FeelProfile* configured = nullptr,
-			int tapFrame = 0, bool fromIdle = false, bool suited = false, bool checkToeRoll = false) {
+			int tapFrame = 0, bool fromIdle = false, bool suited = false, bool checkToeRoll = false,
+			int steerTicks = 1) {
 			if (sweepMenu && caseIndex++ % shards != shard) return 0.0f;
 			const int failuresBefore = g_failures;
 			const auto feel = configured ? *configured : FeelProfile::MakePreset(preset, speedProfile);
@@ -6060,7 +6061,6 @@ namespace
 			float prevSpd = initSpd, smDecel = 0.0f;
 
 			bool enteredStop = false, enteredIdleAfterStop = false;
-			bool cutTurn = false;    // The stop replaced a turn that had just begun.
 			bool plantLeft = false;  // Braking foot followed by plantTrace.
 			int restStep = -1, idleStep = -1;
 			Vec3 restL{}, restR{};
@@ -6117,8 +6117,10 @@ namespace
 					curT * db.clips[curC].fps >= tapFrame;
 				const bool holdingW = (step >= 0 && step < cruiseFrames) || resumeStep >= 0 || tap;
 				// Keep travel along world +Y while changing camera-relative input.
-				const float mx = holdingW ? -std::sin(camera) : 0.0f;
-				const float my = holdingW ? std::cos(camera) : 0.0f;
+				// Physics sees a held steer one tick after the animation does.
+				const bool steering = camera != 0.0f && step < cruiseFrames && step + steerTicks > cruiseFrames && steerTicks > 1;
+				const float mx = !holdingW || steering ? 0.0f : -std::sin(camera);
+				const float my = steering ? 1.0f : holdingW ? std::cos(camera) : 0.0f;
 				const float targetSpd = holdingW ? initSpd : -1.0f;
 
 				const auto out = sm.Step(mx, my, false, walkMode, camera, hdg, dt, feel.mover, false, sampled.rootMotion, 1.0f, targetSpd);
@@ -6135,7 +6137,7 @@ namespace
 				const auto movement = sm.CapturePredictionState();
 				// A final steer towards the camera reaches the animation input
 				// after the last physics tick, while momentum is still along +Y.
-				const bool steer = camera != 0.0f && step + 1 == cruiseFrames;
+				const bool steer = camera != 0.0f && step < cruiseFrames && step + steerTicks >= cruiseFrames;
 				const float turnSign = steer && std::abs(camera) > 3.0f ? std::copysign(1.0f, camera) : 0.0f;
 				const bool nativeWalk = walkMode && holdingW;
 				const float animX = steer ? 0.0f : mx;
@@ -6215,7 +6217,6 @@ namespace
 				}
 				if (sampled.switchedClip && !holdingW && actClip.isStop && !enteredStop) {
 					enteredStop = true;
-					cutTurn = prevC >= 0 && db.clips[prevC].isTurn;
 					stopClipName = actClip.name;
 					stopEntryF = static_cast<std::uint32_t>(cf);
 					if (walkTrace.support >= 0) {
@@ -6483,7 +6484,7 @@ namespace
 			if (camera != 0.0f) {
 				Check(Contains(stopClipName, "Reface_Stop") && std::abs(totalTurn - camera) < 0.035f,
 					"Reface follows the signed turn to within two degrees before idle");
-				Check(std::abs(capX) < 0.001f, "Stop rotation does not turn the path of travel");
+				if (steerTicks == 1) Check(std::abs(capX) < 0.001f, "Stop rotation does not turn the path of travel");
 				Check(heldSamples > 0 && worstHeldStep < 0.01f, "Pivot has a locked plant with under 1 cm step drift");
 			} else if (!walkMode && preset != FeelPreset::kSmooth) {
 				if (preset == FeelPreset::kNatural) {
@@ -6513,10 +6514,8 @@ namespace
 				"Stop -> Idle transition has ZERO planted-foot slingshot (< 0.32 m/s turning, 0.30 m/s straight, vs legacy 3.07 m/s)");
 			Check(worstStopRate <= (preset == FeelPreset::kSnappy ? 1.35f : 1.20f),
 				"Stop clip playRate stays natural and athletic (no 1.58x fast-forward blur on Run_Stop)");
-			// Known defect: PrepareInterruption gives a stop that replaces a barely started turn a
-			// blend of about 70 ms, which jolts the hips. Hold it at today's level until that is fixed.
-			Check(worstStop2ndHipsCm < (cutTurn ? 3.5f : 1.25f) * std::max(1.0f, 3600.0f * dt * dt),
-				"Stop entry hips 2nd-derivative stays smooth (< 1.25 cm/f^2, or 3.5 after an interrupted turn)");
+			Check(worstStop2ndHipsCm < 1.25f * std::max(1.0f, 3600.0f * dt * dt),
+				"Stop entry hips 2nd-derivative stays smooth (< 1.25 cm/f^2 vs legacy 2.03 cm/f^2)");
 			if (walkMode && camera == 0.0f) {
 				worstWalkBrake = std::max(worstWalkBrake, brakeRetreat);
 				worstWalkSettle = std::max(worstWalkSettle, worstSettleAnyFootSpd);
@@ -6841,6 +6840,20 @@ namespace
 					runFullStop("Reface", FeelPreset::kNatural, walk, hz + hz / 4, false, hz, camera);
 					runFullStop("Snappy turn", FeelPreset::kSnappy, walk, hz, false, hz, camera);
 					runFullStop("Weighted turn", FeelPreset::kSmooth, walk, hz, false, hz, camera);
+				}
+			}
+		}
+		// Hold the turn for 33 ms so the stop interrupts it while it is partly visible.
+		for (auto preset : { FeelPreset::kNatural, FeelPreset::kSnappy, FeelPreset::kSmooth }) {
+			for (int hz : { 30, 60, 120, 144 }) {
+				for (bool walk : { false, true }) {
+					for (float camera : { -3.12f, 3.12f }) {
+						for (int phase = 0; phase < 8; ++phase) {
+							runFullStop("Brief turn", preset, walk, hz + phase * hz / 8, false, hz, camera, 0,
+								SpeedProfile::kMatched, nullptr, 0, false, false, false,
+								static_cast<int>(std::lround(hz / 30.0f)));
+						}
+					}
 				}
 			}
 		}
