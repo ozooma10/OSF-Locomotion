@@ -1036,6 +1036,25 @@ namespace OSF::Locomotion::Animation
 			return true;
 		}
 
+		struct PosePassInput
+		{
+			const RE::BGSModelNode*    modelNode = nullptr;
+			float*                     localBuf = nullptr;
+			const FrameContext&        ctx;
+			const Config::FeelProfile& feelCfg;
+			const AirborneStepResult&  airStep;
+			const SlideStepResult&     slideStep;
+			float                      deltaTime = 0.0f;
+			float                      moveMag = 0.0f;
+			float                      preVisualHeading = 0.0f;
+			float                      impactPenetrationM = 0.0f;
+			bool                       effectiveSprint = false;
+			bool                       walkMode = false;
+			bool                       inReversalPivot = false;
+			bool                       combatMode = false;
+			bool                       lowerBodyOnly = false;
+		};
+
 		struct SampledFrame
 		{
 			float                            clipRootSpeed = 0.0f;       // unscaled weighted mocap root speed
@@ -1466,23 +1485,18 @@ namespace OSF::Locomotion::Animation
 		// samples per-slot SoA poses, runs TurnPhaseMatcher + RootMotionDrive publication,
 		// and produces pre-warp displayedPose. The sampled clip stays valid under the driver lock.
 		[[nodiscard]] const Matching::ClipEntry* SelectAndSampleClips(
-			const RE::BGSModelNode*    modelNode,
-			float*                     localBuf,
-			const FrameContext&        ctx,
-			float                      deltaTime,
-			float                      moveMag,
-			bool                       effectiveSprint,
-			bool                       walkMode,
-			bool                       inReversalPivot,
-			float                      preVisualHeading,
-			bool                       combatMode,
-			bool                       lowerBodyOnly,
-			const Config::FeelProfile& feelCfg,
-			const AirborneStepResult&  airStep,
-			const SlideStepResult&     slideStep,
-			Matching::QueryFeatures&   query,
-			SampledFrame&              out) noexcept
+			const PosePassInput&     pass,
+			Matching::QueryFeatures& query,
+			SampledFrame&            out) noexcept
 		{
+			const auto& ctx = pass.ctx;
+			const auto& feelCfg = pass.feelCfg;
+			const auto& airStep = pass.airStep;
+			const auto& slideStep = pass.slideStep;
+			const float deltaTime = pass.deltaTime;
+			const bool combatMode = pass.combatMode;
+			const bool lowerBodyOnly = pass.lowerBodyOnly;
+
 			auto& bank = ActiveBank();
 			const auto& db = bank.Motion().Database();
 			const auto& clips = bank.Motion().Clips();
@@ -1515,7 +1529,7 @@ namespace OSF::Locomotion::Animation
 				std::memcpy(query.hipsVel, mf.hipsVel, sizeof(query.hipsVel));
 				hasPrevLiveFk = false;
 			} else {
-				ComputeLiveFootFeatures(modelNode, ctx, deltaTime, query);
+				ComputeLiveFootFeatures(pass.modelNode, ctx, deltaTime, query);
 			}
 
 			// 2. Advance all live BlendStack slots using each slot's own independent playRate.
@@ -1550,7 +1564,7 @@ namespace OSF::Locomotion::Animation
 			// pre-warp velocity and heading throughout this advancing pass.
 			const float desiredWorldYaw = hasMoveIntent
 				? Math::Wrap2Pi(ctx.cameraYawRad + std::atan2(ctx.input.moveX, ctx.input.moveY))
-				: preVisualHeading;
+				: pass.preVisualHeading;
 			const float trajVx = trajectory.SmoothedVelX();
 			const float trajVy = trajectory.SmoothedVelY();
 			const float trajSpd = Math::FastHypot(trajVx, trajVy);
@@ -1570,7 +1584,7 @@ namespace OSF::Locomotion::Animation
 			const double stopDebounceSec = (combatMode || (!ctx.isSneaking && curFromStandOrStart && db.hasMicroStepClips))
 				? std::min(0.035, static_cast<double>(feelCfg.stopDebounceSec))
 				: static_cast<double>(feelCfg.stopDebounceSec);
-			const bool stoppingInput = (!hasMoveIntent && moveMag <= 0.08f) || (!combatMode && query.desiredSpeedXY < 0.15f);
+			const bool stoppingInput = (!hasMoveIntent && pass.moveMag <= 0.08f) || (!combatMode && query.desiredSpeedXY < 0.15f);
 			if (stoppingInput) {
 				if (zeroInputSinceSec < 0.0) {
 					zeroInputSinceSec = ctx.nowSec;
@@ -1590,8 +1604,8 @@ namespace OSF::Locomotion::Animation
 
 			// Single unified gait-change tracker (uses ADS/nativeSpeed-aware query flags in Combat mode
 			// so holding RMB in ADS never falsely trips gaitChanged every frame).
-			const bool trackedSprint = combatMode ? query.sprintHeld : effectiveSprint;
-			const bool trackedWalk = combatMode ? query.walkMode : walkMode;
+			const bool trackedSprint = combatMode ? query.sprintHeld : pass.effectiveSprint;
+			const bool trackedWalk = combatMode ? query.walkMode : pass.walkMode;
 			bool gaitChanged = false;
 			if (hasMoveIntent) {
 				gaitChanged = (trackedSprint != prevEffectiveSprint) || (trackedWalk != prevWalkMode);
@@ -1632,7 +1646,7 @@ namespace OSF::Locomotion::Animation
 				(curLocalFrame <= static_cast<std::int32_t>(curTurn180LockEnd)) && !turn180Cancelled;
 
 			const bool inputMoveChanged = inputChanged && hasMoveIntent;
-			const bool effectiveReversal = !combatMode && (inReversalPivot || query.inReversal);
+			const bool effectiveReversal = !combatMode && (pass.inReversalPivot || query.inReversal);
 			const bool reversalTriggered = effectiveReversal && !prevEffectiveReversal;
 			prevEffectiveReversal = effectiveReversal;
 			const bool strafeRevTriggered = combatMode && query.strafeReversal && !prevStrafeReversal;
@@ -1679,10 +1693,10 @@ namespace OSF::Locomotion::Animation
 				!curCommittedTurn180 && !curIsStanceTrans && !curIsStandTurn && hasMoveIntent;
 			float right = 0.0f, forward = 0.0f, moveX = 0.0f, moveY = 0.0f;
 			if (grounded) {
-				Math::WorldDeltaToActorLocal(trajVx, trajVy, preVisualHeading, right, forward);
+				Math::WorldDeltaToActorLocal(trajVx, trajVy, pass.preVisualHeading, right, forward);
 				if (!trackedSprint) {
 					Math::WorldDeltaToActorLocal(ctx.input.moveX, ctx.input.moveY,
-						preVisualHeading - ctx.cameraYawRad, moveX, moveY);
+						pass.preVisualHeading - ctx.cameraYawRad, moveX, moveY);
 				}
 			}
 			const auto curve = bank.sprintCurve.Select(db, query, {
@@ -1831,7 +1845,7 @@ namespace OSF::Locomotion::Animation
 					// of progress, return to idle. The capsule's twist limit can otherwise
 					// leave the same stationary turn eligible indefinitely.
 					const float turnCapDelta = std::abs(Math::WrapPi(ctx.headingRad - standTurnStartHeading));
-					const float turnVisDelta = std::abs(Math::WrapPi(preVisualHeading - standTurnStartVisualHeading));
+					const float turnVisDelta = std::abs(Math::WrapPi(pass.preVisualHeading - standTurnStartVisualHeading));
 					if (turnCapDelta < 0.12f && turnVisDelta < 0.15f) {
 						standTurnStalled = true;
 						standTurnStallHeading = ctx.headingRad;
@@ -1948,7 +1962,7 @@ namespace OSF::Locomotion::Animation
 						switchedClip = true;
 						if (nextClip.isStandTurn) {
 							standTurnStartHeading = ctx.headingRad;
-							standTurnStartVisualHeading = preVisualHeading;
+							standTurnStartVisualHeading = pass.preVisualHeading;
 						}
 
 						float blendDur = combatMode ? 0.20f : 0.27f;
@@ -1958,11 +1972,11 @@ namespace OSF::Locomotion::Animation
 							blendDur = (nextClip.gait == Matching::ClipGait::kIdle) ? 0.28f : 0.24f;
 						} else if (slideStep.justFinishedSlideExit) {
 							blendDur = (nextClip.gait == Matching::ClipGait::kIdle) ? 0.24f : 0.20f;
-						} else if (wasIdleBreak && moveMag <= 0.08f && nextClip.gait == Matching::ClipGait::kIdle) {
+						} else if (wasIdleBreak && pass.moveMag <= 0.08f && nextClip.gait == Matching::ClipGait::kIdle) {
 							blendDur = 0.45f;
-						} else if (wasStanceTrans && moveMag <= 0.08f && nextClip.gait == Matching::ClipGait::kIdle) {
+						} else if (wasStanceTrans && pass.moveMag <= 0.08f && nextClip.gait == Matching::ClipGait::kIdle) {
 							blendDur = 0.32f;
-						} else if (curClipPtr && (curClipPtr->isStop || curClipPtr->isMicroStep) && moveMag <= 0.08f && nextClip.gait == Matching::ClipGait::kIdle) {
+						} else if (curClipPtr && (curClipPtr->isStop || curClipPtr->isMicroStep) && pass.moveMag <= 0.08f && nextClip.gait == Matching::ClipGait::kIdle) {
 							blendDur = Matching::MotionMatcher::StopToIdleBlendSec(*curClipPtr, query);
 						} else if (stanceChanged) {
 							blendDur = 0.28f;
@@ -2000,7 +2014,7 @@ namespace OSF::Locomotion::Animation
 						const bool useDistMatchedStopEntry =
 							nextClip.isStop && !nextClip.isMicroStep && !hasMoveIntent &&
 							query.predictedStopDistM >= 0.0f && nextClip.stopZeroSpeedFrame > 0u;
-						const float entryRemTurnCw = Math::WrapPi(desiredWorldYaw - preVisualHeading);
+						const float entryRemTurnCw = Math::WrapPi(desiredWorldYaw - pass.preVisualHeading);
 						const bool entryIsRefacePivot =
 							nextClip.isStart && nextClip.turnDir != 0 &&
 							(std::abs(entryRemTurnCw) > 0.30f || (match.localFrame < 14u && query.actualSpeedXY >= 0.08f));
@@ -2026,7 +2040,7 @@ namespace OSF::Locomotion::Animation
 							? 0.0f
 							: OrientationWarper::ComputeTargetWarpCw(
 								trajectory.SmoothedVelX(), trajectory.SmoothedVelY(),
-								preVisualHeading,
+								pass.preVisualHeading,
 								curve.clip >= 0 ? 0.0f : entryMf.trajPosXY[1][0],
 								curve.clip >= 0 ? 1.0f : entryMf.trajPosXY[1][1],
 								initOrientWeight, initOrientCfg);
@@ -2229,7 +2243,7 @@ namespace OSF::Locomotion::Animation
 			const std::uint32_t turnExitFrame = activeClip.isTurn
 				? Matching::MotionMatcher::TurnExitFrame(activeClip, query)
 				: 44u;
-			const float remDesiredTurnCw = Math::WrapPi(query.crouchPivotHeading.value_or(desiredWorldYaw) - preVisualHeading);
+			const float remDesiredTurnCw = Math::WrapPi(query.crouchPivotHeading.value_or(desiredWorldYaw) - pass.preVisualHeading);
 
 			const auto* turnSlot = blendStack.PrimarySlot();
 			const bool sprintPlant = turnSlot && turnSlot->sprintPlant;
@@ -2258,7 +2272,7 @@ namespace OSF::Locomotion::Animation
 						-OffsetRootBoneController::kMaxCombatComFromCapRad,
 						OffsetRootBoneController::kMaxCombatComFromCapRad))
 					: ctx.cameraYawRad;
-				const float remCamCw = Math::WrapPi(targetYaw - preVisualHeading);
+				const float remCamCw = Math::WrapPi(targetYaw - pass.preVisualHeading);
 				if (std::abs(remClipCw) > 0.08f) {
 					if (remCamCw * remClipCw > 0.0f) {
 						standTurnYawScale = std::clamp(remCamCw / remClipCw, 0.65f, 1.30f);
@@ -2583,7 +2597,7 @@ namespace OSF::Locomotion::Animation
 							entryBlendSec = hintSec;
 						}
 					} else {
-						CaptureLivePose(localBuf);
+						CaptureLivePose(pass.localBuf);
 						inertializer.SeedDisplayed(livePose);
 					}
 				} else if (useExternalHandback) {
@@ -2661,20 +2675,20 @@ namespace OSF::Locomotion::Animation
 		// FootLockIK, post-warp history recording, rig->local stamping, and returns any pending
 		// GASP contact-edge footstep to dispatch after releasing m_impl->lock.
 		[[nodiscard]] Audio::FootstepKind ApplyPoseWarpingAndIK(
-			const RE::BGSModelNode*        modelNode,
-			float*                         localBuf,
-			const FrameContext&            ctx,
-			float                          deltaTime,
-			bool                           combatMode,
-			bool                           lowerBodyOnly,
-			const Config::FeelProfile&     feelCfg,
-			const AirborneStepResult&      airStep,
-			const SlideStepResult&         slideStep,
-			float                          impactPenetrationM,
+			const PosePassInput&           pass,
 			const Matching::QueryFeatures& query,
 			const Matching::ClipEntry&     activeClip,
 			const SampledFrame&            sampled) noexcept
 		{
+			const auto& ctx = pass.ctx;
+			const auto& feelCfg = pass.feelCfg;
+			const auto& airStep = pass.airStep;
+			const auto& slideStep = pass.slideStep;
+			const float deltaTime = pass.deltaTime;
+			const bool combatMode = pass.combatMode;
+			const bool lowerBodyOnly = pass.lowerBodyOnly;
+			float* const localBuf = pass.localBuf;
+
 			const auto& db = ActiveBank().Motion().Database();
 
 			// Sync non-COM bone local translations directly from rig->local (skips 66x MatrixToUnitQuat).
@@ -2719,9 +2733,9 @@ namespace OSF::Locomotion::Animation
 			if (comOzzIndex < displayedPose.size() &&
 			    airStep.isLandingPose &&
 			    airStep.landingElapsedSec < 0.08f &&
-			    impactPenetrationM > 0.005f) {
+			    pass.impactPenetrationM > 0.005f) {
 				const float penFade = 1.0f - std::clamp((airStep.landingElapsedSec - 0.03f) / 0.05f, 0.0f, 1.0f);
-				appliedPenCompM = std::clamp(impactPenetrationM, 0.0f, 0.15f) * penFade;
+				appliedPenCompM = std::clamp(pass.impactPenetrationM, 0.0f, 0.15f) * penFade;
 				displayedPose[comOzzIndex].pos[2] += appliedPenCompM;
 			}
 
@@ -3378,9 +3392,19 @@ namespace OSF::Locomotion::Animation
 					OSF_PERF_SCOPE(Telemetry::PerfStage::kDriverFootLockIK);
 					ikDbg = footLock.Apply(
 						displayedPose, leftLegChain, rightLegChain, ctx.preRoot,
-						sampled.contactL, sampled.contactR,
-						query.actualSpeedXY, sampled.effectiveRootSpeed,
-						deltaTime, ikCfg, strideDirLocal, terrain, &preL, &preR, pelDyn);
+						FootLockController::ApplyParams{
+							.contactL = sampled.contactL,
+							.contactR = sampled.contactR,
+							.actualSpeedMps = query.actualSpeedXY,
+							.effectiveClipSpeedMps = sampled.effectiveRootSpeed,
+							.deltaTime = deltaTime,
+							.cfg = &ikCfg,
+							.strideDirLocal = strideDirLocal,
+							.terrain = &terrain,
+							.preFkL = &preL,
+							.preFkR = &preR,
+							.dyn = &pelDyn,
+						});
 				}
 			}
 
@@ -3388,11 +3412,11 @@ namespace OSF::Locomotion::Animation
 			if (!combatMode && !lowerBodyOnly && !diag.loggedIdle && query.actualSpeedXY < 0.15f && !inertializer.IsActive()) {
 				diag.loggedIdle = true;
 				CaptureLivePose(localBuf);
-				LogPoseSnapshot("FirstSteadyIdle", localBuf, modelNode);
+				LogPoseSnapshot("FirstSteadyIdle", localBuf, pass.modelNode);
 			} else if (!combatMode && !lowerBodyOnly && !diag.loggedRun && query.actualSpeedXY > 3.2f) {
 				diag.loggedRun = true;
 				CaptureLivePose(localBuf);
-				LogPoseSnapshot("FirstSteadyRun", localBuf, modelNode);
+				LogPoseSnapshot("FirstSteadyRun", localBuf, pass.modelNode);
 				REX::INFO("[PoseDiag]   GASP Warp: offsetRoot={:+.1f}d offPos={:.1f}cm orientWarp={:+.1f}d mocapLean=({:+.2f},{:+.2f}) lookYaw={:+.1f}d lookPitch={:+.1f}d stride={:.2f}x | SlopePosture: pitch={:+.2f}d roll={:+.2f}d | FootLock: wL={:.2f}({}) wR={:.2f}({}) pelDyn={:+.1f}mm toe=({:+.1f}d,{:+.1f}d)",
 					offsetRootCw * Math::kRadToDeg,
 					offsetRootPosM * 100.0f,
@@ -3538,7 +3562,7 @@ namespace OSF::Locomotion::Animation
 #endif
 			{
 				OSF_PERF_SCOPE(Telemetry::PerfStage::kDriverStampDisplayedPose);
-				StampDisplayedPose(modelNode, localBuf, stampUpperBody, !externalHeadNeckYield);
+				StampDisplayedPose(pass.modelNode, localBuf, stampUpperBody, !externalHeadNeckYield);
 			}
 
 			// Stage 4: GASP-synced contact-edge footstep detection (emitted after releasing m_impl->lock).
@@ -4393,22 +4417,53 @@ namespace OSF::Locomotion::Animation
 					// continuous (zero artificial velocity spike when combatTurnGate opens on frame 1 of a
 					// lowered-weapon turn or when leaving free-orbit); suppression zeroes turnInPlaceDeltaCw.
 					m_impl->trajectory.UpdateHistoryStrafe(
-						ctx.nowSec, ctx.capsulePos.x, ctx.capsulePos.y,
-						ctx.headingRad, ctx.cameraYawRad, ctx.input.moveX, ctx.input.moveY,
-						effectiveSprint, walkMode, query, trajCfg,
-						ctx.isSneaking, ctx.hasNativeSpeed, ctx.nativeSpeed, combatPreOffsetCw,
-						authMotion.hasVelocity, authMotion.velX, authMotion.velY, clampedDt);
+						Matching::TrajectoryPredictor::StrafeHistoryInput{
+							.timeSec = ctx.nowSec,
+							.capX = ctx.capsulePos.x,
+							.capY = ctx.capsulePos.y,
+							.headingRad = ctx.headingRad,
+							.camYawRad = ctx.cameraYawRad,
+							.moveX = ctx.input.moveX,
+							.moveY = ctx.input.moveY,
+							.sprintHeld = effectiveSprint,
+							.walkMode = walkMode,
+							.isCrouching = ctx.isSneaking,
+							.hasNativeSpeed = ctx.hasNativeSpeed,
+							.nativeSpeedMps = ctx.nativeSpeed,
+							.offsetRootYawCw = combatPreOffsetCw,
+							.hasAuthVel = authMotion.hasVelocity,
+							.authVelX = authMotion.velX,
+							.authVelY = authMotion.velY,
+							.simDtSec = clampedDt,
+						},
+						query, trajCfg);
 				} else {
 					m_impl->trajectory.UpdateHistory(
-						ctx.nowSec, ctx.capsulePos.x, ctx.capsulePos.y,
-						preVisualHeading, ctx.cameraYawRad, ctx.input.moveX, ctx.input.moveY,
-						effectiveSprint, walkMode, query, trajCfg,
-						inReversalPivot, ctx.isSneaking, committedTurnSign,
-						authMotion.hasVelocity, authMotion.velX, authMotion.velY,
-						liveSpeedScale, desiredPhysSpeed, activeTurnSign, clampedDt,
-						authMotion.hasMoverState && !blocked ? &authMotion.moverState : nullptr,
-						static_cast<std::size_t>(m_impl->currentClip) < activeDb.clips.size() ?
-							&activeDb.clips[m_impl->currentClip] : nullptr);
+						Matching::TrajectoryPredictor::HistoryInput{
+							.timeSec = ctx.nowSec,
+							.capX = ctx.capsulePos.x,
+							.capY = ctx.capsulePos.y,
+							.headingRad = preVisualHeading,
+							.camYawRad = ctx.cameraYawRad,
+							.moveX = ctx.input.moveX,
+							.moveY = ctx.input.moveY,
+							.sprintHeld = effectiveSprint,
+							.walkMode = walkMode,
+							.inReversalHint = inReversalPivot,
+							.isCrouching = ctx.isSneaking,
+							.committedTurnSign = committedTurnSign,
+							.hasAuthVel = authMotion.hasVelocity,
+							.authVelX = authMotion.velX,
+							.authVelY = authMotion.velY,
+							.speedScale = liveSpeedScale,
+							.desiredPhysSpeedMps = desiredPhysSpeed,
+							.capsuleTurnSign = activeTurnSign,
+							.simDtSec = clampedDt,
+							.moverState = (authMotion.hasMoverState && !blocked) ? &authMotion.moverState : nullptr,
+							.outgoing = (static_cast<std::size_t>(m_impl->currentClip) < activeDb.clips.size())
+								? &activeDb.clips[m_impl->currentClip] : nullptr,
+						},
+						query, trajCfg);
 					CarryWalkSupport(query, m_impl->footLock);
 				}
 			}
@@ -4672,15 +4727,27 @@ namespace OSF::Locomotion::Animation
 			// A release blend can still stamp a pose after HandleYieldAndRelease clears currentClip.
 			const Matching::ClipEntry* sampledClip = nullptr;
 			if (wantsActive) {
+				const Impl::PosePassInput pass{
+					.modelNode = modelNode,
+					.localBuf = localBuf,
+					.ctx = ctx,
+					.feelCfg = feelCfg,
+					.airStep = airStep,
+					.slideStep = slideStep,
+					.deltaTime = clampedDt,
+					.moveMag = matchMoveMag,
+					.preVisualHeading = preVisualHeading,
+					.impactPenetrationM = airIn.groundPenetrationM,
+					.effectiveSprint = effectiveSprint,
+					.walkMode = walkMode,
+					.inReversalPivot = inReversalPivot,
+					.combatMode = combatMode,
+					.lowerBodyOnly = lowerBodyOnly,
+				};
 				Impl::SampledFrame sampled{};
-				sampledClip = m_impl->SelectAndSampleClips(
-					modelNode, localBuf, ctx, clampedDt, matchMoveMag,
-					effectiveSprint, walkMode, inReversalPivot, preVisualHeading,
-					combatMode, lowerBodyOnly, feelCfg, airStep, slideStep, query, sampled);
+				sampledClip = m_impl->SelectAndSampleClips(pass, query, sampled);
 				if (sampledClip) {
-					pendingFootstep = m_impl->ApplyPoseWarpingAndIK(
-						modelNode, localBuf, ctx, clampedDt, combatMode, lowerBodyOnly, feelCfg, airStep, slideStep,
-						airIn.groundPenetrationM, query, *sampledClip, sampled);
+					pendingFootstep = m_impl->ApplyPoseWarpingAndIK(pass, query, *sampledClip, sampled);
 
 					status.active = true;
 					const auto* primary = m_impl->blendStack.PrimarySlot();

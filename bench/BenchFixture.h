@@ -511,10 +511,23 @@ namespace OSF::Locomotion::Bench
 				for (int step = 0; step < 20; ++step) {
 					y += speed * dt;
 					pred.UpdateHistory(
-						static_cast<double>(step) * dt, x, y, 0.0f, camYaw,
-						moveX, moveY, sprint, walk, out,
-						feelProfile.trajectory, rev, crouch, rev ? 1.0f : 0.0f,
-						true, 0.0f, speed, 1.0f, -1.0f, 0.0f, dt);
+						Matching::TrajectoryPredictor::HistoryInput{
+							.timeSec = static_cast<double>(step) * dt,
+							.capX = x,
+							.capY = y,
+							.camYawRad = camYaw,
+							.moveX = moveX,
+							.moveY = moveY,
+							.sprintHeld = sprint,
+							.walkMode = walk,
+							.inReversalHint = rev,
+							.isCrouching = crouch,
+							.committedTurnSign = rev ? 1.0f : 0.0f,
+							.hasAuthVel = true,
+							.authVelY = speed,
+							.simDtSec = dt,
+						},
+						out, feelProfile.trajectory);
 				}
 				pred.PredictFuture(out);
 				copyPoseFeats(holsteredDb, poseClip, 0.35f, out);
@@ -556,10 +569,22 @@ namespace OSF::Locomotion::Bench
 					x += vx * dt;
 					y += vy * dt;
 					pred.UpdateHistoryStrafe(
-						static_cast<double>(step) * dt, x, y, 0.0f, camYaw,
-						moveX, moveY, false, false, out,
-						feelProfile.trajectory, crouch, true, 3.75f, 0.0f,
-						true, vx, vy, dt);
+						Matching::TrajectoryPredictor::StrafeHistoryInput{
+							.timeSec = static_cast<double>(step) * dt,
+							.capX = x,
+							.capY = y,
+							.camYawRad = camYaw,
+							.moveX = moveX,
+							.moveY = moveY,
+							.isCrouching = crouch,
+							.hasNativeSpeed = true,
+							.nativeSpeedMps = 3.75f,
+							.hasAuthVel = true,
+							.authVelX = vx,
+							.authVelY = vy,
+							.simDtSec = dt,
+						},
+						out, feelProfile.trajectory);
 				}
 				pred.PredictFutureStrafe(out);
 				copyPoseFeats(combatDb, poseClip, 0.35f, out);

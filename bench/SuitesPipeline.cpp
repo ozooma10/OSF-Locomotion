@@ -280,15 +280,48 @@ namespace OSF::Locomotion::Bench
 				QueryFeatures query{};
 				if (m_combatMode) {
 					m_trajectory.UpdateHistoryStrafe(
-						m_nowSec, m_capX, m_capY, m_heading, in.camYaw, in.moveX, in.moveY,
-						in.sprint, in.walk, query, feel.trajectory, in.crouch, true, 3.75f,
-						m_offsetRoot.VisualYawOffsetCw(), true, moveOut.velX, moveOut.velY, deltaTime);
+						TrajectoryPredictor::StrafeHistoryInput{
+							.timeSec = m_nowSec,
+							.capX = m_capX,
+							.capY = m_capY,
+							.headingRad = m_heading,
+							.camYawRad = in.camYaw,
+							.moveX = in.moveX,
+							.moveY = in.moveY,
+							.sprintHeld = in.sprint,
+							.walkMode = in.walk,
+							.isCrouching = in.crouch,
+							.hasNativeSpeed = true,
+							.nativeSpeedMps = 3.75f,
+							.offsetRootYawCw = m_offsetRoot.VisualYawOffsetCw(),
+							.hasAuthVel = true,
+							.authVelX = moveOut.velX,
+							.authVelY = moveOut.velY,
+							.simDtSec = deltaTime,
+						},
+						query, feel.trajectory);
 				} else {
 					m_trajectory.UpdateHistory(
-						m_nowSec, m_capX, m_capY, preVisualHeading, in.camYaw, in.moveX, in.moveY,
-						in.sprint, in.walk, query, feel.trajectory, moveOut.inReversalPivot, in.crouch,
-						moveOut.committedTurnSign, true, moveOut.velX, moveOut.velY, 1.0f, -1.0f,
-						moveOut.activeTurnSign, deltaTime);
+						TrajectoryPredictor::HistoryInput{
+							.timeSec = m_nowSec,
+							.capX = m_capX,
+							.capY = m_capY,
+							.headingRad = preVisualHeading,
+							.camYawRad = in.camYaw,
+							.moveX = in.moveX,
+							.moveY = in.moveY,
+							.sprintHeld = in.sprint,
+							.walkMode = in.walk,
+							.inReversalHint = moveOut.inReversalPivot,
+							.isCrouching = in.crouch,
+							.committedTurnSign = moveOut.committedTurnSign,
+							.hasAuthVel = true,
+							.authVelX = moveOut.velX,
+							.authVelY = moveOut.velY,
+							.capsuleTurnSign = moveOut.activeTurnSign,
+							.simDtSec = deltaTime,
+						},
+						query, feel.trajectory);
 				}
 				query.slopeState = (!m_combatMode && in.slopedTerrain) ? 1 : 0;
 				if (m_hasPoseHist) {
@@ -700,9 +733,19 @@ namespace OSF::Locomotion::Bench
 						ikCfg.clampAnkleFloor = in.isLanding;
 						(void)m_footLock.Apply(
 							m_displayedPose, m_fx.leftLegChain, m_fx.rightLegChain, actorW,
-							contactL, contactR, query.actualSpeedXY, effRootSpd, deltaTime,
-							ikCfg, { std::sin(offsetRootCw), std::cos(offsetRootCw), 0.0f },
-							terr, &preL, &preR, pDyn);
+							FootLockController::ApplyParams{
+								.contactL = contactL,
+								.contactR = contactR,
+								.actualSpeedMps = query.actualSpeedXY,
+								.effectiveClipSpeedMps = effRootSpd,
+								.deltaTime = deltaTime,
+								.cfg = &ikCfg,
+								.strideDirLocal = { std::sin(offsetRootCw), std::cos(offsetRootCw), 0.0f },
+								.terrain = &terr,
+								.preFkL = &preL,
+								.preFkR = &preR,
+								.dyn = &pDyn,
+							});
 					}
 					col.Record(E2EStage::kFootLockIK, mark() - t0, usPerTick);
 				}

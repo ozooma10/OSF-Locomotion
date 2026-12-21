@@ -552,16 +552,35 @@ namespace OSF::Locomotion::Bench
 			simT += dt;
 			capY += 4.25f * dt;
 			predH.UpdateHistory(
-				simT, capX, capY, 0.0f, 0.0f, 0.0f, 1.0f, false, false, q,
-				fx.feelProfile.trajectory, false, false, 0.0f, true, 0.0f, 4.25f, 1.0f, -1.0f, 0.0f, dt);
+				TrajectoryPredictor::HistoryInput{
+					.timeSec = simT,
+					.capX = capX,
+					.capY = capY,
+					.moveY = 1.0f,
+					.hasAuthVel = true,
+					.authVelY = 4.25f,
+					.simDtSec = dt,
+				},
+				q, fx.feelProfile.trajectory);
 		}
 
 		runner.Measure("movement", "TrajectoryPredictor::UpdateHistory(Holstered)", [&]() {
 			simT += dt;
 			capY += 4.25f * dt;
 			predH.UpdateHistory(
-				simT, capX, capY, 0.0f, 0.25f, 0.2f, 0.98f, false, false, q,
-				fx.feelProfile.trajectory, false, false, 0.0f, true, 0.8f, 4.15f, 1.0f, -1.0f, 0.0f, dt);
+				TrajectoryPredictor::HistoryInput{
+					.timeSec = simT,
+					.capX = capX,
+					.capY = capY,
+					.camYawRad = 0.25f,
+					.moveX = 0.2f,
+					.moveY = 0.98f,
+					.hasAuthVel = true,
+					.authVelX = 0.8f,
+					.authVelY = 4.15f,
+					.simDtSec = dt,
+				},
+				q, fx.feelProfile.trajectory);
 			DoNotOptimize(q.smoothedSpeedXY);
 		}, 1.0, "frame", "every-frame history update");
 
@@ -577,8 +596,18 @@ namespace OSF::Locomotion::Bench
 		for (int i = 0; i < 16; ++i) {
 			revT += dt;
 			predRev.UpdateHistory(
-				revT, 0.0f, static_cast<float>(i) * 4.25f * dt, 0.0f, 0.0f, 0.0f, -1.0f, false, false, qRev,
-				fx.feelProfile.trajectory, true, false, 1.0f, true, 0.0f, 4.25f, 1.0f, -1.0f, 1.0f, dt);
+				TrajectoryPredictor::HistoryInput{
+					.timeSec = revT,
+					.capY = static_cast<float>(i) * 4.25f * dt,
+					.moveY = -1.0f,
+					.inReversalHint = true,
+					.committedTurnSign = 1.0f,
+					.hasAuthVel = true,
+					.authVelY = 4.25f,
+					.capsuleTurnSign = 1.0f,
+					.simDtSec = dt,
+				},
+				qRev, fx.feelProfile.trajectory);
 		}
 		runner.Measure("movement", "TrajectoryPredictor::PredictFuture(Reversal)", [&]() {
 			predRev.PredictFuture(qRev);
@@ -594,16 +623,40 @@ namespace OSF::Locomotion::Bench
 			sT += dt;
 			sx -= 3.5f * dt;
 			predS.UpdateHistoryStrafe(
-				sT, sx, sy, 0.0f, 0.1f, -1.0f, 0.0f, false, false, qS,
-				fx.feelProfile.trajectory, false, true, 3.75f, 0.0f, true, -3.5f, 0.0f, dt);
+				TrajectoryPredictor::StrafeHistoryInput{
+					.timeSec = sT,
+					.capX = sx,
+					.capY = sy,
+					.camYawRad = 0.1f,
+					.moveX = -1.0f,
+					.hasNativeSpeed = true,
+					.nativeSpeedMps = 3.75f,
+					.hasAuthVel = true,
+					.authVelX = -3.5f,
+					.simDtSec = dt,
+				},
+				qS, fx.feelProfile.trajectory);
 		}
 
 		runner.Measure("movement", "TrajectoryPredictor::UpdateHistoryStrafe", [&]() {
 			sT += dt;
 			sx -= 3.5f * dt;
 			predS.UpdateHistoryStrafe(
-				sT, sx, sy, 0.0f, 0.1f, -1.0f, 0.2f, false, false, qS,
-				fx.feelProfile.trajectory, false, true, 3.75f, 0.0f, true, -3.5f, 0.5f, dt);
+				TrajectoryPredictor::StrafeHistoryInput{
+					.timeSec = sT,
+					.capX = sx,
+					.capY = sy,
+					.camYawRad = 0.1f,
+					.moveX = -1.0f,
+					.moveY = 0.2f,
+					.hasNativeSpeed = true,
+					.nativeSpeedMps = 3.75f,
+					.hasAuthVel = true,
+					.authVelX = -3.5f,
+					.authVelY = 0.5f,
+					.simDtSec = dt,
+				},
+				qS, fx.feelProfile.trajectory);
 			DoNotOptimize(qS.moveLocalX);
 		}, 1.0, "frame");
 

@@ -459,6 +459,21 @@ namespace OSF::Locomotion::Animation
 			bool  lockedR = false;
 		};
 
+		struct ApplyParams
+		{
+			float                      contactL = 0.0f;
+			float                      contactR = 0.0f;
+			float                      actualSpeedMps = 0.0f;
+			float                      effectiveClipSpeedMps = 0.0f;
+			float                      deltaTime = 0.0f;
+			const Config*              cfg = nullptr;
+			RigMath::Vec3              strideDirLocal{ 0.0f, 1.0f, 0.0f };
+			const TerrainInput*        terrain = nullptr;
+			const LegFkSnapshot*       preFkL = nullptr;
+			const LegFkSnapshot*       preFkR = nullptr;
+			const PelvisDynamicsInput* dyn = nullptr;
+		};
+
 		void Reset() noexcept
 		{
 			*this = {};
@@ -724,25 +739,26 @@ namespace OSF::Locomotion::Animation
 			const LegChainIndices&                    left,
 			const LegChainIndices&                    right,
 			const RigMath::Transform&                 actorWorld,
-			float                                     contactL,
-			float                                     contactR,
-			float                                     actualSpeedMps,
-			float                                     effectiveClipSpeedMps,
-			float                                     deltaTime,
-			const Config&                             cfg = {},
-			const RigMath::Vec3&                      strideDirLocal = { 0.0f, 1.0f, 0.0f },
-			const TerrainInput&                       terrain = {},
-			const LegFkSnapshot*                      preFkL = nullptr,
-			const LegFkSnapshot*                      preFkR = nullptr,
-			const PelvisDynamicsInput&                dyn = {}) noexcept
+			const ApplyParams&                        params) noexcept
 		{
+			static constexpr Config kDefaultCfg{};
+			static constexpr TerrainInput kDefaultTerrain{};
+			static constexpr PelvisDynamicsInput kDefaultDyn{};
+			const Config& cfg = params.cfg ? *params.cfg : kDefaultCfg;
+			const TerrainInput& terrain = params.terrain ? *params.terrain : kDefaultTerrain;
+			const PelvisDynamicsInput& dyn = params.dyn ? *params.dyn : kDefaultDyn;
+			const float contactL = params.contactL;
+			const float contactR = params.contactR;
+			const float actualSpeedMps = params.actualSpeedMps;
+			const float effectiveClipSpeedMps = params.effectiveClipSpeedMps;
+
 			DebugState dbg{};
 			if (!left.Valid() || !right.Valid() || !actorWorld.IsValid()) {
 				m_walk = {};
 				m_restart = {};
 				return dbg;
 			}
-			const float dt = std::clamp(deltaTime, 0.0f, 0.1f);
+			const float dt = std::clamp(params.deltaTime, 0.0f, 0.1f);
 
 			// Smooth stride warp ratio (compares actual capsule speed against clip speed * playRate).
 			// Gated by effectiveClipSpeedMps (NOT actualSpeedMps) so low-speed A/D oscillation or
@@ -760,7 +776,7 @@ namespace OSF::Locomotion::Animation
 			// Because horizontal stride scaling along d is axis-symmetric (+d and -d define the exact same
 			// compression line: proj(foot, -d)*(-d) == proj(foot, +d)*(+d)), hemisphere-aligning incoming d
 			// to m_strideDirLocal guarantees shortest-arc rotation <= 90 deg and zero 1-frame foot snaps.
-			RigMath::Vec3 targetDir = strideDirLocal;
+			RigMath::Vec3 targetDir = params.strideDirLocal;
 			targetDir.z = 0.0f;
 			const float dirLen = RigMath::LengthXY(targetDir);
 			if (dirLen > 1e-4f) {
@@ -793,8 +809,8 @@ namespace OSF::Locomotion::Animation
 			const bool strideWarpActive = std::abs(m_strideScale - 1.0f) > 0.015f;
 
 			// 1. Evaluate initial FK for both legs (reuse caller snapshots when provided).
-			LegFkSnapshot fkL = preFkL ? *preFkL : ComputeLegFk(ioPose, left);
-			LegFkSnapshot fkR = preFkR ? *preFkR : ComputeLegFk(ioPose, right);
+			LegFkSnapshot fkL = params.preFkL ? *params.preFkL : ComputeLegFk(ioPose, left);
+			LegFkSnapshot fkR = params.preFkR ? *params.preFkR : ComputeLegFk(ioPose, right);
 
 			// 2. Smooth native Starfield terrain ground height & surface normal per foot.
 			//    Compensate st.terrainZ by -deltaCapZ before smoothing so a stationary world floor/tread
@@ -919,10 +935,6 @@ namespace OSF::Locomotion::Animation
 			// 3. Update each foot's world-space lock pin + terrain Z placement and compute desired local target.
 			//    Never warp or run 2-bone IK on unlocked mid-air swing legs on flat ground (preserves pure
 			//    UE 5.8 GASP bent-knee stride), while adapting both stance & step-up clearance on stairs/slopes.
-			float effWeightL = 0.0f;
-			float effWeightR = 0.0f;
-			bool  shouldSolveL = false;
-			bool  shouldSolveR = false;
 			const auto toeOffset = [&](int foot, const LegChainIndices& leg, const LegFkSnapshot& fk) -> RigMath::Vec3 {
 				if ((!cfg.walkStop.rollToe && !cfg.followToeRoll && !cfg.pinForefoot &&
 				     cfg.pivotSupport[foot] == 0.f && cfg.pivotToeClearance == 0.f) ||
@@ -933,8 +945,18 @@ namespace OSF::Locomotion::Animation
 			};
 			const auto toeL = toeOffset(0, left, fkL);
 			const auto toeR = toeOffset(1, right, fkR);
-			RigMath::Vec3 targetL = UpdateFootTarget(0, fkL, actorWorld, contactL, actualSpeedMps, dt, cfg, effSlopeW, strideDir, signedMoveDir, strideWarpActive, toeL, effWeightL, shouldSolveL);
-			RigMath::Vec3 targetR = UpdateFootTarget(1, fkR, actorWorld, contactR, actualSpeedMps, dt, cfg, effSlopeW, strideDir, signedMoveDir, strideWarpActive, toeR, effWeightR, shouldSolveR);
+			const FootTargetFrame targetFrame{
+				.actorWorld = actorWorld,
+				.cfg = cfg,
+				.actualSpeedMps = actualSpeedMps,
+				.deltaTime = dt,
+				.effSlopeW = effSlopeW,
+				.strideDirLocal = strideDir,
+				.signedMoveDirLocal = signedMoveDir,
+				.strideWarpActive = strideWarpActive,
+			};
+			auto [targetL, effWeightL, shouldSolveL] = UpdateFootTarget(0, fkL, contactL, toeL, targetFrame);
+			auto [targetR, effWeightR, shouldSolveR] = UpdateFootTarget(1, fkR, contactR, toeR, targetFrame);
 
 			if (!terrainActive) {
 				auto adjustRecovery = [&](int i, RigMath::Vec3& target, bool& solve) {
@@ -1537,6 +1559,39 @@ namespace OSF::Locomotion::Animation
 				m_walk.previousSide = -1;
 			}
 			return dbg;
+		}
+
+		// Legacy positional overload retained for offline tests.
+		DebugState Apply(
+			std::vector<Matching::InertialPoseJoint>& ioPose,
+			const LegChainIndices&                    left,
+			const LegChainIndices&                    right,
+			const RigMath::Transform&                 actorWorld,
+			float                                     contactL,
+			float                                     contactR,
+			float                                     actualSpeedMps,
+			float                                     effectiveClipSpeedMps,
+			float                                     deltaTime,
+			const Config&                             cfg = {},
+			const RigMath::Vec3&                      strideDirLocal = { 0.0f, 1.0f, 0.0f },
+			const TerrainInput&                       terrain = {},
+			const LegFkSnapshot*                      preFkL = nullptr,
+			const LegFkSnapshot*                      preFkR = nullptr,
+			const PelvisDynamicsInput&                dyn = {}) noexcept
+		{
+			return Apply(ioPose, left, right, actorWorld, ApplyParams{
+				.contactL = contactL,
+				.contactR = contactR,
+				.actualSpeedMps = actualSpeedMps,
+				.effectiveClipSpeedMps = effectiveClipSpeedMps,
+				.deltaTime = deltaTime,
+				.cfg = &cfg,
+				.strideDirLocal = strideDirLocal,
+				.terrain = &terrain,
+				.preFkL = preFkL,
+				.preFkR = preFkR,
+				.dyn = &dyn,
+			});
 		}
 
 	private:
@@ -2153,25 +2208,41 @@ namespace OSF::Locomotion::Animation
 			return st.toeBendRad * Math::kRadToDeg;
 		}
 
-		RigMath::Vec3 UpdateFootTarget(
-			std::size_t               idx,
-			const LegFkSnapshot&      fk,
-			const RigMath::Transform& actorWorld,
-			float                     contact,
-			float                     actualSpeedMps,
-			float                     deltaTime,
-			const Config&             cfg,
-			float                     effSlopeW,
-			const RigMath::Vec3&      strideDirLocal,
-			const RigMath::Vec3&      signedMoveDirLocal,
-			bool                      strideWarpActive,
-			const RigMath::Vec3&      toeOffset,
-			float&                    outEffWeight,
-			bool&                     outShouldSolve) noexcept
+		struct FootTargetFrame
 		{
+			const RigMath::Transform& actorWorld;
+			const Config&             cfg;
+			float                     actualSpeedMps = 0.0f;
+			float                     deltaTime = 0.0f;
+			float                     effSlopeW = 0.0f;
+			RigMath::Vec3             strideDirLocal{ 0.0f, 1.0f, 0.0f };
+			RigMath::Vec3             signedMoveDirLocal{ 0.0f, 1.0f, 0.0f };
+			bool                      strideWarpActive = false;
+		};
+
+		struct FootTargetResult
+		{
+			RigMath::Vec3 target{};
+			float         effWeight = 0.0f;
+			bool          shouldSolve = false;
+		};
+
+		[[nodiscard]] FootTargetResult UpdateFootTarget(
+			std::size_t            idx,
+			const LegFkSnapshot&   fk,
+			float                  contact,
+			const RigMath::Vec3&   toeOffset,
+			const FootTargetFrame& frame) noexcept
+		{
+			const auto& actorWorld = frame.actorWorld;
+			const auto& cfg = frame.cfg;
+			const float actualSpeedMps = frame.actualSpeedMps;
+			const float deltaTime = frame.deltaTime;
+			const float effSlopeW = frame.effSlopeW;
+			const auto& strideDirLocal = frame.strideDirLocal;
+			const auto& signedMoveDirLocal = frame.signedMoveDirLocal;
+			const bool strideWarpActive = frame.strideWarpActive;
 			auto& st = m_feet[idx];
-			outEffWeight = 0.0f;
-			outShouldSolve = false;
 
 			// Ground-weighted horizontal Stride Warping: keeps normal-speed mid-air swing legs pure
 			// bent-knee GASP FK, while extending horizontal compression smoothly into the swing arc
@@ -2463,12 +2534,14 @@ namespace OSF::Locomotion::Animation
 						st.weight = std::min(targetLockW, st.weight + deltaTime * cfg.lockAcquireRate);
 					}
 					const RigMath::Vec3 boundedOff = computeBoundedOffset(st.weight);
-					outEffWeight = st.weight * boundedScale;
 					const bool pushOffKneeGuard = cfg.followToeRoll && !cfg.clampAnkleFloor &&
 					                              (fk.footPos.z <= 0.22f) &&
 					                              (RigMath::Length(baseLocal - fk.thighPos) > legReach * 0.968f);
-					outShouldSolve = (st.weight > 0.005f) || adjustedStride || pushOffKneeGuard;
-					return baseLocal + boundedOff;
+					return {
+						.target = baseLocal + boundedOff,
+						.effWeight = st.weight * boundedScale,
+						.shouldSolve = (st.weight > 0.005f) || adjustedStride || pushOffKneeGuard,
+					};
 				}
 			}
 			st.softReleasePending = false;
@@ -2487,9 +2560,11 @@ namespace OSF::Locomotion::Animation
 					st.weight = 0.0f;
 					st.stopReturnDistance = 0.0f;
 				}
-				outEffWeight = st.weight;
-				outShouldSolve = st.hasReleaseOffset;
-				return baseLocal + st.releaseLocalOffset;
+				return {
+					.target = baseLocal + st.releaseLocalOffset,
+					.effWeight = st.weight,
+					.shouldSolve = st.hasReleaseOffset,
+				};
 			}
 
 			// Unlocked decay: strictly shrink the actor-local release offset toward (0, 0) every frame.
@@ -2530,17 +2605,16 @@ namespace OSF::Locomotion::Animation
 				st.weight = 0.0f;
 			}
 
-			outEffWeight = st.weight;
 			const float unlockedLegReach = fk.upperLen + fk.lowerLen;
 			const bool pushOffKneeGuard = cfg.followToeRoll && !cfg.clampAnkleFloor &&
 			                              (fk.footPos.z <= 0.22f) &&
 			                              (unlockedLegReach > 0.1f) &&
 			                              (RigMath::Length(baseLocal - fk.thighPos) > unlockedLegReach * 0.968f);
-			outShouldSolve = st.hasReleaseOffset || adjustedStride || pushOffKneeGuard;
-			if (!st.hasReleaseOffset) {
-				return baseLocal;
-			}
-			return baseLocal + st.releaseLocalOffset;
+			return {
+				.target = st.hasReleaseOffset ? (baseLocal + st.releaseLocalOffset) : baseLocal,
+				.effWeight = st.weight,
+				.shouldSolve = st.hasReleaseOffset || adjustedStride || pushOffKneeGuard,
+			};
 		}
 
 		std::array<FootState, 2> m_feet{};

@@ -494,7 +494,14 @@ namespace OSF::Locomotion::Bench
 			pose = fx.poseIdle;
 			const auto dbg = flIdle.Apply(
 				pose, fx.leftLegChain, fx.rightLegChain, actorWorld,
-				1.0f, 1.0f, 0.0f, 0.0f, dt, cfgIdle, { 0.0f, 1.0f, 0.0f }, {}, &preIdleL, &preIdleR, {});
+				FootLockController::ApplyParams{
+					.contactL = 1.0f,
+					.contactR = 1.0f,
+					.deltaTime = dt,
+					.cfg = &cfgIdle,
+					.preFkL = &preIdleL,
+					.preFkR = &preIdleR,
+				});
 			DoNotOptimize(dbg.strideScale);
 		}, 1.0, "frame", "fast path (no IK solves)");
 
@@ -505,7 +512,14 @@ namespace OSF::Locomotion::Bench
 			awRun.pos.y = std::fmod(awRun.pos.y + 0.03f, 0.15f);
 			const auto dbg = flRun.Apply(
 				pose, fx.leftLegChain, fx.rightLegChain, awRun,
-				1.0f, 0.0f, 4.25f, 3.75f, dt, {}, { 0.0f, 1.0f, 0.0f }, {}, &preRunL, &preRunR, {});
+				FootLockController::ApplyParams{
+					.contactL = 1.0f,
+					.actualSpeedMps = 4.25f,
+					.effectiveClipSpeedMps = 3.75f,
+					.deltaTime = dt,
+					.preFkL = &preRunL,
+					.preFkR = &preRunR,
+				});
 			DoNotOptimize(dbg.lockWeightL + dbg.strideScale);
 		}, 1.0, "frame", "stride warp + 1 locked leg");
 
@@ -521,7 +535,17 @@ namespace OSF::Locomotion::Bench
 			pose = fx.poseRunA;
 			const auto dbg = flSlope.Apply(
 				pose, fx.leftLegChain, fx.rightLegChain, actorWorld,
-				1.0f, 0.85f, 3.6f, 3.75f, dt, {}, { 0.0f, 1.0f, 0.0f }, slopeTerrain, &preRunL, &preRunR, dynRun);
+				FootLockController::ApplyParams{
+					.contactL = 1.0f,
+					.contactR = 0.85f,
+					.actualSpeedMps = 3.6f,
+					.effectiveClipSpeedMps = 3.75f,
+					.deltaTime = dt,
+					.terrain = &slopeTerrain,
+					.preFkL = &preRunL,
+					.preFkR = &preRunR,
+					.dyn = &dynRun,
+				});
 			DoNotOptimize(dbg.pelvisDynZ + dbg.toeBendDegL);
 		}, 1.0, "frame", "terrain Z + pelvis drop + 2x IK + toes");
 
@@ -540,7 +564,18 @@ namespace OSF::Locomotion::Bench
 			dynLand.justTouchedDown = !dynLand.justTouchedDown;
 			const auto dbg = flLand.Apply(
 				pose, fx.leftLegChain, fx.rightLegChain, actorWorld,
-				1.0f, 1.0f, 1.2f, 1.0f, dt, cfgLand, { 0.0f, 1.0f, 0.0f }, slopeTerrain, &preRunL, &preRunR, dynLand);
+				FootLockController::ApplyParams{
+					.contactL = 1.0f,
+					.contactR = 1.0f,
+					.actualSpeedMps = 1.2f,
+					.effectiveClipSpeedMps = 1.0f,
+					.deltaTime = dt,
+					.cfg = &cfgLand,
+					.terrain = &slopeTerrain,
+					.preFkL = &preRunL,
+					.preFkR = &preRunR,
+					.dyn = &dynLand,
+				});
 			DoNotOptimize(dbg.pelvisDynZ);
 		}, 1.0, "frame", "impact spring + floor clamp + 2x IK");
 
