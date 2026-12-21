@@ -18,9 +18,12 @@ namespace OSF::Locomotion::Matching
 	// its own rate, then applies stride warp to the blended pose.
 	struct GroundedLimits
 	{
+		static constexpr float kMaxPlaybackRate = 1.48f;
+
 		float minRate = 0.72f;
 		float maxRate = 1.18f;
 		float maxStrideScale = 1.05f;
+		float slowJogMps = 0.0f;
 		bool  followToeRoll = false;
 
 		// The distance deliberately covered by longer steps must not also
@@ -717,7 +720,9 @@ namespace OSF::Locomotion::Matching
 				if (clip.transFromGait == 1) {
 					return normSpd >= 0.70f && normSpd < 2.60f;
 				}
-				const float sprintTransSplit = std::min(5.35f, 0.5f * (q.profileJogSpeedMps + q.profileSprintSpeedMps));
+				// Even the fastest Custom jog must be eligible to enter a sprint.
+				const float sprintTransSplit = std::min(std::max(Movement::kVanillaJogSpeedMps, q.profileJogSpeedMps) + 0.35f,
+					0.5f * (q.profileJogSpeedMps + q.profileSprintSpeedMps));
 				if (clip.transFromGait == 2) {
 					return normSpd >= 2.60f && normSpd < sprintTransSplit;
 				}
@@ -2782,12 +2787,18 @@ namespace OSF::Locomotion::Matching
 			}
 
 			// Calibrated against the game-queue foot traces (85 / 186 / 241 steps/min).
-			// Cap cadence only above the authored pace. The solver covers the
-			// remaining distance at ground contact, preserving the swing arc.
+			// Above vanilla jog/sprint speed, increase cadence in proportion
+			// to the target so the same stride can still cover the distance.
 			if (clip.gait == ClipGait::kWalk) {
 				limits.minRate = 0.729f;
 			} else if (clip.gait == ClipGait::kRunLoop || sprint) {
-				limits.maxRate = sprint ? 1.16f : 1.135f;
+				const float relativeSpeed = sprint ? query.profileSprintSpeedMps / Movement::kVanillaSprintSpeedMps :
+					query.profileJogSpeedMps / Movement::kVanillaJogSpeedMps;
+				limits.maxRate = std::min(GroundedLimits::kMaxPlaybackRate,
+					(sprint ? 1.16f : 1.135f) * std::max(1.0f, relativeSpeed));
+				// Keep the jogging rhythm at slower targets and shorten the stride.
+				if (!sprint && query.profileJogSpeedMps < Movement::kJogSpeedMps)
+					limits.slowJogMps = query.profileJogSpeedMps;
 				limits.maxStrideScale = 1.16f;
 			}
 			return limits;
@@ -2831,7 +2842,7 @@ namespace OSF::Locomotion::Matching
 			}
 			const float baseMinRate = combatMode ? 0.65f : limits.minRate;
 			const float baseMaxRate = (isStart && isRefacePivot) ? 1.18f : limits.maxRate;
-			const float maxPlayRate = std::min(baseMaxRate * std::max(1.0f, speedScale), 1.48f);
+			const float maxPlayRate = std::min(baseMaxRate * std::max(1.0f, speedScale), GroundedLimits::kMaxPlaybackRate);
 			const float matchSpeed = (!combatMode && isStart && hasMoveIntent)
 				? (actualSpeedMps * std::clamp((velDotDesired + 0.15f) / 0.65f, 0.0f, 1.0f))
 				: actualSpeedMps;
@@ -2848,7 +2859,8 @@ namespace OSF::Locomotion::Matching
 				const float mismatchT = 1.0f - Math::Smoothstep(0.30f, 0.65f, matchSpeed / clipRootSpeedMps);
 				minPlayRate = std::min(minPlayRate, std::max(0.45f, baseMinRate - mismatchT * 0.24f));
 			}
-			return ComputePlayRate(matchSpeed, clipRootSpeedMps, minPlayRate, maxPlayRate);
+			const float cadenceSpeed = limits.slowJogMps > 0.0f ? matchSpeed / limits.slowJogMps * Movement::kJogSpeedMps : matchSpeed;
+			return ComputePlayRate(cadenceSpeed, clipRootSpeedMps, minPlayRate, maxPlayRate);
 		}
 	};
 }

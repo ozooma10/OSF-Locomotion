@@ -229,12 +229,39 @@ namespace
 			Check(row.at("min") == setting.min && row.at("max") == setting.max &&
 				row.at("step") == 5 && row.at("default") == 100, "Movement slider agrees with the resolver");
 		}
+		values["locomotion.speedProfile"] = "custom";
+		refresh("locomotion.speedProfile");
 		for (const auto& setting : kSpeedSettings) {
 			const auto& row = entries.at(setting.key);
 			Check(row.at("min") == setting.min && row.at("max") == setting.max && row.at("step") == .01 &&
 				row.at("default").get<float>() == CustomSpeeds{}.*setting.field, "Custom speed limits match the menu");
+			for (double value : { setting.min, setting.max }) {
+				values[setting.key] = value;
+				refresh(setting.key);
+				const auto actual = rt.Snapshot();
+				IniIssues issues{};
+				const auto ini = ParsePreferences(std::string("SpeedProfile=Custom\n") + std::string(setting.ini) +
+					"=" + std::to_string(value), issues).Resolve();
+				const auto speeds = [](const auto& m) { return CustomSpeeds{ m.walkSpeedMps, m.jogSpeedMps, m.sprintSpeedMps }; };
+				CustomSpeeds target{};
+				target.*setting.field = static_cast<float>(value);
+				Check(!rejected && !issues.general && actual.customSpeeds == target &&
+					speeds(actual.mover) == target && speeds(actual.trajectory) == target && speeds(ini.mover) == target,
+					"Menu and INI endpoints reach movement and prediction without clipping");
+				Check(actual.mover.straightLaunch && actual.mover.straightLaunch->walkAccel >= 4.5f &&
+					actual.mover.straightLaunch->walkAccel <= 5.6f,
+					"Custom walks keep launch acceleration within the calibrated range");
+			}
+			const auto previous = rt.Latest();
+			for (double bad : { setting.min - 0.00000001, setting.max + 0.00000001,
+				std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity() }) {
+				values[setting.key] = bad;
+				refresh(setting.key);
+				Check(rejected == 1 && rt.Current(previous), "Invalid edits preserve the previous Custom speeds");
+			}
+			values[setting.key] = row.at("default");
+			refresh(setting.key);
 		}
-		values["locomotion.speedProfile"] = "custom";
 		values["locomotion.customWalkMps"] = 1.385;
 		values["locomotion.customJogMps"] = 4.5;
 		values["locomotion.customSprintMps"] = 7.25;
@@ -250,7 +277,7 @@ namespace
 		refresh();
 		Check(rt.Snapshot().walkSpeedMps == expected.walkSpeedMps, "Named speed restores the INI override");
 		values["locomotion.speedProfile"] = "custom";
-		values["locomotion.customJogMps"] = 5.00000001;
+		values["locomotion.customJogMps"] = kSpeedSettings[1].max + 0.00000001;
 		values["locomotion.customWalkMps"] = 1.09;
 		values["locomotion.accelerationPct"] = 120;
 		values["locomotion.stopDistancePct"] = 100;
@@ -444,6 +471,21 @@ namespace
 		Preferences prefs{};
 		for (auto style : { FeelPreset::kResponsive, FeelPreset::kSmooth, FeelPreset::kSnappy }) {
 			prefs.options.preset = style;
+			prefs.options.speedProfile = SpeedProfile::kCustom;
+			prefs.movement = {};
+			for (const auto& setting : kSpeedSettings) {
+				const bool walk = setting.field == &CustomSpeeds::walk;
+				const bool sprint = setting.field == &CustomSpeeds::sprint;
+				for (double target : { setting.min, setting.max }) {
+					prefs.options.customSpeeds = {};
+					prefs.options.customSpeeds.*setting.field = static_cast<float>(target);
+					const auto profile = prefs.Resolve();
+					SmoothMover mover;
+					for (int frame = 0; frame < 300; ++frame)
+						(void)mover.Step(0, 1, sprint, walk, 0, 0, 1.0f / 60, profile.mover);
+					Check(std::abs(mover.Speed() - target) < .01, "Each style reaches both Custom speed limits from rest");
+				}
+			}
 			for (auto speed : { SpeedProfile::kMatched, SpeedProfile::kFastSprint, SpeedProfile::kVanilla }) {
 				prefs.options.speedProfile = speed;
 				prefs.movement = {};

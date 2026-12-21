@@ -13,6 +13,7 @@ PROFILES = {
     "FastSprint": (1.69, 3.83, 7.75),
     "Vanilla": (1.09, 5.00, 7.75),
 }
+CUSTOM_RANGES = {"Walk": (0.70, 1.90), "Jog": (3.50, 5.40), "Sprint": (5.75, 10.00)}
 
 
 def settings_hash(text, mode):
@@ -46,11 +47,9 @@ def validate_profile(text, log, mode):
         raise ValueError("preset or speed profile mismatch")
     if profile == "Custom":
         targets = []
-        for index, gait in enumerate(("Walk", "Jog", "Sprint")):
-            matched = PROFILES["Matched"][index]
-            vanilla = PROFILES["Vanilla"][index]
-            value = general.getfloat(f"Custom{gait}Mps", fallback=matched)
-            if not min(matched, vanilla) <= value <= max(matched, vanilla):
+        for index, (gait, (low, high)) in enumerate(CUSTOM_RANGES.items()):
+            value = general.getfloat(f"Custom{gait}Mps", fallback=PROFILES["Matched"][index])
+            if not low <= value <= high:
                 raise ValueError(f"invalid custom {gait} speed")
             targets.append(value)
     else:

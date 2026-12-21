@@ -203,7 +203,6 @@ namespace OSF::Locomotion::Config
 			trajectory.startTapDebounceSec = savedTapDebounce;
 			trajectory.response = mover.response;
 			trajectory.stopMinDecelMps2 = mover.stopMinDecelMps2;
-			mover.walkSpeedMps = std::clamp(walkSpeedMps, 1.00f, 2.60f);
 			trajectory.walkSpeedMps = mover.walkSpeedMps;
 			trajectory.crouchSpeedMps = mover.crouchSpeedMps;
 			trajectory.crouchWalkSpeedMps = mover.crouchWalkSpeedMps;
@@ -301,11 +300,14 @@ namespace OSF::Locomotion::Config
 			mover.sprintSpeedMps = custom ? customSpeeds.sprint : SpeedProfileSprintMps(speedProfile);
 			const float jog = Movement::JogSpeedFraction(mover.jogSpeedMps);
 			if (preset == FeelPreset::kSnappy) {
-				mover.stopLinearDecelMps2 = mover.stopMinDecelMps2 = std::lerp(10.4f, 14.5f, jog);
+				// Keep the short planting step at the same duration on slower jogs.
+				const float scale = std::min(1.0f, mover.jogSpeedMps / Movement::kJogSpeedMps);
+				mover.stopLinearDecelMps2 = mover.stopMinDecelMps2 = std::lerp(10.4f, 14.5f, jog) * scale;
 			} else if (preset == FeelPreset::kResponsive && mover.straightLaunch) {
 				// An INI walk override retains the named profile's original launch.
-				const float walk = custom ? (Movement::kWalkSpeedMps - customSpeeds.walk) /
-					(Movement::kWalkSpeedMps - Movement::kVanillaWalkSpeedMps) : jog;
+				// Outside the measured range use the nearest launch tuning.
+				const float walk = custom ? std::clamp((Movement::kWalkSpeedMps - customSpeeds.walk) /
+					(Movement::kWalkSpeedMps - Movement::kVanillaWalkSpeedMps), 0.0f, 1.0f) : jog;
 				mover.straightLaunch->walkAccel = std::lerp(5.6f, 4.5f, walk);
 				mover.straightLaunch->jogAccel = std::lerp(8.6f, 11.6f, jog);
 			}
@@ -499,10 +501,11 @@ namespace OSF::Locomotion::Config
 	};
 
 	inline constexpr NumericSetting<CustomSpeeds> kSpeedSettings[]{
-		{ "locomotion.customWalkMps", "customwalkmps", &CustomSpeeds::walk, 1.09, 1.69 },
-		{ "locomotion.customJogMps", "customjogmps", &CustomSpeeds::jog, 3.83, 5.00 },
-		{ "locomotion.customSprintMps", "customsprintmps", &CustomSpeeds::sprint, 5.98, 7.75 },
+		{ "locomotion.customWalkMps", "customwalkmps", &CustomSpeeds::walk, 0.70, 1.90 },
+		{ "locomotion.customJogMps", "customjogmps", &CustomSpeeds::jog, 3.50, 5.40 },
+		{ "locomotion.customSprintMps", "customsprintmps", &CustomSpeeds::sprint, 5.75, 10.00 },
 	};
+	static_assert(kSpeedSettings[0].max < kSpeedSettings[1].min && kSpeedSettings[1].max < kSpeedSettings[2].min);
 
 	inline constexpr NumericSetting<MovementPercentages> kMovementSettings[]{
 		{ "locomotion.accelerationPct", "accelerationpct", &MovementPercentages::acceleration, 85, 115 },
@@ -974,7 +977,8 @@ namespace OSF::Locomotion::Config
 			if (prefs == m_preferences) return true;
 			const auto profile = prefs.Resolve();
 			const auto& m = profile.mover;
-			if (!(m.walkSpeedMps >= 1.0f && m.walkSpeedMps <= 2.60f &&
+			// Custom and the legacy walk override have separate bounds at input.
+			if (!(m.walkSpeedMps > 0.0f &&
 				m.walkSpeedMps < m.jogSpeedMps && m.jogSpeedMps < m.sprintSpeedMps &&
 				std::isfinite(m.sprintSpeedMps))) return false;
 			const auto next = m_version.load(std::memory_order_relaxed) + 1u;

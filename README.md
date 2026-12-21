@@ -81,13 +81,13 @@ During a stop, pivot or landing, speed and style changes take effect once the an
 
 ### Custom speeds
 
-Choose **Custom** under **Movement speed** to show these sliders.
+Choose **Custom** under **Movement speed** to adjust each speed in steps of 0.01 m/s. Switching profiles keeps your custom values.
 
 | Control | INI key under `[General]` | Range (m/s) | Default |
 | --- | --- | --- | --- |
-| Walk speed | `CustomWalkMps` | 1.09–1.69 | 1.69 |
-| Jog speed | `CustomJogMps` | 3.83–5.00 | 3.83 |
-| Sprint speed | `CustomSprintMps` | 5.98–7.75 | 5.98 |
+| Walk speed | `CustomWalkMps` | 0.70–1.90 | 1.69 |
+| Jog speed | `CustomJogMps` | 3.50–5.40 | 3.83 |
+| Sprint speed | `CustomSprintMps` | 5.75–10.00 | 5.98 |
 
 `WalkSpeedMps` overrides walking speed for all profiles except Custom. Set it to `0` or comment it out to use the profile default.
 

@@ -150,9 +150,17 @@ class TravelTest(unittest.TestCase):
         custom = ini + "SpeedProfile = Custom\nWalkSpeedMps = 2.1\nCustomWalkMps = 1.35\nCustomJogMps = 4.5\n"
         log = prefix + "Speed=Custom (1.35/4.50/5.98m/s) " + suffix
         self.assertEqual(validate_profile(custom, log, "Responsive")["targets"], [1.35, 4.50, 5.98])
-        for bad in ("nan", "5.0001", "3.82"):
-            with self.assertRaises(ValueError):
+        for bad in ("nan", "5.4001", "3.4999"):
+            with self.assertRaisesRegex(ValueError, "invalid custom Jog speed"):
                 validate_profile(custom.replace("4.5", bad), log, "Responsive")
+        for targets in ([0.70, 3.50, 5.75], [1.90, 5.40, 10.00]):
+            text = ini + "SpeedProfile = Custom\n" + "".join(
+                f"Custom{gait}Mps = {value}\n" for gait, value in zip(("Walk", "Jog", "Sprint"), targets))
+            speeds = "/".join(f"{v:.2f}" for v in targets)
+            banner = prefix + f"Speed=Custom ({speeds}m/s) " + suffix
+            self.assertEqual(validate_profile(text, banner, "Responsive")["targets"], targets)
+            with self.assertRaisesRegex(ValueError, "configured speeds differ"):
+                validate_profile(text, log, "Responsive")
         for profile, targets in PROFILES.items():
             text = ini + f"SpeedProfile = {profile}\n"
             speeds = "/".join(f"{v:.2f}" for v in targets)

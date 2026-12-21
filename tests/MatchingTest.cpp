@@ -277,7 +277,8 @@ namespace
 		{
 			const OSF::Locomotion::Movement::SmoothMover::Config mover{};
 			const FootLockController::Config ik{};
-			const auto verify = [&](const char* name, float mocapSpeed, float vanillaSpeed, const auto& range) {
+			const auto verify = [&](const char* name, float mocapSpeed, float vanillaSpeed, const auto& range,
+				float QueryFeatures::* profileSpeed) {
 				const auto clip = std::find_if(db.clips.begin(), db.clips.end(),
 					[&](const auto& c) { return c.name == name; });
 				Check(clip != db.clips.end(), "Missing forward travel loop");
@@ -295,7 +296,7 @@ namespace
 				Check(std::abs(rate - 1.0f) < 0.02f && std::abs(stride - 1.0f) < 0.02f,
 					"Default mocap travel speed matches authored clip cadence and stride (~1.00x)");
 				// Sweep every Custom step on each frame of the loaded forward loop.
-				// Once cadence hits the cap, stride alone must cover the difference.
+				// Each target has its own cadence budget and the same stride limits.
 				const auto low = std::lround(100 * range.min);
 				const auto high = std::lround(100 * range.max);
 				float minStride = limits.maxStrideScale, maxStride = ik.minStrideScale;
@@ -305,10 +306,14 @@ namespace
 					float prevRate = 0.0f, prevStride = 0.0f;
 					for (auto tick = low; tick <= high; ++tick) {
 						const float target = tick / 100.0f;
+						auto custom = q;
+						custom.*profileSpeed = target;
+						const auto customLimits = MotionMatcher::GetGroundedLimits(*clip, custom, false);
 						const float playback = MotionMatcher::ComputeGroundedPlayRate(target, speed, 1.0f,
-							false, false, true, true, 1.0f, false, false, false, false, limits);
+							false, false, true, true, 1.0f, false, false, false, false, customLimits);
 						const float scale = target / (playback * speed);
-						covered &= playback >= prevRate && playback <= limits.maxRate &&
+						covered &= playback >= prevRate && playback <= customLimits.maxRate && playback <= 1.48f &&
+							customLimits.maxStrideScale == limits.maxStrideScale &&
 							scale + 1e-6f >= prevStride && scale >= ik.minStrideScale && scale <= limits.maxStrideScale;
 						minStride = std::min(minStride, scale);
 						maxStride = std::max(maxStride, scale);
@@ -344,9 +349,9 @@ namespace
 					"Slope transitions keep their original reach");
 			};
 			using OSF::Locomotion::Config::kSpeedSettings;
-			verify("M_Relaxed_Walk_Loop_F", mover.walkSpeedMps, 1.09f, kSpeedSettings[0]);
-			verify("M_Relaxed_Run_Loop_F", mover.jogSpeedMps, 5.00f, kSpeedSettings[1]);
-			verify("M_Relaxed_Sprint_Loop_F", mover.sprintSpeedMps, 7.75f, kSpeedSettings[2]);
+			verify("M_Relaxed_Walk_Loop_F", mover.walkSpeedMps, 1.09f, kSpeedSettings[0], &QueryFeatures::profileWalkSpeedMps);
+			verify("M_Relaxed_Run_Loop_F", mover.jogSpeedMps, 5.00f, kSpeedSettings[1], &QueryFeatures::profileJogSpeedMps);
+			verify("M_Relaxed_Sprint_Loop_F", mover.sprintSpeedMps, 7.75f, kSpeedSettings[2], &QueryFeatures::profileSprintSpeedMps);
 		}
 
 		// 1. Standing idle query -> must select Idle clip.
@@ -940,6 +945,15 @@ namespace
 				std::printf("  Run -> Sprint transition query -> %s (f=%u)\n", db.clips[tr.clipIndex].name.c_str(), tr.localFrame);
 				Check(Contains(db.clips[tr.clipIndex].name, "Transition_Run_to_Sprint"),
 					"Pressing Shift during jog selects Transition_Run_to_Sprint");
+				using OSF::Locomotion::Config::kSpeedSettings;
+				q.profileJogSpeedMps = static_cast<float>(kSpeedSettings[1].max);
+				q.profileSprintSpeedMps = static_cast<float>(kSpeedSettings[2].min);
+				q.actualSpeedXY = q.profileJogSpeedMps;
+				Check(MotionMatcher::IsClipAllowedForQuery(db.clips[tr.clipIndex], q),
+					"Fastest Custom jog still allows transition into the slowest sprint");
+				q.actualSpeedXY = q.profileSprintSpeedMps;
+				Check(!MotionMatcher::IsClipAllowedForQuery(db.clips[tr.clipIndex], q),
+					"Reaching the Custom sprint speed closes the jog transition window");
 			}
 
 			// 7b. Steady sprint -> release Shift (still holding W) -> selects Transition_Sprint_to_Run:
@@ -6241,8 +6255,10 @@ namespace
 							}
 							enteredIdleAfterStop = true;
 						}
-						// All pose and settle measurements below use the incoming clip.
+						// A new slot can be below the sampling weight threshold for
+						// one tick. Measure its initial rate even on that tick.
 						cf = m.localFrame;
+						playR = iRate;
 					}
 				}
 
@@ -6678,6 +6694,29 @@ namespace
 				}
 				prefs.options.speedProfile = SpeedProfile::kCustom;
 				prefs.movement = {};
+				// Sweep the extra walk and jog speeds outside the original menu.
+				for (bool walk : { true, false }) {
+					const auto& range = kSpeedSettings[walk ? 0 : 1];
+					for (auto tick = std::lround(100 * range.min); tick <= std::lround(100 * range.max); ++tick) {
+						if (walk ? tick >= 109 && tick <= 169 : tick >= 383 && tick <= 500) continue;
+						prefs.options.customSpeeds = {};
+						prefs.options.customSpeeds.*range.field = tick / 100.0f;
+						for (int distance = 95; distance <= 120; distance += 5) {
+							prefs.movement.stopDistance = static_cast<float>(distance);
+							const auto profile = prefs.Resolve();
+							const auto label = "extended-" + std::to_string(tick) + "-d" + std::to_string(distance);
+							for (int hz : { 30, 60, 120, 144 })
+								runFullStop(label.c_str(), style, walk, hz, false, hz, 0, 0, SpeedProfile::kCustom, &profile);
+						}
+					}
+				}
+				prefs.movement = {};
+				for (float walk : { 0.70f, 1.30f, 1.90f })
+					for (float jog : { 3.50f, 4.45f, 5.40f })
+						for (float sprint : { 5.75f, 7.88f, 10.0f }) {
+							prefs.options.customSpeeds = { walk, jog, sprint };
+							replay("mixed-" + std::to_string(walk) + "-" + std::to_string(jog) + "-" + std::to_string(sprint));
+						}
 				for (float walk : { 1.09f, 1.39f, 1.69f })
 					for (float jog : { 3.83f, 4.42f, 5.0f })
 						for (float sprint : { 5.98f, 6.87f, 7.75f }) {
@@ -6694,7 +6733,7 @@ namespace
 						}
 				if (style == FeelPreset::kSnappy) {
 					prefs.movement = {};
-					for (int jog = 383; jog <= 500; ++jog) {
+					for (auto jog = std::lround(100 * kSpeedSettings[1].min); jog <= std::lround(100 * kSpeedSettings[1].max); ++jog) {
 						prefs.options.customSpeeds.jog = jog / 100.0f;
 						for (int dist = 95; dist <= 120; dist += 5) {
 							prefs.movement.stopDistance = static_cast<float>(dist);

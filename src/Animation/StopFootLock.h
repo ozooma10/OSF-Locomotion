@@ -342,6 +342,12 @@ namespace OSF::Locomotion::Animation
 		    clip.stopZeroSpeedFrame == 0 || clip.stopSettleFrame <= clip.stopZeroSpeedFrame ||
 		    clip.stopSettleFrame >= clip.frameCount ||
 		    static_cast<std::size_t>(clip.startFrameIndex) + clip.frameCount > db.frames.size()) return;
+		// The upright stop already bends the knees. Taper the extra dip by
+		// up to 20% above vanilla jog speed so a heavy suit settles by toe-off.
+		if (!running && query.profileJogSpeedMps > Movement::kVanillaJogSpeedMps) {
+			const float extraSpeed = query.profileJogSpeedMps - Movement::kVanillaJogSpeedMps;
+			cfg.pelvisDynamicsScale *= std::max(0.80f, 1.0f - 0.50f * extraSpeed);
+		}
 		const auto* frames = db.frames.data() + clip.startFrameIndex;
 		const auto& plant = frames[clip.stopZeroSpeedFrame];
 		const bool left = plant.contactL > plant.contactR;

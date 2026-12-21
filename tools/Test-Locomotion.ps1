@@ -32,9 +32,9 @@ param(
     [switch]$TraceOnly,
     [ValidateSet('Matched','FastSprint','Vanilla','Custom')]
     [string]$SpeedProfile,
-    [ValidateRange(1.09,1.69)][double]$CustomWalkMps = 1.69,
-    [ValidateRange(3.83,5.00)][double]$CustomJogMps = 3.83,
-    [ValidateRange(5.98,7.75)][double]$CustomSprintMps = 5.98,
+    [ValidateRange(0.70,1.90)][double]$CustomWalkMps = 1.69,
+    [ValidateRange(3.50,5.40)][double]$CustomJogMps = 3.83,
+    [ValidateRange(5.75,10.00)][double]$CustomSprintMps = 5.98,
     [switch]$TravelSpeeds,
     [string]$FeelArchive,
     [switch]$Packed,
