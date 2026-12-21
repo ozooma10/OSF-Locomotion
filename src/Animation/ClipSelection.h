@@ -79,6 +79,39 @@ namespace OSF::Locomotion::Animation
 	[[nodiscard]] constexpr bool ForcesSwitch(SwitchReason reason) noexcept { return reason >= SwitchReason::kSteered; }
 	[[nodiscard]] constexpr bool ReleasesFeet(SwitchReason reason) noexcept { return reason >= SwitchReason::kMoveStarted; }
 
+	[[nodiscard]] constexpr const char* ToString(SwitchReason reason) noexcept
+	{
+		switch (reason) {
+		case SwitchReason::kNone: return "none";
+		case SwitchReason::kBetterMatch: return "better_match";
+		case SwitchReason::kGroundSelector: return "ground_selector";
+		case SwitchReason::kIdleBreak: return "idle_break";
+		case SwitchReason::kAirborne: return "airborne";
+		case SwitchReason::kSlide: return "slide";
+		case SwitchReason::kSteered: return "steered";
+		case SwitchReason::kGaitChanged: return "gait_changed";
+		case SwitchReason::kClipEnded: return "clip_ended";
+		case SwitchReason::kLanded: return "landed";
+		case SwitchReason::kSlideEnded: return "slide_ended";
+		case SwitchReason::kLeftGroundSelector: return "left_ground_selector";
+		case SwitchReason::kStoppedAtWall: return "stopped_at_wall";
+		case SwitchReason::kMoveStarted: return "move_started";
+		case SwitchReason::kStopResumed: return "stop_resumed";
+		case SwitchReason::kStopped: return "stopped";
+		case SwitchReason::kReversed: return "reversed";
+		case SwitchReason::kStrafeCut: return "strafe_cut";
+		case SwitchReason::kStanceSettled: return "stance_settled";
+		case SwitchReason::kIdleInterrupted: return "idle_interrupted";
+		case SwitchReason::kStandTurn: return "stand_turn";
+		case SwitchReason::kStandTurnEnded: return "stand_turn_ended";
+		case SwitchReason::kStanceChanged: return "stance_changed";
+		case SwitchReason::kStandTurnReversed: return "stand_turn_reversed";
+		case SwitchReason::kTurnCancelled: return "turn_cancelled";
+		case SwitchReason::kEntry: return "entry";
+		}
+		return "unknown";
+	}
+
 	enum class DriveMode : std::uint8_t
 	{
 		kInactive = 0,

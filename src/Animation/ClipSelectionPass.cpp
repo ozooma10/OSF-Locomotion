@@ -13,8 +13,12 @@ namespace OSF::Locomotion::Animation
 		const PosePassInput&           pass,
 		const Matching::QueryFeatures& query,
 		const Matching::ClipEntry&     clip,
+		SwitchReason                   switchReason,
 		bool                           stanceChanged) noexcept
 	{
+		if (switchReason != SwitchReason::kNone) {
+			REX::DEBUG("[Locomotion] Switch to '{}' ({})", clip.name, ToString(switchReason));
+		}
 		const auto& ctx = pass.ctx;
 		const auto& airStep = pass.airStep;
 		const auto& slideStep = pass.slideStep;
@@ -140,7 +144,7 @@ namespace OSF::Locomotion::Animation
 		}
 		Movement::Directional::UpdateRootMotionDrive(out.rootMotion);
 #if OSF_LOCOMOTION_DEV_TELEMETRY
-		LogSelection(pass, query, *clip, stanceChanged);
+		LogSelection(pass, query, *clip, out.switchReason, stanceChanged);
 #endif
 		return clip;
 	}

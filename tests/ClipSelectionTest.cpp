@@ -539,20 +539,20 @@ namespace
 			previous = state.currentClip;
 			char line[512];
 			if (switched || i % 15 == 0) {
-				std::snprintf(line, sizeof(line), "%d %s %.3f %.3f %.3f %.3f %.3f %d\n", i, clip->name.c_str(),
+				std::snprintf(line, sizeof(line), "%d %s %.3f %.3f %.3f %.3f %.3f %d %s\n", i, clip->name.c_str(),
 					state.localTimeSec, state.playRate, s.effectiveRootSpeed, s.offsetRootCw, s.orientWarpCw,
-					static_cast<int>(rm.mode));
+					static_cast<int>(rm.mode), ToString(s.switchReason));
 				out.summary << line;
 			}
 			if (full) {
 				std::snprintf(line, sizeof(line),
-					"%d %s %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %d %.9g %d %.9g %d %.9g %.9g %.9g %.9g %.9g %.9g %zu %d %016llx\n",
+					"%d %s %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %d %.9g %d %.9g %d %.9g %.9g %.9g %.9g %.9g %.9g %zu %d %016llx %s\n",
 					i, clip->name.c_str(), state.localTimeSec, state.playRate, s.clipRootSpeed, s.effectiveRootSpeed,
 					s.effectiveYawRateCcw, s.contactL, s.contactR, s.offsetRootCw, s.orientWarpCw,
 					static_cast<int>(rm.mode), rm.speedMps, rm.postApex, rm.yawRateCw, rm.hasYawRate, rm.stopHeadingRad,
 					player.capX, player.capY, player.heading, state.lastSwitchSec, state.idleBreak.NextIntervalSec(),
 					state.blendStack.ActiveCount(), state.stackInertializer.IsActive(),
-					static_cast<unsigned long long>(PoseHash(state.displayedPose)));
+					static_cast<unsigned long long>(PoseHash(state.displayedPose)), ToString(s.switchReason));
 				out.full << line;
 			}
 		}

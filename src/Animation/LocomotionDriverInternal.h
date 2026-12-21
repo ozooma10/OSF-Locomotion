@@ -308,6 +308,7 @@ namespace OSF::Locomotion::Animation
 			const PosePassInput&           pass,
 			const Matching::QueryFeatures& query,
 			const Matching::ClipEntry&     clip,
+			SwitchReason                   switchReason,
 			bool                           stanceChanged) noexcept;
 #endif
 		[[nodiscard]] const Matching::ClipEntry* SelectClip(
