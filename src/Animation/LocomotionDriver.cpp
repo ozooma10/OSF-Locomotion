@@ -4425,7 +4425,7 @@ namespace OSF::Locomotion::Animation
 			const auto& activeDb = activeBank.Motion().Database();
 			const auto bankClipSpeeds = activeBank.Motion().ClipSpeeds();
 			auto trajCfg = feelCfg.trajectory;
-			surface.motion.ApplyTo(trajCfg);
+			surface.motion.ApplyTo(trajCfg.mover);
 			trajCfg.walkClipSpeedMps = bankClipSpeeds.walk;
 			trajCfg.jogClipSpeedMps = bankClipSpeeds.jog;
 			trajCfg.sprintClipSpeedMps = bankClipSpeeds.sprint;

@@ -198,48 +198,8 @@ namespace OSF::Locomotion::Config
 
 		void SyncTrajectoryFromMover() noexcept
 		{
-			const float savedTapDebounce = trajectory.startTapDebounceSec;
-			trajectory = {};
-			trajectory.startTapDebounceSec = savedTapDebounce;
-			trajectory.response = mover.response;
-			trajectory.momentum = mover.momentum;
-			trajectory.stopMinDecelMps2 = mover.stopMinDecelMps2;
-			trajectory.walkSpeedMps = mover.walkSpeedMps;
-			trajectory.crouchSpeedMps = mover.crouchSpeedMps;
-			trajectory.crouchWalkSpeedMps = mover.crouchWalkSpeedMps;
-			trajectory.jogSpeedMps = mover.jogSpeedMps;
-			trajectory.sprintSpeedMps = mover.sprintSpeedMps;
-			trajectory.accelRate = mover.accelRate;
-			trajectory.walkAccelMps2 = mover.walkAccelMps2;
-			trajectory.maxStartAccelMps2 = mover.maxStartAccelMps2;
-			trajectory.sprintAccelMps2 = mover.sprintAccelMps2;
-			trajectory.maxExitAccelMps2 = mover.maxExitAccelMps2;
-			trajectory.gaitChangeDecelMps2 = mover.gaitChangeDecelMps2;
-			trajectory.lateralFrictionRate = mover.lateralFrictionRate;
-			trajectory.maxLateralDecelMps2 = mover.maxLateralDecelMps2;
-			trajectory.sprintLateralFrictionRate = mover.sprintLateralFrictionRate;
-			trajectory.sprintMaxLateralDecelMps2 = mover.sprintMaxLateralDecelMps2;
-			trajectory.reversalBrakeDecelMps2 = mover.reversalBrakeDecelMps2;
-			trajectory.stopDragRate = mover.stopDragRate;
-			trajectory.brakeSmoothingSec = mover.brakeSmoothingSec;
-			trajectory.stopLinearDecelMps2 = mover.stopLinearDecelMps2;
-			trajectory.stopSnapSpeedMps = mover.stopSnapSpeedMps;
+			trajectory.mover = mover;
 			trajectory.crispStops = (mover.stopMinDecelMps2 > 2.5f);
-			trajectory.brakeTurnRateRadS = mover.brakeTurnRateRadS;
-			trajectory.exitTurnRateRadS = mover.exitTurnRateRadS;
-			trajectory.startTurnRateRadS = mover.startTurnRateRadS;
-			trajectory.jogTurnRateRadS = mover.jogTurnRateRadS;
-			trajectory.sprintTurnRateRadS = mover.sprintTurnRateRadS;
-			trajectory.yawGain = mover.yawGain;
-			trajectory.aimDesiredBias = mover.aimDesiredBias;
-			trajectory.yawSmoothHalfLifeSec = mover.yawSmoothHalfLifeSec;
-			trajectory.jogCurve = mover.jogCurve;
-			trajectory.straightLaunch = mover.straightLaunch;
-			trajectory.accelSmoothHalfLifeSec = mover.accelSmoothHalfLifeSec;
-			trajectory.inputDirHalfLifeSec = mover.inputDirHalfLifeSec;
-			trajectory.smoothCamera = mover.smoothCamera;
-			trajectory.resolveReversalSide = mover.resolveReversalSide;
-			trajectory.matchPivotTiming = mover.matchPivotTiming;
 		}
 
 		[[nodiscard]] static const char* SpeedProfileName(SpeedProfile speed) noexcept

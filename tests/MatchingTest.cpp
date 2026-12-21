@@ -963,7 +963,7 @@ namespace
 				QueryFeatures q{};
 				q.lFootLocal[0] = -0.10f; q.lFootLocal[1] =  0.28f; q.lFootLocal[2] = 0.16f;
 				q.rFootLocal[0] =  0.10f; q.rFootLocal[1] = -0.28f; q.rFootLocal[2] = 0.20f;
-				const float sprint = TrajectoryPredictor::Config{}.sprintSpeedMps;
+				const float sprint = TrajectoryPredictor::Config{}.mover.sprintSpeedMps;
 				float y = 0.0f;
 				for (int i = 0; i < 30; ++i) {
 					y = static_cast<float>(sprint * i * dt);
@@ -2297,13 +2297,7 @@ namespace
 									smCfgSp.yawSmoothHalfLifeSec = 0.048f;
 
 									TrajectoryPredictor::Config tpCfgSp{};
-									tpCfgSp.accelRate = smCfgSp.accelRate;
-									tpCfgSp.maxStartAccelMps2 = smCfgSp.maxStartAccelMps2;
-									tpCfgSp.maxExitAccelMps2 = smCfgSp.maxExitAccelMps2;
-									tpCfgSp.lateralFrictionRate = smCfgSp.lateralFrictionRate;
-									tpCfgSp.maxLateralDecelMps2 = smCfgSp.maxLateralDecelMps2;
-									tpCfgSp.jogTurnRateRadS = smCfgSp.jogTurnRateRadS;
-									tpCfgSp.yawGain = smCfgSp.yawGain;
+									tpCfgSp.mover = smCfgSp;
 
 									std::int32_t curC = -1;
 									float curT = 0.0f;
@@ -5025,8 +5019,8 @@ namespace
 		{
 			TrajectoryPredictor tpFree, tpStrafe, tpRef;
 			TrajectoryPredictor::Config cfg{};
-			cfg.stopDragRate = 4.2f;
-			cfg.stopLinearDecelMps2 = 6.5f;
+			cfg.mover.stopDragRate = 4.2f;
+			cfg.mover.stopLinearDecelMps2 = 6.5f;
 			constexpr float simDt = 1.0f / 72.0f;
 			double tJitter = 0.0;
 			double tConst = 0.0;
@@ -5045,7 +5039,7 @@ namespace
 				tConst += simDt;
 				const bool braking = (i >= 4);
 				if (braking) {
-					const float decel = v * cfg.stopDragRate + cfg.stopLinearDecelMps2;
+					const float decel = v * cfg.mover.stopDragRate + cfg.mover.stopLinearDecelMps2;
 					v = std::max(0.0f, v - decel * simDt);
 				}
 				y += v * simDt;

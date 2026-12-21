@@ -106,101 +106,16 @@ namespace OSF::Locomotion::Matching
 		// Predict in physical metres, then map into the animation bank's gait space.
 		struct Config
 		{
-			Movement::SmoothMover::Response response{};
-			Movement::SmoothMover::Momentum momentum{};
-			float stopMinDecelMps2 = 1.8f;
-			float walkSpeedMps = Movement::kWalkSpeedMps;
-			float crouchSpeedMps = 2.00f;
-			float crouchWalkSpeedMps = 1.35f;
-			float jogSpeedMps = Movement::kJogSpeedMps;
-			float sprintSpeedMps = Movement::kSprintSpeedMps;
+			Movement::SmoothMover::Config mover{};
 			float walkClipSpeedMps = 1.69f;
 			float crouchClipSpeedMps = 1.69f;
 			float jogClipSpeedMps = 3.83f;
 			float sprintClipSpeedMps = 5.98f;
 			float velWindowSec = 0.055f;  // crisp low-lag rolling velocity window on smooth capsule motion
-
-			// Physics parameters synced 1:1 to SmoothMover::Config (defaults match SmoothMover::Config).
-			float accelRate = 5.5f;
-			float walkAccelMps2 = 6.2f;
-			float maxStartAccelMps2 = 9.5f;
-			float sprintAccelMps2 = 5.0f;
-			float maxExitAccelMps2 = 11.0f;
-			float gaitChangeDecelMps2 = 4.2f;
-			float lateralFrictionRate = 8.5f;
-			float maxLateralDecelMps2 = 16.5f;
-			float sprintLateralFrictionRate = 5.8f;
-			float sprintMaxLateralDecelMps2 = 13.0f;
-			float reversalBrakeDecelMps2 = 19.5f;
-			float stopDragRate = 1.9f;
-			float brakeSmoothingSec = 0.0f;
-			SurfaceMotion surface{};
-			float stopLinearDecelMps2 = 5.0f;
-			float stopSnapSpeedMps = 0.06f;
 			bool  crispStops = false;
-			float brakeTurnRateRadS = 3.6f;
-			float exitTurnRateRadS = 7.6f;
-			float startTurnRateRadS = 7.2f;
-			float jogTurnRateRadS = 6.2f;
-			float sprintTurnRateRadS = 5.4f;
-			float yawGain = 8.0f;
-			float aimDesiredBias = 0.25f;
-			float yawSmoothHalfLifeSec = 0.0f;
-			float accelSmoothHalfLifeSec = 0.0f;
-			float inputDirHalfLifeSec = 0.0f;
-			std::optional<Movement::SmoothMover::Steering> jogCurve;
-			bool smoothCamera = false;
-			bool resolveReversalSide = false;
-			bool matchPivotTiming = false;
-			std::optional<Movement::SmoothMover::Launch> straightLaunch;
-			// UE 5.8 IsMoving micro-tap hysteresis from standstill Idle (0 ms lag once already moving):
-			float startTapDebounceSec = 0.025f;   // standstill intent filter, overridden per style
-			float idleInputExitThresh = Movement::kMoveInputDeadzone; // Matches SmoothMover/GaitSpeedResolver (0.08f) so analog sticks never slide in Stop
-
-			[[nodiscard]] Movement::SmoothMover::Config ToMoverConfig() const noexcept
-			{
-				Movement::SmoothMover::Config m{};
-				m.walkSpeedMps = walkSpeedMps;
-				m.crouchSpeedMps = crouchSpeedMps;
-				m.crouchWalkSpeedMps = crouchWalkSpeedMps;
-				m.jogSpeedMps = jogSpeedMps;
-				m.sprintSpeedMps = sprintSpeedMps;
-				m.accelRate = accelRate;
-				m.walkAccelMps2 = walkAccelMps2;
-				m.maxStartAccelMps2 = maxStartAccelMps2;
-				m.sprintAccelMps2 = sprintAccelMps2;
-				m.maxExitAccelMps2 = maxExitAccelMps2;
-				m.gaitChangeDecelMps2 = gaitChangeDecelMps2;
-				m.lateralFrictionRate = lateralFrictionRate;
-				m.maxLateralDecelMps2 = maxLateralDecelMps2;
-				m.sprintLateralFrictionRate = sprintLateralFrictionRate;
-				m.sprintMaxLateralDecelMps2 = sprintMaxLateralDecelMps2;
-				m.reversalBrakeDecelMps2 = reversalBrakeDecelMps2;
-				m.response = response;
-				m.momentum = momentum;
-				m.stopMinDecelMps2 = stopMinDecelMps2;
-				m.stopDragRate = stopDragRate;
-				m.brakeSmoothingSec = brakeSmoothingSec;
-				m.surface = surface;
-				m.stopLinearDecelMps2 = stopLinearDecelMps2;
-				m.stopSnapSpeedMps = stopSnapSpeedMps;
-				m.brakeTurnRateRadS = brakeTurnRateRadS;
-				m.exitTurnRateRadS = exitTurnRateRadS;
-				m.startTurnRateRadS = startTurnRateRadS;
-				m.jogTurnRateRadS = jogTurnRateRadS;
-				m.sprintTurnRateRadS = sprintTurnRateRadS;
-				m.yawGain = yawGain;
-				m.aimDesiredBias = aimDesiredBias;
-				m.yawSmoothHalfLifeSec = yawSmoothHalfLifeSec;
-				m.jogCurve = jogCurve;
-				m.smoothCamera = smoothCamera;
-				m.resolveReversalSide = resolveReversalSide;
-				m.matchPivotTiming = matchPivotTiming;
-				m.straightLaunch = straightLaunch;
-				m.accelSmoothHalfLifeSec = accelSmoothHalfLifeSec;
-				m.inputDirHalfLifeSec = inputDirHalfLifeSec;
-				return m;
-			}
+			// Standstill intent filter from Idle (overridden per style; 0 ms lag once moving).
+			float startTapDebounceSec = 0.025f;
+			float idleInputExitThresh = Movement::kMoveInputDeadzone;
 		};
 
 		void Reset() noexcept
@@ -322,14 +237,15 @@ namespace OSF::Locomotion::Matching
 				m_speedXY = rawSpd;
 			}
 
+			const auto& mover = cfg.mover;
 			const bool effSprint = sprintHeld && !isCrouching;
 			const float effSpeedScale = (std::isfinite(speedScale) && speedScale > 0.01f)
 				? std::clamp(speedScale, 0.30f, 2.25f)
 				: 1.0f;
-			const float sprintScale = cfg.sprintClipSpeedMps / std::max(cfg.sprintSpeedMps * effSpeedScale, 0.1f);
-			const float jogScale = cfg.jogClipSpeedMps / std::max(cfg.jogSpeedMps * effSpeedScale, 0.1f);
-			const float walkScale = cfg.walkClipSpeedMps / std::max(cfg.walkSpeedMps * effSpeedScale, 0.1f);
-			const float crouchScale = cfg.crouchClipSpeedMps / std::max(cfg.crouchSpeedMps * effSpeedScale, 0.1f);
+			const float sprintScale = cfg.sprintClipSpeedMps / std::max(mover.sprintSpeedMps * effSpeedScale, 0.1f);
+			const float jogScale = cfg.jogClipSpeedMps / std::max(mover.jogSpeedMps * effSpeedScale, 0.1f);
+			const float walkScale = cfg.walkClipSpeedMps / std::max(mover.walkSpeedMps * effSpeedScale, 0.1f);
+			const float crouchScale = cfg.crouchClipSpeedMps / std::max(mover.crouchSpeedMps * effSpeedScale, 0.1f);
 			float mocapScale = jogScale;
 			if (isCrouching) {
 				mocapScale = crouchScale;
@@ -337,10 +253,10 @@ namespace OSF::Locomotion::Matching
 				mocapScale = sprintScale;
 			} else if (walkMode) {
 				mocapScale = walkScale;
-			} else if (m_speedXY > cfg.jogSpeedMps * effSpeedScale) {
+			} else if (m_speedXY > mover.jogSpeedMps * effSpeedScale) {
 				const float tSpr = std::clamp(
-					(m_speedXY - cfg.jogSpeedMps * effSpeedScale) /
-					std::max(0.25f, (cfg.sprintSpeedMps - cfg.jogSpeedMps) * effSpeedScale),
+					(m_speedXY - mover.jogSpeedMps * effSpeedScale) /
+					std::max(0.25f, (mover.sprintSpeedMps - mover.jogSpeedMps) * effSpeedScale),
 					0.0f, 1.0f);
 				mocapScale = jogScale + (sprintScale - jogScale) * tSpr;
 			}
@@ -494,8 +410,8 @@ namespace OSF::Locomotion::Matching
 
 			bool sustainedCut90 = false;
 			const bool slowGait = walkMode || isCrouching;
-			const bool naturalCut = cfg.matchPivotTiming && !isCrouching && !effSprint;
-			const bool sprintPivot = cfg.matchPivotTiming && !isCrouching && outgoing && outgoing->isTurn && outgoing->isTurn180 &&
+			const bool naturalCut = mover.matchPivotTiming && !isCrouching && !effSprint;
+			const bool sprintPivot = mover.matchPivotTiming && !isCrouching && outgoing && outgoing->isTurn && outgoing->isTurn180 &&
 				outgoing->gait == ClipGait::kSprint;
 			const bool pivot = sprintPivot || (naturalCut && outgoing && outgoing->isTurn &&
 				(outgoing->gait == ClipGait::kWalk || outgoing->gait == ClipGait::kRunTurn));
@@ -586,7 +502,7 @@ namespace OSF::Locomotion::Matching
 				}
 				m_prevDesiredYaw = desiredWorldYaw;
 				m_hasPrevDesiredYaw = true;
-			} else if (!hasMoveInput && cfg.matchPivotTiming && isCrouching && m_hasPrevDesiredYaw &&
+			} else if (!hasMoveInput && mover.matchPivotTiming && isCrouching && m_hasPrevDesiredYaw &&
 			           outgoing && outgoing->isTurn && outgoing->isTurn180 && outgoing->gait == ClipGait::kCrouch) {
 				ioQuery.crouchPivotHeading = releaseFacing;
 			} else {
@@ -634,7 +550,7 @@ namespace OSF::Locomotion::Matching
 			// A series of discrete jog turns can sustain body yaw even when the
 			// mover needs its fast response. Keep the running stride and procedural
 			// lean until actual continuous camera or stick steering resumes.
-			if (!cfg.jogCurve || !isMoving || effSprint || walkMode || isCrouching || m_steerHoldSec >= 0.16f) {
+			if (!mover.jogCurve || !isMoving || effSprint || walkMode || isCrouching || m_steerHoldSec >= 0.16f) {
 				m_discreteJogTurn = false;
 			} else if (discreteInputJump) {
 				m_discreteJogTurn = true;
@@ -653,7 +569,7 @@ namespace OSF::Locomotion::Matching
 				const std::int8_t steerSign = (m_steerYawRateCw >= 0.0f) ? 1 : -1;
 				// During a camera pan, heading intentionally trails the bend of
 				// the path. Still require actual rotation toward the requested arc.
-				const bool cameraPan = cfg.smoothCamera && !effSprint &&
+				const bool cameraPan = mover.smoothCamera && !effSprint &&
 					m_smoothedCamYawRateCw * steerSign > 0.5f;
 				const float minSteadyHeadRate = std::max(0.55f,
 					(cameraPan ? 0.42f : 0.70f) * std::min(std::abs(m_steerYawRateCw), 2.5f));
@@ -666,8 +582,8 @@ namespace OSF::Locomotion::Matching
 			if (frameDt > 1e-4f && m_hasFallbackPrevVel) {
 				const float rawAx = std::clamp((m_velX - m_fallbackPrevVelX) / frameDt, -40.0f, 40.0f);
 				const float rawAy = std::clamp((m_velY - m_fallbackPrevVelY) / frameDt, -40.0f, 40.0f);
-				if (cfg.accelSmoothHalfLifeSec > 1e-4f) {
-					const float aa = Math::ExpAlpha(frameDt, cfg.accelSmoothHalfLifeSec, 1e-4f);
+				if (mover.accelSmoothHalfLifeSec > 1e-4f) {
+					const float aa = Math::ExpAlpha(frameDt, mover.accelSmoothHalfLifeSec, 1e-4f);
 					m_fallbackAccelX += (rawAx - m_fallbackAccelX) * aa;
 					m_fallbackAccelY += (rawAy - m_fallbackAccelY) * aa;
 				} else {
@@ -683,11 +599,11 @@ namespace OSF::Locomotion::Matching
 			m_hasFallbackPrevVel = true;
 
 			if (isMoving) {
-				if (cfg.inputDirHalfLifeSec > 1e-4f && m_speedXY > 1.0f && !reversingNow && m_hasFallbackSmoothedDir && frameDt > 1e-4f) {
+				if (mover.inputDirHalfLifeSec > 1e-4f && m_speedXY > 1.0f && !reversingNow && m_hasFallbackSmoothedDir && frameDt > 1e-4f) {
 					const float dYaw = Math::WrapPi(desiredWorldYaw - m_fallbackSmoothedDirYaw);
 					if (std::abs(dYaw) < 2.00f) {
 						m_fallbackSmoothedDirYaw = Math::Wrap2Pi(
-							m_fallbackSmoothedDirYaw + dYaw * Math::ExpAlpha(frameDt, cfg.inputDirHalfLifeSec, 1e-4f));
+							m_fallbackSmoothedDirYaw + dYaw * Math::ExpAlpha(frameDt, mover.inputDirHalfLifeSec, 1e-4f));
 					} else {
 						m_fallbackSmoothedDirYaw = desiredWorldYaw;
 					}
@@ -758,22 +674,22 @@ namespace OSF::Locomotion::Matching
 			// Neutral input clears the mover's camera lag immediately. Keep
 			// the braking stride on the hips until its orientation warp fades,
 			// or the residual correction swings the torso past the stop.
-			m_cameraApproach = cfg.smoothCamera && !effSprint && !isCrouching &&
+			m_cameraApproach = mover.smoothCamera && !effSprint && !isCrouching &&
 				(hasMoveInput ? std::abs(rolloutMoverState.camera.facingLag) > 1e-4f :
 					m_cameraApproach && m_speedXY > 0.25f);
 			// The game can drop sprint near the plant. Keep steering until
 			// the turn hands off, without forcing sprint speed or filtering input.
-			m_steerSprint = cfg.smoothCamera && hasMoveInput && !isCrouching && !walkMode &&
+			m_steerSprint = mover.smoothCamera && hasMoveInput && !isCrouching && !walkMode &&
 				(effSprint || (m_steerSprint && outgoing && outgoing->isTurn));
 			ioQuery.steerSprint = m_steerSprint;
-			ioQuery.matchPivotTiming = cfg.matchPivotTiming;
+			ioQuery.matchPivotTiming = mover.matchPivotTiming;
 			ioQuery.desiredFacingDeltaCw = Math::WrapPi(desiredWorldYaw - headingRad);
 			ioQuery.cameraSteering = m_cameraApproach || m_steerSprint;
 			ioQuery.sprintHeld = effSprint;
 			// Stop matching runs after the release debounce. A sprint can be
 			// down to jogging speed by then, even with both keys released.
 			if (hasMoveInput || (m_speedXY < 0.25f && heldBeforeRelease == 0.0f)) {
-				m_sprintApproach = hasMoveInput && effSprint && m_speedXY > cfg.jogSpeedMps * effSpeedScale;
+				m_sprintApproach = hasMoveInput && effSprint && m_speedXY > mover.jogSpeedMps * effSpeedScale;
 			}
 			ioQuery.brakingFromSprint = !hasMoveInput && m_sprintApproach;
 			if (hasMoveInput || isCrouching || (!sprintPivot && (effSprint || m_sprintApproach))) {
@@ -793,7 +709,7 @@ namespace OSF::Locomotion::Matching
 					StopFacing::Predict(approachHeading, releaseFacing, vx, vy,
 						m_smoothedHeadingYawRateCw, m_smoothedCamYawRateCw,
 						m_wasReversing ? m_lastTurnSign : 0.0f, pivot ? outgoing : nullptr) : StopFacing{};
-				if (cfg.matchPivotTiming && pivot && m_stopFacing.fromTurn) {
+				if (mover.matchPivotTiming && pivot && m_stopFacing.fromTurn) {
 					m_stopFacing.pivotGait = outgoing->gait;
 					// The capsule already leads the sprint plant. Adding
 					// its yaw momentum here would rotate the brake twice.
@@ -857,28 +773,28 @@ namespace OSF::Locomotion::Matching
 			ioQuery.turnDirHint = reversingNow ? ((m_lastTurnSign >= 0.0f) ? 1 : -1) : 0;
 			ioQuery.capsuleTurnDir = (std::abs(extTurnSign) > 0.5f) ? ((extTurnSign >= 0.0f) ? 1 : -1) : 0;
 			// Walking can select Turn_180 below the mover's jog pivot threshold.
-			if (!reversingNow && cfg.resolveReversalSide && walkMode && !isCrouching &&
+			if (!reversingNow && mover.resolveReversalSide && walkMode && !isCrouching &&
 			    isMoving && turnAngleRad >= 1.85f)
 				ioQuery.turnDirHint = ioQuery.capsuleTurnDir;
 			ioQuery.crispStops = cfg.crispStops;
-			ioQuery.springStops = cfg.brakeSmoothingSec > 0.0f && (!isCrouching || cfg.matchPivotTiming);
-			ioQuery.profileWalkSpeedMps = cfg.walkSpeedMps;
-			ioQuery.profileJogSpeedMps = cfg.jogSpeedMps;
-			ioQuery.profileSprintSpeedMps = cfg.sprintSpeedMps;
+			ioQuery.springStops = mover.brakeSmoothingSec > 0.0f && (!isCrouching || mover.matchPivotTiming);
+			ioQuery.profileWalkSpeedMps = mover.walkSpeedMps;
+			ioQuery.profileJogSpeedMps = mover.jogSpeedMps;
+			ioQuery.profileSprintSpeedMps = mover.sprintSpeedMps;
 			ioQuery.walkClipSpeedMps = cfg.walkClipSpeedMps;
 			ioQuery.jogClipSpeedMps = cfg.jogClipSpeedMps;
 			if (ioQuery.springStops && !isMoving && targetClipSpeed < 0.15f) {
 				const auto brake = rolloutMoverState.brake.tau > 0.0f ? rolloutMoverState.brake :
-					cfg.ToMoverConfig().BeginStop(m_speedXY, std::clamp(effSpeedScale, 0.55f, 1.65f), isCrouching);
+					mover.BeginStop(m_speedXY, std::clamp(effSpeedScale, 0.55f, 1.65f), isCrouching);
 				ioQuery.predictedStopDistM = brake.DistanceLeft();
 				ioQuery.predictedStopTimeSec = brake.TimeLeft();
 			} else if (!isMoving && targetClipSpeed < 0.15f) {
-				const float brakeRate = isCrouching ? 1.0f : 1.0f / cfg.response.stopDistance;
+				const float brakeRate = isCrouching ? 1.0f : 1.0f / mover.response.stopDistance;
 				const StopBrakingParams bp{
 					.speedMps = m_speedXY,
 					.speedScale = effSpeedScale,
-					.stopDragRate = cfg.stopDragRate * brakeRate,
-					.stopLinearDecelMps2 = cfg.stopLinearDecelMps2 * brakeRate,
+					.stopDragRate = mover.stopDragRate * brakeRate,
+					.stopLinearDecelMps2 = mover.stopLinearDecelMps2 * brakeRate,
 					.combatStrafeMode = false,
 					.isCrouching = isCrouching,
 					.discreteDtSec = (frameDt > 1e-4f) ? std::clamp(frameDt, 0.004f, 0.050f) : (1.0f / 60.0f),
@@ -920,7 +836,7 @@ namespace OSF::Locomotion::Matching
 			// 2. Simulate future trajectory (+0.2s, +0.4s, +0.6s, +1.0s) using exact SmoothMover
 			//    physics at 60 Hz substeps with loop-invariant exp() factors hoisted outside the loop.
 			constexpr float kStep = 1.0f / 60.0f;
-			auto moverCfg = p.cfg.ToMoverConfig();
+			auto moverCfg = p.cfg.mover;
 			// The rollout rotates the camera for both input sources. A stick
 			// turning against a fixed view must keep its direct steering response.
 			if (!p.effSprint && std::abs(p.moverState.camera.travelLag) < 1e-5f &&
@@ -1278,17 +1194,17 @@ namespace OSF::Locomotion::Matching
 			ioQuery.crispStops = cfg.crispStops;
 			ioQuery.springStops = false;
 			ioQuery.pendingWalkStart = false;
-			ioQuery.profileWalkSpeedMps = cfg.walkSpeedMps;
-			ioQuery.profileJogSpeedMps = cfg.jogSpeedMps;
-			ioQuery.profileSprintSpeedMps = cfg.sprintSpeedMps;
+			ioQuery.profileWalkSpeedMps = cfg.mover.walkSpeedMps;
+			ioQuery.profileJogSpeedMps = cfg.mover.jogSpeedMps;
+			ioQuery.profileSprintSpeedMps = cfg.mover.sprintSpeedMps;
 			ioQuery.walkClipSpeedMps = cfg.walkClipSpeedMps;
 			ioQuery.jogClipSpeedMps = cfg.jogClipSpeedMps;
 			if (!isMoving && targetClipSpeed < 0.15f) {
 				const StopBrakingParams bp{
 					.speedMps = m_speedXY,
 					.speedScale = 1.0f,
-					.stopDragRate = cfg.stopDragRate,
-					.stopLinearDecelMps2 = cfg.stopLinearDecelMps2,
+					.stopDragRate = cfg.mover.stopDragRate,
+					.stopLinearDecelMps2 = cfg.mover.stopLinearDecelMps2,
 					.combatStrafeMode = true,
 					.isCrouching = isCrouching,
 					.discreteDtSec = (frameDt > 1e-4f) ? std::clamp(frameDt, 0.004f, 0.050f) : (1.0f / 60.0f),
@@ -1361,13 +1277,14 @@ namespace OSF::Locomotion::Matching
 			}
 
 			constexpr float kStep = 1.0f / 60.0f;
-			const float stopLinDecel = std::max(5.5f * p.cfg.surface.brake, p.cfg.stopLinearDecelMps2) * p.mocapScale;
-			const float stopDrag = std::max(2.2f * p.cfg.surface.brake, p.cfg.stopDragRate);
-			const float revBrakeDecel = std::max(16.0f, p.cfg.reversalBrakeDecelMps2) * p.mocapScale;
-			const float accelMax = std::max(10.5f * p.cfg.surface.accel, p.cfg.maxStartAccelMps2) * p.mocapScale;
-			const float accRate = std::max(6.5f, p.cfg.accelRate);
-			const float gaitDecel = std::max(4.5f, p.cfg.gaitChangeDecelMps2) * p.mocapScale;
-			const float latFriction = std::max(9.0f * p.cfg.surface.turn, p.cfg.lateralFrictionRate);
+			const auto& mover = p.cfg.mover;
+			const float stopLinDecel = std::max(5.5f * mover.surface.brake, mover.stopLinearDecelMps2) * p.mocapScale;
+			const float stopDrag = std::max(2.2f * mover.surface.brake, mover.stopDragRate);
+			const float revBrakeDecel = std::max(16.0f, mover.reversalBrakeDecelMps2) * p.mocapScale;
+			const float accelMax = std::max(10.5f * mover.surface.accel, mover.maxStartAccelMps2) * p.mocapScale;
+			const float accRate = std::max(6.5f, mover.accelRate);
+			const float gaitDecel = std::max(4.5f, mover.gaitChangeDecelMps2) * p.mocapScale;
+			const float latFriction = std::max(9.0f * mover.surface.turn, mover.lateralFrictionRate);
 			const float latExpFull = 1.0f - std::exp(-latFriction * kStep);
 			const float accExpFull = 1.0f - std::exp(-accRate * kStep);
 

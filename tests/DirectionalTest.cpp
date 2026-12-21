@@ -192,9 +192,9 @@ namespace
 		using namespace OSF::Locomotion::Config;
 		for (const auto preset : { FeelPreset::kSnappy, FeelPreset::kNatural, FeelPreset::kSmooth }) {
 			const auto profile = FeelProfile::MakePreset(preset);
-			Check(profile.trajectory.walkSpeedMps == kWalkSpeedMps &&
-			      profile.trajectory.jogSpeedMps == kJogSpeedMps &&
-			      profile.trajectory.sprintSpeedMps == kSprintSpeedMps, "Prediction follows shared travel speeds");
+			Check(profile.trajectory.mover.walkSpeedMps == kWalkSpeedMps &&
+			      profile.trajectory.mover.jogSpeedMps == kJogSpeedMps &&
+			      profile.trajectory.mover.sprintSpeedMps == kSprintSpeedMps, "Prediction follows shared travel speeds");
 			for (const bool pad : { false, true }) {
 				for (const float scale : { 0.5f, 1.0f, 1.35f, 2.25f }) {
 					for (const float speed : { kWalkSpeedMps, kJogSpeedMps, kSprintSpeedMps }) {
@@ -647,7 +647,7 @@ namespace
 			"BlendDurationScale = 1.15\n";
 		Check(ParseIniText(sampleIni, custom), "Parses custom INI text cleanly");
 		Check(custom.preset == FeelPreset::kNatural, "Parses Preset = Natural");
-		Check(Near(custom.mover.walkSpeedMps, 1.70f) && Near(custom.trajectory.walkSpeedMps, 1.70f) &&
+		Check(Near(custom.mover.walkSpeedMps, 1.70f) && Near(custom.trajectory.mover.walkSpeedMps, 1.70f) &&
 		      Near(custom.mover.jogSpeedMps, kJogSpeedMps) && Near(custom.mover.sprintSpeedMps, kSprintSpeedMps),
 			"An older INI preserves its walk override without changing jog or sprint");
 		Check(custom.presetToggleVk == 0x79, "Parses hex PresetToggleKey");
@@ -690,13 +690,13 @@ namespace
 			"Smooth preset converges cleanly to 90 deg with zero overshoot");
 
 		// 4. TrajectoryPredictor config stays synced to FeelProfile::mover & RuntimeConfig::SnapshotIfChanged is lock-free on steady frames.
-		Check(std::abs(smoothProf.trajectory.accelRate - smoothProf.mover.accelRate) < 1e-5f &&
-		      std::abs(smoothProf.trajectory.walkAccelMps2 - smoothProf.mover.walkAccelMps2) < 1e-5f &&
-		      std::abs(smoothProf.trajectory.sprintAccelMps2 - smoothProf.mover.sprintAccelMps2) < 1e-5f &&
-		      std::abs(smoothProf.trajectory.gaitChangeDecelMps2 - smoothProf.mover.gaitChangeDecelMps2) < 1e-5f &&
-		      std::abs(smoothProf.trajectory.lateralFrictionRate - smoothProf.mover.lateralFrictionRate) < 1e-5f &&
-		      std::abs(smoothProf.trajectory.sprintLateralFrictionRate - smoothProf.mover.sprintLateralFrictionRate) < 1e-5f &&
-		      std::abs(smoothProf.trajectory.jogTurnRateRadS - smoothProf.mover.jogTurnRateRadS) < 1e-5f,
+		Check(std::abs(smoothProf.trajectory.mover.accelRate - smoothProf.mover.accelRate) < 1e-5f &&
+		      std::abs(smoothProf.trajectory.mover.walkAccelMps2 - smoothProf.mover.walkAccelMps2) < 1e-5f &&
+		      std::abs(smoothProf.trajectory.mover.sprintAccelMps2 - smoothProf.mover.sprintAccelMps2) < 1e-5f &&
+		      std::abs(smoothProf.trajectory.mover.gaitChangeDecelMps2 - smoothProf.mover.gaitChangeDecelMps2) < 1e-5f &&
+		      std::abs(smoothProf.trajectory.mover.lateralFrictionRate - smoothProf.mover.lateralFrictionRate) < 1e-5f &&
+		      std::abs(smoothProf.trajectory.mover.sprintLateralFrictionRate - smoothProf.mover.sprintLateralFrictionRate) < 1e-5f &&
+		      std::abs(smoothProf.trajectory.mover.jogTurnRateRadS - smoothProf.mover.jogTurnRateRadS) < 1e-5f,
 			"Smooth FeelProfile syncs gait-specific TrajectoryPredictor physics 1:1 with SmoothMover");
 
 		// 5. UE 5.8 BP_MovementMode_Walking gait-specific SmoothMover physics (Smooth preset):
@@ -745,7 +745,7 @@ namespace
 				w1.speed / dt, r1.speed / dt, srAccel, circleRevs);
 			Check(circleRevs == 0, "Sustained 340 deg/s continuous circling never false-trips SmoothMover reversal pivot");
 		}
-		Check(std::abs(custom.trajectory.jogTurnRateRadS - custom.mover.jogTurnRateRadS) < 1e-5f,
+		Check(std::abs(custom.trajectory.mover.jogTurnRateRadS - custom.mover.jogTurnRateRadS) < 1e-5f,
 			"INI [Tuning] overrides propagate into FeelProfile::trajectory");
 
 		auto& rt = RuntimeConfig::GetSingleton();
@@ -775,7 +775,7 @@ namespace
 			      Near(fastIni.mover.walkSpeedMps, kWalkSpeedMps) &&
 			      Near(fastIni.mover.jogSpeedMps, kJogSpeedMps) &&
 			      Near(fastIni.mover.sprintSpeedMps, kVanillaSprintSpeedMps) &&
-			      Near(fastIni.trajectory.sprintSpeedMps, kVanillaSprintSpeedMps),
+			      Near(fastIni.trajectory.mover.sprintSpeedMps, kVanillaSprintSpeedMps),
 				"SpeedProfile = FastSprint keeps matched walk/jog with vanilla sprint");
 			Check(ParseIniText("[General]\nSpeedProfile = Vanilla\nPreset = Snappy\n", vanIni) &&
 			      vanIni.speedProfile == SpeedProfile::kVanilla &&
@@ -846,9 +846,9 @@ namespace
 				"FeelProfile::PresetName maps all three tiers to Snappy / Natural / Weighted");
 
 			const auto snapProf = FeelProfile::MakePreset(FeelPreset::kSnappy);
-			Check(std::abs(snapProf.trajectory.accelRate - snapProf.mover.accelRate) < 1e-5f &&
-			      std::abs(snapProf.trajectory.stopDragRate - snapProf.mover.stopDragRate) < 1e-5f &&
-			      std::abs(snapProf.trajectory.stopLinearDecelMps2 - snapProf.mover.stopLinearDecelMps2) < 1e-5f &&
+			Check(std::abs(snapProf.trajectory.mover.accelRate - snapProf.mover.accelRate) < 1e-5f &&
+			      std::abs(snapProf.trajectory.mover.stopDragRate - snapProf.mover.stopDragRate) < 1e-5f &&
+			      std::abs(snapProf.trajectory.mover.stopLinearDecelMps2 - snapProf.mover.stopLinearDecelMps2) < 1e-5f &&
 			      snapProf.trajectory.crispStops &&
 			      snapProf.trajectory.startTapDebounceSec <= 1e-4f &&
 			      snapProf.turn180SpeedScale > 1.15f &&
@@ -971,13 +971,13 @@ namespace
 			rt.Apply({ .preset = FeelPreset::kNatural });
 			auto snap = rt.Snapshot();
 			Check(std::abs(snap.mover.jogTurnRateRadS - 400.0f * (kPi / 180.0f)) < 1e-4f &&
-			      std::abs(snap.trajectory.jogTurnRateRadS - snap.mover.jogTurnRateRadS) < 1e-5f &&
+			      std::abs(snap.trajectory.mover.jogTurnRateRadS - snap.mover.jogTurnRateRadS) < 1e-5f &&
 			      std::abs(snap.mover.lateralFrictionRate - 11.5f) < 1e-4f &&
 			      std::abs(snap.mover.accelRate - 7.2f) < 1e-4f &&
 			      std::abs(snap.blendScale - 0.85f) < 1e-4f &&
 			      std::abs(snap.mover.yawSmoothHalfLifeSec - 0.030f) < 1e-4f &&
 			      snap.mover.jogCurve && Near(snap.mover.jogCurve->yawSmoothHalfLifeSec, 0.030f) &&
-			      snap.trajectory.jogCurve && Near(snap.trajectory.jogCurve->lateralFrictionRate, 11.5f) &&
+			      snap.trajectory.mover.jogCurve && Near(snap.trajectory.mover.jogCurve->lateralFrictionRate, 11.5f) &&
 			      std::abs(snap.leanAndLook.leanHalfLifeSec - 0.110f) < 1e-4f &&
 			      std::abs(snap.bodyDynamics.slopePostureScale - 0.60f) < 1e-4f &&
 			      std::abs(snap.pelvisDynamicsScale - 1.40f) < 1e-4f,
@@ -1093,7 +1093,7 @@ namespace
 						SmoothMover rollout;
 						rollout.RestorePredictionState(mover.VelX(), mover.VelY(), state);
 						const auto out = rollout.Step(0, toward, false, walk, Wrap2Pi(yaw + offset),
-							heading, dt, profile.trajectory.ToMoverConfig());
+							heading, dt, profile.trajectory.mover);
 						Check(out.activeTurnSign == side && out.yawVelRadS * side > 0,
 							"Fresh reversal follows the shorter arc or uses the requested direction within the arrival tolerance");
 					}
@@ -1121,7 +1121,7 @@ namespace
 		using namespace OSF::Locomotion::Config;
 		const auto profile = FeelProfile::MakePreset(FeelPreset::kNatural);
 		const auto cfg = profile.mover;
-		const auto predicted = profile.trajectory.ToMoverConfig();
+		const auto& predicted = profile.trajectory.mover;
 		auto original = cfg;
 		original.jogCurve.reset();
 		Check(!FeelProfile::MakePreset(FeelPreset::kSnappy).mover.jogCurve &&
@@ -1395,7 +1395,7 @@ namespace
 					"Reapplying input keeps forward momentum without inheriting braking acceleration");
 				SmoothMover prediction;
 				prediction.RestorePredictionState(0, resumed.velY, mover.CapturePredictionState());
-				const auto config = feel.trajectory.ToMoverConfig();
+				const auto config = feel.trajectory.mover;
 				const auto factors = SmoothMover::StepExpFactors::Make(dt, config);
 				for (int i = 0; i < hz / 2; ++i) {
 					const auto expected = mover.Step(0, 1, false, walk, 0, 0, dt, feel.mover);
@@ -1426,7 +1426,7 @@ namespace
 						prefs.options.customSpeeds = custom;
 						const auto profile = prefs.Resolve();
 						const auto& cfg = profile.mover;
-						const auto forecast = profile.trajectory.ToMoverConfig();
+						const auto forecast = profile.trajectory.mover;
 						const float target = walk ? cfg.walkSpeedMps : sprint ? cfg.sprintSpeedMps : cfg.jogSpeedMps;
 						SmoothMover launch, turn, reverse, brake, prediction, predictedPivot;
 						for (auto* mover : { &turn, &reverse, &brake, &prediction }) mover->SeedVelocity(0, target);
@@ -2008,8 +2008,8 @@ namespace
 			auto profile = OSF::Locomotion::Config::FeelProfile::MakePreset(OSF::Locomotion::Config::FeelPreset::kNatural);
 			auto mover = profile.mover;
 			varied.ApplyTo(mover);
-			varied.ApplyTo(profile.trajectory);
-			const auto predicted = profile.trajectory.ToMoverConfig();
+			varied.ApplyTo(profile.trajectory.mover);
+			const auto& predicted = profile.trajectory.mover;
 			Check(Near(mover.straightLaunch->walkAccel, profile.mover.straightLaunch->walkAccel * varied.accel) &&
 				Near(predicted.jogTurnRateRadS, profile.mover.jogTurnRateRadS * varied.turn) &&
 				Near(predicted.stopDragRate, mover.stopDragRate) && predicted.surface.brake == varied.brake,

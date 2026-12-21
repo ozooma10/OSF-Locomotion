@@ -539,7 +539,7 @@ namespace
 					SmoothMover smTruth = sm;
 					float tx = x, ty = y, th = h;
 					const float hRef = h, xRef = x, yRef = y;
-					const float mocapScale = feel.trajectory.jogClipSpeedMps / feel.trajectory.jogSpeedMps;
+					const float mocapScale = feel.trajectory.jogClipSpeedMps / feel.trajectory.mover.jogSpeedMps;
 					const int steps200 = static_cast<int>(std::lround(0.20f * fps));
 					for (int i = 0; i < steps200; ++i) {
 						const auto o = smTruth.Step(mx, my, false, false, 0.0f, th, dt, feel.mover);
@@ -598,7 +598,7 @@ namespace
 			SmoothMover smTruth = sm;
 			float tx = x, ty = y, th = h, tcam = cam;
 			const float hRef = h, xRef = x, yRef = y;
-			const float mocapScale = feel.trajectory.jogClipSpeedMps / feel.trajectory.jogSpeedMps;
+			const float mocapScale = feel.trajectory.jogClipSpeedMps / feel.trajectory.mover.jogSpeedMps;
 			float actRotDeg[3]{}, predRotDeg[3]{}, posErrCm[3]{};
 			const int sampleSteps[3]{ 12, 24, 36 };
 			int curStep = 0;
@@ -714,7 +714,7 @@ namespace
 					const int horizon = step + static_cast<int>(std::lround(0.6f * fps));
 					for (; step < horizon; ++step) advance(step, sampledDelta(step));
 					float ax, ay;
-					const float scale = feel.trajectory.jogClipSpeedMps / feel.trajectory.jogSpeedMps;
+					const float scale = feel.trajectory.jogClipSpeedMps / feel.trajectory.mover.jogSpeedMps;
 					OSF::Locomotion::Math::WorldDeltaToActorLocal(
 						(x - x0) * scale, (y - y0) * scale, std::cos(h0), std::sin(h0), ax, ay);
 					const float errorCm = 100.0f * std::hypot(

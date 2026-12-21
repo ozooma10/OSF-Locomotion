@@ -47,7 +47,7 @@ namespace
 				m.straightLaunch ? m.straightLaunch->walkAccel : -1.f,
 				m.straightLaunch ? m.straightLaunch->jogAccel : -1.f });
 		};
-		Check(motion(p.mover) == motion(p.trajectory), "Predictor tracks the resolved mover");
+		Check(motion(p.mover) == motion(p.trajectory.mover), "Predictor tracks the resolved mover");
 		return Json::array({ p.preset, p.speedProfile, p.walkSpeedMps, p.walkSpeedOverrideMps.value_or(-1.f),
 			p.enableDirectional, p.enableCombatLocomotion, p.enableLoweredWeapon360, p.enableMotionMatching,
 			p.locomotionToggleVk, p.presetToggleVk, p.recordToggleVk, p.markerVk, p.armCarriageDeg,
@@ -247,7 +247,7 @@ namespace
 				CustomSpeeds target{};
 				target.*setting.field = static_cast<float>(value);
 				Check(!rejected && !issues.general && actual.customSpeeds == target &&
-					speeds(actual.mover) == target && speeds(actual.trajectory) == target && speeds(ini.mover) == target,
+					speeds(actual.mover) == target && speeds(actual.trajectory.mover) == target && speeds(ini.mover) == target,
 					"Menu and INI endpoints reach movement and prediction without clipping");
 				Check(actual.mover.straightLaunch && actual.mover.straightLaunch->walkAccel >= 4.5f &&
 					actual.mover.straightLaunch->walkAccel <= 5.6f,
@@ -272,7 +272,7 @@ namespace
 		refresh();
 		const auto custom = rt.Snapshot();
 		Check(!rejected && !custom.jumpAnimations && !custom.wallBracing && custom.walkSpeedMps == 1.385f &&
-			custom.mover.jogSpeedMps == 4.5f && custom.trajectory.sprintSpeedMps == 7.25f &&
+			custom.mover.jogSpeedMps == 4.5f && custom.trajectory.mover.sprintSpeedMps == 7.25f &&
 			custom.mover.response.stopDistance == .975f, "Custom speeds take precedence over the legacy walk override");
 		values["locomotion.speedProfile"] = "matched";
 		refresh();
@@ -291,7 +291,7 @@ namespace
 		ParseIniText("SpeedProfile=Custom\nWalkSpeedMps=2.1\nCustomWalkMps=1.385\nCustomJogMps=4.5\n"
 			"CustomSprintMps=7.25\nJumpAnimations=off\nWallBracing=off\nStopDistancePct=97.5\n", iniProfile);
 		Check(iniProfile.customSpeeds == custom.customSpeeds && iniProfile.walkSpeedMps == 1.385f &&
-			!iniProfile.jumpAnimations && !iniProfile.wallBracing && iniProfile.trajectory.response.stopDistance == .975f,
+			!iniProfile.jumpAnimations && !iniProfile.wallBracing && iniProfile.trajectory.mover.response.stopDistance == .975f,
 			"Standalone INI resolves the same speeds, stop scale and animation choices");
 
 		const auto body = [](const FeelProfile& p) {
@@ -452,7 +452,7 @@ namespace
 		Check(sample->profile.leanAndLook.turnLeanScale == 1 && next->profile.leanAndLook.turnLeanScale == 1.10f * 1.25f &&
 			next->profile.leanAndLook.cameraLookScale == 0, "Only the final body edit reaches the resumed pose");
 		Check(next->profile.preset == FeelPreset::kSmooth && next->profile.mover.jogSpeedMps == 5 &&
-			next->profile.trajectory.jogSpeedMps == 5 && sample->profile.trajectory.jogSpeedMps == 3.83f,
+			next->profile.trajectory.mover.jogSpeedMps == 5 && sample->profile.trajectory.mover.jogSpeedMps == 3.83f,
 			"Pose-first and filter-first reads keep the corresponding prediction");
 		movement.EndCompose(sample, true);
 		rt.Apply({ .preset = FeelPreset::kNatural });
@@ -513,7 +513,7 @@ namespace
 						prefs.movement.*setting.field = pct;
 						const auto profile = prefs.Resolve();
 						const auto& m = profile.mover;
-						const auto predicted = profile.trajectory.ToMoverConfig();
+						const auto& predicted = profile.trajectory.mover;
 						const bool sprint = setting.field == &MovementPercentages::sprintTurn;
 						const bool release = setting.field == &MovementPercentages::stopDistance;
 						SmoothMover mover;
