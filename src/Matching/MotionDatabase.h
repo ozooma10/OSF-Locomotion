@@ -666,6 +666,10 @@ namespace OSF::Locomotion::Matching
 				}
 				blockCursor += clipBlocks;
 
+				// Dedicated sprint and foot-transfer selectors still need the clip and
+				// its frame data. Neither general search accepts these candidates.
+				if (e.RequiresGroundSelector()) continue;
+
 				const auto idx16 = static_cast<std::uint16_t>(ci);
 				// Holstered buckets (exact mirror of unconditional exclusions in IsClipAllowedForQueryCtx).
 				if (!e.isIdleBreak && !e.isStanceTransition && !e.isJump && !e.isSlide && e.gait != ClipGait::kStandTurn) {

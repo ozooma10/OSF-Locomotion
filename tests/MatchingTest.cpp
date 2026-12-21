@@ -7093,6 +7093,19 @@ namespace
 			Check(false, "TestSimdSearchExactParity loads holstered & combat .mmdb");
 			return;
 		}
+		for (const auto* db : { &hDbSimd, &cDbSimd }) {
+			auto ordinary = [&](const auto& bucket) {
+				return std::all_of(bucket.begin(), bucket.end(), [&](auto index) {
+					return index < db->clips.size() && !db->clips[index].RequiresGroundSelector();
+				});
+			};
+			Check(ordinary(db->holsteredStandClips) && ordinary(db->holsteredStandMovingClips) &&
+			      ordinary(db->holsteredCrouchClips) && ordinary(db->holsteredCrouchMovingClips) &&
+			      ordinary(db->strafeStandIdleStopClips) && ordinary(db->strafeCrouchIdleStopClips) &&
+			      ordinary(db->strafeCrouchMovingClips) &&
+			      std::all_of(std::begin(db->strafeStandMovingByGait), std::end(db->strafeStandMovingByGait), ordinary),
+				"Only general-search candidates enter the stance and gait buckets");
+		}
 		MotionDatabase hDbScalar = hDbSimd;
 		hDbScalar.hasSearchIndex = false;
 		MotionDatabase cDbScalar = cDbSimd;
@@ -7168,8 +7181,16 @@ namespace
 			checkHolstered(qHCrouch, -1, 0, force);
 			checkHolstered(qHSlope, -1, 0, force);
 			checkHolstered(qHStart, 0, 5, force);
+			// A dedicated clip may still be the current clip when ordinary matching resumes.
+			for (std::size_t i = 0; i < hDbSimd.clips.size(); ++i) {
+				if (!hDbSimd.clips[i].RequiresGroundSelector()) continue;
+				const auto clip = static_cast<std::int32_t>(i);
+				checkHolstered(qHSpr, clip, 0, force);
+				checkHolstered(qHStop, clip, 0, force);
+				checkHolstered(qHRev, clip, 0, force);
+			}
 		}
-		Check(hMismatches == 0, "SIMD AoSoA MotionMatcher::Search matches scalar scan bit-for-bit across 20 queries");
+		Check(hMismatches == 0, "Indexed holstered search matches the full scan including selector handoffs");
 
 		// 2. Combat SearchStrafe parity across all strafe buckets & entry modes.
 		int cMismatches = 0;
