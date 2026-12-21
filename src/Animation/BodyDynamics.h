@@ -156,12 +156,7 @@ namespace OSF::Locomotion::Animation
 
 		void Reset() noexcept
 		{
-			m_blendAlpha = 0.0f;
-			m_smoothedFwdSlope = 0.0f;
-			m_smoothedLatSlope = 0.0f;
-			m_postureFwdPitch = 0.0f;
-			m_crossSlopeRoll = 0.0f;
-			m_lastOut = {};
+			*this = {};
 		}
 
 		[[nodiscard]] GroundedBodyDynamicsOutput Update(

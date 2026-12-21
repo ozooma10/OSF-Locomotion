@@ -120,51 +120,7 @@ namespace OSF::Locomotion::Matching
 
 		void Reset() noexcept
 		{
-			m_count = 0;
-			m_head = 0;
-			m_velX = 0.0f;
-			m_velY = 0.0f;
-			m_speedXY = 0.0f;
-			m_lastTurnSign = -1.0f;
-			m_wasReversing = false;
-			m_sprintApproach = false;
-			m_walkApproach = false;
-			m_cameraApproach = false;
-			m_steerSprint = false;
-			m_stopFacing = {};
-			m_releaseTimeSec = -1.0;
-			m_lastPivotSec = -1.0;
-			m_sharpCutSinceSec = -1.0;
-			m_sharpCutSign = 0.0f;
-			m_sharpCutPeakRad = 0.0f;
-			m_circlingTimeSec = 0.0f;
-			m_circlingSign = 0.0f;
-			m_curveHoldSec = 0.0f;
-			m_discreteJogTurn = false;
-			m_curveHoldSign = 0;
-			m_wasStationaryIdle = false;
-			m_moveInputHeldSec = 0.0f;
-			m_smoothedHeadingYawRateCw = 0.0f;
-			m_prevCamYawRad = 0.0f;
-			m_hasPrevCamYaw = false;
-			m_smoothedCamYawRateCw = 0.0f;
-			m_prevLocalInputYaw = 0.0f;
-			m_hasPrevLocalInput = false;
-			m_prevDesiredYaw = 0.0f;
-			m_hasPrevDesiredYaw = false;
-			m_steerYawRateCw = 0.0f;
-			m_steerHoldSec = 0.0f;
-			m_steerGapSec = 0.0f;
-			m_intentVolatility = 0.0f;
-			m_fallbackSmoothedDirYaw = 0.0f;
-			m_hasFallbackSmoothedDir = false;
-			m_fallbackAccelX = 0.0f;
-			m_fallbackAccelY = 0.0f;
-			m_fallbackPrevVelX = 0.0f;
-			m_fallbackPrevVelY = 0.0f;
-			m_hasFallbackPrevVel = false;
-			m_pendingRollout = {};
-			m_pendingStrafeRollout = {};
+			*this = {};
 		}
 
 		// Updates capsule history, smoothed velocity, sustained 90-deg cut latch, and scalar query fields

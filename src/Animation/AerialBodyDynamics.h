@@ -177,21 +177,7 @@ namespace OSF::Locomotion::Animation
 
 		void Reset() noexcept
 		{
-			m_blendAlpha = 0.0f;
-			m_bankRoll = 0.0f;
-			m_bodyPitch = 0.0f;
-			m_legTrailPitch = 0.0f;
-			m_legTrailRoll = 0.0f;
-			m_thrustKick = 0.0f;
-			m_headLookYawCw = 0.0f;
-			m_headLookPitch = 0.0f;
-			m_prevMode = AerialDynamicsMode::kOff;
-			m_prevLocalRight = 0.0f;
-			m_prevLocalFwd = 0.0f;
-			m_prevVelZ = 0.0f;
-			m_prevHeading = 0.0f;
-			m_hasPrev = false;
-			m_lastOut = {};
+			*this = {};
 		}
 
 		[[nodiscard]] AerialDynamicsOutput Update(const AerialDynamicsInput& in, const Config& cfg = {}) noexcept

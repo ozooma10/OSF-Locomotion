@@ -216,29 +216,113 @@ namespace OSF::Locomotion::Animation
 
 			void Invalidate() noexcept
 			{
-				modelNode = nullptr;
-				rig = nullptr;
-				nodesData = nullptr;
-				nodeCount = 0;
-				hipsNodeIndex = UINT32_MAX;
-				rigBoneCount = 0;
-				lFootRig = UINT16_MAX;
-				rFootRig = UINT16_MAX;
-				hipsRig = UINT16_MAX;
-				comRig = UINT16_MAX;
-				waistRig = UINT16_MAX;
-				spine0Rig = UINT16_MAX;
-				spine1Rig = UINT16_MAX;
-				spine2Rig = UINT16_MAX;
-				chestRig = UINT16_MAX;
-				bones.clear();
-				lowerWaistEnd = 0;
-				bodyUpperEnd = 0;
-				drivenOzzIndices.clear();
-				lowerAndWaistOzzIndices.clear();
-				upperOnlyOzzIndices.clear();
+				*this = {};
 			}
 		};
+
+		// Actor-local foot/hips FK positions and smoothed velocities in unwarped .mmdb feature space.
+		struct FootPoseHistory
+		{
+			bool          valid = false;
+			RigMath::Vec3 lFoot{};
+			RigMath::Vec3 rFoot{};
+			RigMath::Vec3 hips{};
+			RigMath::Vec3 lFootVel{};
+			RigMath::Vec3 rFootVel{};
+			RigMath::Vec3 hipsVel{};
+
+			void Reset() noexcept { *this = {}; }
+
+			void Update(
+				const std::vector<Matching::InertialPoseJoint>& pose,
+				const LegChainIndices&                          left,
+				const LegChainIndices&                          right,
+				float                                           velDt) noexcept
+			{
+				if (!left.Valid() || !right.Valid()) return;
+				const LegFkSnapshot fkL = ComputeLegFk(pose, left);
+				const LegFkSnapshot fkR = ComputeLegFk(pose, right);
+				if (valid && velDt > 1e-3f && velDt < 0.25f) {
+					const float invDt = 1.0f / velDt;
+					const auto blendVel = [invDt](RigMath::Vec3& vel, const RigMath::Vec3& cur, const RigMath::Vec3& prev) noexcept {
+						const float vx = std::clamp((cur.x - prev.x) * invDt, -8.0f, 8.0f);
+						const float vy = std::clamp((cur.y - prev.y) * invDt, -8.0f, 8.0f);
+						const float vz = std::clamp((cur.z - prev.z) * invDt, -8.0f, 8.0f);
+						vel.x += (vx - vel.x) * 0.70f;
+						vel.y += (vy - vel.y) * 0.70f;
+						vel.z += (vz - vel.z) * 0.70f;
+					};
+					blendVel(lFootVel, fkL.footPos, lFoot);
+					blendVel(rFootVel, fkR.footPos, rFoot);
+					blendVel(hipsVel, fkL.hipsPos, hips);
+				} else {
+					lFootVel = {};
+					rFootVel = {};
+					hipsVel = {};
+				}
+				lFoot = fkL.footPos;
+				rFoot = fkR.footPos;
+				hips = fkL.hipsPos;
+				valid = true;
+			}
+
+			void CopyTo(Matching::QueryFeatures& q) const noexcept
+			{
+				q.lFootLocal[0] = lFoot.x; q.lFootLocal[1] = lFoot.y; q.lFootLocal[2] = lFoot.z;
+				q.rFootLocal[0] = rFoot.x; q.rFootLocal[1] = rFoot.y; q.rFootLocal[2] = rFoot.z;
+				q.lFootVel[0] = lFootVel.x; q.lFootVel[1] = lFootVel.y; q.lFootVel[2] = lFootVel.z;
+				q.rFootVel[0] = rFootVel.x; q.rFootVel[1] = rFootVel.y; q.rFootVel[2] = rFootVel.z;
+				q.hipsVel[0] = hipsVel.x; q.hipsVel[1] = hipsVel.y; q.hipsVel[2] = hipsVel.z;
+			}
+		};
+
+		// Two-way external full-body handback cache (Stage 50 ActionOverride / PostLocomotion).
+		struct ExternalHandbackCache
+		{
+			std::vector<Matching::InertialPoseJoint> pose;
+			double          timestampSec = -1.0;
+			bool            hasPose = false;
+			FootPoseHistory feet{};
+
+			void ClearAvailability() noexcept
+			{
+				hasPose = false;
+				feet.valid = false;
+			}
+
+			void Invalidate() noexcept
+			{
+				ClearAvailability();
+				timestampSec = -1.0;
+			}
+
+			void Reset() noexcept
+			{
+				pose.clear();
+				timestampSec = -1.0;
+				hasPose = false;
+				feet.Reset();
+			}
+		};
+
+#if OSF_LOCOMOTION_DEV_TELEMETRY
+		struct DiagLogState
+		{
+			bool          loggedCombatEntry = false;
+			std::uint32_t yieldCount = 0;
+			std::uint32_t stanceCount = 0;
+			std::uint32_t airborneCount = 0;
+			std::uint32_t slideCount = 0;
+			std::uint32_t rebindCount = 0;
+			AirbornePhase prevAirPhase = AirbornePhase::kGrounded;
+			SlidePhase    prevSlidePhase = SlidePhase::kInactive;
+			bool          loggedIdle = false;
+			bool          loggedRun = false;
+			bool          loggedTerrain = false;
+
+			void Reset() noexcept { *this = {}; }
+		};
+#endif
 	}
 
 	struct LocomotionDriver::Impl
@@ -347,9 +431,6 @@ namespace OSF::Locomotion::Animation
 		bool          prevStrafeReversal = false;
 		bool          prevStrafeCut90 = false;
 		bool          prevIsMoving = false;
-#if OSF_LOCOMOTION_DEV_TELEMETRY
-		bool          loggedCombatEntry = false;
-#endif
 		bool                     standTurnStalled = false;
 		float                    standTurnStartHeading = 0.0f;
 		float                    standTurnStartVisualHeading = 0.0f;
@@ -357,45 +438,24 @@ namespace OSF::Locomotion::Animation
 		float                    standTurnStallCamYaw = 0.0f;
 		CombatStationaryTurnGate combatTurnGate;
 
-		// Live engine pose tracking (for smooth entry & terrain-safe sustained fall guard)
+		// Live engine pose tracking & post-BlendStack/Inertializer pose history.
 		SlopeEstimator          slopeEstimator;
 		bool                    hasPrevLiveFk = false;
 		RigMath::Vec3           prevLiveLFoot{};
 		RigMath::Vec3           prevLiveRFoot{};
 		RigMath::Vec3           prevLiveHips{};
-		// UE 5.8 AnimNode_PoseHistory equivalent: real post-BlendStack/Inertializer FK feet & hips
-		// in exact unwarped actor-local space (matches .mmdb feature space across multi-clip blends).
-		bool                    hasPoseHistory = false;
-		RigMath::Vec3           poseHistLFoot{};
-		RigMath::Vec3           poseHistRFoot{};
-		RigMath::Vec3           poseHistHips{};
-		RigMath::Vec3           poseHistLFootVel{};
-		RigMath::Vec3           poseHistRFootVel{};
-		RigMath::Vec3           poseHistHipsVel{};
-#if OSF_LOCOMOTION_DEV_TELEMETRY
-		std::uint32_t           yieldLogCount = 0;
-		std::uint32_t           stanceLogCount = 0;
-		std::uint32_t           airborneLogCount = 0;
-		std::uint32_t           slideLogCount = 0;
-		std::uint32_t           rebindLogCount = 0;
-#endif
+		FootPoseHistory         poseHistory{};
 		RigMath::FailedRigBinding failedRig{};
 		bool                    rigIncompatible = false;
 		bool                    warnedIncompatibleRig = false;
 		Movement::InteractionYieldGuard         interactionGuard;
 		Movement::InteractionYieldGuard::Output curInteractYield{};
-#if OSF_LOCOMOTION_DEV_TELEMETRY
-		AirbornePhase           prevLoggedAirPhase = AirbornePhase::kGrounded;
-		SlidePhase              prevLoggedSlidePhase = SlidePhase::kInactive;
-#endif
 		bool                    wasActiveLastFrame = false;
 
 		bool          loggedInitialBind = false;
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 		bool          loggedLegCalib = false;
-		bool          loggedIdleDiag = false;
-		bool          loggedRunDiag = false;
-		bool          loggedTerrainDiag = false;
+		DiagLogState  diag{};
 #endif
 		float         prevGroundedSpeedXY = 0.0f;
 		float         smoothedForwardDecelMps2 = 0.0f;
@@ -417,21 +477,7 @@ namespace OSF::Locomotion::Animation
 		float         restLegSpan = 0.0f;
 		bool          heightScaleComputed = false;
 		std::string   lowerScratch;
-
-		// Two-way external full-body handback cache (Stage 50 ActionOverride / PostLocomotion):
-		// Preserves the last externally authored rig pose & .mmdb-space foot FK while yielded under
-		// kOSFLease_YieldFullBodyPose so returning to GASP locomotion matches the exact foot phase
-		// and dead-blends from the external pose with zero 1-frame vanilla flash.
-		std::vector<Matching::InertialPoseJoint> externalHandbackPose;
-		double        externalHandbackSec = -1.0;
-		bool          hasExternalHandbackPose = false;
-		bool          hasExternalHandbackFeet = false;
-		RigMath::Vec3 extHandbackLFoot{};
-		RigMath::Vec3 extHandbackRFoot{};
-		RigMath::Vec3 extHandbackHips{};
-		RigMath::Vec3 extHandbackLFootVel{};
-		RigMath::Vec3 extHandbackRFootVel{};
-		RigMath::Vec3 extHandbackHipsVel{};
+		ExternalHandbackCache handback{};
 
 		static float MeasureLegSpan(
 			const std::vector<Matching::InertialPoseJoint>& pose,
@@ -545,10 +591,8 @@ namespace OSF::Locomotion::Animation
 				}
 				heightScaleComputed = false;
 				hasPrevLiveFk = false;
-				hasPoseHistory = false;
-				hasExternalHandbackPose = false;
-				hasExternalHandbackFeet = false;
-				externalHandbackSec = -1.0;
+				poseHistory.valid = false;
+				handback.Invalidate();
 			}
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 			const RE::BGSModelNode* prevModelNode = binding.modelNode;
@@ -703,11 +747,11 @@ namespace OSF::Locomotion::Animation
 				REX::INFO("[Locomotion] Bound player rig ({} driven bones, rigBones={}, L_Foot={}, R_Foot={}, C_Hips={}, missing=[{}])",
 					binding.bones.size(), binding.rigBoneCount, binding.lFootRig, binding.rFootRig, binding.hipsRig, missing);
 #if OSF_LOCOMOTION_DEV_TELEMETRY
-			} else if (rebindLogCount < 20 &&
+			} else if (diag.rebindCount < 20 &&
 			           (prevModelNode != model || binding.hipsRig != prevHipsRig || binding.bones.size() != prevBoneCount)) {
-				++rebindLogCount;
+				++diag.rebindCount;
 				REX::INFO("[Locomotion] Rebound player rig #{} ({} driven bones, nodes={}, rigBones={}, L_Foot={}, R_Foot={}, C_Hips={})",
-					rebindLogCount, binding.bones.size(), binding.nodeCount, binding.rigBoneCount, binding.lFootRig, binding.rFootRig, binding.hipsRig);
+					diag.rebindCount, binding.bones.size(), binding.nodeCount, binding.rigBoneCount, binding.lFootRig, binding.rFootRig, binding.hipsRig);
 #endif
 			}
 			return !binding.bones.empty();
@@ -739,43 +783,21 @@ namespace OSF::Locomotion::Animation
 
 		void CaptureExternalHandbackSnapshot(const float* localBuf, double nowSec, float deltaTime) noexcept
 		{
-			if (!localBuf || !holsteredBank.loaded || binding.bones.empty() || nowSec <= externalHandbackSec) {
+			if (!localBuf || !holsteredBank.loaded || binding.bones.empty() || nowSec <= handback.timestampSec) {
 				return;
 			}
 			CaptureLivePose(localBuf);
-			externalHandbackPose = livePose;
-			if (leftLegChain.Valid() && rightLegChain.Valid()) {
-				const LegFkSnapshot fkL = ComputeLegFk(externalHandbackPose, leftLegChain);
-				const LegFkSnapshot fkR = ComputeLegFk(externalHandbackPose, rightLegChain);
-				const double prevAge = (externalHandbackSec >= 0.0) ? (nowSec - externalHandbackSec) : -1.0;
-				const float velDt = (prevAge > 1e-3 && prevAge < 0.15)
-					? static_cast<float>(prevAge)
-					: ((deltaTime > 1e-3f && deltaTime < 0.25f) ? deltaTime : 0.0f);
-				if (hasExternalHandbackFeet && prevAge < 0.15 && velDt > 1e-3f) {
-					const float invDt = 1.0f / velDt;
-					auto blendVel = [&](RigMath::Vec3& vel, const RigMath::Vec3& cur, const RigMath::Vec3& prev) noexcept {
-						const float vx = std::clamp((cur.x - prev.x) * invDt, -8.0f, 8.0f);
-						const float vy = std::clamp((cur.y - prev.y) * invDt, -8.0f, 8.0f);
-						const float vz = std::clamp((cur.z - prev.z) * invDt, -8.0f, 8.0f);
-						vel.x += (vx - vel.x) * 0.70f;
-						vel.y += (vy - vel.y) * 0.70f;
-						vel.z += (vz - vel.z) * 0.70f;
-					};
-					blendVel(extHandbackLFootVel, fkL.footPos, extHandbackLFoot);
-					blendVel(extHandbackRFootVel, fkR.footPos, extHandbackRFoot);
-					blendVel(extHandbackHipsVel, fkL.hipsPos, extHandbackHips);
-				} else {
-					extHandbackLFootVel = {};
-					extHandbackRFootVel = {};
-					extHandbackHipsVel = {};
-				}
-				extHandbackLFoot = fkL.footPos;
-				extHandbackRFoot = fkR.footPos;
-				extHandbackHips = fkL.hipsPos;
-				hasExternalHandbackFeet = true;
+			handback.pose = livePose;
+			const double prevAge = (handback.timestampSec >= 0.0) ? (nowSec - handback.timestampSec) : -1.0;
+			const float velDt = (prevAge > 1e-3 && prevAge < 0.15)
+				? static_cast<float>(prevAge)
+				: ((deltaTime > 1e-3f && deltaTime < 0.25f) ? deltaTime : 0.0f);
+			if (prevAge >= 0.15) {
+				handback.feet.valid = false;
 			}
-			externalHandbackSec = nowSec;
-			hasExternalHandbackPose = true;
+			handback.feet.Update(handback.pose, leftLegChain, rightLegChain, velDt);
+			handback.timestampSec = nowSec;
+			handback.hasPose = true;
 		}
 
 		// Fast 3-bone live capture of COM + C_Spine + C_Spine1 for Combat Lower-Body aim preservation.
@@ -1058,11 +1080,11 @@ namespace OSF::Locomotion::Animation
 		}
 #endif
 
-		// Consolidated transient animation state reset shared across all bank-mode switches.
-		void ResetTransientBankState(
-			float                headingRad,
-			const RigMath::Vec3& capsulePos,
-			bool                 resetUpperBodyRelease) noexcept
+		void ResetPosePipeline(
+			bool resetUpperBodyRelease,
+			bool resetDynamics,
+			bool resetArmClearance,
+			bool softReleaseFeet) noexcept
 		{
 			stackInertializer.Reset();
 			if (resetUpperBodyRelease) {
@@ -1070,19 +1092,41 @@ namespace OSF::Locomotion::Animation
 			}
 			blendStack.Reset();
 			offsetRoot.Reset();
+			leanAndLook.Reset();
+			if (resetDynamics) {
+				groundedDynamics.Reset();
+				aerialDynamics.Reset();
+			}
+			if (resetArmClearance) {
+				armClearance.Reset();
+			}
+			turnPhase.Reset();
+			idleBreak.Reset();
+			if (softReleaseFeet) {
+				footLock.SoftReleasePins();
+			} else {
+				footLock.Reset();
+				hasPrevGroundedSpeed = false;
+				smoothedForwardDecelMps2 = 0.0f;
+				combatCrouchLiftAlpha = 0.0f;
+			}
+			currentClip = -1;
+		}
+
+		// Consolidated transient animation state reset shared across all bank-mode switches.
+		void ResetTransientBankState(
+			float                headingRad,
+			const RigMath::Vec3& capsulePos,
+			bool                 resetUpperBodyRelease) noexcept
+		{
+			ResetPosePipeline(resetUpperBodyRelease, /*resetDynamics=*/false, /*resetArmClearance=*/true, /*softReleaseFeet=*/true);
 			offsetRoot.SyncCapsuleHeading(headingRad);
 			offsetRoot.SyncCapsulePosition(capsulePos.x, capsulePos.y);
-			leanAndLook.Reset();
-			armClearance.Reset();
-			turnPhase.Reset();
 			stopRotation = {};
-			idleBreak.Reset();
-			footLock.SoftReleasePins();
 			holsteredBank.airborne.OnYielded();
 			combatBank.airborne.OnYielded();
 			holsteredBank.slide.OnYielded();
 			combatBank.slide.OnYielded();
-			currentClip = -1;
 			releaseBankMode = activeBankMode;
 			mode = DriveMode::kReleasing;
 		}
@@ -1230,12 +1274,12 @@ namespace OSF::Locomotion::Animation
 			holsteredBank.slide.OnYielded();
 			combatBank.slide.OnYielded();
 #if OSF_LOCOMOTION_DEV_TELEMETRY
-			prevLoggedAirPhase = AirbornePhase::kGrounded;
-			prevLoggedSlidePhase = SlidePhase::kInactive;
+			diag.prevAirPhase = AirbornePhase::kGrounded;
+			diag.prevSlidePhase = SlidePhase::kInactive;
 			const char* const yieldReason = ComputeYieldReason(ctx, airYieldReason, status.enabled);
 			status.yieldReason = yieldReason;
-			if (wasActiveLastFrame && yieldLogCount < 40) {
-				++yieldLogCount;
+			if (wasActiveLastFrame && diag.yieldCount < 40) {
+				++diag.yieldCount;
 				REX::INFO("[Locomotion] Yield -> vanilla (reason={}, mode={}, cam={}, ws={}, js={}, g={:.2f}, capZ={:.2f})",
 					yieldReason,
 					(activeBankMode == BankMode::kCombatLowerBody)
@@ -1249,7 +1293,7 @@ namespace OSF::Locomotion::Animation
 			}
 #endif
 			wasActiveLastFrame = false;
-			hasPoseHistory = false;
+			poseHistory.valid = false;
 			prevIsSneaking = ctx.isSneaking;
 			prevSustainedCut90 = false;
 			prevEffectiveReversal = false;
@@ -1267,26 +1311,12 @@ namespace OSF::Locomotion::Animation
 			if (immediateVanillaCut) {
 				if (mode != DriveMode::kInactive) {
 					inertializer.Reset();
-					stackInertializer.Reset();
-					upperBodyRelease.Reset();
-					blendStack.Reset();
-					offsetRoot.Reset();
+					ResetPosePipeline(/*resetUpperBodyRelease=*/true, /*resetDynamics=*/true, /*resetArmClearance=*/true, /*softReleaseFeet=*/false);
 					offsetRoot.SyncCapsuleHeading(ctx.headingRad);
 					offsetRoot.SyncCapsulePosition(ctx.capsulePos.x, ctx.capsulePos.y);
-					leanAndLook.Reset();
-					groundedDynamics.Reset();
-					aerialDynamics.Reset();
-					armClearance.Reset();
-					footLock.Reset();
-					hasPrevGroundedSpeed = false;
-					smoothedForwardDecelMps2 = 0.0f;
-					combatCrouchLiftAlpha = 0.0f;
-					turnPhase.Reset();
-					idleBreak.Reset();
 					mode = DriveMode::kInactive;
 					activeBankMode = BankMode::kNone;
 					releaseBankMode = BankMode::kNone;
-					currentClip = -1;
 				}
 				return;
 			}
@@ -1303,20 +1333,9 @@ namespace OSF::Locomotion::Animation
 				}
 				releaseBankMode = activeBankMode;
 				CaptureLivePose(localBuf);
-				stackInertializer.Reset();
-				upperBodyRelease.Reset();
-				blendStack.Reset();
-				offsetRoot.Reset();
+				ResetPosePipeline(/*resetUpperBodyRelease=*/true, /*resetDynamics=*/false, /*resetArmClearance=*/false, /*softReleaseFeet=*/false);
 				offsetRoot.SyncCapsuleHeading(ctx.headingRad);
 				offsetRoot.SyncCapsulePosition(ctx.capsulePos.x, ctx.capsulePos.y);
-				leanAndLook.Reset();
-				footLock.Reset();
-				hasPrevGroundedSpeed = false;
-				smoothedForwardDecelMps2 = 0.0f;
-				combatCrouchLiftAlpha = 0.0f;
-				turnPhase.Reset();
-				idleBreak.Reset();
-				currentClip = -1;
 				if (externalFullBodyLease && releaseDurSec <= 0.001f) {
 					// Caller requested instant entry cut (0ms): leave Stage 50 pose untouched and cache it for exit.
 					inertializer.Reset();
@@ -1470,27 +1489,17 @@ namespace OSF::Locomotion::Animation
 
 			const bool useExternalHandback =
 				(mode == DriveMode::kInactive) &&
-				hasExternalHandbackPose &&
-				(externalHandbackSec >= 0.0) &&
-				((ctx.nowSec - externalHandbackSec) <= 0.15) &&
-				(externalHandbackPose.size() == static_cast<std::size_t>(clips.NumJoints()));
+				handback.hasPose &&
+				(handback.timestampSec >= 0.0) &&
+				((ctx.nowSec - handback.timestampSec) <= 0.15) &&
+				(handback.pose.size() == static_cast<std::size_t>(clips.NumJoints()));
 
 			// 1. Populate foot/hips pose features for the motion matcher.
-			//    Prefer real live PoseHistory (post-BlendStack + DeadBlending FK in exact .mmdb space)
-			//    or cached external ActionOverride foot FK so post-Parkour exits match the exact landing foot.
-			if (mode == DriveMode::kActive && hasPoseHistory) {
-				query.lFootLocal[0] = poseHistLFoot.x; query.lFootLocal[1] = poseHistLFoot.y; query.lFootLocal[2] = poseHistLFoot.z;
-				query.rFootLocal[0] = poseHistRFoot.x; query.rFootLocal[1] = poseHistRFoot.y; query.rFootLocal[2] = poseHistRFoot.z;
-				query.lFootVel[0] = poseHistLFootVel.x; query.lFootVel[1] = poseHistLFootVel.y; query.lFootVel[2] = poseHistLFootVel.z;
-				query.rFootVel[0] = poseHistRFootVel.x; query.rFootVel[1] = poseHistRFootVel.y; query.rFootVel[2] = poseHistRFootVel.z;
-				query.hipsVel[0] = poseHistHipsVel.x; query.hipsVel[1] = poseHistHipsVel.y; query.hipsVel[2] = poseHistHipsVel.z;
+			if (mode == DriveMode::kActive && poseHistory.valid) {
+				poseHistory.CopyTo(query);
 				hasPrevLiveFk = false;
-			} else if (useExternalHandback && hasExternalHandbackFeet) {
-				query.lFootLocal[0] = extHandbackLFoot.x; query.lFootLocal[1] = extHandbackLFoot.y; query.lFootLocal[2] = extHandbackLFoot.z;
-				query.rFootLocal[0] = extHandbackRFoot.x; query.rFootLocal[1] = extHandbackRFoot.y; query.rFootLocal[2] = extHandbackRFoot.z;
-				query.lFootVel[0] = extHandbackLFootVel.x; query.lFootVel[1] = extHandbackLFootVel.y; query.lFootVel[2] = extHandbackLFootVel.z;
-				query.rFootVel[0] = extHandbackRFootVel.x; query.rFootVel[1] = extHandbackRFootVel.y; query.rFootVel[2] = extHandbackRFootVel.z;
-				query.hipsVel[0] = extHandbackHipsVel.x; query.hipsVel[1] = extHandbackHipsVel.y; query.hipsVel[2] = extHandbackHipsVel.z;
+			} else if (useExternalHandback && handback.feet.valid) {
+				handback.feet.CopyTo(query);
 				hasPrevLiveFk = false;
 			} else if (mode == DriveMode::kActive && currentClip >= 0 &&
 			           static_cast<std::size_t>(currentClip) < db.clips.size()) {
@@ -1717,8 +1726,8 @@ namespace OSF::Locomotion::Animation
 					turnPhase.Reset();
 				}
 #if OSF_LOCOMOTION_DEV_TELEMETRY
-				if (airStep.phase != prevLoggedAirPhase && airborneLogCount < 24u) {
-					++airborneLogCount;
+				if (airStep.phase != diag.prevAirPhase && diag.airborneCount < 24u) {
+					++diag.airborneCount;
 					const char* clipName = (currentClip >= 0 && static_cast<std::size_t>(currentClip) < db.clips.size())
 						? db.clips[static_cast<std::size_t>(currentClip)].name.c_str()
 						: "<none>";
@@ -1737,8 +1746,8 @@ namespace OSF::Locomotion::Animation
 						airStep.fallDropM,
 						airStep.isHeavyLanding ? 1 : 0);
 				}
-				prevLoggedAirPhase = airStep.phase;
-				prevLoggedSlidePhase = SlidePhase::kInactive;
+				diag.prevAirPhase = airStep.phase;
+				diag.prevSlidePhase = SlidePhase::kInactive;
 #endif
 			} else if (slideStep.ownsPose) {
 				if (slideStep.switchedClip) {
@@ -1767,9 +1776,9 @@ namespace OSF::Locomotion::Animation
 					turnPhase.Reset();
 				}
 #if OSF_LOCOMOTION_DEV_TELEMETRY
-				prevLoggedAirPhase = AirbornePhase::kGrounded;
-				if (slideStep.phase != prevLoggedSlidePhase && slideLogCount < 24u) {
-					++slideLogCount;
+				diag.prevAirPhase = AirbornePhase::kGrounded;
+				if (slideStep.phase != diag.prevSlidePhase && diag.slideCount < 24u) {
+					++diag.slideCount;
 					const char* clipName = (currentClip >= 0 && static_cast<std::size_t>(currentClip) < db.clips.size())
 						? db.clips[static_cast<std::size_t>(currentClip)].name.c_str()
 						: "<none>";
@@ -1782,12 +1791,12 @@ namespace OSF::Locomotion::Animation
 						slideStep.playRate,
 						slideStep.slopePitchRad * Math::kRadToDeg);
 				}
-				prevLoggedSlidePhase = slideStep.phase;
+				diag.prevSlidePhase = slideStep.phase;
 #endif
 			} else {
 #if OSF_LOCOMOTION_DEV_TELEMETRY
-				prevLoggedAirPhase = AirbornePhase::kGrounded;
-				prevLoggedSlidePhase = SlidePhase::kInactive;
+				diag.prevAirPhase = AirbornePhase::kGrounded;
+				diag.prevSlidePhase = SlidePhase::kInactive;
 #endif
 
 				if (stanceChanged && !hasMoveIntent && query.actualSpeedXY < 0.35f) {
@@ -2082,8 +2091,8 @@ namespace OSF::Locomotion::Animation
 				}
 
 #if OSF_LOCOMOTION_DEV_TELEMETRY
-				if (stanceChanged && stanceLogCount < 12) {
-					++stanceLogCount;
+				if (stanceChanged && diag.stanceCount < 12) {
+					++diag.stanceCount;
 					const char* clipName = (currentClip >= 0 && static_cast<std::size_t>(currentClip) < db.clips.size())
 						? db.clips[static_cast<std::size_t>(currentClip)].name.c_str()
 						: "<none>";
@@ -2568,7 +2577,7 @@ namespace OSF::Locomotion::Animation
 				float entryBlendSec = combatMode ? 0.16f : 0.22f;
 				if (mode == DriveMode::kInactive) {
 					if (useExternalHandback) {
-						inertializer.SeedDisplayed(externalHandbackPose);
+						inertializer.SeedDisplayed(handback.pose);
 						float hintSec = -1.0f;
 						if (API::CharacterBus::GetSingleton().ConsumeExitBlendSec(hintSec)) {
 							entryBlendSec = hintSec;
@@ -2585,13 +2594,12 @@ namespace OSF::Locomotion::Animation
 				}
 				armClearance.BeginHandback(useExternalHandback && !lowerBodyOnly ? entryBlendSec : 0.0f);
 				handbackFeet.Begin(useExternalHandback && !lowerBodyOnly ? entryBlendSec : 0.0f);
-				hasExternalHandbackPose = false;
-				hasExternalHandbackFeet = false;
+				handback.ClearAvailability();
 				stackInertializer.Reset();
 				leanAndLook.Reset();
 				idleBreak.Reset();
 				footstepCtrl.Reset();
-				hasPoseHistory = false;
+				poseHistory.valid = false;
 				mode = DriveMode::kActive;
 				if (entryBlendSec <= 0.001f) {
 					inertializer.Reset();
@@ -2640,34 +2648,10 @@ namespace OSF::Locomotion::Animation
 				stackInertializer.RecordFinalDisplayedPose(displayedPose, deltaTime, preWarpRecordIdx.data(), preWarpRecordIdx.size());
 			}
 
-			// Record live post-BlendStack / post-Inertializer PoseHistory in exact unwarped .mmdb space
-			// (UE 5.8 AnimNode_PoseHistory equivalent) for next frame's MotionMatcher & Airborne queries.
+			// Record live post-BlendStack / post-Inertializer pose history in unwarped .mmdb space.
 			if (leftLegChain.Valid() && rightLegChain.Valid()) {
 				OSF_PERF_SCOPE(Telemetry::PerfStage::kDriverPoseHistoryFk);
-				const LegFkSnapshot histL = ComputeLegFk(displayedPose, leftLegChain);
-				const LegFkSnapshot histR = ComputeLegFk(displayedPose, rightLegChain);
-				if (hasPoseHistory && deltaTime > 1e-3f && deltaTime < 0.25f) {
-					const float invDt = 1.0f / deltaTime;
-					auto blendVel = [&](RigMath::Vec3& vel, const RigMath::Vec3& cur, const RigMath::Vec3& prev) noexcept {
-						const float vx = std::clamp((cur.x - prev.x) * invDt, -8.0f, 8.0f);
-						const float vy = std::clamp((cur.y - prev.y) * invDt, -8.0f, 8.0f);
-						const float vz = std::clamp((cur.z - prev.z) * invDt, -8.0f, 8.0f);
-						vel.x += (vx - vel.x) * 0.70f;
-						vel.y += (vy - vel.y) * 0.70f;
-						vel.z += (vz - vel.z) * 0.70f;
-					};
-					blendVel(poseHistLFootVel, histL.footPos, poseHistLFoot);
-					blendVel(poseHistRFootVel, histR.footPos, poseHistRFoot);
-					blendVel(poseHistHipsVel, histL.hipsPos, poseHistHips);
-				} else {
-					poseHistLFootVel = {};
-					poseHistRFootVel = {};
-					poseHistHipsVel = {};
-				}
-				poseHistLFoot = histL.footPos;
-				poseHistRFoot = histR.footPos;
-				poseHistHips = histL.hipsPos;
-				hasPoseHistory = true;
+				poseHistory.Update(displayedPose, leftLegChain, rightLegChain, deltaTime);
 			}
 			return &activeClip;
 		}
@@ -3350,8 +3334,8 @@ namespace OSF::Locomotion::Animation
 						}
 
 #if OSF_LOCOMOTION_DEV_TELEMETRY
-						if (!loggedTerrainDiag && (hitL.valid || hitR.valid)) {
-							loggedTerrainDiag = true;
+						if (!diag.loggedTerrain && (hitL.valid || hitR.valid)) {
+							diag.loggedTerrain = true;
 							REX::INFO("[TerrainIK] Native Starfield CastFootIKRay active (L={:.3f}m nZ={:.2f}, R={:.3f}m nZ={:.2f})",
 								terrain.left.valid ? terrain.left.groundLocalZ : 0.0f,
 								terrain.left.valid ? terrain.left.normalLocal.z : 1.0f,
@@ -3401,12 +3385,12 @@ namespace OSF::Locomotion::Animation
 			}
 
 #if OSF_LOCOMOTION_DEV_TELEMETRY
-			if (!combatMode && !lowerBodyOnly && !loggedIdleDiag && query.actualSpeedXY < 0.15f && !inertializer.IsActive()) {
-				loggedIdleDiag = true;
+			if (!combatMode && !lowerBodyOnly && !diag.loggedIdle && query.actualSpeedXY < 0.15f && !inertializer.IsActive()) {
+				diag.loggedIdle = true;
 				CaptureLivePose(localBuf);
 				LogPoseSnapshot("FirstSteadyIdle", localBuf, modelNode);
-			} else if (!combatMode && !lowerBodyOnly && !loggedRunDiag && query.actualSpeedXY > 3.2f) {
-				loggedRunDiag = true;
+			} else if (!combatMode && !lowerBodyOnly && !diag.loggedRun && query.actualSpeedXY > 3.2f) {
+				diag.loggedRun = true;
 				CaptureLivePose(localBuf);
 				LogPoseSnapshot("FirstSteadyRun", localBuf, modelNode);
 				REX::INFO("[PoseDiag]   GASP Warp: offsetRoot={:+.1f}d offPos={:.1f}cm orientWarp={:+.1f}d mocapLean=({:+.2f},{:+.2f}) lookYaw={:+.1f}d lookPitch={:+.1f}d stride={:.2f}x | SlopePosture: pitch={:+.2f}d roll={:+.2f}d | FootLock: wL={:.2f}({}) wR={:.2f}({}) pelDyn={:+.1f}mm toe=({:+.1f}d,{:+.1f}d)",
@@ -3464,8 +3448,8 @@ namespace OSF::Locomotion::Animation
 				}
 
 #if OSF_LOCOMOTION_DEV_TELEMETRY
-				if (lowerBodyOnly && !loggedCombatEntry) {
-					loggedCombatEntry = true;
+				if (lowerBodyOnly && !diag.loggedCombatEntry) {
+					diag.loggedCombatEntry = true;
 					REX::INFO("[Locomotion] Combat Lower-Body active (ws={}, clip='{}', lowerBones={}, waistBound={})",
 						ctx.weaponState,
 						activeClip.name,
@@ -4051,32 +4035,18 @@ namespace OSF::Locomotion::Animation
 		m_impl->slideHandoff = {};
 		m_impl->wallReach.Reset();
 		m_impl->wallStep.Reset();
-		m_impl->turnPhase.Reset();
-		m_impl->blendStack.Reset();
 		m_impl->inertializer.Reset();
-		m_impl->stackInertializer.Reset();
-		m_impl->upperBodyRelease.Reset();
-		m_impl->offsetRoot.Reset();
-		m_impl->leanAndLook.Reset();
-		m_impl->groundedDynamics.Reset();
-		m_impl->aerialDynamics.Reset();
-		m_impl->armClearance.Reset();
-		m_impl->footLock.Reset();
-		m_impl->hasPrevGroundedSpeed = false;
-		m_impl->smoothedForwardDecelMps2 = 0.0f;
-		m_impl->combatCrouchLiftAlpha = 0.0f;
+		m_impl->ResetPosePipeline(/*resetUpperBodyRelease=*/true, /*resetDynamics=*/true, /*resetArmClearance=*/true, /*softReleaseFeet=*/false);
 		m_impl->footstepCtrl.Reset();
 		m_impl->holsteredBank.airborne.Reset();
 		m_impl->combatBank.airborne.Reset();
 		m_impl->holsteredBank.slide.Reset();
 		m_impl->combatBank.slide.Reset();
-		m_impl->idleBreak.Reset();
 		m_impl->mode = DriveMode::kInactive;
 		m_impl->activeBankMode = BankMode::kNone;
 		m_impl->releaseBankMode = BankMode::kNone;
 		m_impl->lastStampedUpperBody = true;
 		m_impl->lastStampedHeadNeck = true;
-		m_impl->currentClip = -1;
 		m_impl->localTimeSec = 0.0f;
 		m_impl->playRate = 1.0f;
 		m_impl->lastFrameSec = -1.0;
@@ -4098,35 +4068,21 @@ namespace OSF::Locomotion::Animation
 		m_impl->combatTurnGate.Reset();
 		m_impl->slopeEstimator.Reset();
 		m_impl->hasPrevLiveFk = false;
-		m_impl->hasPoseHistory = false;
+		m_impl->poseHistory.valid = false;
 		m_impl->wasActiveLastFrame = false;
 		m_impl->failedRig = {};
 		m_impl->rigIncompatible = false;
 		m_impl->interactionGuard.Reset();
 		m_impl->curInteractYield = {};
 #if OSF_LOCOMOTION_DEV_TELEMETRY
-		m_impl->loggedCombatEntry = false;
-		m_impl->yieldLogCount = 0;
-		m_impl->stanceLogCount = 0;
-		m_impl->airborneLogCount = 0;
-		m_impl->slideLogCount = 0;
-		m_impl->prevLoggedAirPhase = AirbornePhase::kGrounded;
-		m_impl->prevLoggedSlidePhase = SlidePhase::kInactive;
-		m_impl->rebindLogCount = 0;
-		m_impl->loggedIdleDiag = false;
-		m_impl->loggedRunDiag = false;
-		m_impl->loggedTerrainDiag = false;
+		m_impl->diag.Reset();
 #endif
 		m_impl->lastGroundNormalWorld = { 0.0f, 0.0f, 1.0f };
 		m_impl->hasLastGroundNormal = false;
-		m_impl->footRayCache[0].valid = false;
-		m_impl->footRayCache[1].valid = false;
+		m_impl->footRayCache = {};
 		m_impl->heightScaleComputed = false;
 		m_impl->liveHeightScale = 1.0f;
-		m_impl->externalHandbackPose.clear();
-		m_impl->externalHandbackSec = -1.0;
-		m_impl->hasExternalHandbackPose = false;
-		m_impl->hasExternalHandbackFeet = false;
+		m_impl->handback.Reset();
 	}
 
 	void LocomotionDriver::CaptureExternalHandbackPose(RE::BGSModelNode* modelNode, double nowSec, float deltaTime) noexcept
@@ -4338,7 +4294,7 @@ namespace OSF::Locomotion::Animation
 				if (prevSlide.IsActive()) {
 					m_impl->ActiveBank().slide.AdoptFrom(prevSlide);
 				}
-				m_impl->hasPoseHistory = false;
+				m_impl->poseHistory.valid = false;
 				m_impl->lastSearchSec = -1.0;
 				m_impl->lastSwitchSec = -1.0;
 				m_impl->prevStrafeReversal = false;
@@ -4464,9 +4420,9 @@ namespace OSF::Locomotion::Animation
 			float liveLFoot[3]{ m_impl->prevLiveLFoot.x, m_impl->prevLiveLFoot.y, m_impl->prevLiveLFoot.z };
 			float liveRFoot[3]{ m_impl->prevLiveRFoot.x, m_impl->prevLiveRFoot.y, m_impl->prevLiveRFoot.z };
 			bool  hasLiveFeet3D = m_impl->hasPrevLiveFk;
-			if (m_impl->mode == DriveMode::kActive && m_impl->hasPoseHistory) {
-				liveLFoot[0] = m_impl->poseHistLFoot.x; liveLFoot[1] = m_impl->poseHistLFoot.y; liveLFoot[2] = m_impl->poseHistLFoot.z;
-				liveRFoot[0] = m_impl->poseHistRFoot.x; liveRFoot[1] = m_impl->poseHistRFoot.y; liveRFoot[2] = m_impl->poseHistRFoot.z;
+			if (m_impl->mode == DriveMode::kActive && m_impl->poseHistory.valid) {
+				liveLFoot[0] = m_impl->poseHistory.lFoot.x; liveLFoot[1] = m_impl->poseHistory.lFoot.y; liveLFoot[2] = m_impl->poseHistory.lFoot.z;
+				liveRFoot[0] = m_impl->poseHistory.rFoot.x; liveRFoot[1] = m_impl->poseHistory.rFoot.y; liveRFoot[2] = m_impl->poseHistory.rFoot.z;
 				hasLiveFeet3D = true;
 			} else if (m_impl->mode == DriveMode::kActive &&
 			           m_impl->currentClip >= 0 &&

@@ -373,72 +373,33 @@ namespace OSF::Locomotion::Movement
 
 		void Reset() noexcept
 		{
-			m_vx = 0.0f;
-			m_vy = 0.0f;
-			m_brake = {};
-			m_smoothedAccelX = 0.0f;
-			m_smoothedAccelY = 0.0f;
-			m_hasSmoothedDir = false;
-			m_camera = {};
-			m_jogCurveActive = false;
-			m_launching = false;
-			m_smoothedDirYaw = 0.0f;
-			m_turnSign = -1.0f;
-			m_activeTurnSign = 0.0f;
-			m_prevYawVel = 0.0f;
-			m_smoothedYawVel = 0.0f;
-			m_circlingTimeSec = 0.0f;
-			m_circlingSign = 0.0f;
-			m_inReversalPivot = false;
-			m_pivotBrakeSec = 0.0f;
-			m_reversalTargetYaw = 0.0f;
-			m_reversalPivotElapsed = 0.0f;
-			m_hasPrevCap = false;
-			m_prevCapX = 0.0f;
-			m_prevCapY = 0.0f;
-			m_emaProjRatio = 1.0f;
+			*this = {};
 		}
 
 		// Syncs internal velocity smoothly to live capsule velocity while yielded (airborne, crouched, drawn, 1P, F6 OFF).
 		// Allows up to +/-28 m/s per axis so high-speed Grav Dash / boost landings carry smoothly into grounded coastdown.
 		void SyncFromActual(float capX, float capY, float velX, float velY) noexcept
 		{
+			ClearTransientMotion();
 			m_vx = std::isfinite(velX) ? std::clamp(velX, -28.0f, 28.0f) : 0.0f;
 			m_vy = std::isfinite(velY) ? std::clamp(velY, -28.0f, 28.0f) : 0.0f;
-			m_brake = {};
-			m_smoothedAccelX = 0.0f;
-			m_smoothedAccelY = 0.0f;
-			m_hasSmoothedDir = false;
-			m_jogCurveActive = false;
-			m_launching = false;
 			m_prevCapX = capX;
 			m_prevCapY = capY;
 			m_hasPrevCap = true;
-			m_emaProjRatio = 1.0f;
 			m_prevYawVel = 0.0f;
 			m_smoothedYawVel = 0.0f;
 			m_activeTurnSign = 0.0f;
 			m_circlingTimeSec = 0.0f;
 			m_circlingSign = 0.0f;
-			m_inReversalPivot = false;
-			m_reversalPivotElapsed = 0.0f;
 		}
 
 		// Explicitly seeds 2D world velocity (e.g. from an external momentum-preserving Blink carry notification).
 		void SeedVelocity(float velX, float velY) noexcept
 		{
 			if (std::isfinite(velX) && std::isfinite(velY)) {
+				ClearTransientMotion();
 				m_vx = std::clamp(velX, -28.0f, 28.0f);
 				m_vy = std::clamp(velY, -28.0f, 28.0f);
-				m_brake = {};
-				m_smoothedAccelX = 0.0f;
-				m_smoothedAccelY = 0.0f;
-				m_hasSmoothedDir = false;
-				m_jogCurveActive = false;
-				m_launching = false;
-				m_emaProjRatio = 1.0f;
-				m_inReversalPivot = false;
-				m_reversalPivotElapsed = 0.0f;
 			}
 		}
 
@@ -1337,6 +1298,19 @@ namespace OSF::Locomotion::Movement
 		[[nodiscard]] float ActiveTurnSign() const noexcept { return m_activeTurnSign; }
 
 	private:
+		void ClearTransientMotion() noexcept
+		{
+			m_brake = {};
+			m_smoothedAccelX = 0.0f;
+			m_smoothedAccelY = 0.0f;
+			m_hasSmoothedDir = false;
+			m_jogCurveActive = false;
+			m_launching = false;
+			m_emaProjRatio = 1.0f;
+			m_inReversalPivot = false;
+			m_reversalPivotElapsed = 0.0f;
+		}
+
 		// Traction leaves sideways velocity during a turn. Limit the combined
 		// vector after smoothing, preserving its direction and allowing excess
 		// speed from a faster gait or external handoff to coast down naturally.

@@ -71,9 +71,7 @@ namespace OSF::Locomotion::Animation
 
 		void Reset() noexcept
 		{
-			m_prevHeading = 0.0f;
-			m_hasPrevHeading = false;
-			m_sustainSec = 0.0f;
+			*this = {};
 		}
 
 		void SyncHeading(float capsuleHeadingRad) noexcept
@@ -224,26 +222,7 @@ namespace OSF::Locomotion::Animation
 
 		void Reset() noexcept
 		{
-			m_visualYawOffsetCw = 0.0f;
-			m_visualYawVelCw = 0.0f;
-			m_bodyYawRate = 0.0f;
-			m_cameraBraking = false;
-			m_activeYawLimitRad = 0.0f;
-			m_prevCapsuleHeading = 0.0f;
-			m_hasPrevHeading = false;
-			m_worldPosOffX = 0.0f;
-			m_worldPosOffY = 0.0f;
-			m_worldPosVelX = 0.0f;
-			m_worldPosVelY = 0.0f;
-			m_prevCapX = 0.0f;
-			m_prevCapY = 0.0f;
-			m_hasPrevPos = false;
-			m_prevCapDirX = 0.0f;
-			m_prevCapDirY = 0.0f;
-			m_prevCapSpeed = 0.0f;
-			m_hasPrevCapMotion = false;
-			m_wallSlideHoldSec = 0.0f;
-			m_activePosLimitM = 0.0f;
+			*this = {};
 		}
 
 		void SyncCapsuleHeading(float capsuleHeadingRad) noexcept
@@ -1802,45 +1781,7 @@ namespace OSF::Locomotion::Animation
 
 		void Reset() noexcept
 		{
-			m_bankRoll = 0.0f;
-			m_bankRollVel = 0.0f;
-			m_accelPitch = 0.0f;
-			m_accelPitchVel = 0.0f;
-			m_mocapLeanX = 0.0f;
-			m_mocapLeanXVel = 0.0f;
-			m_mocapLeanY = 0.0f;
-			m_mocapLeanYVel = 0.0f;
-			m_mocapGaitAlpha = 0.0f;
-			m_lookYawCw = 0.0f;
-			m_lookYawVel = 0.0f;
-			m_lookPitch = 0.0f;
-			m_lookPitchVel = 0.0f;
-			m_headLookYawCw = 0.0f;
-			m_headLookYawVel = 0.0f;
-			m_headLookPitch = 0.0f;
-			m_headLookPitchVel = 0.0f;
-			m_aoYawDeg = 0.0f;
-			m_aoYawVel = 0.0f;
-			m_aoPitchDeg = 0.0f;
-			m_aoPitchVel = 0.0f;
-			m_aoHeadYawDeg = 0.0f;
-			m_aoHeadYawVel = 0.0f;
-			m_aoHeadPitchDeg = 0.0f;
-			m_aoHeadPitchVel = 0.0f;
-			m_aoWeight = 0.0f;
-			m_aoCrouchAlpha = 0.0f;
-			m_lastTargetAoYawDeg = 0.0f;
-			m_lastTargetAoWeight = 0.0f;
-			m_headLeanWeight = 1.0f;
-			m_smoothedAngVelCw = 0.0f;
-			m_smoothedFwdAccel = 0.0f;
-			m_prevHeading = 0.0f;
-			m_prevFwdSpeed = 0.0f;
-			m_hasPrev = false;
-			m_moveIntentAlpha = 0.0f;
-			m_lastMoveAoYawDeg = 0.0f;
-			m_lastMoveAoWeight = 0.0f;
-			m_lastMoveLookCw = 0.0f;
+			*this = {};
 		}
 
 		// Apply the mesh-space lean and aim libraries to the upper body.
@@ -2415,15 +2356,7 @@ namespace OSF::Locomotion::Animation
 
 		void Reset() noexcept
 		{
-			m_weight = 0.0f;
-			m_smoothedUserDeg = 0.0f;
-			m_suitClearanceScale = 1.0f;
-			m_smoothedBoostDeg[0] = 0.0f;
-			m_smoothedBoostDeg[1] = 0.0f;
-			m_armInit[0] = false;
-			m_armInit[1] = false;
-			m_initialized = false;
-			m_handbackDuration = m_handbackElapsed = 0.0f;
+			*this = {};
 		}
 
 		// A full-body lease supplies the exact outgoing arm pose. Reintroduce

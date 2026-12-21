@@ -461,22 +461,7 @@ namespace OSF::Locomotion::Animation
 
 		void Reset() noexcept
 		{
-			m_feet = {};
-			m_walk = {};
-			m_restart = {};
-			m_strideScale = 1.0f;
-			m_pelvisDrop = 0.0f;
-			m_pelvisDropVel = 0.0f;
-			m_pelvisLift = 0.0f;
-			m_pelvisLiftVel = 0.0f;
-			m_uphillMove = 0.0f;
-			m_dynPelvisZ = 0.0f;
-			m_dynPelvisVel = 0.0f;
-			m_stepStrikeGraceSec = 0.0f;
-			m_strideDirLocal = { 0.0f, 1.0f, 0.0f };
-			m_hasStrideDir = false;
-			m_prevCapZ = 0.0f;
-			m_hasPrevCapZ = false;
+			*this = {};
 		}
 
 		[[nodiscard]] int WalkSupport() const noexcept { return m_walk.support; }
