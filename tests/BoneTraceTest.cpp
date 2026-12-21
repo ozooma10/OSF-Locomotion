@@ -234,7 +234,7 @@ namespace
 				const auto& base = j ? stage[parent] : identity;
 				float inverse[4];
 				Math::QuatConj(base.rot, inverse);
-				const auto local = ik_detail::QuatRotate(inverse, point(stage[j]) - point(base));
+				const auto local = OSF::Locomotion::RigMath::QuatRotate(inverse, point(stage[j]) - point(base));
 				pose[j].pos[0] = local.x;
 				pose[j].pos[1] = local.y;
 				pose[j].pos[2] = local.z;
@@ -278,7 +278,7 @@ namespace
 				const auto fk = ComputeLegFk(pose, leg);
 				const auto ankle = TransformPoint(*root, fk.footPos);
 				const auto& toe = pose[leg.toe];
-				const auto tip = TransformPoint(*root, fk.footPos + ik_detail::QuatRotate(fk.footRot,
+				const auto tip = TransformPoint(*root, fk.footPos + OSF::Locomotion::RigMath::QuatRotate(fk.footRot,
 					{ toe.pos[0], toe.pos[1], toe.pos[2] }));
 				const auto actual = point(frame.stages[world][leg.foot]);
 				const bool left = leg.foot == legs[0].foot;

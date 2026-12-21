@@ -1,5 +1,6 @@
 #include "Audio/FootstepAudioBridge.h"
 #include "API/CharacterBus.h"
+#include "Math/LocomotionMath.h"
 #include "Telemetry/RuntimeProfiler.h"
 #include "State/EngineBindings.h"
 #include "State/EntryPoints.h"
@@ -161,20 +162,12 @@ namespace OSF::Locomotion::Audio
 		std::atomic<std::uint32_t> g_busSteps{ 0 };
 #endif
 
-		std::uint64_t NowSteadyNs() noexcept
-		{
-			return static_cast<std::uint64_t>(
-				std::chrono::duration_cast<std::chrono::nanoseconds>(
-					std::chrono::steady_clock::now().time_since_epoch())
-					.count());
-		}
-
 		thread_local bool g_inSyntheticDispatch = false;
 
 		void ObservePower(Power::Event event) noexcept
 		{
 			std::scoped_lock lock{ g_powerLock };
-			g_lastCastNs = NowSteadyNs();
+			g_lastCastNs = Math::NowSteadyNs();
 			g_castState.store(g_power.Observe(event));
 		}
 
@@ -198,7 +191,7 @@ namespace OSF::Locomotion::Audio
 			} else if (tag == g_cachedTags->orlGlideOff || tag == g_cachedTags->jumpLand) {
 				g_externalGlideActive.store(false, std::memory_order_release);
 			} else if (g_cachedTags->IsCombatRaiseTag(tag)) {
-				g_combatRaiseEventUntilNs.store(NowSteadyNs() + 450'000'000ull, std::memory_order_relaxed);
+				g_combatRaiseEventUntilNs.store(Math::NowSteadyNs() + 450'000'000ull, std::memory_order_relaxed);
 			} else {
 				return false;
 			}
@@ -465,7 +458,7 @@ namespace OSF::Locomotion::Audio
 	bool Footsteps::IsCombatRaiseEventActive() noexcept
 	{
 		const auto until = g_combatRaiseEventUntilNs.load(std::memory_order_relaxed);
-		return until != 0ull && NowSteadyNs() < until;
+		return until != 0ull && Math::NowSteadyNs() < until;
 	}
 
 	void Footsteps::OnWorldReset() noexcept

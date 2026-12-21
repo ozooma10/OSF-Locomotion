@@ -15,71 +15,6 @@
 
 namespace OSF::Locomotion::Animation
 {
-	namespace ik_detail
-	{
-		using RigMath::Vec3;
-
-		inline Vec3 Cross(const Vec3& a, const Vec3& b) noexcept
-		{
-			return {
-				a.y * b.z - a.z * b.y,
-				a.z * b.x - a.x * b.z,
-				a.x * b.y - a.y * b.x,
-			};
-		}
-
-		inline Vec3 Normalize(const Vec3& v, const Vec3& fallback = { 0.0f, 1.0f, 0.0f }) noexcept
-		{
-			const float len = RigMath::Length(v);
-			if (len <= 1e-6f || !std::isfinite(len)) {
-				return fallback;
-			}
-			const float inv = 1.0f / len;
-			return { v.x * inv, v.y * inv, v.z * inv };
-		}
-
-		using Math::QuatConj;
-
-		inline Vec3 QuatRotate(const float q[4], const Vec3& v) noexcept
-		{
-			const float in[3]{ v.x, v.y, v.z };
-			float out[3];
-			Math::QuatRotVec(q, in, out);
-			return { out[0], out[1], out[2] };
-		}
-
-		// Shortest-arc unit quaternion mapping unit vector u -> unit vector v.
-		inline void QuatFromVectors(const Vec3& inputU, const Vec3& inputV, float out[4]) noexcept
-		{
-			const Vec3 u = Normalize(inputU);
-			const Vec3 v = Normalize(inputV);
-			const float d = std::clamp(RigMath::Dot(u, v), -1.0f, 1.0f);
-			if (d > 0.999995f) {
-				out[0] = out[1] = out[2] = 0.0f;
-				out[3] = 1.0f;
-				return;
-			}
-			if (d < -0.999995f) {
-				Vec3 axis = Cross({ 1.0f, 0.0f, 0.0f }, u);
-				if (RigMath::Length(axis) < 1e-3f) {
-					axis = Cross({ 0.0f, 1.0f, 0.0f }, u);
-				}
-				axis = Normalize(axis);
-				out[0] = axis.x;
-				out[1] = axis.y;
-				out[2] = axis.z;
-				out[3] = 0.0f;
-				return;
-			}
-			const Vec3 c = Cross(u, v);
-			out[0] = c.x;
-			out[1] = c.y;
-			out[2] = c.z;
-			out[3] = 1.0f + d;
-			Matching::detail::QuatNormalize(out);
-		}
-	}
-
 	struct LegChainIndices
 	{
 		int com = -1;
@@ -134,17 +69,17 @@ namespace OSF::Locomotion::Animation
 		const RigMath::Vec3 comPos{ jCom.pos[0], jCom.pos[1], jCom.pos[2] };
 		const float* comRot = jCom.rot;
 
-		s.hipsPos = comPos + ik_detail::QuatRotate(comRot, { jHips.pos[0], jHips.pos[1], jHips.pos[2] });
-		Matching::detail::QuatMul(comRot, jHips.rot, s.hipsRot);
+		s.hipsPos = comPos + RigMath::QuatRotate(comRot, { jHips.pos[0], jHips.pos[1], jHips.pos[2] });
+		Math::QuatMul(comRot, jHips.rot, s.hipsRot);
 
-		s.thighPos = s.hipsPos + ik_detail::QuatRotate(s.hipsRot, { jThigh.pos[0], jThigh.pos[1], jThigh.pos[2] });
-		Matching::detail::QuatMul(s.hipsRot, jThigh.rot, s.thighRot);
+		s.thighPos = s.hipsPos + RigMath::QuatRotate(s.hipsRot, { jThigh.pos[0], jThigh.pos[1], jThigh.pos[2] });
+		Math::QuatMul(s.hipsRot, jThigh.rot, s.thighRot);
 
-		s.calfPos = s.thighPos + ik_detail::QuatRotate(s.thighRot, { jCalf.pos[0], jCalf.pos[1], jCalf.pos[2] });
-		Matching::detail::QuatMul(s.thighRot, jCalf.rot, s.calfRot);
+		s.calfPos = s.thighPos + RigMath::QuatRotate(s.thighRot, { jCalf.pos[0], jCalf.pos[1], jCalf.pos[2] });
+		Math::QuatMul(s.thighRot, jCalf.rot, s.calfRot);
 
-		s.footPos = s.calfPos + ik_detail::QuatRotate(s.calfRot, { jFoot.pos[0], jFoot.pos[1], jFoot.pos[2] });
-		Matching::detail::QuatMul(s.calfRot, jFoot.rot, s.footRot);
+		s.footPos = s.calfPos + RigMath::QuatRotate(s.calfRot, { jFoot.pos[0], jFoot.pos[1], jFoot.pos[2] });
+		Math::QuatMul(s.calfRot, jFoot.rot, s.footRot);
 
 		s.upperLen = RigMath::Length(s.calfPos - s.thighPos);
 		s.lowerLen = RigMath::Length(s.footPos - s.calfPos);
@@ -207,31 +142,31 @@ namespace OSF::Locomotion::Animation
 		}
 		auto& jToe = ioPose[static_cast<std::size_t>(chain.toe)];
 		float toeWRot[4];
-		Matching::detail::QuatMul(footWRot, jToe.rot, toeWRot);
+		Math::QuatMul(footWRot, jToe.rot, toeWRot);
 
-		const RigMath::Vec3 toeFwd = ik_detail::Normalize(
-			ik_detail::QuatRotate(toeWRot, { 1.0f, 0.0f, 0.0f }), { 0.0f, 1.0f, 0.0f });
-		const RigMath::Vec3 nrm = ik_detail::Normalize(surfaceNormalLocal, { 0.0f, 0.0f, 1.0f });
-		const RigMath::Vec3 rawHinge = ik_detail::Cross(toeFwd, nrm);
+		const RigMath::Vec3 toeFwd = RigMath::Normalize(
+			RigMath::QuatRotate(toeWRot, { 1.0f, 0.0f, 0.0f }), { 0.0f, 1.0f, 0.0f });
+		const RigMath::Vec3 nrm = RigMath::Normalize(surfaceNormalLocal, { 0.0f, 0.0f, 1.0f });
+		const RigMath::Vec3 rawHinge = RigMath::Cross(toeFwd, nrm);
 		const float hingeLen = RigMath::Length(rawHinge);
 
 		float invFootW[4];
-		ik_detail::QuatConj(footWRot, invFootW);
+		Math::QuatConj(footWRot, invFootW);
 
 		RigMath::Vec3 hingeVec{};
 		const bool hasCached = ioCachedHingeFootLocal && (RigMath::Length(*ioCachedHingeFootLocal) > 0.5f);
 		if (hasCached) {
-			const RigMath::Vec3 cachedW = ik_detail::Normalize(
-				ik_detail::QuatRotate(footWRot, *ioCachedHingeFootLocal), { 1.0f, 0.0f, 0.0f });
+			const RigMath::Vec3 cachedW = RigMath::Normalize(
+				RigMath::QuatRotate(footWRot, *ioCachedHingeFootLocal), { 1.0f, 0.0f, 0.0f });
 			const float align = (hingeLen > 1e-5f) ? (RigMath::Dot(rawHinge, cachedW) / hingeLen) : -1.0f;
 			if (hingeLen >= 0.22f && align > 0.25f) {
 				hingeVec = { rawHinge.x / hingeLen, rawHinge.y / hingeLen, rawHinge.z / hingeLen };
-				*ioCachedHingeFootLocal = ik_detail::Normalize(
-					ik_detail::QuatRotate(invFootW, hingeVec), { 1.0f, 0.0f, 0.0f });
+				*ioCachedHingeFootLocal = RigMath::Normalize(
+					RigMath::QuatRotate(invFootW, hingeVec), { 1.0f, 0.0f, 0.0f });
 			} else if (hingeLen > 0.08f && align > 0.25f) {
 				const RigMath::Vec3 liveW{ rawHinge.x / hingeLen, rawHinge.y / hingeLen, rawHinge.z / hingeLen };
 				const float blend = Math::Smoothstep(0.08f, 0.22f, hingeLen) * Math::Smoothstep(0.25f, 0.55f, align);
-				hingeVec = ik_detail::Normalize({
+				hingeVec = RigMath::Normalize({
 					cachedW.x + (liveW.x - cachedW.x) * blend,
 					cachedW.y + (liveW.y - cachedW.y) * blend,
 					cachedW.z + (liveW.z - cachedW.z) * blend,
@@ -244,8 +179,8 @@ namespace OSF::Locomotion::Animation
 		} else if (hingeLen >= 0.08f) {
 			hingeVec = { rawHinge.x / hingeLen, rawHinge.y / hingeLen, rawHinge.z / hingeLen };
 			if (ioCachedHingeFootLocal && hingeLen >= 0.22f) {
-				*ioCachedHingeFootLocal = ik_detail::Normalize(
-					ik_detail::QuatRotate(invFootW, hingeVec), { 1.0f, 0.0f, 0.0f });
+				*ioCachedHingeFootLocal = RigMath::Normalize(
+					RigMath::QuatRotate(invFootW, hingeVec), { 1.0f, 0.0f, 0.0f });
 			}
 		} else {
 			return false;
@@ -256,8 +191,8 @@ namespace OSF::Locomotion::Animation
 		Math::QuatAxisAngle(hingeAxis, bendRad, qBend);
 
 		float desiredToeW[4];
-		Matching::detail::QuatMul(qBend, toeWRot, desiredToeW);
-		Matching::detail::QuatMul(invFootW, desiredToeW, jToe.rot);
+		Math::QuatMul(qBend, toeWRot, desiredToeW);
+		Math::QuatMul(invFootW, desiredToeW, jToe.rot);
 		return true;
 	}
 
@@ -303,7 +238,7 @@ namespace OSF::Locomotion::Animation
 
 		// Preserve the animated knee bend plane; fall back smoothly toward actor +Y (forward)
 		// when the animated leg is nearly straight.
-		const RigMath::Vec3 oldHipToAnkle = ik_detail::Normalize(fk.footPos - fk.thighPos, { 0.0f, 0.0f, -1.0f });
+		const RigMath::Vec3 oldHipToAnkle = RigMath::Normalize(fk.footPos - fk.thighPos, { 0.0f, 0.0f, -1.0f });
 		const RigMath::Vec3 kneeOff = fk.calfPos - fk.thighPos;
 		RigMath::Vec3 pole = kneeOff - oldHipToAnkle * RigMath::Dot(kneeOff, oldHipToAnkle);
 		if (RigMath::Length(pole) < 0.025f) {
@@ -320,7 +255,7 @@ namespace OSF::Locomotion::Animation
 				polePerp = { 1.0f, 0.0f, 0.0f };
 			}
 		}
-		const RigMath::Vec3 poleDir = ik_detail::Normalize(polePerp, { 0.0f, 1.0f, 0.0f });
+		const RigMath::Vec3 poleDir = RigMath::Normalize(polePerp, { 0.0f, 1.0f, 0.0f });
 
 		// Law of cosines for hip angle between dir and (hip -> newKnee).
 		const float cosAlpha = std::clamp((l1 * l1 + d * d - l2 * l2) / (2.0f * l1 * d), -1.0f, 1.0f);
@@ -328,43 +263,43 @@ namespace OSF::Locomotion::Animation
 		const RigMath::Vec3 newKneePos = fk.thighPos + dir * (l1 * cosAlpha) + poleDir * (l1 * sinAlpha);
 
 		// Compute swing rotations for thigh and calf in actor-local space.
-		const RigMath::Vec3 oldThighDir = ik_detail::Normalize(fk.calfPos - fk.thighPos);
-		const RigMath::Vec3 newThighDir = ik_detail::Normalize(newKneePos - fk.thighPos);
+		const RigMath::Vec3 oldThighDir = RigMath::Normalize(fk.calfPos - fk.thighPos);
+		const RigMath::Vec3 newThighDir = RigMath::Normalize(newKneePos - fk.thighPos);
 		float qThighSwing[4];
-		ik_detail::QuatFromVectors(oldThighDir, newThighDir, qThighSwing);
+		RigMath::QuatFromVectors(oldThighDir, newThighDir, qThighSwing);
 
 		float newThighWRot[4];
-		Matching::detail::QuatMul(qThighSwing, fk.thighRot, newThighWRot);
+		Math::QuatMul(qThighSwing, fk.thighRot, newThighWRot);
 
-		const RigMath::Vec3 oldCalfDirAfterThigh = ik_detail::QuatRotate(
-			qThighSwing, ik_detail::Normalize(fk.footPos - fk.calfPos));
-		const RigMath::Vec3 newCalfDir = ik_detail::Normalize(clampedTarget - newKneePos);
+		const RigMath::Vec3 oldCalfDirAfterThigh = RigMath::QuatRotate(
+			qThighSwing, RigMath::Normalize(fk.footPos - fk.calfPos));
+		const RigMath::Vec3 newCalfDir = RigMath::Normalize(clampedTarget - newKneePos);
 		float qCalfSwing[4];
-		ik_detail::QuatFromVectors(oldCalfDirAfterThigh, newCalfDir, qCalfSwing);
+		RigMath::QuatFromVectors(oldCalfDirAfterThigh, newCalfDir, qCalfSwing);
 
 		float tmpCalfWRot[4];
-		Matching::detail::QuatMul(qThighSwing, fk.calfRot, tmpCalfWRot);
+		Math::QuatMul(qThighSwing, fk.calfRot, tmpCalfWRot);
 		float newCalfWRot[4];
-		Matching::detail::QuatMul(qCalfSwing, tmpCalfWRot, newCalfWRot);
+		Math::QuatMul(qCalfSwing, tmpCalfWRot, newCalfWRot);
 
 		// Convert world rotations back into joint-local space.
 		float invHips[4];
-		ik_detail::QuatConj(fk.hipsRot, invHips);
-		Matching::detail::QuatMul(invHips, newThighWRot, ioPose[static_cast<std::size_t>(chain.thigh)].rot);
+		Math::QuatConj(fk.hipsRot, invHips);
+		Math::QuatMul(invHips, newThighWRot, ioPose[static_cast<std::size_t>(chain.thigh)].rot);
 
 		float invThigh[4];
-		ik_detail::QuatConj(newThighWRot, invThigh);
-		Matching::detail::QuatMul(invThigh, newCalfWRot, ioPose[static_cast<std::size_t>(chain.calf)].rot);
+		Math::QuatConj(newThighWRot, invThigh);
+		Math::QuatMul(invThigh, newCalfWRot, ioPose[static_cast<std::size_t>(chain.calf)].rot);
 
 		// Preserve foot world orientation (plus optional terrain slope normal tilt so the sole
 		// lies flush on ramps, stair treads, and uneven rocky terrain).
 		float desiredFootWRot[4]{ fk.footRot[0], fk.footRot[1], fk.footRot[2], fk.footRot[3] };
 		if (ankleTiltLocalQ) {
-			Matching::detail::QuatMul(ankleTiltLocalQ, fk.footRot, desiredFootWRot);
+			Math::QuatMul(ankleTiltLocalQ, fk.footRot, desiredFootWRot);
 		}
 		float invCalf[4];
-		ik_detail::QuatConj(newCalfWRot, invCalf);
-		Matching::detail::QuatMul(invCalf, desiredFootWRot, ioPose[static_cast<std::size_t>(chain.foot)].rot);
+		Math::QuatConj(newCalfWRot, invCalf);
+		Math::QuatMul(invCalf, desiredFootWRot, ioPose[static_cast<std::size_t>(chain.foot)].rot);
 
 		if (outFootPos) {
 			*outFootPos = clampedTarget;
@@ -718,7 +653,7 @@ namespace OSF::Locomotion::Animation
 					st.terrainZVel = 0.0f;
 					st.slopeContact = 0.0f;
 				}
-				st.terrainNormal = ik_detail::Normalize({
+				st.terrainNormal = RigMath::Normalize({
 					st.terrainNormal.x * footRotDecay,
 					st.terrainNormal.y * footRotDecay,
 					1.0f + (st.terrainNormal.z - 1.0f) * footRotDecay,
@@ -783,7 +718,7 @@ namespace OSF::Locomotion::Animation
 					};
 					float ankleTiltQ[4]{ 0.0f, 0.0f, 0.0f, 1.0f };
 					if (hasTilt) {
-						ik_detail::QuatFromVectors({ 0.0f, 0.0f, 1.0f }, st.terrainNormal, ankleTiltQ);
+						RigMath::QuatFromVectors({ 0.0f, 0.0f, 1.0f }, st.terrainNormal, ankleTiltQ);
 					}
 					SolveTwoBoneLeg(
 						ioPose, *chains[i], tgt + m_walk.offset[i] * walkWeight + m_restart.offset[i], hasTilt ? ankleTiltQ : nullptr, &fkPost,
@@ -925,9 +860,9 @@ namespace OSF::Locomotion::Animation
 				st.rawTerrainZ = targetZ;
 				RigMath::Vec3 targetN{ 0.0f, 0.0f, 1.0f };
 				if (sample.valid && sample.normalLocal.IsFinite() && sample.normalLocal.z > 0.45f) {
-					targetN = ik_detail::Normalize(sample.normalLocal, { 0.0f, 0.0f, 1.0f });
+					targetN = RigMath::Normalize(sample.normalLocal, { 0.0f, 0.0f, 1.0f });
 					if (cliffSupport < 0.999f) {
-						targetN = ik_detail::Normalize({
+						targetN = RigMath::Normalize({
 							targetN.x * cliffSupport,
 							targetN.y * cliffSupport,
 							1.0f + (targetN.z - 1.0f) * cliffSupport,
@@ -976,7 +911,7 @@ namespace OSF::Locomotion::Animation
 							st.terrainZVel = clampedDz / dt;
 						}
 					}
-					st.terrainNormal = ik_detail::Normalize({
+					st.terrainNormal = RigMath::Normalize({
 						st.terrainNormal.x + (targetN.x - st.terrainNormal.x) * nAlpha,
 						st.terrainNormal.y + (targetN.y - st.terrainNormal.y) * nAlpha,
 						st.terrainNormal.z + (targetN.z - st.terrainNormal.z) * nAlpha,
@@ -1009,7 +944,7 @@ namespace OSF::Locomotion::Animation
 				    terrainActive || !leg.HasToe() ||
 				    static_cast<std::size_t>(leg.toe) >= ioPose.size()) return {};
 				const auto& toe = ioPose[leg.toe];
-				return ik_detail::QuatRotate(fk.footRot, { toe.pos[0], toe.pos[1], toe.pos[2] });
+				return RigMath::QuatRotate(fk.footRot, { toe.pos[0], toe.pos[1], toe.pos[2] });
 			};
 			const auto toeL = toeOffset(0, left, fkL);
 			const auto toeR = toeOffset(1, right, fkR);
@@ -1155,7 +1090,7 @@ namespace OSF::Locomotion::Animation
 					: 0.0f;
 				const float alignW = std::max(prox, touchdownProx * effSlopeW);
 				if (alignW > 0.05f && (st.terrainNormal.z < 0.9995f || std::abs(bakedSlopeRad) > 0.01f)) {
-					const RigMath::Vec3 blendedLiveN = ik_detail::Normalize({
+					const RigMath::Vec3 blendedLiveN = RigMath::Normalize({
 						st.terrainNormal.x * alignW,
 						st.terrainNormal.y * alignW,
 						1.0f + (st.terrainNormal.z - 1.0f) * alignW,
@@ -1165,13 +1100,13 @@ namespace OSF::Locomotion::Animation
 						const float effBakedRad = bakedSlopeRad * alignW;
 						const float sB = std::sin(effBakedRad);
 						const float cB = std::cos(effBakedRad);
-						blendedBakedN = ik_detail::Normalize({
+						blendedBakedN = RigMath::Normalize({
 							-strideDir.x * sB,
 							-strideDir.y * sB,
 							cB,
 						}, { 0.0f, 0.0f, 1.0f });
 					}
-					ik_detail::QuatFromVectors(blendedBakedN, blendedLiveN, outTiltQ);
+					RigMath::QuatFromVectors(blendedBakedN, blendedLiveN, outTiltQ);
 					if (std::abs(outTiltQ[3]) < 0.99995f) {
 						outHasTilt = true;
 						ioShouldSolve = true;
@@ -1211,12 +1146,12 @@ namespace OSF::Locomotion::Animation
 					if (chain.HasToe() && static_cast<std::size_t>(chain.toe) < ioPose.size()) {
 						float tiltedFootRot[4]{ fk.footRot[0], fk.footRot[1], fk.footRot[2], fk.footRot[3] };
 						if (outHasTilt) {
-							Matching::detail::QuatMul(outTiltQ, fk.footRot, tiltedFootRot);
+							Math::QuatMul(outTiltQ, fk.footRot, tiltedFootRot);
 						}
 						const auto& jToe = ioPose[static_cast<std::size_t>(chain.toe)];
-						const RigMath::Vec3 ballRel = ik_detail::QuatRotate(
+						const RigMath::Vec3 ballRel = RigMath::QuatRotate(
 							tiltedFootRot, { jToe.pos[0], jToe.pos[1], jToe.pos[2] });
-						const RigMath::Vec3 surfN = ik_detail::Normalize(st.terrainNormal, { 0.0f, 0.0f, 1.0f });
+						const RigMath::Vec3 surfN = RigMath::Normalize(st.terrainNormal, { 0.0f, 0.0f, 1.0f });
 						const float ballPlaneDropZ = -RigMath::Dot(ballRel, surfN) / std::max(surfN.z, 0.55f);
 						soleAnkleZ = std::max(kSfAnkleZ, std::clamp(ballPlaneDropZ + 0.018f, kSfAnkleZ, 0.215f));
 					}
@@ -1815,13 +1750,13 @@ namespace OSF::Locomotion::Animation
 			// On the Starfield standing rig the ball is 9.56 cm below the ankle.
 			void LevelSole(RigMath::Vec3 toe) noexcept
 			{
-				const auto v = ik_detail::QuatRotate(heel, toe);
+				const auto v = RigMath::QuatRotate(heel, toe);
 				constexpr float drop = 0.0956f;
 				const float xy2 = RigMath::Dot(v, v) - drop * drop;
 				if (xy2 <= 0.0f || RigMath::LengthXY(v) < 0.01f) return;
 				const float k = std::sqrt(xy2) / RigMath::LengthXY(v);
 				float tilt[4];
-				ik_detail::QuatFromVectors(v, { v.x * k, v.y * k, -drop }, tilt);
+				RigMath::QuatFromVectors(v, { v.x * k, v.y * k, -drop }, tilt);
 				Math::QuatMul(tilt, heel, sole);
 			}
 
@@ -2149,14 +2084,14 @@ namespace OSF::Locomotion::Animation
 				constexpr float kPushOffTangentPitch = -0.035f; // ~-2.0 deg flush surface tangent during push-off roll
 
 				const auto& jToe = ioPose[static_cast<std::size_t>(chain.toe)];
-				const RigMath::Vec3 toePos = footPos + ik_detail::QuatRotate(
+				const RigMath::Vec3 toePos = footPos + RigMath::QuatRotate(
 					footWRot, { jToe.pos[0], jToe.pos[1], jToe.pos[2] });
 				float toeWRot[4];
-				Matching::detail::QuatMul(footWRot, jToe.rot, toeWRot);
-				const RigMath::Vec3 toeFwd = ik_detail::Normalize(
-					ik_detail::QuatRotate(toeWRot, { 1.0f, 0.0f, 0.0f }), { 0.0f, 1.0f, 0.0f });
+				Math::QuatMul(footWRot, jToe.rot, toeWRot);
+				const RigMath::Vec3 toeFwd = RigMath::Normalize(
+					RigMath::QuatRotate(toeWRot, { 1.0f, 0.0f, 0.0f }), { 0.0f, 1.0f, 0.0f });
 
-				const RigMath::Vec3 nrm = ik_detail::Normalize(st.terrainNormal, { 0.0f, 0.0f, 1.0f });
+				const RigMath::Vec3 nrm = RigMath::Normalize(st.terrainNormal, { 0.0f, 0.0f, 1.0f });
 				const RigMath::Vec3 planeOrigin{ footPos.x, footPos.y, st.terrainZ };
 				const float ballClearance = RigMath::Dot(toePos - planeOrigin, nrm);
 				const float ankleHeight = RigMath::Dot(footPos - planeOrigin, nrm);

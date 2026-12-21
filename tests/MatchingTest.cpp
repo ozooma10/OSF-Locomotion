@@ -103,7 +103,7 @@ namespace
 
 		// Arbitrary normalized quaternion round-trip through scaled matrix.
 		float q2[4]{ 0.25f, -0.5f, 0.6f, 0.572276f };
-		detail::QuatNormalize(q2);
+		OSF::Locomotion::Math::QuatNormalize(q2);
 		float slot2[16]{};
 		QuatToMatrix3x3(q2, slot2);
 		for (int i = 0; i < 12; ++i) slot2[i] *= 1.3f;  // non-unit basis scale
@@ -3659,7 +3659,7 @@ namespace
 
 	Vec3 WorldToe(const Transform& actor, const LegFkSnapshot& fk, const InertialPoseJoint& toe)
 	{
-		return TransformPoint(actor, fk.footPos + ik_detail::QuatRotate(fk.footRot, { toe.pos[0], toe.pos[1], toe.pos[2] }));
+		return TransformPoint(actor, fk.footPos + OSF::Locomotion::RigMath::QuatRotate(fk.footRot, { toe.pos[0], toe.pos[1], toe.pos[2] }));
 	}
 
 	struct WalkStopTrace
@@ -4366,9 +4366,9 @@ namespace
 			const LegFkSnapshot postR = ComputeLegFk(disp, right);
 			const Vec3 curWL = TransformPoint(aw, postL.footPos);
 			const Vec3 curWR = TransformPoint(aw, postR.footPos);
-			const auto forward = ik_detail::QuatRotate(disp[left.com].rot, { 0.0f, 1.0f, 0.0f });
+			const auto forward = OSF::Locomotion::RigMath::QuatRotate(disp[left.com].rot, { 0.0f, 1.0f, 0.0f });
 			const float body = hdg + std::atan2(forward.x, forward.y);
-			const auto hipAxis = ik_detail::Normalize(postR.thighPos - postL.thighPos);
+			const auto hipAxis = OSF::Locomotion::RigMath::Normalize(postR.thighPos - postL.thighPos);
 			const float kneeWidth = Dot(postR.calfPos - postL.calfPos, hipAxis);
 			// Every point on a thigh projects between its two endpoints.
 			// A positive interval gap bounds the 3D segment distance below.
@@ -4383,7 +4383,7 @@ namespace
 					Vec3 point{};
 					for (; joint >= 0; joint = parents[joint]) {
 						const auto& bone = disp[joint];
-						point = ik_detail::QuatRotate(bone.rot, point) + Vec3{ bone.pos[0], bone.pos[1], bone.pos[2] };
+						point = OSF::Locomotion::RigMath::QuatRotate(bone.rot, point) + Vec3{ bone.pos[0], bone.pos[1], bone.pos[2] };
 					}
 					return point;
 				};

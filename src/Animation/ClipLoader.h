@@ -354,9 +354,9 @@ namespace OSF::Locomotion::Animation
 		const float inv[4]{ -com.rot[0], -com.rot[1], -com.rot[2], com.rot[3] };
 		float yaw[4], world[4], rotated[4];
 		Math::QuatYawZ(-hipsCw, yaw);
-		Matching::detail::QuatMul(com.rot, hips.rot, world);
-		Matching::detail::QuatMul(yaw, world, rotated);
-		Matching::detail::QuatMul(inv, rotated, hips.rot);
+		Math::QuatMul(com.rot, hips.rot, world);
+		Math::QuatMul(yaw, world, rotated);
+		Math::QuatMul(inv, rotated, hips.rot);
 		WriteSoaJoint(soa, chain.hips, hips, false);
 	}
 

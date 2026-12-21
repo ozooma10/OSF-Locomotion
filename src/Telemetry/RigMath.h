@@ -9,6 +9,7 @@
 //   [15]     uniform scale
 // Rotation is applied to row vectors: v_out = v.x * row0 + v.y * row1 + v.z * row2.
 
+#include "Math/LocomotionMath.h"
 #include "Telemetry/MovementTrace.h"
 #if defined(OSF_LOCOMOTION_WORKBENCH) && OSF_LOCOMOTION_WORKBENCH
 #	include "Telemetry/ControllerTrace.h"
@@ -86,6 +87,64 @@ namespace OSF::Locomotion::RigMath
 	[[nodiscard]] inline float LengthXY(const Vec3& v) noexcept
 	{
 		return std::sqrt(v.x * v.x + v.y * v.y);
+	}
+
+	[[nodiscard]] inline Vec3 Cross(const Vec3& a, const Vec3& b) noexcept
+	{
+		return {
+			a.y * b.z - a.z * b.y,
+			a.z * b.x - a.x * b.z,
+			a.x * b.y - a.y * b.x,
+		};
+	}
+
+	[[nodiscard]] inline Vec3 Normalize(const Vec3& v, const Vec3& fallback = { 0.0f, 1.0f, 0.0f }) noexcept
+	{
+		const float len = Length(v);
+		if (len <= 1e-6f || !std::isfinite(len)) {
+			return fallback;
+		}
+		const float inv = 1.0f / len;
+		return { v.x * inv, v.y * inv, v.z * inv };
+	}
+
+	[[nodiscard]] inline Vec3 QuatRotate(const float q[4], const Vec3& v) noexcept
+	{
+		const float in[3]{ v.x, v.y, v.z };
+		float out[3];
+		Math::QuatRotVec(q, in, out);
+		return { out[0], out[1], out[2] };
+	}
+
+	// Shortest-arc unit quaternion mapping unit vector u -> unit vector v.
+	inline void QuatFromVectors(const Vec3& inputU, const Vec3& inputV, float out[4]) noexcept
+	{
+		const Vec3 u = Normalize(inputU);
+		const Vec3 v = Normalize(inputV);
+		const float d = std::clamp(Dot(u, v), -1.0f, 1.0f);
+		if (d > 0.999995f) {
+			out[0] = out[1] = out[2] = 0.0f;
+			out[3] = 1.0f;
+			return;
+		}
+		if (d < -0.999995f) {
+			Vec3 axis = Cross({ 1.0f, 0.0f, 0.0f }, u);
+			if (Length(axis) < 1e-3f) {
+				axis = Cross({ 0.0f, 1.0f, 0.0f }, u);
+			}
+			axis = Normalize(axis);
+			out[0] = axis.x;
+			out[1] = axis.y;
+			out[2] = axis.z;
+			out[3] = 0.0f;
+			return;
+		}
+		const Vec3 c = Cross(u, v);
+		out[0] = c.x;
+		out[1] = c.y;
+		out[2] = c.z;
+		out[3] = 1.0f + d;
+		Math::QuatNormalize(out);
 	}
 
 	struct Transform

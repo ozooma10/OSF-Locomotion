@@ -219,14 +219,6 @@ namespace OSF::Locomotion::Movement
 		bool                        g_was360ActiveIn3P = false;
 		bool                        g_wasSmoothDriving = false;
 
-		std::uint64_t NowSteadyNs() noexcept
-		{
-			return static_cast<std::uint64_t>(
-				std::chrono::duration_cast<std::chrono::nanoseconds>(
-					std::chrono::steady_clock::now().time_since_epoch())
-					.count());
-		}
-
 		struct LoweredPostureVars
 		{
 			RE::BSFixedString isSighted{ "iIsSighted" };
@@ -739,7 +731,7 @@ namespace OSF::Locomotion::Movement
 				weaponDrawn = (weaponState != 0u);
 			}
 
-			const auto nowNs = NowSteadyNs();
+			const auto nowNs = Math::NowSteadyNs();
 			const double nowSec = static_cast<double>(nowNs) * 1e-9;
 			const bool preIsAiming = (*reinterpret_cast<const std::uint8_t*>(bytes + kTpIsAimingOffset) != 0u) ||
 			                         ProbePlayerNativeAiming(player);
@@ -1296,7 +1288,7 @@ namespace OSF::Locomotion::Movement
 					}
 				}
 
-				g_lastExtDriveActiveNs.store(NowSteadyNs(), std::memory_order_relaxed);
+				g_lastExtDriveActiveNs.store(Math::NowSteadyNs(), std::memory_order_relaxed);
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 				if (rising && g_ext3DDriveLogCount.fetch_add(1u, std::memory_order_relaxed) < 12u) {
 					const auto* dPos = reinterpret_cast<const float*>(inputBytes + 0x10);
@@ -1311,7 +1303,7 @@ namespace OSF::Locomotion::Movement
 #endif
 			} else {
 				if (extDrive.active) {
-					g_lastExtDriveActiveNs.store(NowSteadyNs(), std::memory_order_relaxed);
+					g_lastExtDriveActiveNs.store(Math::NowSteadyNs(), std::memory_order_relaxed);
 				}
 				if (g_extDrive3DActive.exchange(false, std::memory_order_acq_rel)) {
 					g_extDriveLeftGround.store(false, std::memory_order_relaxed);
@@ -1623,12 +1615,12 @@ namespace OSF::Locomotion::Movement
 						bus.QueryActiveMovementDrive().active ||
 						((leaseMask & kOSFLease_YieldFullBodyPose) != 0u);
 					if (hasExternalTraversal) {
-						g_lastExtDriveActiveNs.store(NowSteadyNs(), std::memory_order_relaxed);
+						g_lastExtDriveActiveNs.store(Math::NowSteadyNs(), std::memory_order_relaxed);
 						return;
 					}
 					const std::uint64_t lastNs = g_lastExtDriveActiveNs.load(std::memory_order_relaxed);
 					if (lastNs != 0ull) {
-						const std::uint64_t nowNs = NowSteadyNs();
+						const std::uint64_t nowNs = Math::NowSteadyNs();
 						if (nowNs >= lastNs && (nowNs - lastNs) <= 250'000'000ull) {
 							return;
 						}
@@ -2387,7 +2379,7 @@ namespace OSF::Locomotion::Movement
 		const auto osfQuery = State::InterOp::QueryOSFPlaybackOn(player);
 		const auto osfDecision = EvaluateOsfPlayback(
 			osfQuery.flags, osfQuery.hasDetailedFlags, osfQuery.legacyPlaying);
-		const auto nowNs = NowSteadyNs();
+		const auto nowNs = Math::NowSteadyNs();
 		const double nowSec = static_cast<double>(nowNs) * 1e-9;
 		const bool recentCombatInput =
 			input.lastCombatInputNs != 0ull &&

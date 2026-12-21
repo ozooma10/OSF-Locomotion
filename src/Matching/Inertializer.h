@@ -18,16 +18,6 @@ namespace OSF::Locomotion::Matching
 {
 	using InertialPoseJoint = Math::PoseJoint;
 
-	namespace detail
-	{
-		using Math::kLn2;
-		using Math::QuatNormalize;
-		using Math::QuatMul;
-		using Math::QuatSlerp;
-		using Math::QuatToScaledAngleAxis;
-		using Math::ScaledAngleAxisToQuat;
-	}
-
 	class Inertializer
 	{
 	public:
@@ -184,9 +174,9 @@ namespace OSF::Locomotion::Matching
 					} else {
 						const float invPrev[4]{ -p.rot[0], -p.rot[1], -p.rot[2], p.rot[3] };
 						float dq[4];
-						detail::QuatMul(c.rot, invPrev, dq);
+						Math::QuatMul(c.rot, invPrev, dq);
 						float ang[3];
-						detail::QuatToScaledAngleAxis(dq, ang);
+						Math::QuatToScaledAngleAxis(dq, ang);
 						float vr[3]{
 							std::clamp(ang[0] * invDt, -25.0f, 25.0f),
 							std::clamp(ang[1] * invDt, -25.0f, 25.0f),
@@ -242,7 +232,7 @@ namespace OSF::Locomotion::Matching
 				alpha = Math::QuinticSmoothstep(u);
 
 				// Analytical integral of v0 * exp(-k * t) over [0, dt] = v0 * (1 - exp(-k*dt)) / k.
-				const float kRate = detail::kLn2 / std::max(0.015f, m_extrapHalfLife);
+				const float kRate = Math::kLn2 / std::max(0.015f, m_extrapHalfLife);
 				velDecay = std::exp(-kRate * dt);
 				extrapInt = (dt > 1e-6f) ? ((1.0f - velDecay) / kRate) : 0.0f;
 			}
@@ -272,9 +262,9 @@ namespace OSF::Locomotion::Matching
 						if (vrSq > 1e-10f) {
 							const float dAng[3]{ vr[0] * extrapInt, vr[1] * extrapInt, vr[2] * extrapInt };
 							float dq[4];
-							detail::ScaledAngleAxisToQuat(dAng, dq);
+							Math::ScaledAngleAxisToQuat(dAng, dq);
 							float nextSrcRot[4];
-							detail::QuatMul(dq, src.rot, nextSrcRot);
+							Math::QuatMul(dq, src.rot, nextSrcRot);
 							src.rot[0] = nextSrcRot[0];
 							src.rot[1] = nextSrcRot[1];
 							src.rot[2] = nextSrcRot[2];
@@ -299,9 +289,9 @@ namespace OSF::Locomotion::Matching
 						out.rot[1] = oneMinus * src.rot[1] + bScale * tgt.rot[1];
 						out.rot[2] = oneMinus * src.rot[2] + bScale * tgt.rot[2];
 						out.rot[3] = oneMinus * src.rot[3] + bScale * tgt.rot[3];
-						detail::QuatNormalize(out.rot);
+						Math::QuatNormalize(out.rot);
 					} else {
-						detail::QuatSlerp(src.rot, tgt.rot, alpha, out.rot);
+						Math::QuatSlerp(src.rot, tgt.rot, alpha, out.rot);
 					}
 				}
 			}
@@ -342,7 +332,7 @@ namespace OSF::Locomotion::Matching
 			// Estimate the remaining angular correction near the steepest part of the
 			// quintic blend. Use the same decaying momentum as Update so a leg already
 			// swinging toward its target needs less time than one moving away.
-			const float rate = detail::kLn2 / m_extrapHalfLife;
+			const float rate = Math::kLn2 / m_extrapHalfLife;
 			const float coast = (1.0f - std::exp(-rate * (0.5f * m_blendDuration))) / rate;
 			float maxErrorSq = 0.0f;
 			for (int joint : m_interruptionJoints) {
@@ -350,8 +340,8 @@ namespace OSF::Locomotion::Matching
 				const auto& rot = m_srcPose[joint].rot;
 				const float inv[4]{ -rot[0], -rot[1], -rot[2], rot[3] };
 				float dq[4], delta[3];
-				detail::QuatMul(target[joint].rot, inv, dq);
-				detail::QuatToScaledAngleAxis(dq, delta);
+				Math::QuatMul(target[joint].rot, inv, dq);
+				Math::QuatToScaledAngleAxis(dq, delta);
 				float errorSq = 0.0f;
 				for (int k = 0; k < 3; ++k) {
 					const float error = delta[k] - m_srcVelRot[joint].v[k] * coast;

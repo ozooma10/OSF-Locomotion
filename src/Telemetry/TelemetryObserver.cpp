@@ -144,14 +144,6 @@ namespace OSF::Locomotion::Telemetry
 		CaptureSession g_session;
 #endif
 
-		std::uint64_t NowNs() noexcept
-		{
-			return static_cast<std::uint64_t>(
-				std::chrono::duration_cast<std::chrono::nanoseconds>(
-					std::chrono::steady_clock::now().time_since_epoch())
-					.count());
-		}
-
 		bool NameIndicatesVisibleSpacesuit(std::string_view name) noexcept
 		{
 			if (name.empty()) {
@@ -663,7 +655,7 @@ namespace OSF::Locomotion::Telemetry
 					[](void* ctx) { (*static_cast<decltype(dispatch)*>(ctx))(); }, &dispatch, inspect, inspector };
 				return compose(self, parentTransform, updateData, outputTransform, &layer);
 			};
-			const auto nowNs = NowNs();
+			const auto nowNs = Math::NowSteadyNs();
 			OSFLocomotionBlackboardV1 replay{};
 			if (!bus.Core().BeginCompose(nowNs, isPaused, hasEngineFrameStamp, engineFrameStamp, replay)) {
 #if OSF_LOCOMOTION_DEV_TELEMETRY
@@ -1477,7 +1469,7 @@ namespace OSF::Locomotion::Telemetry
 			State::InterOp::QueueHudNotice("OSF Locomotion: Previous capture still saving, try again");
 			return;
 		}
-		const auto triggerNs = NowNs();
+		const auto triggerNs = Math::NowSteadyNs();
 		try {
 			auto job = std::make_unique<RecentWrite>();
 			job->triggerNs = triggerNs;

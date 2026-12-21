@@ -2,6 +2,7 @@
 #include "Config/SettingsBridge.h"
 #include <Windows.h>
 #include "Config/LocomotionConfig.h"
+#include "Math/LocomotionMath.h"
 #include "Movement/DirectionalController.h"
 #include "State/InterOp.h"
 #include "Telemetry/ProfilerHost.h"
@@ -112,14 +113,6 @@ namespace OSF::Locomotion::Input
 #endif
 			}
 		};
-
-		std::uint64_t NowNs() noexcept
-		{
-			return static_cast<std::uint64_t>(
-				std::chrono::duration_cast<std::chrono::nanoseconds>(
-					std::chrono::steady_clock::now().time_since_epoch())
-					.count());
-		}
 
 		void PublishHeldActions() noexcept
 		{
@@ -285,7 +278,7 @@ namespace OSF::Locomotion::Input
 					PublishHeldActions();
 				}
 				if (moveChanged || combatPressed) {
-					const auto now = NowNs();
+					const auto now = Math::NowSteadyNs();
 					if (moveChanged) {
 						g_lastChangeNs.store(now, std::memory_order_relaxed);
 					}
@@ -370,7 +363,7 @@ namespace OSF::Locomotion::Input
 		if (buttons.ReleaseId() == 'W' && buttons.y == 1 && g_markerId.load(std::memory_order_relaxed) == 4 &&
 		    Telemetry::Observer::IsRecording()) {
 			const auto start = g_lastChangeNs.load(std::memory_order_relaxed);
-			const auto now = NowNs();
+			const auto now = Math::NowSteadyNs();
 			const float elapsed = now > start ? static_cast<float>(now - start) * 1e-9f : 0.0f;
 			buttons = {};
 			sx = 0.0f;

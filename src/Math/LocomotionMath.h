@@ -13,8 +13,10 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <string>
 #include <string_view>
 
@@ -25,6 +27,14 @@ namespace OSF::Locomotion::Math
 	inline constexpr float kLn2 = 0.69314718056f;
 	inline constexpr float kDegToRad = kPi / 180.0f;
 	inline constexpr float kRadToDeg = 180.0f / kPi;
+
+	[[nodiscard]] inline std::uint64_t NowSteadyNs() noexcept
+	{
+		return static_cast<std::uint64_t>(
+			std::chrono::duration_cast<std::chrono::nanoseconds>(
+				std::chrono::steady_clock::now().time_since_epoch())
+				.count());
+	}
 
 	// Unified AoS joint transform (pos[3], rot[4] = xyzw) shared by ClipLoader, BlendStack,
 	// Inertializer, PoseWarping, and FootLockIK (zero struct-conversion copies).
@@ -186,12 +196,57 @@ namespace OSF::Locomotion::Math
 		ioPos[1] = x * s + y * c;
 	}
 
+	// SSE2 4-lane horizontal dot product broadcast to all 4 lanes.
+	[[nodiscard]] inline __m128 SimdDot4(__m128 a, __m128 b) noexcept
+	{
+		const __m128 p = _mm_mul_ps(a, b);
+		const __m128 s = _mm_add_ps(p, _mm_shuffle_ps(p, p, _MM_SHUFFLE(2, 3, 0, 1)));
+		return _mm_add_ps(s, _mm_shuffle_ps(s, s, _MM_SHUFFLE(1, 0, 3, 2)));
+	}
+
+	[[nodiscard]] inline __m128 QuatConjSimd(__m128 q) noexcept
+	{
+		return _mm_xor_ps(q, _mm_setr_ps(-0.0f, -0.0f, -0.0f, 0.0f));
+	}
+
+	// Exact SSE2 Hamilton product for unit quaternions (x, y, z, w) without per-step 1/sqrt.
+	[[nodiscard]] inline __m128 QuatMulSimd(__m128 a, __m128 b) noexcept
+	{
+		const __m128 aW = _mm_shuffle_ps(a, a, _MM_SHUFFLE(3, 3, 3, 3));
+		const __m128 aX = _mm_shuffle_ps(a, a, _MM_SHUFFLE(0, 0, 0, 0));
+		const __m128 aY = _mm_shuffle_ps(a, a, _MM_SHUFFLE(1, 1, 1, 1));
+		const __m128 aZ = _mm_shuffle_ps(a, a, _MM_SHUFFLE(2, 2, 2, 2));
+
+		const __m128 t0 = _mm_mul_ps(aW, b);
+		const __m128 t1 = _mm_xor_ps(
+			_mm_mul_ps(aX, _mm_shuffle_ps(b, b, _MM_SHUFFLE(0, 1, 2, 3))),
+			_mm_setr_ps(0.0f, -0.0f, 0.0f, -0.0f));
+		const __m128 t2 = _mm_xor_ps(
+			_mm_mul_ps(aY, _mm_shuffle_ps(b, b, _MM_SHUFFLE(1, 0, 3, 2))),
+			_mm_setr_ps(0.0f, 0.0f, -0.0f, -0.0f));
+		const __m128 t3 = _mm_xor_ps(
+			_mm_mul_ps(aZ, _mm_shuffle_ps(b, b, _MM_SHUFFLE(2, 3, 0, 1))),
+			_mm_setr_ps(-0.0f, 0.0f, 0.0f, -0.0f));
+		return _mm_add_ps(_mm_add_ps(t0, t1), _mm_add_ps(t2, t3));
+	}
+
+	// 23-bit precision SSE2 quaternion normalization via rsqrtps + 1 Newton-Raphson step.
+	[[nodiscard]] inline __m128 QuatNormalizeFastSimd(__m128 q) noexcept
+	{
+		const __m128 n2 = _mm_max_ps(SimdDot4(q, q), _mm_set1_ps(1e-12f));
+		const __m128 r = _mm_rsqrt_ps(n2);
+		const __m128 invN = _mm_mul_ps(
+			r,
+			_mm_sub_ps(
+				_mm_set1_ps(1.5f),
+				_mm_mul_ps(_mm_mul_ps(_mm_set1_ps(0.5f), n2), _mm_mul_ps(r, r))));
+		return _mm_mul_ps(q, invN);
+	}
+
 	inline void QuatNormalize(float quaternion[4]) noexcept
 	{
 		const __m128 q = _mm_loadu_ps(quaternion);
-		const __m128 p = _mm_mul_ps(q, q);
-		const __m128 s = _mm_add_ps(p, _mm_shuffle_ps(p, p, _MM_SHUFFLE(2, 3, 0, 1)));
-		const __m128 n2v = _mm_add_ps(s, _mm_shuffle_ps(s, s, _MM_SHUFFLE(1, 0, 3, 2)));
+		const __m128 n2v = SimdDot4(q, q);
 		const float n2 = _mm_cvtss_f32(n2v);
 		if (n2 <= 1e-12f || !std::isfinite(n2)) {
 			quaternion[0] = quaternion[1] = quaternion[2] = 0.0f;
@@ -217,28 +272,8 @@ namespace OSF::Locomotion::Math
 
 	inline void QuatMul(const float lhs[4], const float rhs[4], float out[4]) noexcept
 	{
-		const __m128 a = _mm_loadu_ps(lhs);
-		const __m128 b = _mm_loadu_ps(rhs);
-		const __m128 aW = _mm_shuffle_ps(a, a, _MM_SHUFFLE(3, 3, 3, 3));
-		const __m128 aX = _mm_shuffle_ps(a, a, _MM_SHUFFLE(0, 0, 0, 0));
-		const __m128 aY = _mm_shuffle_ps(a, a, _MM_SHUFFLE(1, 1, 1, 1));
-		const __m128 aZ = _mm_shuffle_ps(a, a, _MM_SHUFFLE(2, 2, 2, 2));
-
-		const __m128 t0 = _mm_mul_ps(aW, b);
-		const __m128 t1 = _mm_xor_ps(
-			_mm_mul_ps(aX, _mm_shuffle_ps(b, b, _MM_SHUFFLE(0, 1, 2, 3))),
-			_mm_setr_ps(0.0f, -0.0f, 0.0f, -0.0f));
-		const __m128 t2 = _mm_xor_ps(
-			_mm_mul_ps(aY, _mm_shuffle_ps(b, b, _MM_SHUFFLE(1, 0, 3, 2))),
-			_mm_setr_ps(0.0f, 0.0f, -0.0f, -0.0f));
-		const __m128 t3 = _mm_xor_ps(
-			_mm_mul_ps(aZ, _mm_shuffle_ps(b, b, _MM_SHUFFLE(2, 3, 0, 1))),
-			_mm_setr_ps(-0.0f, 0.0f, 0.0f, -0.0f));
-		const __m128 prod = _mm_add_ps(_mm_add_ps(t0, t1), _mm_add_ps(t2, t3));
-
-		const __m128 p = _mm_mul_ps(prod, prod);
-		const __m128 s = _mm_add_ps(p, _mm_shuffle_ps(p, p, _MM_SHUFFLE(2, 3, 0, 1)));
-		const __m128 n2v = _mm_add_ps(s, _mm_shuffle_ps(s, s, _MM_SHUFFLE(1, 0, 3, 2)));
+		const __m128 prod = QuatMulSimd(_mm_loadu_ps(lhs), _mm_loadu_ps(rhs));
+		const __m128 n2v = SimdDot4(prod, prod);
 		const float n2 = _mm_cvtss_f32(n2v);
 		if (n2 <= 1e-12f || !std::isfinite(n2)) {
 			out[0] = out[1] = out[2] = 0.0f;
@@ -284,6 +319,105 @@ namespace OSF::Locomotion::Math
 		out[2] = a[2] * w0 + bz * w1;
 		out[3] = a[3] * w0 + bw * w1;
 		QuatNormalize(out);
+	}
+
+	// Trig-free SSE2 cubic-reparameterized hemisphere NLERP (< 0.005 deg error for angles <= 60 deg,
+	// falling back to exact SLERP past 120 deg).
+	[[nodiscard]] inline __m128 QuatFastSlerpShortSimd(__m128 a, __m128 b, float t) noexcept
+	{
+		if (t <= 1e-6f) {
+			return a;
+		}
+		if (t >= 1.0f - 1e-6f) {
+			return b;
+		}
+		float dot = _mm_cvtss_f32(SimdDot4(a, b));
+		float sgn = 1.0f;
+		if (dot < 0.0f) {
+			dot = -dot;
+			sgn = -1.0f;
+		}
+		if (dot < 0.5f) {
+			alignas(16) float qa[4], qb[4], qout[4];
+			_mm_store_ps(qa, a);
+			_mm_store_ps(qb, b);
+			QuatSlerp(qa, qb, t, qout);
+			return _mm_load_ps(qout);
+		}
+		const float s = 1.0f - dot;
+		const float u = t + (0.3333333f * s * (1.0f + 0.45f * s)) * t * (1.0f - t) * (1.0f - 2.0f * t);
+		const __m128 sum = _mm_add_ps(
+			_mm_mul_ps(_mm_set1_ps(1.0f - u), a),
+			_mm_mul_ps(_mm_set1_ps(u * sgn), b));
+		return QuatNormalizeFastSimd(sum);
+	}
+
+	// Specialized SSE2 fast SLERP from identity (0,0,0,1) -> b with weight t in [0, 1].
+	[[nodiscard]] inline __m128 QuatFastSlerpFromIdentSimd(__m128 b, float t) noexcept
+	{
+		if (t <= 1e-6f) {
+			return _mm_setr_ps(0.0f, 0.0f, 0.0f, 1.0f);
+		}
+		if (t >= 1.0f - 1e-6f) {
+			return b;
+		}
+		float dot = _mm_cvtss_f32(_mm_shuffle_ps(b, b, _MM_SHUFFLE(3, 3, 3, 3)));
+		float sgn = 1.0f;
+		if (dot < 0.0f) {
+			dot = -dot;
+			sgn = -1.0f;
+		}
+		if (dot < 0.5f) {
+			constexpr float kId[4]{ 0.0f, 0.0f, 0.0f, 1.0f };
+			alignas(16) float qb[4], qout[4];
+			_mm_store_ps(qb, b);
+			QuatSlerp(kId, qb, t, qout);
+			return _mm_load_ps(qout);
+		}
+		const float s = 1.0f - dot;
+		const float u = t + (0.3333333f * s * (1.0f + 0.45f * s)) * t * (1.0f - t) * (1.0f - 2.0f * t);
+		const __m128 sum = _mm_add_ps(
+			_mm_mul_ps(_mm_set1_ps(u * sgn), b),
+			_mm_setr_ps(0.0f, 0.0f, 0.0f, 1.0f - u));
+		return QuatNormalizeFastSimd(sum);
+	}
+
+	// Single-pass SSE2 3-corner NLERP: blend (1-scale)*Ident + scale*((1-gait)*qW + gait*qR).
+	// Assumes pre-canonicalized (w >= 0) small additive deltas (< 25 deg).
+	[[nodiscard]] inline __m128 QuatLeanBlendFromIdentSimd(
+		const float qW[4], const float qR[4],
+		float gait, float scale) noexcept
+	{
+		const float wW = scale * (1.0f - gait);
+		const float wR = scale * gait;
+		const __m128 acc = _mm_add_ps(
+			_mm_add_ps(
+				_mm_mul_ps(_mm_set1_ps(wW), _mm_loadu_ps(qW)),
+				_mm_mul_ps(_mm_set1_ps(wR), _mm_loadu_ps(qR))),
+			_mm_setr_ps(0.0f, 0.0f, 0.0f, 1.0f - scale));
+		return QuatNormalizeFastSimd(acc);
+	}
+
+	// Single-pass branchless SSE2 hemisphere-safe bilinear NLERP across 4 grid corners.
+	[[nodiscard]] inline __m128 QuatBilinearNlerp4Simd(
+		const float q00Data[4], const float q01Data[4],
+		const float q10Data[4], const float q11Data[4],
+		float w00, float w01, float w10, float w11) noexcept
+	{
+		const __m128 q00 = _mm_loadu_ps(q00Data);
+		const __m128 q01 = _mm_loadu_ps(q01Data);
+		const __m128 q10 = _mm_loadu_ps(q10Data);
+		const __m128 q11 = _mm_loadu_ps(q11Data);
+		const __m128 zero = _mm_setzero_ps();
+		const __m128 signMask = _mm_set1_ps(-0.0f);
+		const __m128 f01 = _mm_and_ps(_mm_cmplt_ps(SimdDot4(q00, q01), zero), signMask);
+		const __m128 f10 = _mm_and_ps(_mm_cmplt_ps(SimdDot4(q00, q10), zero), signMask);
+		const __m128 f11 = _mm_and_ps(_mm_cmplt_ps(SimdDot4(q00, q11), zero), signMask);
+		__m128 acc = _mm_mul_ps(_mm_set1_ps(w00), q00);
+		acc = _mm_add_ps(acc, _mm_mul_ps(_mm_xor_ps(_mm_set1_ps(w01), f01), q01));
+		acc = _mm_add_ps(acc, _mm_mul_ps(_mm_xor_ps(_mm_set1_ps(w10), f10), q10));
+		acc = _mm_add_ps(acc, _mm_mul_ps(_mm_xor_ps(_mm_set1_ps(w11), f11), q11));
+		return QuatNormalizeFastSimd(acc);
 	}
 
 	inline void QuatToScaledAngleAxis(const float qIn[4], float out[3]) noexcept

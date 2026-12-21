@@ -597,13 +597,13 @@ namespace
 					// Direct math check: exact identity at knee and strictly monotonic with slope <= 1 past knee.
 					const float limit = 1.35f;
 					const float knee = limit * 0.75f;
-					Check(std::abs(warp_detail::SoftClampKnee(knee, knee, limit) - knee) < 1e-6f,
+					Check(std::abs(OSF::Locomotion::Math::SoftClampKnee(knee, knee, limit) - knee) < 1e-6f,
 						"SoftClampKnee is exact identity at knee boundary");
-					float prev = warp_detail::SoftClampKnee(knee - 0.05f, knee, limit);
+					float prev = OSF::Locomotion::Math::SoftClampKnee(knee - 0.05f, knee, limit);
 					float maxStepRatio = 0.0f;
 					for (int i = 1; i <= 200; ++i) {
 						const float x = (knee - 0.05f) + 0.005f * static_cast<float>(i);
-						const float y = warp_detail::SoftClampKnee(x, knee, limit);
+						const float y = OSF::Locomotion::Math::SoftClampKnee(x, knee, limit);
 						Check(y >= prev - 1e-7f, "SoftClampKnee is strictly monotonic across knee (zero backward snap)");
 						maxStepRatio = std::max(maxStepRatio, (y - prev) / 0.005f);
 						prev = y;
@@ -792,9 +792,9 @@ namespace
 					float w[4];
 					for (int k = 0; k < 4; ++k) w[k] = p[static_cast<std::size_t>(spine.com)].rot[k];
 					for (int idx : spine.spine) {
-						detail::QuatMul(w, p[static_cast<std::size_t>(idx)].rot, w);
+						OSF::Locomotion::Math::QuatMul(w, p[static_cast<std::size_t>(idx)].rot, w);
 					}
-					return ik_detail::QuatRotate(w, { 0.0f, 1.0f, 0.0f });
+					return OSF::Locomotion::RigMath::QuatRotate(w, { 0.0f, 1.0f, 0.0f });
 				};
 
 				const Vec3 beforeChestF = computeChestFwd(basePose);
@@ -810,7 +810,7 @@ namespace
 				}
 				const Vec3 afterChestF = computeChestFwd(pose);
 				const float afterChestYaw = std::atan2(afterChestF.x, afterChestF.y);
-				const float chestDelta = std::abs(warp_detail::WrapPi(afterChestYaw - beforeChestYaw));
+				const float chestDelta = std::abs(OSF::Locomotion::Math::WrapPi(afterChestYaw - beforeChestYaw));
 				const float chestPitchDelta = std::abs(afterChestF.z - beforeChestF.z);
 				std::printf("  OrientationWarp: warpCw=%.1f deg, chestResidual=%.1f deg, chestPitchErr=%.4f\n",
 					warpCw * 57.29578f, chestDelta * 57.29578f, chestPitchDelta);
@@ -839,8 +839,8 @@ namespace
 					std::vector<InertialPoseJoint> pan;
 					UnpackSoaToAoS(steering, lib.NumJoints(), pan);
 					float expected[4], actual[4];
-					detail::QuatMul(fromAos[spine.com].rot, fromAos[spine.hips].rot, expected);
-					detail::QuatMul(pan[spine.com].rot, pan[spine.hips].rot, actual);
+					OSF::Locomotion::Math::QuatMul(fromAos[spine.com].rot, fromAos[spine.hips].rot, expected);
+					OSF::Locomotion::Math::QuatMul(pan[spine.com].rot, pan[spine.hips].rot, actual);
 					float error = 0.0f;
 					for (int j = 0; j < 4; ++j)
 						error = std::max(error, std::abs(actual[j] - expected[j]));
@@ -1017,11 +1017,11 @@ namespace
 				auto evalUpperFk = [&](const std::vector<InertialPoseJoint>& p, Vec3& outChestUp, Vec3& outHeadFwd, Vec3& outHeadUp) {
 					float w[4];
 					for (int k = 0; k < 4; ++k) w[k] = p[static_cast<std::size_t>(ub.com)].rot[k];
-					for (int idx : ub.spine) detail::QuatMul(w, p[static_cast<std::size_t>(idx)].rot, w);
-					outChestUp = ik_detail::QuatRotate(w, { 1.0f, 0.0f, 0.0f });  // Starfield bone local +X = up along spine
-					for (int idx : ub.head) detail::QuatMul(w, p[static_cast<std::size_t>(idx)].rot, w);
-					outHeadFwd = ik_detail::QuatRotate(w, { 0.0f, 1.0f, 0.0f });  // C_Head local +Y = forward gaze
-					outHeadUp = ik_detail::QuatRotate(w, { 1.0f, 0.0f, 0.0f });   // C_Head local +X = up
+					for (int idx : ub.spine) OSF::Locomotion::Math::QuatMul(w, p[static_cast<std::size_t>(idx)].rot, w);
+					outChestUp = OSF::Locomotion::RigMath::QuatRotate(w, { 1.0f, 0.0f, 0.0f });  // Starfield bone local +X = up along spine
+					for (int idx : ub.head) OSF::Locomotion::Math::QuatMul(w, p[static_cast<std::size_t>(idx)].rot, w);
+					outHeadFwd = OSF::Locomotion::RigMath::QuatRotate(w, { 0.0f, 1.0f, 0.0f });  // C_Head local +Y = forward gaze
+					outHeadUp = OSF::Locomotion::RigMath::QuatRotate(w, { 1.0f, 0.0f, 0.0f });   // C_Head local +X = up
 				};
 
 				Vec3 baseChestUp{}, baseHeadFwd{}, baseHeadUp{};
@@ -1039,7 +1039,7 @@ namespace
 					}
 					Vec3 cUp{}, hFwd{}, hUp{};
 					evalUpperFk(p, cUp, hFwd, hUp);
-					const float dYawDeg = warp_detail::WrapPi(std::atan2(hFwd.x, hFwd.y) - baseHeadYaw) * 57.29578f;
+					const float dYawDeg = OSF::Locomotion::Math::WrapPi(std::atan2(hFwd.x, hFwd.y) - baseHeadYaw) * 57.29578f;
 					const float dPitchDeg = std::abs(std::asin(std::clamp(hFwd.z, -1.0f, 1.0f)) - baseHeadPitch) * 57.29578f;
 					const float hYaw = std::atan2(hFwd.x, hFwd.y);
 					const float baseRollRad = std::asin(std::clamp(baseHeadUp.x * std::cos(baseHeadYaw) - baseHeadUp.y * std::sin(baseHeadYaw), -1.0f, 1.0f));
@@ -1067,11 +1067,11 @@ namespace
 				std::printf("  AdditiveLeanAndLook (right turn @ 4.25 m/s): bank=%+.1f deg (chestUpX=%+.3f), look=%+.1f deg (headYaw=%+.1f deg)\n",
 					ll.BankRollRad() * 57.29578f, turnChestUp.x,
 					ll.LookYawCwRad() * 57.29578f,
-					warp_detail::WrapPi(std::atan2(turnHeadFwd.x, turnHeadFwd.y) - baseHeadYaw) * 57.29578f);
+					OSF::Locomotion::Math::WrapPi(std::atan2(turnHeadFwd.x, turnHeadFwd.y) - baseHeadYaw) * 57.29578f);
 				Check(ll.BankRollRad() > 0.04f && ll.BankRollRad() <= 0.16f, "AdditiveLean banks right (+roll) into right turn");
 				Check(turnChestUp.x > baseChestUp.x + 0.05f, "Right turn banks C_Chest up-axis RIGHT (+X, into the turn)");
 				Check(ll.LookYawCwRad() > 0.20f && ll.LookYawCwRad() <= 0.65f, "AdditiveLook anticipates right turn (+lookYaw)");
-				Check(warp_detail::WrapPi(std::atan2(turnHeadFwd.x, turnHeadFwd.y) - baseHeadYaw) > 0.20f,
+				Check(OSF::Locomotion::Math::WrapPi(std::atan2(turnHeadFwd.x, turnHeadFwd.y) - baseHeadYaw) > 0.20f,
 					"Right turn rotates C_Head forward vector RIGHT in real Starfield FK");
 
 				// 8c. Looking UP (+60 deg camera pitch) at idle -> C_Head pitches UP and C_Chest subtly opens back!
@@ -1085,7 +1085,7 @@ namespace
 					}
 					Vec3 cUp{}, hFwd{}, hUp{};
 					evalUpperFk(p, cUp, hFwd, hUp);
-					const float dYawDeg = std::abs(warp_detail::WrapPi(std::atan2(hFwd.x, hFwd.y) - baseHeadYaw)) * 57.29578f;
+					const float dYawDeg = std::abs(OSF::Locomotion::Math::WrapPi(std::atan2(hFwd.x, hFwd.y) - baseHeadYaw)) * 57.29578f;
 					const float dPitchDeg = (std::asin(std::clamp(hFwd.z, -1.0f, 1.0f)) - baseHeadPitch) * 57.29578f;
 					const float dRollDeg = std::abs(hUp.x - baseHeadUp.x) * 57.29578f;
 					idleUpPitchRad = llUp.LookPitchRad();
@@ -1122,7 +1122,7 @@ namespace
 					}
 					Vec3 cUp{}, hFwd{}, hUp{};
 					evalUpperFk(p, cUp, hFwd, hUp);
-					const float dYawDeg = warp_detail::WrapPi(std::atan2(hFwd.x, hFwd.y) - baseHeadYaw) * 57.29578f;
+					const float dYawDeg = OSF::Locomotion::Math::WrapPi(std::atan2(hFwd.x, hFwd.y) - baseHeadYaw) * 57.29578f;
 					const float dPitchDeg = (std::asin(std::clamp(hFwd.z, -1.0f, 1.0f)) - baseHeadPitch) * 57.29578f;
 					// Horizon roll check: right-vector of yawed gaze is (cos(yaw), -sin(yaw), 0); dot(hUp, right) ~ 0!
 					const float hYaw = std::atan2(hFwd.x, hFwd.y);
@@ -1214,9 +1214,9 @@ namespace
 					// Recover foot-local vector that pointed actor +Z in basePose, then check where it points now.
 					auto measureSoleNormal = [](const float baseFootW[4], const float tiltedFootW[4]) {
 						float invBase[4];
-						ik_detail::QuatConj(baseFootW, invBase);
-						const Vec3 soleLocalUp = ik_detail::QuatRotate(invBase, { 0.0f, 0.0f, 1.0f });
-						return ik_detail::QuatRotate(tiltedFootW, soleLocalUp);
+						OSF::Locomotion::Math::QuatConj(baseFootW, invBase);
+						const Vec3 soleLocalUp = OSF::Locomotion::RigMath::QuatRotate(invBase, { 0.0f, 0.0f, 1.0f });
+						return OSF::Locomotion::RigMath::QuatRotate(tiltedFootW, soleLocalUp);
 					};
 					const Vec3 soleNL = measureSoleNormal(baseL.footRot, fkL.footRot);
 					const Vec3 soleNR = measureSoleNormal(baseR.footRot, fkR.footRot);
@@ -1311,7 +1311,7 @@ namespace
 				                lib.restPose[armChain.com].rot[2], lib.restPose[armChain.com].rot[3] };
 				for (int idx : armChain.spine) {
 					float nw[4];
-					detail::QuatMul(bindW, lib.restPose[idx].rot, nw);
+					OSF::Locomotion::Math::QuatMul(bindW, lib.restPose[idx].rot, nw);
 					for (int k = 0; k < 4; ++k) bindW[k] = nw[k];
 				}
 				for (int k = 0; k < 4; ++k) armChain.chestBindW[k] = bindW[k];
@@ -1324,9 +1324,9 @@ namespace
 						for (int k = 0; k < 4; ++k) rot[k] = p[armChain.com].rot[k];
 						auto step = [&](int j) {
 							const Vec3 lp{ p[j].pos[0], p[j].pos[1], p[j].pos[2] };
-							pos = pos + ik_detail::QuatRotate(rot, lp);
+							pos = pos + OSF::Locomotion::RigMath::QuatRotate(rot, lp);
 							float nr[4];
-							detail::QuatMul(rot, p[j].rot, nr);
+							OSF::Locomotion::Math::QuatMul(rot, p[j].rot, nr);
 							for (int k = 0; k < 4; ++k) rot[k] = nr[k];
 						};
 						for (int idx : armChain.spine) step(idx);
@@ -1529,9 +1529,9 @@ namespace
 						for (int k = 0; k < 4; ++k) rot[k] = p[byName["com"]].rot[k];
 						for (int j : chain) {
 							const Vec3 lp{ p[j].pos[0], p[j].pos[1], p[j].pos[2] };
-							pos = pos + ik_detail::QuatRotate(rot, lp);
+							pos = pos + OSF::Locomotion::RigMath::QuatRotate(rot, lp);
 							float nr[4];
-							detail::QuatMul(rot, p[j].rot, nr);
+							OSF::Locomotion::Math::QuatMul(rot, p[j].rot, nr);
 							for (int k = 0; k < 4; ++k) rot[k] = nr[k];
 						}
 						return pos;
@@ -1603,9 +1603,9 @@ namespace
 					leanLib.ApplyToPose(pSep, byName["com"], 1.0f, 0.0f, 1.0f, /*headLeanWeight=*/0.0f);
 					auto evalHeadW = [&](const std::vector<InertialPoseJoint>& p) {
 						float w[4]{ p[ub.com].rot[0], p[ub.com].rot[1], p[ub.com].rot[2], p[ub.com].rot[3] };
-						for (int j : ub.spine) detail::QuatMul(w, p[j].rot, w);
-						for (int j : ub.head) detail::QuatMul(w, p[j].rot, w);
-						return ik_detail::QuatRotate(w, { 1.0f, 0.0f, 0.0f });  // head up-axis
+						for (int j : ub.spine) OSF::Locomotion::Math::QuatMul(w, p[j].rot, w);
+						for (int j : ub.head) OSF::Locomotion::Math::QuatMul(w, p[j].rot, w);
+						return OSF::Locomotion::RigMath::QuatRotate(w, { 1.0f, 0.0f, 0.0f });  // head up-axis
 					};
 					const Vec3 sepChest = evalJointPos(pSep, chestChain);
 					const Vec3 baseHeadUp2 = evalHeadW(basePose);
@@ -1652,7 +1652,7 @@ namespace
 					for (int k = 0; k < 4; ++k) outW[k] = p[ub.com].rot[k];
 					for (int j : chain) {
 						float next[4];
-						detail::QuatMul(outW, p[j].rot, next);
+						OSF::Locomotion::Math::QuatMul(outW, p[j].rot, next);
 						for (int k = 0; k < 4; ++k) outW[k] = next[k];
 					}
 				};
@@ -2144,7 +2144,7 @@ namespace
 					auto pAxis = basePose;
 					// Offset L_Foot forward +0.35m so stride compression is large (~22 cm).
 					pAxis[left.thigh].rot[0] += 0.25f;
-					detail::QuatNormalize(pAxis[left.thigh].rot);
+					OSF::Locomotion::Math::QuatNormalize(pAxis[left.thigh].rot);
 					// Prime strideScale compression along +Y for 12 frames.
 					LegFkSnapshot prevFk{};
 					for (int s = 0; s < 12; ++s) {
@@ -2524,10 +2524,10 @@ namespace
 		                          Vec3& outToePos, Vec3& outToeFwd) {
 			const LegFkSnapshot fk = ComputeLegFk(pose, chain);
 			const auto& jToe = pose[static_cast<std::size_t>(chain.toe)];
-			outToePos = fk.footPos + ik_detail::QuatRotate(fk.footRot, { jToe.pos[0], jToe.pos[1], jToe.pos[2] });
+			outToePos = fk.footPos + OSF::Locomotion::RigMath::QuatRotate(fk.footRot, { jToe.pos[0], jToe.pos[1], jToe.pos[2] });
 			float toeW[4];
-			detail::QuatMul(fk.footRot, jToe.rot, toeW);
-			outToeFwd = ik_detail::Normalize(ik_detail::QuatRotate(toeW, { 1.0f, 0.0f, 0.0f }));
+			OSF::Locomotion::Math::QuatMul(fk.footRot, jToe.rot, toeW);
+			outToeFwd = OSF::Locomotion::RigMath::Normalize(OSF::Locomotion::RigMath::QuatRotate(toeW, { 1.0f, 0.0f, 0.0f }));
 		};
 
 		const auto idlePose = samplePose(0, 0.0f);
@@ -3987,7 +3987,7 @@ namespace
 					for (int idx : headChain) {
 						if (idx < 0) continue;
 						float nxt[4];
-						OSF::Locomotion::Matching::detail::QuatMul(out, p[static_cast<std::size_t>(idx)].rot, nxt);
+						OSF::Locomotion::Math::QuatMul(out, p[static_cast<std::size_t>(idx)].rot, nxt);
 						for (int k = 0; k < 4; ++k) out[k] = nxt[k];
 					}
 				};
@@ -4212,7 +4212,7 @@ namespace
 				auto p = idlePose;
 				float qPitch[4]{ std::sin(0.5f * static_cast<float>(deg) * kDegToRad), 0.0f, 0.0f, std::cos(0.5f * static_cast<float>(deg) * kDegToRad) };
 				float footRot[4];
-				OSF::Locomotion::Matching::detail::QuatMul(qPitch, baseFkL.footRot, footRot);
+				OSF::Locomotion::Math::QuatMul(qPitch, baseFkL.footRot, footRot);
 				const bool ok = ApplyToeBendActorSpace(p, left, footRot, { 0.0f, 0.0f, 1.0f }, 25.0f * kDegToRad, &cachedHingeFootLocal);
 				if (!ok) ++dropCount;
 				const float* cur = p[static_cast<std::size_t>(left.toe)].rot;
@@ -4246,7 +4246,7 @@ namespace
 				for (int k = 0; k < 4; ++k) cw[k] = idlePose[static_cast<std::size_t>(armChain.com)].rot[k];
 				for (int idx : armChain.spine) {
 					float nxt[4];
-					OSF::Locomotion::Matching::detail::QuatMul(cw, idlePose[static_cast<std::size_t>(idx)].rot, nxt);
+					OSF::Locomotion::Math::QuatMul(cw, idlePose[static_cast<std::size_t>(idx)].rot, nxt);
 					for (int k = 0; k < 4; ++k) cw[k] = nxt[k];
 				}
 				for (int k = 0; k < 4; ++k) armChain.chestBindW[k] = cw[k];
@@ -4266,9 +4266,9 @@ namespace
 					const Vec3 lp{ p[static_cast<std::size_t>(j)].pos[0],
 					               p[static_cast<std::size_t>(j)].pos[1],
 					               p[static_cast<std::size_t>(j)].pos[2] };
-					pos = pos + ik_detail::QuatRotate(rot, lp);
+					pos = pos + OSF::Locomotion::RigMath::QuatRotate(rot, lp);
 					float nr[4];
-					OSF::Locomotion::Matching::detail::QuatMul(rot, p[static_cast<std::size_t>(j)].rot, nr);
+					OSF::Locomotion::Math::QuatMul(rot, p[static_cast<std::size_t>(j)].rot, nr);
 					for (int k = 0; k < 4; ++k) rot[k] = nr[k];
 				}
 				return pos;
@@ -4662,7 +4662,7 @@ namespace
 						const float anklePen = (stepAtAnkle + 0.095f) - fk.footPos.z;
 						worstAnklePenCm = std::max(worstAnklePenCm, anklePen * 100.0f);
 						const auto& jToe = p[static_cast<std::size_t>(ch.toe)];
-						const Vec3 toeBall = fk.footPos + ik_detail::QuatRotate(fk.footRot, { jToe.pos[0], jToe.pos[1], jToe.pos[2] });
+						const Vec3 toeBall = fk.footPos + OSF::Locomotion::RigMath::QuatRotate(fk.footRot, { jToe.pos[0], jToe.pos[1], jToe.pos[2] });
 						if (contact > 0.70f) {
 							const float ballPen = stepAtAnkle - toeBall.z;
 							worstPlantedBallPenCm = std::max(worstPlantedBallPenCm, ballPen * 100.0f);
@@ -4751,7 +4751,7 @@ namespace
 							if (c < 0.70f) return;
 							const LegFkSnapshot fk = ComputeLegFk(p, ch);
 							const auto& jToe = p[static_cast<std::size_t>(ch.toe)];
-							const Vec3 ball = fk.footPos + ik_detail::QuatRotate(fk.footRot, { jToe.pos[0], jToe.pos[1], jToe.pos[2] });
+							const Vec3 ball = fk.footPos + OSF::Locomotion::RigMath::QuatRotate(fk.footRot, { jToe.pos[0], jToe.pos[1], jToe.pos[2] });
 							maxBallAboveAnkleCm = std::max(maxBallAboveAnkleCm, (ball.z - fk.footPos.z) * 100.0f);
 							const Vec3 rel{ ball.x - fk.footPos.x, ball.y - fk.footPos.y, ball.z - gAnkle };
 							minBallAboveSlopeCm = std::min(minBallAboveSlopeCm, Dot(rel, slopeN) * 100.0f);

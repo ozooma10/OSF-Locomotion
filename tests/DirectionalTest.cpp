@@ -1856,9 +1856,9 @@ namespace
 
 		auto measureRightAbductDeg = [](const std::vector<InertialPoseJoint>& p) {
 			float clavW[4], biW[4], u[3];
-			detail::QuatMul(p[1].rot, p[6].rot, clavW);
-			detail::QuatMul(clavW, p[7].rot, biW);
-			warp_detail::QuatRotVec(biW, p[8].pos, u);
+			OSF::Locomotion::Math::QuatMul(p[1].rot, p[6].rot, clavW);
+			OSF::Locomotion::Math::QuatMul(clavW, p[7].rot, biW);
+			OSF::Locomotion::Math::QuatRotVec(biW, p[8].pos, u);
 			return std::atan2(u[0], -u[2]) * (180.0f / OSF::Locomotion::Math::kPi);
 		};
 

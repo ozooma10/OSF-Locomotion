@@ -32,7 +32,7 @@ namespace OSF::Locomotion::Animation
 				    (!pin.active && m_elapsed > 0.0f)) return;
 				const auto fk = ComputeLegFk(pose, chain);
 				const auto& offset = pose[static_cast<std::size_t>(chain.toe)].pos;
-				const auto toe = fk.footPos + ik_detail::QuatRotate(fk.footRot, { offset[0], offset[1], offset[2] });
+				const auto toe = fk.footPos + RigMath::QuatRotate(fk.footRot, { offset[0], offset[1], offset[2] });
 				const float reach = fk.upperLen + fk.lowerLen;
 				if (m_elapsed == 0.0f) {
 					// Acquire on the first displayed frame. A toe in swing must

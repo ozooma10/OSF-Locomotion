@@ -441,7 +441,7 @@ namespace OSF::Locomotion::Animation
 						acc.pos[k] += (src.pos[k] - acc.pos[k]) * t;
 					}
 					float blendedQ[4];
-					Matching::detail::QuatSlerp(acc.rot, src.rot, t, blendedQ);
+					Math::QuatSlerp(acc.rot, src.rot, t, blendedQ);
 					for (int k = 0; k < 4; ++k) acc.rot[k] = blendedQ[k];
 					wSum = denom;
 				}

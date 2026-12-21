@@ -3267,7 +3267,7 @@ namespace OSF::Locomotion::Animation
 							 (hitL.valid && (hitL.groundWorldZ - ctx.preRoot.pos.z) > 0.04f) ||
 							 (hitR.valid && (hitR.groundWorldZ - ctx.preRoot.pos.z) > 0.04f));
 						if (probeForefootSteps) {
-							const RigMath::Vec3 strideDirW = ik_detail::Normalize({
+							const RigMath::Vec3 strideDirW = RigMath::Normalize({
 								ctx.preRoot.row0.x * unitStrideLocal.x + ctx.preRoot.row1.x * unitStrideLocal.y,
 								ctx.preRoot.row0.y * unitStrideLocal.x + ctx.preRoot.row1.y * unitStrideLocal.y,
 								0.0f,
@@ -3328,7 +3328,7 @@ namespace OSF::Locomotion::Animation
 								ctx.preRoot, { probeW.x, probeW.y, hit.groundWorldZ });
 							s.valid = true;
 							s.groundLocalZ = std::max(hitLocal.z - appliedPenCompM, minUphillFootZ);
-							s.normalLocal = ik_detail::Normalize({
+							s.normalLocal = RigMath::Normalize({
 								RigMath::Dot(hit.normalWorld, ctx.preRoot.row0),
 								RigMath::Dot(hit.normalWorld, ctx.preRoot.row1),
 								RigMath::Dot(hit.normalWorld, ctx.preRoot.row2),
@@ -3339,7 +3339,7 @@ namespace OSF::Locomotion::Animation
 						terrain.right = toLocalSample(probeR, hitR);
 
 						if (hitL.valid && hitR.valid) {
-							lastGroundNormalWorld = ik_detail::Normalize(hitL.normalWorld + hitR.normalWorld, { 0.0f, 0.0f, 1.0f });
+							lastGroundNormalWorld = RigMath::Normalize(hitL.normalWorld + hitR.normalWorld, { 0.0f, 0.0f, 1.0f });
 							hasLastGroundNormal = true;
 						} else if (hitL.valid) {
 							lastGroundNormalWorld = hitL.normalWorld;
@@ -3825,7 +3825,7 @@ namespace OSF::Locomotion::Animation
 			for (int idx : m_impl->armClearanceChain.spine) {
 				if (idx >= 0 && static_cast<std::size_t>(idx) < hClips.restPose.size()) {
 					float nextW[4];
-					Matching::detail::QuatMul(bindW, hClips.restPose[static_cast<std::size_t>(idx)].rot, nextW);
+					Math::QuatMul(bindW, hClips.restPose[static_cast<std::size_t>(idx)].rot, nextW);
 					for (int k = 0; k < 4; ++k) bindW[k] = nextW[k];
 				}
 			}

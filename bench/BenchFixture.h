@@ -367,7 +367,7 @@ namespace OSF::Locomotion::Bench
 				for (int idx : armClearanceChain.spine) {
 					if (idx >= 0 && static_cast<std::size_t>(idx) < holsteredClips.restPose.size()) {
 						float nextW[4]{};
-						Matching::detail::QuatMul(bindW, holsteredClips.restPose[static_cast<std::size_t>(idx)].rot, nextW);
+						Math::QuatMul(bindW, holsteredClips.restPose[static_cast<std::size_t>(idx)].rot, nextW);
 						for (int k = 0; k < 4; ++k) bindW[k] = nextW[k];
 					}
 				}

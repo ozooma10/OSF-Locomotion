@@ -150,7 +150,7 @@ namespace OSF::Locomotion::Animation
 			const LegChainIndices& leg, const LegFkSnapshot& fk) noexcept
 		{
 			const auto& p = pose[leg.toe].pos;
-			return fk.footPos + ik_detail::QuatRotate(fk.footRot, {p[0], p[1], p[2]});
+			return fk.footPos + RigMath::QuatRotate(fk.footRot, {p[0], p[1], p[2]});
 		}
 
 		static void Lift(std::vector<Matching::InertialPoseJoint>& pose, const LegChainIndices& leg,
