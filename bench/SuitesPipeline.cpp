@@ -3,6 +3,7 @@
 #include "Animation/AerialBodyDynamics.h"
 #include "Animation/AirborneController.h"
 #include "Animation/BlendStack.h"
+#include "Animation/BlendSampleCache.h"
 #include "Animation/BodyDynamics.h"
 #include "Animation/ClipLoader.h"
 #include "Animation/FootLockIK.h"
@@ -191,6 +192,7 @@ namespace OSF::Locomotion::Bench
 				const int numJoints = m_clips.NumJoints();
 				const auto numSoa = static_cast<std::size_t>(m_clips.skeleton->num_soa_joints());
 				for (auto& ctx : m_samplingCtxs) ctx.Resize(numJoints);
+				m_sampleCache.Resize(numSoa);
 				for (auto& soa : m_slotSoa) soa.resize(numSoa);
 				for (auto& jw : m_slotJointWeights) jw.assign(numSoa, ozz::math::simd_float4::one());
 				m_blendedSoa.resize(numSoa);
@@ -208,6 +210,7 @@ namespace OSF::Locomotion::Bench
 			void Reset()
 			{
 				m_mover.Reset();
+				m_sampleCache.Clear();
 				m_trajectory.Reset();
 				m_turnPhase.Reset();
 				m_blendStack.Reset();
@@ -405,6 +408,7 @@ namespace OSF::Locomotion::Bench
 				auto& slots = m_blendStack.MutableSlots();
 				const int totalJoints = m_clips.NumJoints();
 				const bool useBlendProfile = !m_combatMode && m_blendStack.HasSplitUpperWeights();
+				const bool interrupted = m_blendStack.ActiveCount() > 2;
 
 				for (std::size_t s = 0; s < BlendStack::kMaxSlots; ++s) {
 					const auto& sl = slots[s];
@@ -416,7 +420,7 @@ namespace OSF::Locomotion::Bench
 					job.context = &m_samplingCtxs[s];
 					job.ratio = (dur > 1e-5f) ? std::clamp(sl.localTimeSec / dur, 0.0f, 1.0f) : 0.0f;
 					job.output = ozz::make_span(m_slotSoa[s]);
-					if (!job.Run()) continue;
+					if (!m_sampleCache.Sample(job, interrupted)) continue;
 
 					blendLayers[sampledCount].transform = ozz::make_span(m_slotSoa[s]);
 					if (useBlendProfile) {
@@ -751,6 +755,7 @@ namespace OSF::Locomotion::Bench
 			const Animation::ClipLibrary&      m_clips;
 
 			std::array<ozz::animation::SamplingJob::Context, BlendStack::kMaxSlots> m_samplingCtxs;
+			BlendSampleCache m_sampleCache;
 			std::array<std::vector<ozz::math::SoaTransform>, BlendStack::kMaxSlots> m_slotSoa;
 			std::array<std::vector<ozz::math::SimdFloat4>, BlendStack::kMaxSlots>   m_slotJointWeights;
 			std::vector<ozz::math::SoaTransform>   m_blendedSoa;

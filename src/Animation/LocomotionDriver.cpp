@@ -6,6 +6,7 @@
 #include "Animation/AerialBodyDynamics.h"
 #include "Animation/LocomotionBank.h"
 #include "Animation/BlendStack.h"
+#include "Animation/BlendSampleCache.h"
 #include "Animation/BodyDynamics.h"
 #include "Animation/ClipLoader.h"
 #include "Animation/LocomotionPack.h"
@@ -275,6 +276,7 @@ namespace OSF::Locomotion::Animation
 		// Per-slot ozz sampling contexts & SoA scratch (prevents keyframe cursor cache thrashing during crossfades
 		// and blends active BlendStack slots directly in SIMD SoA before a single AoS unpack).
 		std::array<ozz::animation::SamplingJob::Context, BlendStack::kMaxSlots>      samplingCtxs;
+		BlendSampleCache                                                             sampleCache;
 		std::array<std::vector<ozz::math::SoaTransform>, BlendStack::kMaxSlots>      slotSoa;
 		std::array<std::vector<ozz::math::SimdFloat4>, BlendStack::kMaxSlots>        slotJointWeights;
 		std::vector<std::uint8_t>                                                    ozzJointBlendTier;   // 0=lower, 1=spine feather, 2=upper
@@ -554,6 +556,7 @@ namespace OSF::Locomotion::Animation
 			const std::size_t prevBoneCount = binding.bones.size();
 #endif
 			binding.Invalidate();
+			sampleCache.Clear();
 			binding.modelNode = model;
 			binding.rig = rig;
 			binding.nodesData = nodesData;
@@ -803,6 +806,7 @@ namespace OSF::Locomotion::Animation
 			std::size_t                           slotIdx,
 			std::int32_t                          clipIdx,
 			float                                 timeSec,
+			bool                                  interrupted,
 			std::vector<ozz::math::SoaTransform>& outSoa) noexcept
 		{
 			const auto& bankClips = ActiveBank().Motion().Clips();
@@ -820,7 +824,7 @@ namespace OSF::Locomotion::Animation
 			job.context = &samplingCtxs[slotIdx];
 			job.ratio = ratio;
 			job.output = ozz::make_span(outSoa);
-			return job.Run();
+			return sampleCache.Sample(job, interrupted);
 		}
 
 		bool StampDisplayedPose(const RE::BGSModelNode* model, float* localBuf,
@@ -1533,6 +1537,17 @@ namespace OSF::Locomotion::Animation
 			const bool inputChanged = (ctx.input.lastChangeNs != lastInputChangeNs);
 			lastInputChangeNs = ctx.input.lastChangeNs;
 			const bool hasMoveIntent = query.isMoving;
+			// Entry selection and the subsequent rate calculation use the same
+			// pre-warp velocity and heading throughout this advancing pass.
+			const float desiredWorldYaw = hasMoveIntent
+				? Math::Wrap2Pi(ctx.cameraYawRad + std::atan2(ctx.input.moveX, ctx.input.moveY))
+				: preVisualHeading;
+			const float trajVx = trajectory.SmoothedVelX();
+			const float trajVy = trajectory.SmoothedVelY();
+			const float trajSpd = Math::FastHypot(trajVx, trajVy);
+			const float velDotDesired = (trajSpd > 0.25f && hasMoveIntent)
+				? std::clamp((trajVx * std::sin(desiredWorldYaw) + trajVy * std::cos(desiredWorldYaw)) / trajSpd, -1.0f, 1.0f)
+				: 1.0f;
 			const bool isMovingRisingEdge = hasMoveIntent && !prevIsMoving;
 			prevIsMoving = hasMoveIntent;
 
@@ -1655,10 +1670,11 @@ namespace OSF::Locomotion::Animation
 				!curCommittedTurn180 && !curIsStanceTrans && !curIsStandTurn && hasMoveIntent;
 			float right = 0.0f, forward = 0.0f, moveX = 0.0f, moveY = 0.0f;
 			if (grounded) {
-				Math::WorldDeltaToActorLocal(trajectory.SmoothedVelX(), trajectory.SmoothedVelY(),
-					preVisualHeading, right, forward);
-				Math::WorldDeltaToActorLocal(ctx.input.moveX, ctx.input.moveY,
-					preVisualHeading - ctx.cameraYawRad, moveX, moveY);
+				Math::WorldDeltaToActorLocal(trajVx, trajVy, preVisualHeading, right, forward);
+				if (!trackedSprint) {
+					Math::WorldDeltaToActorLocal(ctx.input.moveX, ctx.input.moveY,
+						preVisualHeading - ctx.cameraYawRad, moveX, moveY);
+				}
 			}
 			const auto curve = bank.sprintCurve.Select(db, query, {
 				right, forward, ctx.input.moveX, ctx.input.moveY, query.headingYawRateCw,
@@ -1968,26 +1984,14 @@ namespace OSF::Locomotion::Animation
 							blendDur = curClipPtr->isLoop ? 0.16f : 0.115f;
 						}
 						const auto& entryMf = db.frames[nextClip.startFrameIndex + match.localFrame];
-						float entryVelDot = 1.0f;
-						if (!combatMode && nextClip.isStart && hasMoveIntent) {
-							const float tVx = trajectory.SmoothedVelX();
-							const float tVy = trajectory.SmoothedVelY();
-							const float tSpd = Math::FastHypot(tVx, tVy);
-							if (tSpd > 0.25f) {
-								const float desYaw = Math::Wrap2Pi(ctx.cameraYawRad + std::atan2(ctx.input.moveX, ctx.input.moveY));
-								entryVelDot = std::clamp((tVx * std::sin(desYaw) + tVy * std::cos(desYaw)) / tSpd, -1.0f, 1.0f);
-							}
-						}
+						const float entryVelDot = !combatMode && nextClip.isStart ? velDotDesired : 1.0f;
 						const float standTurnUrgency = std::max(
 							std::abs(query.camYawRateCw) / 2.20f,
 							std::abs(query.camErrCw) / 1.40f);
 						const bool useDistMatchedStopEntry =
 							nextClip.isStop && !nextClip.isMicroStep && !hasMoveIntent &&
 							query.predictedStopDistM >= 0.0f && nextClip.stopZeroSpeedFrame > 0u;
-						const float entryDesYaw = hasMoveIntent
-							? Math::Wrap2Pi(ctx.cameraYawRad + std::atan2(ctx.input.moveX, ctx.input.moveY))
-							: preVisualHeading;
-						const float entryRemTurnCw = Math::WrapPi(entryDesYaw - preVisualHeading);
+						const float entryRemTurnCw = Math::WrapPi(desiredWorldYaw - preVisualHeading);
 						const bool entryIsRefacePivot =
 							nextClip.isStart && nextClip.turnDir != 0 &&
 							(std::abs(entryRemTurnCw) > 0.30f || (match.localFrame < 14u && query.actualSpeedXY >= 0.08f));
@@ -2142,6 +2146,7 @@ namespace OSF::Locomotion::Animation
 			                             (ozzBlendTierFactor.size() == static_cast<std::size_t>(clips.skeleton->num_soa_joints()));
 			{
 				OSF_PERF_SCOPE(Telemetry::PerfStage::kDriverOzzSampleSlots);
+				const bool interrupted = blendStack.ActiveCount() > 2;
 				for (std::size_t slotIdx = 0; slotIdx < BlendStack::kMaxSlots; ++slotIdx) {
 					const auto& slot = slots[slotIdx];
 					const float effectiveSlotWeight = useBlendProfile ? std::max(slot.weight, slot.upperWeight) : slot.weight;
@@ -2149,7 +2154,7 @@ namespace OSF::Locomotion::Animation
 					const auto pair = slot.ResolveClips(db);
 					if (!pair) return nullptr;
 					if (effectiveSlotWeight <= 1e-4f) continue;
-					if (!SampleClipIntoSoa(slotIdx, slot.poseIndex, slot.localTimeSec, slotSoa[slotIdx])) {
+					if (!SampleClipIntoSoa(slotIdx, slot.poseIndex, slot.localTimeSec, interrupted, slotSoa[slotIdx])) {
 						return nullptr;
 					}
 					blendLayers[sampledCount].transform = ozz::make_span(slotSoa[slotIdx]);
@@ -2205,9 +2210,6 @@ namespace OSF::Locomotion::Animation
 
 			// 6. TurnPhaseMatcher + Per-Slot Dynamic PlayRate + SmoothMover root-motion publication.
 			const bool hasMoveInput = hasMoveIntent;
-			const float desiredWorldYaw = hasMoveInput
-				? Math::Wrap2Pi(ctx.cameraYawRad + std::atan2(ctx.input.moveX, ctx.input.moveY))
-				: preVisualHeading;
 			out.hasMoveInput = hasMoveInput;
 			out.desiredWorldYaw = desiredWorldYaw;
 			out.effectiveReversal = effectiveReversal;
@@ -2218,12 +2220,6 @@ namespace OSF::Locomotion::Animation
 			const std::uint32_t turnExitFrame = activeClip.isTurn
 				? Matching::MotionMatcher::TurnExitFrame(activeClip, query)
 				: 44u;
-			const float trajVx = trajectory.SmoothedVelX();
-			const float trajVy = trajectory.SmoothedVelY();
-			const float trajSpd = Math::FastHypot(trajVx, trajVy);
-			const float velDotDesired = (trajSpd > 0.25f && hasMoveInput)
-				? std::clamp((trajVx * std::sin(desiredWorldYaw) + trajVy * std::cos(desiredWorldYaw)) / trajSpd, -1.0f, 1.0f)
-				: 1.0f;
 			const float remDesiredTurnCw = Math::WrapPi(query.crouchPivotHeading.value_or(desiredWorldYaw) - preVisualHeading);
 
 			const auto* turnSlot = blendStack.PrimarySlot();
@@ -3718,6 +3714,7 @@ namespace OSF::Locomotion::Animation
 		const int numJoints = hClips.NumJoints();
 		const auto numSoaJoints = static_cast<std::size_t>(hClips.skeleton->num_soa_joints());
 		for (auto& ctx : m_impl->samplingCtxs) ctx.Resize(numJoints);
+		m_impl->sampleCache.Resize(numSoaJoints);
 		for (auto& soa : m_impl->slotSoa) soa.resize(numSoaJoints);
 		for (auto& jw : m_impl->slotJointWeights) jw.assign(numSoaJoints, ozz::math::simd_float4::one());
 		m_impl->ozzJointBlendTier.assign(static_cast<std::size_t>(numJoints), 0u);
@@ -4027,6 +4024,7 @@ namespace OSF::Locomotion::Animation
 		const auto* next = combat ? selected.combat : selected.holstered;
 		if (!bank.SelectVariant(next)) return false;
 		for (auto& cursor : m_impl->samplingCtxs) cursor.Invalidate();
+		m_impl->sampleCache.Clear();
 		if (combat) RefreshCombatIdle();
 		REX::DEBUG("[Locomotion] Animation pack transition (bank={}, sex={}, suit={}, drawn={}, lowG={}, surface={}, primary={:08X}, type={})",
 			combat ? "combat" : "holstered", static_cast<unsigned>(state.player), state.spacesuit, state.weaponDrawn,
@@ -4049,6 +4047,7 @@ namespace OSF::Locomotion::Animation
 		Movement::Directional::SetSlideHeadingLock(false);
 		PackEquipment::Reset();
 		m_impl->binding.Invalidate();
+		m_impl->sampleCache.Clear();
 		m_impl->trajectory.Reset();
 		m_impl->stopRotation = {};
 		m_impl->wall.Reset();
@@ -4480,8 +4479,7 @@ namespace OSF::Locomotion::Animation
 				float sampleT = m_impl->localTimeSec + clampedDt * m_impl->playRate;
 				const float dur = curC.DurationSec();
 				if (curC.isLoop && dur > 1e-4f) {
-					sampleT = std::fmod(sampleT, dur);
-					if (sampleT < 0.0f) sampleT += dur;
+					sampleT = Math::WrapPeriod(sampleT, dur);
 				}
 				const std::uint32_t cf = static_cast<std::uint32_t>(std::clamp<int>(
 					static_cast<int>(std::lround(sampleT * curC.fps)),
@@ -4577,7 +4575,7 @@ namespace OSF::Locomotion::Animation
 
 			const bool externalMoveYield = leaseYieldMovement || extDriveActive || ctx.isGravDashing || ctx.isExternalGlide;
 			SlideStepResult slideStep{};
-			if (!nativeSlide && activeBank.slide.IsConfigured()) {
+			if (!nativeSlide && activeBank.slide.IsConfigured() && activeBank.slide.NeedsUpdate(ctx.isSliding)) {
 				SlideInput slideIn{};
 				slideIn.dt = clampedDt;
 				slideIn.isSliding = ctx.isSliding;

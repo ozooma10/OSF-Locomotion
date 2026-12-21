@@ -1,4 +1,5 @@
 #include "Animation/BlendStack.h"
+#include "Animation/BlendSampleCache.h"
 #include "Animation/ClipLoader.h"
 #include "Animation/FootLockIK.h"
 #include "Animation/PoseWarping.h"
@@ -62,6 +63,42 @@ namespace
 			}
 		}
 		return -1;
+	}
+
+	void TestInterruptedSampleParity(const ClipLibrary& lib)
+	{
+		const int joints = lib.NumJoints();
+		const auto count = static_cast<std::size_t>(lib.skeleton->num_soa_joints());
+		BlendSampleCache cache;
+		cache.Resize(count);
+		std::vector<ozz::math::SoaTransform> expected(count), actual(count);
+		ozz::animation::SamplingJob::Context reference(joints), first(joints), second(joints), empty;
+		std::size_t samples = 0;
+		for (const auto& animation : lib.animations) {
+			if (!animation) continue;
+			ozz::animation::SamplingJob job;
+			job.animation = animation.get();
+			// Alternate slots, reverse the cursor and distinguish adjacent float times.
+			for (float ratio : { 0.f, .4f, .7f, .4f, std::nextafter(.4f, 1.f), 1.f, 1.f, .4f, 0.f }) {
+				job.context = &reference;
+				job.ratio = ratio;
+				job.output = ozz::make_span(expected);
+				Check(job.Run(), "Reference Ozz sample succeeds");
+				job.context = samples % 2 ? &first : &second;
+				job.output = ozz::make_span(actual);
+				Check(cache.Sample(job, true), "Interrupted Ozz sample succeeds");
+				Check(std::memcmp(expected.data(), actual.data(), count * sizeof(actual[0])) == 0,
+					"Cached sample matches the full unwarped pose byte for byte");
+				// Per-slot postprocessing must never mutate a retained pose.
+				actual[0] = {};
+				++samples;
+			}
+			job.context = &empty;
+			Check(!cache.Sample(job, true), "A cached pose cannot hide an invalid sampling context");
+			if (samples % 90 == 0) cache.Clear();
+		}
+		Check(samples > 1000, "Exercise the full holstered bank and cache eviction");
+		std::printf("Compared %zu interrupted raw Ozz samples against uncached output.\n", samples);
 	}
 
 	void SamplePose(
@@ -1390,6 +1427,7 @@ int main()
 	aoLib.BindSkeleton(jointNames);
 	Check(leanLib.IsReady() && aoLib.IsReady(), "Bind .mmlp and .mmao additive libraries to skeleton");
 
+	TestInterruptedSampleParity(lib);
 	TestInterruptedTurnInfluenceAndDeviation(db, lib, byName);
 	TestArcAndStrafeInterruptions(db);
 	TestTrajectoryVsSmoothMoverAgreement(db);

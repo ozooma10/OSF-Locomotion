@@ -228,6 +228,7 @@ namespace
 	{
 		SlideController ctrl;
 		ctrl.Configure(hDb);
+		Check(!ctrl.NeedsUpdate(false) && ctrl.NeedsUpdate(true), "Dormant slide wakes on the first native sliding tick");
 
 		SlideInput in{};
 		in.dt = 1.0f / 60.0f;
@@ -255,6 +256,7 @@ namespace
 			curTime += in.dt * step.playRate;
 		}
 		Check(reachedLoop, "Sustained long slide transitions cleanly from kInto to kLoop");
+		Check(ctrl.NeedsUpdate(false), "A falling native slide edge still advances into the authored exit");
 
 		// Exit from Loop -> Out_Moving_Crouch -> natural completion -> justFinishedSlideExit.
 		in.isSliding = false;

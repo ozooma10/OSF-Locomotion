@@ -206,6 +206,13 @@ namespace OSF::Locomotion::Animation
 		[[nodiscard]] std::size_t SlideClipCount() const noexcept { return m_slideClipCount; }
 		[[nodiscard]] SlidePhase Phase() const noexcept { return m_phase; }
 		[[nodiscard]] bool IsActive() const noexcept { return m_phase != SlidePhase::kInactive; }
+		// A fresh controller returns the default result until the first sliding
+		// tick. After a slide, keep advancing any exit clocks and pitch decay.
+		[[nodiscard]] bool NeedsUpdate(bool sliding) const noexcept
+		{
+			return sliding || IsActive() || m_needsClipRefresh || m_slopePitchRad != 0.f ||
+			       m_slideElapsedSec != 0.f || m_exitElapsedSec != 0.f;
+		}
 		[[nodiscard]] bool IsSliding() const noexcept
 		{
 			return m_phase == SlidePhase::kInto || m_phase == SlidePhase::kLoop;

@@ -39,18 +39,24 @@ namespace OSF::Locomotion::Math
 		return std::sqrt(x * x + y * y);
 	}
 
+	// Most angles and loop clocks are already within one period. Keep fmod
+	// for wraps (including signed zero at exact negative multiples).
+	[[nodiscard]] inline float WrapPeriod(float value, float period) noexcept
+	{
+		float r = std::abs(value) < period ? value : std::fmod(value, period);
+		if (r < 0.0f) r += period;
+		return r;
+	}
+
 	[[nodiscard]] inline float WrapPi(float rad) noexcept
 	{
-		float r = std::fmod(rad + kPi, kTwoPi);
-		if (r < 0.0f) r += kTwoPi;
-		return r - kPi;
+		// Retain the rounding of the original add/subtract around zero.
+		return WrapPeriod(rad + kPi, kTwoPi) - kPi;
 	}
 
 	[[nodiscard]] inline float Wrap2Pi(float rad) noexcept
 	{
-		float r = std::fmod(rad, kTwoPi);
-		if (r < 0.0f) r += kTwoPi;
-		return r;
+		return WrapPeriod(rad, kTwoPi);
 	}
 
 	// Exact zero-overshoot exponential half-life decay factor in (0, 1].

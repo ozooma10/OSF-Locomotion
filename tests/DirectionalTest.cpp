@@ -10,7 +10,9 @@
 #include "Movement/SmoothMover.h"
 #include "Movement/SlideCoverGuard.h"
 
+#include <bit>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 
 namespace
@@ -30,6 +32,28 @@ namespace
 	bool Near(float a, float b, float eps = 1e-3f)
 	{
 		return std::abs(a - b) <= eps;
+	}
+
+	void TestWrapParity()
+	{
+		namespace M = OSF::Locomotion::Math;
+		auto reference = [](float x, float period) {
+			float rem = std::fmod(x, period);
+			return rem < 0.f ? rem + period : rem;
+		};
+		auto bits = [](float value) { return std::bit_cast<std::uint32_t>(value); };
+		auto verify = [&](float x) {
+			Check(bits(M::WrapPi(x)) == bits(reference(x + M::kPi, M::kTwoPi) - M::kPi),
+				"Signed yaw retains offset rounding");
+			Check(bits(M::Wrap2Pi(x)) == bits(reference(x, M::kTwoPi)), "Absolute yaw wraps exactly");
+			Check(bits(M::WrapPeriod(x, .85f)) == bits(reference(x, .85f)), "Loop clock wraps exactly");
+		};
+		for (float edge : { -M::kTwoPi, -M::kPi, -.85f, -0.f, 0.f, .85f, M::kPi, M::kTwoPi }) {
+			verify(edge);
+			verify(std::nextafter(edge, -10.f));
+			verify(std::nextafter(edge, 10.f));
+		}
+		for (int i = -4096; i <= 4096; ++i) verify(i * .017f);
 	}
 
 	void TestGroundPosition()
@@ -2694,6 +2718,7 @@ namespace
 
 int main()
 {
+	TestWrapParity();
 	TestHudNotices();
 	for (unsigned mask = 0; mask < 32; ++mask) {
 		int calls = 0;

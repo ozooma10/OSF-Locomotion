@@ -359,8 +359,7 @@ namespace OSF::Locomotion::Animation
 				s.localTimeSec += dt * s.playRate * s.fadeRateScale;
 				if (s.isLoop) {
 					if (s.durationSec > 1e-4f) {
-						s.localTimeSec = std::fmod(s.localTimeSec, s.durationSec);
-						if (s.localTimeSec < 0.0f) s.localTimeSec += s.durationSec;
+						s.localTimeSec = Math::WrapPeriod(s.localTimeSec, s.durationSec);
 					}
 				} else if (s.localTimeSec > s.durationSec) {
 					s.localTimeSec = s.durationSec;
@@ -521,7 +520,7 @@ namespace OSF::Locomotion::Animation
 					const float uLower = (s.fadeDuration > 1e-5f) ? std::clamp(s.fadeElapsed / s.fadeDuration, 0.0f, 1.0f) : 1.0f;
 					const float uUpper = (s.upperFadeDuration > 1e-5f) ? std::clamp(s.fadeElapsed / s.upperFadeDuration, 0.0f, 1.0f) : 1.0f;
 					const float kLower = BlendWeight(s.curve, uLower);
-					const float kUpper = BlendWeight(s.curve, uUpper);
+					const float kUpper = s.upperFadeDuration == s.fadeDuration ? kLower : BlendWeight(s.curve, uUpper);
 					const float kRoot = (s.rootFadeDuration == s.fadeDuration) ? kLower :
 						Math::QuinticSmoothstep(std::clamp(s.fadeElapsed / s.rootFadeDuration, 0.0f, 1.0f));
 					s.rootWeight = remRoot * kRoot;
