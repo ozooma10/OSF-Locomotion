@@ -36,3 +36,27 @@ function use_locomotion_core_library()
         remove_files(core_root_path(src))
     end
 end
+
+-- Config preset/INI compilation units depend on OSF_LOCOMOTION_DEV_TELEMETRY
+-- (UserOptions default hotkeys differ between dev and release builds).
+-- Plugin targets compile them directly via src/**.cpp with their own flavor define;
+-- offline tests and benchmarks link the flavor-matched static library below.
+local kConfigSources = {
+    "src/Config/FeelPresets.cpp",
+    "src/Config/ConfigIniParser.cpp",
+}
+
+local function add_config_library(name, dev_telemetry)
+    target(name)
+        set_kind("static")
+        set_default(false)
+        add_defines("NOMINMAX", "WIN32_LEAN_AND_MEAN", "OSF_LOCOMOTION_DEV_TELEMETRY=" .. tostring(dev_telemetry))
+        add_includedirs(core_root_path("src"), core_root_path("include"), {public = true})
+        for _, src in ipairs(kConfigSources) do
+            add_files(core_root_path(src))
+        end
+    target_end()
+end
+
+add_config_library("osf-locomotion-config", 0)
+add_config_library("osf-locomotion-config-dev", 1)

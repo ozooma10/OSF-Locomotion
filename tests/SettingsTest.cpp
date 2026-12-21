@@ -1,3 +1,4 @@
+#include "Config/LocomotionConfig.h"
 #include "Config/SettingsInput.h"
 
 #include <nlohmann/json.hpp>

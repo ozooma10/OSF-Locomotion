@@ -1,0 +1,181 @@
+#pragma once
+
+// Lightweight user-facing configuration types, numeric bounds tables, and
+// OSF Settings update payloads shared between INI parsing, SettingsBridge,
+// and FeelProfile resolution.
+
+#include "BuildConfig.h"
+#include "Movement/DirectionalMath.h"
+
+#include <algorithm>
+#include <cstdint>
+#include <optional>
+#include <ranges>
+#include <string_view>
+
+namespace OSF::Locomotion::Config
+{
+	enum class FeelPreset : std::uint8_t
+	{
+		kSmooth = 0,  // Weighted
+		kNatural = 1, // Natural (default)
+		kSnappy = 2,  // Snappy
+	};
+
+	enum class SpeedProfile : std::uint8_t
+	{
+		kMatched = 0,    // 1.69 / 3.83 / 5.98 m/s (UE 5.8 GASP mocap authored, default)
+		kFastSprint = 1, // 1.69 / 3.83 / 7.75 m/s (matched walk & jog, vanilla sprint)
+		kVanilla = 2,    // 1.09 / 5.00 / 7.75 m/s (vanilla Starfield travel speeds)
+		kCustom = 3,
+	};
+
+	struct CustomSpeeds
+	{
+		float walk = Movement::kWalkSpeedMps;
+		float jog = Movement::kJogSpeedMps;
+		float sprint = Movement::kSprintSpeedMps;
+		bool operator==(const CustomSpeeds&) const = default;
+	};
+
+	struct MovementPercentages
+	{
+		float acceleration = 100;
+		float stopDistance = 100;
+		float turnResponse = 100;
+		float sprintTurn = 100;
+		bool operator==(const MovementPercentages&) const = default;
+	};
+
+	// Fields shared by the saved inputs and each resolved snapshot.
+	struct UserOptions
+	{
+		FeelPreset              preset = FeelPreset::kNatural;
+		SpeedProfile            speedProfile = SpeedProfile::kMatched;
+		bool                    enabled = true;
+		bool                    enableDirectional = true; // OSF 360° directional + SmoothMover (pose remains independent)
+		bool                    enableLoweredWeapon360 = true; // Free 360° exploration while carrying a relaxed/lowered weapon
+		bool                    enableMotionMatching = true;
+		bool                    enableCombatLocomotion = true;
+		bool                    slideAnimations = true;
+		bool                    jumpAnimations = true;
+		bool                    wallBracing = true;
+		CustomSpeeds            customSpeeds{};
+		std::optional<float>    walkSpeedOverrideMps{};  // unset = auto-driven by speedProfile
+		float                   armCarriageDeg = 0.0f;    // signed user arm spread (-6..+6 deg)
+		static constexpr std::int32_t kDefaultLocomotionToggleVk = Build::kDevTelemetry ? 0x75 : 0; // F6 in dev, unbound in release
+		static constexpr std::int32_t kDefaultRecordToggleVk     = Build::kDevTelemetry ? 0x76 : 0; // F7 in dev, disabled in release
+		static constexpr std::int32_t kDefaultMarkerVk           = Build::kDevTelemetry ? 0x77 : 0; // F8 in dev, disabled in release
+		static constexpr std::int32_t kDefaultPresetToggleVk     = Build::kDevTelemetry ? 0x77 : 0; // F8 in dev, unbound in release
+		std::int32_t            locomotionToggleVk = kDefaultLocomotionToggleVk;
+		std::int32_t            recordToggleVk = kDefaultRecordToggleVk;
+		std::int32_t            markerVk = kDefaultMarkerVk;
+		std::int32_t            recentVk = 0; // Only buffer when enabled by the development INI.
+		std::int32_t            presetToggleVk = kDefaultPresetToggleVk;
+
+		bool operator==(const UserOptions&) const = default;
+	};
+
+	struct BodyPercentages
+	{
+		static constexpr int kMaxWeightTransfer = 105;
+
+		float weightTransfer = 100.0f;
+		float slopePosture = 100.0f;
+		float suitClearance = 100.0f;
+		float turnLean = 100.0f;
+		float accelLean = 100.0f;
+		float cameraLook = 100.0f;
+
+		bool operator==(const BodyPercentages&) const = default;
+	};
+
+	template <class Group>
+	struct NumericSetting
+	{
+		const char* key;
+		std::string_view ini;
+		float Group::* field;
+		double min;
+		double max;
+
+		[[nodiscard]] bool Accepts(double value) const noexcept { return value >= min && value <= max; }
+	};
+
+	inline constexpr NumericSetting<CustomSpeeds> kSpeedSettings[]{
+		{ "locomotion.customWalkMps", "customwalkmps", &CustomSpeeds::walk, 0.70, 1.90 },
+		{ "locomotion.customJogMps", "customjogmps", &CustomSpeeds::jog, 3.50, 5.40 },
+		{ "locomotion.customSprintMps", "customsprintmps", &CustomSpeeds::sprint, 5.75, 10.00 },
+	};
+	static_assert(kSpeedSettings[0].max < kSpeedSettings[1].min && kSpeedSettings[1].max < kSpeedSettings[2].min);
+
+	inline constexpr NumericSetting<MovementPercentages> kMovementSettings[]{
+		{ "locomotion.accelerationPct", "accelerationpct", &MovementPercentages::acceleration, 85, 115 },
+		{ "locomotion.stopDistancePct", "stopdistancepct", &MovementPercentages::stopDistance, 95, 120 },
+		{ "locomotion.turnResponsePct", "turnresponsepct", &MovementPercentages::turnResponse, 85, 115 },
+		{ "locomotion.sprintTurnPct", "sprintturnpct", &MovementPercentages::sprintTurn, 90, 110 },
+	};
+
+	inline constexpr NumericSetting<BodyPercentages> kBodySettings[]{
+		{ "locomotion.suitClearancePct", "suitclearancepct", &BodyPercentages::suitClearance, 75, 125 },
+		{ "locomotion.turnLeanPct", "turnleanpct", &BodyPercentages::turnLean, 0, 125 },
+		{ "locomotion.accelLeanPct", "accelleanpct", &BodyPercentages::accelLean, 0, 125 },
+		{ "locomotion.weightTransferPct", "weighttransferpct", &BodyPercentages::weightTransfer, 0, BodyPercentages::kMaxWeightTransfer },
+		{ "locomotion.slopePosturePct", "slopeposturepct", &BodyPercentages::slopePosture, 0, 125 },
+		{ "locomotion.cameraLookPct", "cameralookpct", &BodyPercentages::cameraLook, 0, 100 },
+	};
+
+	struct IniIssues
+	{
+		bool general = false;
+		bool tuning = false;
+	};
+
+	// A callback supplies only the fields read successfully. Missing keys keep
+	// their previous values, including a session-only shortcut selection.
+	struct SettingsUpdate
+	{
+		std::optional<FeelPreset>          preset;
+		std::optional<SpeedProfile>        speedProfile;
+		std::optional<bool>                enabled;
+		std::optional<bool>                directional;
+		std::optional<bool>                loweredWeapon360;
+		std::optional<bool>                motionMatching;
+		std::optional<bool>                combatLocomotion;
+		std::optional<double>              armCarriageDeg;
+		std::optional<BodyPercentages>     body;
+		std::optional<bool>                slideAnimations;
+		std::optional<bool>                jumpAnimations;
+		std::optional<bool>                wallBracing;
+		std::optional<CustomSpeeds>        customSpeeds;
+		std::optional<MovementPercentages> movement;
+
+		[[nodiscard]] static bool ValidArm(double degrees) noexcept
+		{
+			return degrees >= -6.0 && degrees <= 6.0;
+		}
+
+		[[nodiscard]] bool Valid() const noexcept
+		{
+			const auto valid = [](const auto& settings, const auto& group) {
+				return !group || std::ranges::all_of(settings, [&](const auto& setting) {
+					const float v = (*group).*setting.field;
+					return v >= static_cast<float>(setting.min) && v <= static_cast<float>(setting.max);
+				});
+			};
+			return (!preset || *preset <= FeelPreset::kSnappy) &&
+				(!speedProfile || *speedProfile <= SpeedProfile::kCustom) &&
+				(!armCarriageDeg || ValidArm(*armCarriageDeg)) &&
+				valid(kBodySettings, body) && valid(kMovementSettings, movement) && valid(kSpeedSettings, customSpeeds);
+		}
+	};
+
+	[[nodiscard]] constexpr FeelPreset NextPreset(FeelPreset preset) noexcept
+	{
+		switch (preset) {
+		case FeelPreset::kSmooth: return FeelPreset::kNatural;
+		case FeelPreset::kNatural: return FeelPreset::kSnappy;
+		default: return FeelPreset::kSmooth;
+		}
+	}
+}

@@ -1,7 +1,9 @@
 #pragma once
 
-#include "Config/LocomotionConfig.h"
+#include "Config/LocomotionOptions.h"
 #include "Config/SettingsBridge.h"
+
+#include <string>
 
 namespace OSF::Locomotion::Config
 {

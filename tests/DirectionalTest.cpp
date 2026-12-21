@@ -1,3 +1,4 @@
+#include "Animation/ArmClearance.h"
 #include "Config/LocomotionConfig.h"
 #include "Input/InputBindings.h"
 #include "State/HudNotices.h"

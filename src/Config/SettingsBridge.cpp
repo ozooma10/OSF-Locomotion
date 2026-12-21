@@ -1,4 +1,5 @@
 #include "Config/SettingsBridge.h"
+#include "Config/LocomotionConfig.h"
 #include "Config/OSFSettings.h"
 #include "Config/SettingsInput.h"
 #include "State/InterOp.h"
