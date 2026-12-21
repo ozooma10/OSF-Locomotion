@@ -1,10 +1,10 @@
-# Character Bus v1
+# OSF Locomotion API v1
 
 Use [LocomotionAPI.h](../include/OSF/LocomotionAPI.h) to read player state, control movement and work with the third-person player pose. Use [pose stages](#choose-a-pose-stage) for ordered edits and [compose callbacks](#compose-callbacks) for the last local edits or the resulting world transforms.
 
 ## Read player state
 
-Add `include` to your include path. Request the table once after SFSE startup and cache it. The same table provides every bus feature. A missing DLL, missing export or mismatched v1 table makes the bus unavailable.
+Add `include` to your include path. Request the `OSFLocomotionAPIv1` table once after SFSE startup and cache it. The table contains every API function. If the DLL or export is missing or the table fails validation, the API is unavailable.
 
 ```cpp
 #include <Windows.h>
@@ -30,7 +30,7 @@ bool ReadPlayer(const OSFLocomotionAPIv1* api, OSFLocomotionBlackboardV1& state)
 }
 ```
 
-The version is the integer `1`. Set `structSize` to the full size of each request or output structure. The bus rejects mismatched sizes. `GetPlayerBlackboard` returns false until the first player update after startup or a world reset.
+The version is the integer `1`. Set `structSize` to the full size of each request or output structure. The API rejects mismatched sizes. `GetPlayerBlackboard` returns false until the first player update after startup or a world reset.
 
 - Positions use meters and velocities use m/s. Z points up. Heading increases clockwise from +Y in radians, so forward is `(sin H, cos H)`. `visualHeadingRad` reports the live visual body facing after root-offset lag.
 - `inputMoveX` and `inputMoveY` are camera-relative, from −1 to 1. Positive values mean right and forward. Check `inputFlags` for actions.
@@ -110,7 +110,7 @@ void UpdateNpcGaze(const OSFLocomotionAPIv1* api, OSFLookTargetHandle& handle,
 
 ## Exclusive full-body actions
 
-Use one action token for the player's full-body pose, optional movement drive and blend settings. Other plugins can still observe the player and run pose callbacks. Every writer must respect ownership. The bus cannot prevent a plugin from directly writing to a rig.
+Use one action token for the player's full-body pose, optional movement drive and blend settings. Other plugins can still observe the player and run pose callbacks. Every writer must respect ownership. The API cannot prevent a plugin from directly writing to a rig.
 
 | Priority constant after `kOSFActionPriority_` | Value | Example |
 | --- | ---: | --- |
@@ -130,9 +130,9 @@ Only these five values are valid. A different owner with higher priority replace
 
 ### Interruptions
 
-The bus removes the old pose flags, drive and blend hints together. It sends the former owner one notification for preemption, timeout, world reset or a blocking scene. Expiry is observed on the next bus check. Voluntary release and unregister are silent. Unregistering can suppress a pending delivery.
+Locomotion removes the old pose flags, drive and blend hints together. It sends the former owner one notification for preemption, timeout, world reset or a blocking scene. Locomotion detects expiry the next time it checks the action. Voluntary release and unregister are silent. Unregistering can suppress a pending delivery.
 
-Callbacks run outside the bus lock on the thread observing the change, possibly inside a call your plugin made. A notification includes the retired token, reason, old priority and preempting priority (zero for other reasons). Use a token check so a delayed event cannot cancel a newer action. Avoid engine calls and locks in this callback. Clear local playback and IK state in your next pose update.
+Callbacks run outside the internal lock on the thread observing the change, possibly inside a call your plugin made. A notification includes the retired token, reason, old priority and preempting priority (zero for other reasons). Use a token check so a delayed event cannot cancel a newer action. Avoid engine calls and locks in this callback. Clear local playback and IK state in your next pose update.
 
 ```cpp
 #include <atomic>
@@ -149,7 +149,7 @@ Pass the address of a long-lived atomic token to `RegisterActionOwner` for this 
 
 ### Cooperative leases and independent drives
 
-Existing independent drives and leases covered by `OSF_ACTION_CONFLICTING_LEASES` block exclusive acquisition. These cover movement and any pose region. While an action is active the bus rejects conflicting leases, lease changes and independent drives, and ignores standalone blend hints.
+Existing independent drives and leases covered by `OSF_ACTION_CONFLICTING_LEASES` block exclusive acquisition. These cover movement and any pose region. While an action is active, the API rejects conflicting leases, lease changes and independent drives, and ignores standalone blend hints.
 
 A **lease** asks Locomotion to yield specific controls. For example, call the following helper on each update while providing head tracking. Start with a zero handle and write the pose only if the call succeeds.
 
@@ -187,7 +187,7 @@ Resolve joints with `FindBoneRigIndex` after a model change. Each `rigLocalTrans
 
 ## Compose callbacks
 
-Starfield combines each bone's local transform with its parents' transforms to calculate its position and orientation in the world. This is **composition**. All three pose stages run before it. Use `RegisterComposeCallbacks` on the same bus table when you need the pose immediately before or after this calculation.
+Starfield combines each bone's local transform with its parents' transforms to calculate its position and orientation in the world. This is **composition**. All three pose stages run before it. Use `RegisterComposeCallbacks` on the same API table when you need the pose immediately before or after this calculation.
 
 For example, a footprint mod can read gait and resolve ankle and toe indices at stage 200. In post-compose it copies the world positions of those bones. The ankle locates the print and the direction from ankle to toe orients it.
 
@@ -219,6 +219,6 @@ Use `RegisterGraphEventListener` with `kOSFGraphEvent_Notify` for incoming trigg
 
 Callbacks run synchronously. Avoid blocking, throwing or retaining pointers. Pose stages can repeat within a frame and while paused. On these passes Locomotion rechecks leases after stage 50 and only replays cached joints it still owns. Advance your clip once per simulation tick and skip paused passes (`extFlags & kOSFBBExt_Paused`).
 
-`UnregisterPoseLayer`, `UnregisterGraphEventListener` and `UnregisterActionOwner` prevent new calls, including later calls in the same dispatch. Outside a Bus callback they wait for active calls to finish. Release any locks your callback needs before unregistering.
+`UnregisterPoseLayer`, `UnregisterGraphEventListener` and `UnregisterActionOwner` prevent new calls, including later calls in the same dispatch. Outside an API callback, they wait for active calls to finish. Release any locks your callback needs before unregistering.
 
-Inside a Bus callback, removal returns immediately to allow self-removal. Keep the handle and call unregister again outside the callback before freeing the context or unloading the DLL.
+Inside an API callback, removal returns immediately to allow self-removal. Keep the handle and call unregister again outside the callback before freeing the context or unloading the DLL.

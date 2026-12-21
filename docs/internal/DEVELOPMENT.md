@@ -1,6 +1,6 @@
 # Development
 
-Start with the [player guide](../../README.md), [animation pack guide](../ANIMATION_PACKS.md) or [Character Bus](../LOCOMOTION_BUS_SPEC.md) for public behavior.
+Start with the [player guide](../../README.md), [animation pack guide](../ANIMATION_PACKS.md) or [OSF Locomotion API](../LOCOMOTION_BUS_SPEC.md) for public behavior.
 
 For changes to Locomotion itself, [build the plugin](#choose-a-build), run the [offline tests](WORKBENCH.md#offline-tests) and review the [packaging checklist](#before-packaging). The [first-person proposal](FIRST_PERSON_PLAN.md) covers future work.
 
@@ -64,7 +64,7 @@ Enable only one build in MO2. Development builds cache compiled clips in `%LOCAL
 
 See [animation packs](../ANIMATION_PACKS.md) for slot names, manifest examples and selection rules. Run `xmake pack-tool` to create `build/OSF Locomotion Pack Tool-<version>.zip`. Staging needs the generated holstered clips for the skeleton.
 
-[Base slots](../../tools/retarget_gasp/base_slots.py) pair a stable key with each source and loop flag. Both builders consume that order. [Catalog generation](../../tools/retarget_gasp/pack_catalog.py) checks uniqueness and emits the same table for the driver and packer. Preserve the keys when renaming sources. Append new clips to preserve indices for telemetry and the Character Bus. The MMDB and pack formats are unchanged.
+[Base slots](../../tools/retarget_gasp/base_slots.py) pair a stable key with each source and loop flag. Both builders consume that order. [Catalog generation](../../tools/retarget_gasp/pack_catalog.py) checks uniqueness and emits the same table for the driver and packer. Preserve the keys when renaming sources. Append new clips to preserve indices for telemetry and the OSF Locomotion API. The MMDB and pack formats are unchanged.
 
 [FolderBuilder](../../tools/pack/FolderBuilder.cpp) checks each GLB against the player skeleton, reads travel from `Root` and bakes the same features as [motion_features.py](../../tools/retarget_gasp/motion_features.py) at 30 fps. Keep the two in step. It estimates contacts from ankle height, enables warping while the clip travels and leaves entry windows unset. Subfolders become manifest shortcuts, so the rest of the build uses the manifest compiler.
 
@@ -90,7 +90,7 @@ Starfield's character controller moves the player and resolves collisions. OSF c
 | [Input](../../src/Input/InputObserver.cpp) and [movement](../../src/Movement/DirectionalController.cpp) | Read live bindings and camera direction. Resolve facing, speed limits, acceleration, braking and external movement requests. |
 | [Matching](../../src/Matching) | Predict the trajectory and score candidate frames using pose, foot contacts and travel. Match stops and pivots to the current motion. |
 | [Pose driver](../../src/Animation/LocomotionDriver.cpp) | Sample and blend clips, adapt the stride and posture, and plant feet. With a weapon drawn, leave upper-body aiming to Starfield. |
-| [Model update](../../src/Telemetry/TelemetryObserver.cpp) | Run the player pose driver before native composition, publish the Character Bus state and dispatch pose layers. This also runs in release builds. |
+| [Model update](../../src/Telemetry/TelemetryObserver.cpp) | Run the player pose driver before native composition, publish the player state through the OSF Locomotion API and dispatch pose layers. This also runs in release builds. |
 | [Footsteps](../../src/Audio/FootstepAudioBridge.cpp) | Align native footstep sounds with foot contacts and suppress duplicate steps. |
 | [Other plugins](../../src/State/InterOp.cpp) | Query Animation playback and register reset handlers. Compatible Animation versions own the shared model hook. Locomotion installs its own hook when running alone. |
 
@@ -154,7 +154,7 @@ Only the matching copy of input and velocity changes. A wall stop cannot drive t
 
 The 1.16.244.0 build uses CommonLibSF `befd1b3` and commonlib-shared `42aa243`. Recheck the following when either pin or the game changes.
 
-- The [startup handlers](../../src/main.cpp) require the verified 1.16.244.0 gameplay layout and loaded motion data before installing hooks. Input and compose stay in pass-through mode until the movement hooks succeed. A failed movement install disables the enabled sites in reverse order. The Character Bus waits for gameplay readiness before calling physics and audio.
+- The [startup handlers](../../src/main.cpp) require the verified 1.16.244.0 gameplay layout and loaded motion data before installing hooks. Input and compose stay in pass-through mode until the movement hooks succeed. A failed movement install disables the enabled sites in reverse order. The OSF Locomotion API waits for gameplay readiness before calling physics and audio.
 - Run the [offline hook check](WORKBENCH.md#offline-hook-check) after changing a binding, the runtime or either dependency. It checks the clean image and Address Library. Startup uses the named vtable IDs directly. The camera's untyped state slots still need a live type and state ID check before field access.
 - [EngineBindings.h](../../src/State/EngineBindings.h) uses the loaded v5 address table for optional capabilities. The pinned required-ID lookup can terminate on a missing entry. A missing native sneak query falls back to graph flags. The equipped weapon getter requires the verified Steam build, a mapped function and the game queue.
 - The 17 direct calls and 11 virtual slots use `REL::THook` and `REL::THookVFT`. Function-local hooks capture their predecessors after runtime and compose-owner selection. Direct and indirect branches retain their own destinations. The [movement installer](../../src/State/HookInstall.h) checks trampoline capacity before enabling the group.

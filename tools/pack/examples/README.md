@@ -64,7 +64,7 @@ For a shared set, map slots to clips under `default`. For one condition, use the
 | `weaponDrawn` | `true` includes lowered weapons and transitions while the native weapon state is nonzero. Use `false` for holstered. |
 | `weaponType` | One [weapon category](#weapon-types). Choose either `weaponType` or `equippedWeapon` per set. |
 | `equippedWeapon` | `"any"`, `"none"` or a base record such as `"Example.esm:001234"`. Unknown equipment matches none of these. |
-| `surface` | The active [Character Bus name](../../../docs/LOCOMOTION_BUS_SPEC.md#named-surfaces), such as `"DynamicMud.Deep"`. Case is ignored. |
+| `surface` | The active [surface name](../../../docs/LOCOMOTION_BUS_SPEC.md#named-surfaces) reported through the OSF Locomotion API, such as `"DynamicMud.Deep"`. Case is ignored. |
 
 For one specific weapon, use the plugin filename and 1–6 hex digits of its local record ID. For example, `"when": { "equippedWeapon": "Example.esm:001234", "weaponDrawn": true }` matches any instance of that weapon while drawn. The loader resolves full, medium and light plugins at startup. A missing plugin or out-of-range local ID disables only the affected set.
 

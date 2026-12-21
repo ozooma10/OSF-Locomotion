@@ -1,6 +1,6 @@
 #pragma once
 
-// OSF Locomotion Character Bus v1 for Starfield 1.16.244.0.
+// OSF Locomotion API v1 for Starfield 1.16.244.0.
 // Resolve OSF_RequestLocomotionAPI from OSF Locomotion.dll after SFSE startup.
 // Check OSF_IsLocomotionAPIv1 before using the table. Set structSize on every sized input.
 // See docs/LOCOMOTION_BUS_SPEC.md for a working example.
@@ -599,7 +599,7 @@ typedef struct OSFLocomotionAPIv1
 		OSFPoseLayerCallbackV1 a_callback,
 		void*                  a_userData);
 
-	// Stops new pose calls. Outside a Bus callback, also waits for active calls.
+	// Stops new pose calls. Outside an API callback, also waits for active calls.
 	// If removed inside a callback, unregister again outside it before freeing
 	// user data or unloading the DLL. Hold no locks needed by the callback.
 	void(__cdecl* UnregisterPoseLayer)(OSFPoseLayerHandle a_handle);
@@ -669,7 +669,7 @@ typedef struct OSFLocomotionAPIv1
 		void*                   a_userData);
 
 	// Same lifetime rules as UnregisterPoseLayer. Only an unregister outside
-	// Bus callbacks waits for all active calls before returning.
+	// API callbacks waits for all active calls before returning.
 	void(__cdecl* UnregisterGraphEventListener)(OSFGraphEventHandle a_handle);
 
 	// Emits a native surface-material Starfield footstep or jump/land sound event
@@ -692,7 +692,7 @@ typedef struct OSFLocomotionAPIv1
 
 	// --- 9. Exclusive full-body actions -------------------------------
 	// Register once. Interruptions can arrive on any calling thread, including
-	// during a bus call. Record the token without blocking or touching the rig.
+	// during an API call. Record the token without blocking or touching the rig.
 	OSFActionOwnerHandle(__cdecl* RegisterActionOwner)(
 		const char* a_ownerTag, OSFActionInterruptedCallbackV1 a_callback, void* a_userData);
 	// Cancels an owned action. Same drain rules as UnregisterPoseLayer.

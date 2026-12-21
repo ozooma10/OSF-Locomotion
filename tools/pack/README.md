@@ -33,7 +33,7 @@ Use one subfolder per condition. The tool reads only the first level of subfolde
 | `weaponDrawn`, `holstered` | Weapon drawn or put away |
 | `spacesuit` | A visible spacesuit |
 | `lowGravity` | Above 0.02 G and below 0.8 G |
-| `surface.Provider.State` | Named surface from a plugin using Character Bus v1 |
+| `surface.Provider.State` | Named surface from a plugin using the OSF Locomotion API v1 |
 
 For a named surface, put the set under `surface.DynamicMud.Deep/` if the provider reports `DynamicMud.Deep`. Use the provider's name with letters, digits, underscores or hyphens in dot-separated segments, up to 63 ASCII bytes. Case is ignored.
 

@@ -1,12 +1,12 @@
 # Adaptive first-person movement and actions in both views
 
-**Implementation proposal for Steam 1.16.244.0.** The starting points are OSF Locomotion `0d11577` and OSF Parkour `a376c4e`. The [README](../../README.md) and [Character Bus v1](../LOCOMOTION_BUS_SPEC.md) describe the current behavior.
+**Implementation proposal for Steam 1.16.244.0.** The starting points are OSF Locomotion `0d11577` and OSF Parkour `a376c4e`. The [README](../../README.md) and [OSF Locomotion API v1](../LOCOMOTION_BUS_SPEC.md) describe the current behavior.
 
 **Player goal.** Sprint from first person into third person and back. Speed should hold steady, steering should remain responsive, and releasing the controls in first person should bring the player to a predictable stop.
 
 **Framework goal.** Start a vault in one view and land in the other, with one takeoff, one landing and no camera kick. The add-on defines one maneuver. Each view presents the current phase of that maneuver.
 
-First [verify the gameplay update](#establish-a-reliable-gameplay-update). Then [Adaptive movement](#deliver-adaptive-movement-independently) and the [Character Bus extension](#extend-the-character-bus) can proceed independently. Use [Parkour](#migrate-osf-parkour) to test the API before freezing it. Apply the [acceptance checks](#acceptance-and-release) throughout.
+First [verify the gameplay update](#establish-a-reliable-gameplay-update). Then [Adaptive movement](#deliver-adaptive-movement-independently) and the [OSF Locomotion API extension](#extend-the-osf-locomotion-api) can proceed independently. Use [Parkour](#migrate-osf-parkour) to test the API before freezing it. Apply the [acceptance checks](#acceptance-and-release) throughout.
 
 ## Player controls
 
@@ -54,7 +54,7 @@ Keep a short-lived record of the world, tick, measured world velocity, gait, ana
 
 Only bridge a verified first-person ↔ third-person transition. During that interval, allow continuity for the last eligible controller and existing supported action, suppress new starts and keep checking gameplay locks. Bound the interval using observed switch duration. Unknown cameras, dialogue, photo mode, free flight, stale samples, teleport, death or a retired world must never replay an old command. Rebase from fresh observations after a discontinuity. Vanilla mode hands movement back immediately.
 
-## Extend the Character Bus
+## Extend the OSF Locomotion API
 
 Extend [LocomotionAPI.h](../../include/OSF/LocomotionAPI.h), [CharacterBusCore.h](../../src/API/CharacterBusCore.h) and [CharacterBus.cpp](../../src/API/CharacterBus.cpp) together. Keep the existing pose stages, independent drives, leases and blackboard semantics intact. Give the new gameplay snapshot its own type and storage so a late compose cannot overwrite it.
 
@@ -84,7 +84,7 @@ Define a view-loss interruption reason for new requests only. Apply the existing
 
 ## Migrate OSF Parkour
 
-Make these changes in the sibling **OSF Parkour** repository. Its current `include/OSF/LocomotionAPI.h` uses Character Bus v1. In `src/Runtime/ParkourDriver.cpp`, `OnActionOverride` requires a writable rig, advances traversal and submits an independent lease and drive. Stage 100 observes foot phase. `src/Core/TraversalChooser.h` rejects first-person starts, releases mantle takeover and aborts on a view change. Removing those checks alone would leave movement dependent on model updates.
+Make these changes in the sibling **OSF Parkour** repository. Its current `include/OSF/LocomotionAPI.h` uses the OSF Locomotion API v1. In `src/Runtime/ParkourDriver.cpp`, `OnActionOverride` requires a writable rig, advances traversal and submits an independent lease and drive. Stage 100 observes foot phase. `src/Core/TraversalChooser.h` rejects first-person starts, releases mantle takeover and aborts on a view change. Removing those checks alone would leave movement dependent on model updates.
 
 1. **Prove third-person parity first.** Pin the new SDK header and negotiate capabilities at attachment. With a compatible host, register a gameplay listener and one action owner. With no host or an incompatible table stay dormant. Select exactly one simulation path. Unwind partial registrations on failure.
 2. **Move the simulation.** Run `ParkourStateMachine::Step`, `TraversalScanner`, `TraversalChooser` and `MotionWarper` from gameplay data. Key duplicate rejection to the new step ID. Keep Jump and graph-event deduplication, trigger buffering and throttled airborne catch scans. Test the existing one-frame drive lead against the new dispatch order and remove any duplicated lead. Use current stage 100 foot data only when fresh and from the same model. Otherwise use the chooser's existing no-foot-data path.
@@ -117,8 +117,8 @@ Use the independent trace to trigger switches at calibrated positions along the 
 | PK-01 · Traverse | Build the private `OSFParkourGym.esm` with Parkour's `tools/build_gym/build_parkour_gym.py`. Use the center lane hurdle, crate and climb, then left lane drop vault and catch. Require the expected landing surface, recovery of control, one start and one finish. Compare fixed views with switches during ascent, contact and descent. Matched trials land within 15 cm and 100 ms of the control. |
 | PK-02 · Recover | Try right lane clutter, narrow poles and the low ceiling. Require zero Parkour starts. Follow with a valid obstacle. Interrupt active moves with a higher-priority action, scene, pause, long pause past timeout and quickload. Check ownership, native jump, mantle, falling, footsteps and the next valid trigger. Require zero stale commands, duplicate cues or leaked claims. |
 
-Include Locomotion alone, Parkour with a matching bus and with a mismatched table, OSF Animation absent and present, Settings absent and present, movement leases and named surfaces. Verify direct first-person loads and repeated swaps. Review synchronized video and audio for aim drift, camera clipping, nausea-inducing motion, weapon pops, missing steps and third-person re-entry. A numeric pass cannot establish comfort.
+Include Locomotion alone, Parkour with matching and mismatched API tables, OSF Animation absent and present, Settings absent and present, movement leases and named surfaces. Verify direct first-person loads and repeated swaps. Review synchronized video and audio for aim drift, camera clipping, nausea-inducing motion, weapon pops, missing steps and third-person re-entry. A numeric pass cannot establish comfort.
 
 Keep hashes, inputs, actor and camera traces, video, private tick and token traces, `events.jsonl`, `result.json` and cleanup evidence under `artifacts/game-tests/<run-id>/`. Allow offline rescoring into a fresh directory. Missing observations, fixtures or cleanup block a pass. After 5 seconds of warm-up compare mean and p95 over at least 1,000 frames per view against the [300 µs player budget](PROFILING.md). Include gameplay work outside compose and report Parkour scans separately.
 
-**Ship in order.** Qualify Adaptive on its own. Publish the additive SDK and a minimal two-view example after compatibility tests. Release Parkour support per qualified move with a third-person-only fallback. Document actual defaults, limitations and evidence in the README, Character Bus spec, workbench and validation notes. Keep each feature independently reversible.
+**Ship in order.** Qualify Adaptive on its own. Publish the additive SDK and a minimal two-view example after compatibility tests. Release Parkour support per qualified move with a third-person-only fallback. Document actual defaults, limitations and evidence in the README, OSF Locomotion API spec, workbench and validation notes. Keep each feature independently reversible.

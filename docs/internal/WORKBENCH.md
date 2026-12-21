@@ -27,7 +27,7 @@ For a requested live verification, use isolated male and female saves with the e
 
 The [conditional pack tests](../../tests/LocomotionPackTest.cpp) compile version 1 and 2 files together. They check both sides of the gravity cutoff, unknown signals, visible suit and draw combinations, exact and generic equipment rules, all five weapon categories, conflicting keywords, same-category reuse, per-slot fallback from exact to category, plugin index mapping, duplicate and invalid conditions, bank reuse, queued read expiry and stale replies after a world reset.
 
-The surface tests send two unrelated provider keys through the bus and the production OSFA v5 pack selector. They check priority, expiry, fallback, combined suit conditions, invalid keys and retired layouts. Movement tests cover uniform and per-gait scales, analog input, native speed modifiers, trajectory prediction and Natural braking.
+The surface tests send two unrelated provider keys through the OSF Locomotion API and the production OSFA v5 pack selector. They check priority, expiry, fallback, combined suit conditions, invalid keys and retired layouts. Movement tests cover uniform and per-gait scales, analog input, native speed modifiers, trajectory prediction and Natural braking.
 
 The folder test puts the original travel back on `Root` in five built-in clips, builds them with the [standalone workflow](../../tools/pack/README.md) and compares every baked feature with the source database. It covers Z-up and Y-up exports, subfolder conditions, runtime loading and rejected files.
 
@@ -183,7 +183,7 @@ The runner builds the packed release and `OSFPowerProbe`. Impacts also needs the
 | Stacking | Rank X Phased Time with rank V Grav Dash, movement after the dash, Moon Form and recovery. A second sequence checks the same dash during Earthbound and Personal Atmosphere with simultaneous gravity and oxygen readings. |
 | Impacts | NPC Sunless Space, Gravity Wave and Supernova, plus the Create Vacuum hazard spell. The scorer requires a player impact, native stagger handling where applicable and movement after the effect. The atmosphere-dependent AI vacuum cast didn't produce a confirmed slow in the test cell. The fixture applies the vanilla hazard spell directly and checks for an 80% speed scale and a measured speed between 70% and 90% of the recovery trial. |
 
-The observer records actor values, pose decisions and graph events through the Character Bus. Inspect `result.json` for runtime, DLL and pack hashes, numbered scenarios and cleanup. Review `powers.json` for individual results. Replay the raw recording with the same suite and scorer revision. Keep the original result alongside any revised score.
+The observer records actor values, pose decisions and graph events through the OSF Locomotion API. Inspect `result.json` for runtime, DLL and pack hashes, numbered scenarios and cleanup. Review `powers.json` for individual results. Replay the raw recording with the same suite and scorer revision. Keep the original result alongside any revised score.
 
 ```powershell
 $run = $runDirectory
@@ -223,7 +223,7 @@ The runner reports capture completion and cleanup. The Python report reads the r
 
 ### OSF Animation prerequisites
 
-`-WithAnimation` needs the installed OSF Animation and OSF Settings DLLs plus `../OSF Animation/build/compose-probe/OSFComposeProbe.dll`. Build the probe with `xmake build OSFComposeProbe` in the Animation development checkout against the same Character Bus v1 header. The runner checks loaded DLL hashes and verifies stage 200, paired compose callbacks and joint transforms through playback and fade-out.
+`-WithAnimation` needs the installed OSF Animation and OSF Settings DLLs plus `../OSF Animation/build/compose-probe/OSFComposeProbe.dll`. Build the probe with `xmake build OSFComposeProbe` in the Animation development checkout against the same OSF Locomotion API v1 header. The runner checks loaded DLL hashes and verifies stage 200, paired compose callbacks and joint transforms through playback and fade-out.
 
 `-MultiActor` also uses the sibling Animation SDK and `../OSF Animation/build/release-author-validation/Scripts/OSFAnimationSmoke.pex`. Use `-PeerScript` to select another build of that fixture. Run `xmake build OSFPairProbe` before using `-SkipBuild` for this case.
 
@@ -333,7 +333,7 @@ Open the printed directory under `artifacts/game-tests/`. Check `result.json` fo
 
 Exit code **0** means the assertions passed, **1** means a measured failure and **2** means the run lacked coverage or was blocked. Pending cleanup blocks a pass. If an assertion also failed, the report keeps both reasons and returns **1**. **Review** flags can accompany a passing run. Check the position table even when no assertion failed.
 
-The profiler counts calls that reuse a cached pose. The CSV records fresh updates only. If the counts differ, the scorer requires the Character Bus and original compose counters to match the row count and two telemetry measurements per row. Unexplained gaps block the run.
+The profiler counts calls that reuse a cached pose. The CSV records fresh updates only. If the counts differ, the scorer requires the `Compose_CharacterBus` and `Hook_ModelNode_OrigCompose` counters to match the row count and two telemetry measurements per row. Unexplained gaps block the run.
 
 - **Sprint.** Multiply the verified sprint speed by the speed scale. Matched uses 5.98 m/s. FastSprint and Vanilla use 7.75 m/s. A command more than 0.001 m/s over target fails. Measured controller travel below 50% or above 102% of target calls for review. The scorer requires a turn rate of 1.5 rad/s ±10%.
 - **Lock.** Input and requested velocity must be zero from the first locked tick. The actor must reach the stationary controller on the first locked frame, even when that frame has no physics tick. The scorer checks the expected offset, travel inside `Move` and actor and scene-root positions to 1 mm. A shift over 1 cm in either direction gets a separate review flag.

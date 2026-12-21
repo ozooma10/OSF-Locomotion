@@ -89,7 +89,7 @@ namespace
 		Telemetry::ProfilerHost::Initialize(SFSE::GetPluginVersion().string(), g_runtimeVersion);
 #endif
 		State::InterOp::RegisterWorldResetSinks(OnWorldReset);
-		REX::INFO("[Feature] Character Bus v{} exported (OSF_RequestLocomotionAPI)", OSF_LOCOMOTION_API_VERSION_1);
+		REX::INFO("[Feature] OSF Locomotion API v{} exported (OSF_RequestLocomotionAPI)", OSF_LOCOMOTION_API_VERSION_1);
 
 		auto& driver = Animation::LocomotionDriver::GetSingleton();
 		if (!driver.LoadDefaultDatabase(plugin.parent_path())) {

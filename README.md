@@ -152,6 +152,6 @@ When reporting a problem, include the log, game version, style, speed profile, i
 ## For mod authors
 
 - **[Animation packs](docs/ANIMATION_PACKS.md)** — Drag a folder of GLBs onto the [standalone tool](tools/pack/README.md) or write a manifest to combine conditions and set priorities.
-- **[Character Bus](docs/LOCOMOTION_BUS_SPEC.md)** — Read player state, probe terrain, supply surfaces and look targets, control movement and actions, or [edit the final pose and read world transforms](docs/LOCOMOTION_BUS_SPEC.md#compose-callbacks) from an SFSE plugin.
+- **[OSF Locomotion API](docs/LOCOMOTION_BUS_SPEC.md)** — Read player state, probe terrain, supply surfaces and look targets, control movement and actions, or [edit the final pose and read world transforms](docs/LOCOMOTION_BUS_SPEC.md#compose-callbacks) from an SFSE plugin.
 
 To build or test Locomotion itself, see the [development guide](docs/internal/DEVELOPMENT.md).
