@@ -40,6 +40,7 @@ namespace
 			return Json::array({ m.walkSpeedMps, m.jogSpeedMps, m.sprintSpeedMps,
 				m.accelRate, m.walkAccelMps2, m.maxStartAccelMps2, m.sprintAccelMps2,
 				m.stopLinearDecelMps2, m.stopDragRate, m.brakeSmoothingSec,
+				m.momentum.walkStop, m.momentum.jogStop, m.momentum.sprintStop, m.momentum.pivotTime,
 				m.jogTurnRateRadS, m.sprintTurnRateRadS, m.yawSmoothHalfLifeSec, m.lateralFrictionRate,
 				m.jogCurve ? m.jogCurve->yawSmoothHalfLifeSec : -1.f,
 				m.jogCurve ? m.jogCurve->lateralFrictionRate : -1.f,
@@ -445,7 +446,7 @@ namespace
 		Check(movement.Select(rt.Latest(), false, false) && !movement.Select(rt.Latest(), false, false),
 			"Coalesced edit applies once after release");
 		const auto next = movement.Active();
-		Check(sample->profile.leanAndLook.turnLeanScale == 1 && next->profile.leanAndLook.turnLeanScale == 1.25f &&
+		Check(sample->profile.leanAndLook.turnLeanScale == 1 && next->profile.leanAndLook.turnLeanScale == 1.10f * 1.25f &&
 			next->profile.leanAndLook.cameraLookScale == 0, "Only the final body edit reaches the resumed pose");
 		Check(next->profile.preset == FeelPreset::kSmooth && next->profile.mover.jogSpeedMps == 5 &&
 			next->profile.trajectory.jogSpeedMps == 5 && sample->profile.trajectory.jogSpeedMps == 3.83f,
@@ -472,6 +473,12 @@ namespace
 		for (auto style : { FeelPreset::kResponsive, FeelPreset::kSmooth, FeelPreset::kSnappy }) {
 			prefs.options.preset = style;
 			prefs.options.speedProfile = SpeedProfile::kCustom;
+			const float lean = style == FeelPreset::kSmooth ? 1.10f : style == FeelPreset::kSnappy ? 0.85f : 1.0f;
+			prefs.body = { .turnLean = 125, .accelLean = 75 };
+			const auto pose = prefs.Resolve().leanAndLook;
+			Check(pose.turnLeanScale == lean * 1.25f && pose.accelLeanScale == lean * .75f,
+				"Body percentages scale each style's own turn and acceleration lean");
+			prefs.body = {};
 			prefs.movement = {};
 			for (const auto& setting : kSpeedSettings) {
 				const bool walk = setting.field == &CustomSpeeds::walk;

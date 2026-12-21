@@ -298,7 +298,7 @@ namespace OSF::Locomotion::Matching
 			if (q.stopFacing.SprintPivot() && clip.RefacingStop())
 				return clip.gait == ClipGait::kWalk ? 0.60f : 0.43f;
 			if (clip.RefacingStop() && clip.gait == ClipGait::kRunStop)
-				return q.springStops ? 0.34f : (q.crispStops ? 0.38f : 0.30f);
+				return !q.crispStops ? 0.39f : (q.springStops ? 0.34f : 0.38f);
 			if (IsSpringRunStop(clip, q)) return 0.30f;
 			const float lightJogMin = std::lerp(1.80f, 2.40f, Movement::JogSpeedFraction(q.profileJogSpeedMps));
 			if (clip.gait == ClipGait::kWalk && !clip.isMicroStep && q.crispStops &&
@@ -860,7 +860,7 @@ namespace OSF::Locomotion::Matching
 				if (isCurrentClip) {
 					return IsMicroStepStillCommitted(clip, q, curFrame, /*strafeMode=*/false);
 				}
-				return normSpd >= 0.25f && normSpd <= 2.35f;
+				return !ctx.finishWalkStride && normSpd >= 0.25f && normSpd <= 2.35f;
 			}
 
 			// Allow new stop clips after input release. Select the gait from speed
@@ -890,7 +890,7 @@ namespace OSF::Locomotion::Matching
 							q.predictedStopDistM >= 0.0f && q.predictedStopDistM < 0.15f;
 						// In the first 20 degrees of a reversal the approach foot is
 						// still in stride. Let both gaits compete again after the plant.
-						const bool overlapSpeed = q.springStops && !q.walkMode && !q.brakingFromSprint &&
+						const bool overlapSpeed = q.springStops && (q.crispStops || q.stopFacing.fromTurn) && !q.walkMode && !q.brakingFromSprint &&
 							normSpd >= 2.30f && normSpd <= 3.60f && !crispShortStop;
 						const bool runningApproach = overlapSpeed && q.stopFacing.fromTurn &&
 							std::abs(q.stopFacing.turnCw) >= 160.0f * Math::kDegToRad;
@@ -1279,7 +1279,7 @@ namespace OSF::Locomotion::Matching
 				// Leave short taps and refacing starts on the ordinary path.
 				const bool walking = clip.isLoop || (clip.isStart && clip.turnDir == 0 &&
 					currentFrame >= static_cast<std::int32_t>(kWalkStrideFrame));
-				qCtx.finishWalkStride = !query.springStops && query.walkMode && !query.isMoving &&
+				qCtx.finishWalkStride = query.walkMode && !query.isMoving &&
 					!query.isCrouching && !query.strafeMode && !query.brakingFromSprint && !query.inReversal &&
 					qCtx.stopStyle == StopStyle::kForward && clip.gait == ClipGait::kWalk && walking &&
 					!clip.isArcLoop && !clip.isTurn && db.hasWalkStop[0] && db.hasWalkStop[1];

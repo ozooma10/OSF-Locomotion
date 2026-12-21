@@ -44,7 +44,7 @@ For individual movement results, run these executables from the repository root 
 | Executable in `build/windows/x64/releasedbg/` | Coverage |
 | --- | --- |
 | `osf-locomotion-matching-test.exe` | Directional selection, 112 walk releases, 224 interrupted walks, 80 interrupted jogs, 128 full-body turns, 16 camera sweeps, 8 held and 8 interrupted walking cuts, 32 pivot releases and 48 timing trials covering the approach, plant, push-off and held reversal at 30, 60, 120 and 144 Hz |
-| `osf-locomotion-directional-test.exe` | Responsive walk and jog timing to 5% speed on release and 50% and 90% on restart, braking distance, prediction agreement, 80 reversal choices across four headings and 8 lateral reversals with or without existing rotation |
+| `osf-locomotion-directional-test.exe` | All three styles at each named speed and gait, Responsive walk and jog restart timing, brake and pivot prediction, 80 reversal choices across four headings and 8 lateral reversals with or without existing rotation |
 | `osf-locomotion-workbench-test.exe` | 24 cases at 30, 60, 120 and 144 Hz, including a simulated wall impact with the holstered database and workbench CSV formatting |
 | `osf-locomotion-stress-test.exe` | 36 combinations of preset, update rate and speed scaling, including uneven frame times and 50 ms hitches |
 
@@ -87,6 +87,16 @@ To inspect a pivot frame by frame, add `--pose-csv "$output"` to the replay comm
 The pose CSV also records blended contact curves, IK lock weights and world toe positions. Compare several approach lengths to vary the leading foot. For a quick jog restart, release W for about 167 ms and then hold A or D for one second. Check the first contact after the pivot and the handoff into the running loop. A low ankle can still move during toe roll or swing.
 
 Compare the `SW` lines in replay with the original F7 clip indices. The replay carries blended speed and yaw from the previous pose into the next movement step of a reversal. It passes zero neutral yaw through the stop correction. In the recording, compare the filter target `stop_heading` (radians, −1 when inactive), `commit_heading` and actor `heading` across the turn. A turning clip with a frozen heading is a failure even if the offline replay finishes the turn. Older captures omit `stop_heading`.
+
+### Movement style checks
+
+`TestStyleSeparation` measures time to 90% of cruise speed, a 90° cut until travel redirects by 80°, a reversal until forward travel ends, and time to 5% speed after release. Each must increase from Snappy through Responsive to Weighted at 30, 60, 120 and 144 Hz and with uneven steps. It covers the named profiles, the Custom limits and the smallest Custom gap between jog and sprint.
+
+Compare the [stopping distances](../../README.md#movement-speed-and-style) from steady travel. Weighted extends Responsive travel by 12% at a walk, 25% at a jog and 18% at a sprint. The multiplier varies smoothly with speed at release. The live travel course measures the last centimetre separately.
+
+The matching test compares Responsive against the [recorded Mover turns](archive/VALIDATION.md#mover-sprint-and-crouch-turns). It checks walk and jog speed 100 ms into the reversal and mean sprint speed after one second across both directions and approach phases. The target for a held sprint reversal is 4.55 m/s within 0.12 m/s.
+
+For a parallel menu sweep, append a zero-based index and a count. For example, `--menu-stops 0 4` runs every fourth case starting with the first. Run all indices from 0 through 3 and check every exit code for a complete four-way sweep. Without arguments the command runs the whole suite. Keep `--body-stops` together so it can compare each weight against the same baseline.
 
 ### Offline hook check
 
@@ -276,7 +286,7 @@ foreach ($speed in 'Matched','FastSprint','Vanilla') {
 python tools/workbench/feel/travel.py $vanilla $responsive $snappy $weighted --out build/travel-review
 ```
 
-Supply the four artifact directories to compare the builds, or one directory to inspect it without a verdict. The scorer checks build identities, cleanup, trace continuity, flat terrain and speed stability. The three presets must use identical INIs apart from the preset selection. The scorer fits horizontal position over 1.6 seconds ending 100 ms before release. Three runs per gait give a median for each setup. All nine speeds must fall within 1% of the configured targets, including any walk override. Legacy captures use the measured vanilla baseline. Cadence must stay within 2% of vanilla for native-speed gaits. At other speeds the 2% limit checks consistency against the three-preset median because the authored stride differs from vanilla. Jog time to 90% increases from Snappy through Responsive to Weighted. Jog time to the final centimetre and travel after release increase from Snappy through Weighted to Responsive. The single right turn and reversal provide additional observations.
+Supply the four artifact directories to compare the builds, or one directory to inspect it without a verdict. The scorer checks build identities, cleanup, trace continuity, flat terrain and speed stability. The three presets must use identical INIs apart from the preset selection. The scorer fits horizontal position over 1.6 seconds ending 100 ms before release. Three runs per gait give a median for each setup. All nine speeds must fall within 1% of the configured targets, including any walk override. Legacy captures use the measured vanilla baseline. Cadence must stay within 2% of vanilla for native-speed gaits. At other speeds the 2% limit checks consistency against the three-preset median because the authored stride differs from vanilla. Jog time to 90% speed, time to the final centimetre and travel after release must all increase from Snappy through Responsive to Weighted. The single right turn and reversal provide additional observations.
 
 Jog recovery measures how far the feet keep moving after the player stops. Starting with the first sample after the player stays within 1 cm of rest, the scorer tracks each ankle in the horizontal plane until one second after release. It reports the larger of the two maximum displacements, then takes the median of three runs. This includes intentional recovery steps. The score is independent of the movement and cadence checks.
 

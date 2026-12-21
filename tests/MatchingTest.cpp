@@ -19,6 +19,7 @@
 #include "ozz/animation/runtime/blending_job.h"
 #include "ozz/animation/runtime/sampling_job.h"
 
+#include <charconv>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
@@ -4799,7 +4800,7 @@ namespace
 				SmoothMover sm;
 				sm.SeedVelocity(0.0f, initSpeed);
 				const float predicted = prof.mover.brakeSmoothingSec > 0.0f ?
-					BrakeSpring::Begin(initSpeed, speedScale, prof.mover.brakeSmoothingSec).DistanceLeft() :
+					prof.mover.BeginStop(initSpeed, speedScale).DistanceLeft() :
 					StopDistanceMatcher::PredictRemainingStopDistM({
 					.speedMps = initSpeed,
 					.speedScale = speedScale,
@@ -4992,7 +4993,7 @@ namespace
 				std::printf("  Turn180 Snappy vs Responsive: %df (%.2fx, err=%.1fd) vs %df (%.2fx, err=%.1fd)\n",
 					fSnap, rateSnap, errSnap, fResp, rateResp, errResp);
 				Check(fSnap < fResp && rateSnap > rateResp + 0.15f && errSnap <= errResp + 2.0f && errSnap < 20.0f,
-					"Snappy completes 180-deg Turn_180 pivot markedly faster than Responsive at steady ~1.25x with clean alignment");
+					"Snappy completes Turn_180 faster than Responsive at about 1.20x with clean alignment");
 			}
 		}
 
@@ -5947,7 +5948,7 @@ namespace
 
 	enum class PoseRun { kDefault, kBodyStops, kMenuStops, kSettingsTrace, kSprintTrace };
 
-	void TestFullBodyStopFluidity(PoseRun run = PoseRun::kDefault, std::ostream* trace = nullptr)
+	void TestFullBodyStopFluidity(PoseRun run = PoseRun::kDefault, std::ostream* trace = nullptr, int shard = 0, int shards = 1)
 	{
 		using namespace OSF::Locomotion::Config;
 		using namespace OSF::Locomotion::Movement;
@@ -6015,10 +6016,12 @@ namespace
 		using StopCase = std::tuple<FeelPreset, SpeedProfile, bool, int>;
 		using StopOutcome = std::tuple<std::string, std::uint32_t, int, int>;
 		std::map<StopCase, StopOutcome> stops;
+		int caseIndex = 0;
 		auto runFullStop = [&](const char* label, FeelPreset preset, bool walkMode, int cruiseFrames,
 			bool verbose = true, int hz = 60, float camera = 0.0f, int resumeFrame = 0,
 			SpeedProfile speedProfile = SpeedProfile::kMatched, const FeelProfile* configured = nullptr,
 			int tapFrame = 0, bool fromIdle = false, bool suited = false, bool checkToeRoll = false) {
+			if (sweepMenu && caseIndex++ % shards != shard) return 0.0f;
 			const int failuresBefore = g_failures;
 			const auto feel = configured ? *configured : FeelProfile::MakePreset(preset, speedProfile);
 			const float dt = 1.0f / hz;
@@ -6887,7 +6890,7 @@ namespace
 		Check(resumedStops[0] > 20 && resumedStops[1] > 20, "Both support feet exercised during stop interruptions");
 		std::printf("  Interrupted walk plants: %d left, %d right. Worst retreat %.2f cm, stance drift %.2f cm\n",
 			resumedStops[0], resumedStops[1], 100 * interruptedSlip, 100 * interruptedStance);
-		// Repeat the approach and interruption sweeps for both direct brakes
+		// Repeat the approach and interruption sweeps for the other styles
 		// at each distinct walking speed. Fast Sprint shares Matched's walk.
 		for (const auto preset : { FeelPreset::kSnappy, FeelPreset::kSmooth }) {
 			for (const auto speed : { SpeedProfile::kMatched, SpeedProfile::kVanilla }) {
@@ -6917,7 +6920,7 @@ namespace
 				}
 				for (int side : { 0, 1 }) {
 					Check(walkPlants[side] >= 20 && latePlants[side] && resumedStops[side] >= 20,
-						"Each direct brake exercises both feet through late plants, holds and interruptions");
+						"Each style exercises both feet through late plants, holds and interruptions");
 				}
 				std::printf("  %s worst low heel retreat %.2f cm, settle %.3f m/s, interrupted retreat %.2f cm, stance drift %.2f cm\n",
 					name.c_str(), 100 * worstWalkBrake, worstWalkSettle, 100 * interruptedSlip, 100 * interruptedStance);
@@ -7310,8 +7313,19 @@ namespace
 
 int main(int argc, char** argv)
 {
-	if (argc == 2 && std::string_view(argv[1]) == "--menu-stops") {
-		TestFullBodyStopFluidity(PoseRun::kMenuStops);
+	if (argc >= 2 && std::string_view(argv[1]) == "--menu-stops") {
+		int shard = 0, shards = 1;
+		const auto integer = [](std::string_view text, int& value) {
+			const auto end = text.data() + text.size();
+			const auto result = std::from_chars(text.data(), end, value);
+			return result.ec == std::errc{} && result.ptr == end;
+		};
+		if (argc != 2 && (argc != 4 || !integer(argv[2], shard) || !integer(argv[3], shards) ||
+		    shard < 0 || shard >= shards || shards > 64)) {
+			std::fprintf(stderr, "Expected an optional zero-based shard index and count (1-64).\n");
+			return 2;
+		}
+		TestFullBodyStopFluidity(PoseRun::kMenuStops, nullptr, shard, shards);
 		return g_failures ? 1 : 0;
 	}
 	if (argc == 2 && std::string_view(argv[1]) == "--body-stops") {

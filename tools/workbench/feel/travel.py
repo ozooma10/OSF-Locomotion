@@ -219,10 +219,7 @@ def check(data):
             if abs(v["cadence_pct"]) > 2:
                 errors.append(f"{m} {gait} cadence exceeds 2% difference")
     for metric in ("start90_ms", "stop_ms", "stop_cm"):
-        # Responsive eases off over the entire running stride. Weighted
-        # still takes longer to launch but sheds speed faster on release.
-        order = MODES[1:] if metric == "start90_ms" else ("Snappy", "Weighted", "Responsive")
-        if not np.all(np.diff([data[m]["momentum"][metric] for m in order]) > 0):
+        if not np.all(np.diff([data[m]["momentum"][metric] for m in MODES[1:]]) > 0):
             errors.append(f"preset ordering changed for {metric}")
     return errors
 
@@ -316,8 +313,7 @@ def report(data, errors):
             lines.append(f'| {mode} | {" | ".join(values)} |')
     if errors is not None:
         lines += ["", *errors] if errors else ["", "All nine speeds are within 1% of target and cadences within 2% of reference. "
-            "Jog launch time increases from Snappy through Responsive to Weighted. "
-            "Stop time and distance increase from Snappy through Weighted to Responsive."]
+            "Jog launch time, stop time and stopping distance increase from Snappy through Responsive to Weighted."]
     return "\n".join(lines) + "\n"
 
 

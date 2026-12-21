@@ -446,6 +446,7 @@ namespace OSF::Locomotion::Animation
 			bool track = false;       // sample the displayed walk, before stop debounce
 			bool hold = false;        // straight release, stop clip or its standing idle
 			bool directBrake = false; // the capsule can stop before the walking stride finishes
+			bool longBrake = false;   // the capsule can travel past the braking heel
 			bool pending = false;     // a possible restart is still inside the tap filter
 			bool resume = false;      // continuing forward from a gathered stance
 			int landingSide = -1;     // braking ankle still in swing on release
@@ -1803,7 +1804,9 @@ namespace OSF::Locomotion::Animation
 				const float minLeadY = std::lerp(0.07f, 0.15f, Math::Smoothstep(1.15f, 1.60f, actualSpeedMps));
 				// Rolling the heel forward narrows the ankle gap at double support.
 				const float minGap = landed && toeSide == 1 - side ? 0.13f : 0.18f;
-				support = ((planted && lead.z <= 0.135f) || landed) && lead.y >= minLeadY && lead.y <= 0.42f &&
+				// A compressed ankle below the sole plane still needs to settle
+				// before leveling the foot can preserve its contact.
+				support = lead.z >= 0.102f && ((planted && lead.z <= 0.135f) || landed) && lead.y >= minLeadY && lead.y <= 0.42f &&
 					lead.y - (isLeft ? right.y : left.y) >= minGap ? side : -1;
 				if (support >= 0) trailingWorld = RigMath::TransformPoint(root, isLeft ? right : left);
 			}
@@ -1863,7 +1866,7 @@ namespace OSF::Locomotion::Animation
 				// Pause the return while the tap filter decides. If it rejects
 				// the tap, catch up at walking speed instead of jumping ahead.
 				float recovery = input.recovery;
-				if (input.directBrake && input.replant.z > 0.0f && recovery > 0.0f && pinWeight > 0.0f) {
+				if ((input.directBrake || input.longBrake) && input.replant.z > 0.0f && recovery > 0.0f && pinWeight > 0.0f) {
 					const float distance = std::max(0.10f, RigMath::LengthXY(input.replant - pin));
 					const float step = input.pending ? 0.0f : 0.95f * dt / distance;
 					recovery = std::min(recovery, 1.0f - pinWeight + step);
@@ -1899,6 +1902,11 @@ namespace OSF::Locomotion::Animation
 				// The hips need to reach a long plant sooner when the capsule stops early.
 				const float shiftSec = input.directBrake ? 0.36f : 0.52f;
 				shift = std::clamp(pin.y - 0.02f, 0.0f, 0.10f) * Math::Smoothstep(0.06f, shiftSec, elapsed) * pinWeight;
+				// Ease the hips back over the whole braking step as they pass
+				// the heel. Following the ankle directly causes a second dip.
+				if (input.longBrake)
+					shift -= 0.06f * Math::Smoothstep(0.03f, 0.18f, -pin.y) *
+						Math::Smoothstep(0.24f, 0.65f, elapsed) * pinWeight;
 				offset[0] = left - origL;
 				offset[1] = right - origR;
 				weightL = (support == 0 ? 1.0f : gather) * pinWeight;

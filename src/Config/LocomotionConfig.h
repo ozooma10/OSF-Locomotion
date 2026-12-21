@@ -202,6 +202,7 @@ namespace OSF::Locomotion::Config
 			trajectory = {};
 			trajectory.startTapDebounceSec = savedTapDebounce;
 			trajectory.response = mover.response;
+			trajectory.momentum = mover.momentum;
 			trajectory.stopMinDecelMps2 = mover.stopMinDecelMps2;
 			trajectory.walkSpeedMps = mover.walkSpeedMps;
 			trajectory.crouchSpeedMps = mover.crouchSpeedMps;
@@ -329,13 +330,13 @@ namespace OSF::Locomotion::Config
 				p.mover.accelRate = 9.5f;
 				p.mover.walkAccelMps2 = 11.0f;
 				p.mover.maxStartAccelMps2 = 16.5f;
-				p.mover.sprintAccelMps2 = 9.0f;
-				p.mover.maxExitAccelMps2 = 18.5f;
+				p.mover.sprintAccelMps2 = 7.5f;
+				p.mover.maxExitAccelMps2 = 16.5f;
 				p.mover.gaitChangeDecelMps2 = 8.0f;
-				p.mover.lateralFrictionRate = 14.5f;
-				p.mover.maxLateralDecelMps2 = 26.0f;
-				p.mover.sprintLateralFrictionRate = 10.5f;
-				p.mover.sprintMaxLateralDecelMps2 = 21.0f;
+				p.mover.lateralFrictionRate = 11.9f;
+				p.mover.maxLateralDecelMps2 = 23.1f;
+				p.mover.sprintLateralFrictionRate = 7.83f;
+				p.mover.sprintMaxLateralDecelMps2 = 17.55f;
 				p.mover.reversalBrakeDecelMps2 = 26.0f;
 				p.mover.stopDragRate = 4.6f;
 				p.mover.stopLinearDecelMps2 = 10.4f;
@@ -343,8 +344,8 @@ namespace OSF::Locomotion::Config
 				p.mover.brakeTurnRateRadS = 5.0f;
 				p.mover.exitTurnRateRadS = 10.5f;
 				p.mover.startTurnRateRadS = 10.5f;
-				p.mover.jogTurnRateRadS = 9.5f;
-				p.mover.sprintTurnRateRadS = 8.0f;
+				p.mover.jogTurnRateRadS = 8.68f;
+				p.mover.sprintTurnRateRadS = 7.29f;
 				p.mover.yawGain = 12.5f;
 				p.mover.aimDesiredBias = 0.60f;
 				p.stopDebounceSec = 0.035f;
@@ -366,8 +367,10 @@ namespace OSF::Locomotion::Config
 				p.leanAndLook.leanHalfLifeSec = 0.068f;
 				p.leanAndLook.lookHalfLifeSec = 0.065f;
 
+				p.leanAndLook.turnLeanScale = 0.85f;
+				p.leanAndLook.accelLeanScale = 0.85f;
 				p.blendScale = 0.72f;
-				p.turn180SpeedScale = 1.25f;
+				p.turn180SpeedScale = 1.20f;
 				p.trajectory.startTapDebounceSec = 0.0f;
 				return p;
 			}
@@ -378,6 +381,7 @@ namespace OSF::Locomotion::Config
 				p.mover.smoothCamera = true;
 				p.mover.resolveReversalSide = true;
 				p.mover.matchPivotTiming = true;
+				p.mover.momentum.pivotTime = 1.0f;
 				p.mover.crouchSpeedMps = 1.69f;
 				p.mover.straightLaunch = Movement::SmoothMover::Launch{ 0.095f, 4.5f, 11.6f };
 				p.mover.brakeSmoothingSec = 0.096f;
@@ -396,11 +400,14 @@ namespace OSF::Locomotion::Config
 				return p;
 			}
 
-			// Weighted follows BP_MovementMode_Walking.
+			// Weighted keeps the source braking curve and carries more speed
+			// through the first step. Leave room for precise walking stops.
 			p.mover = {};
+			p.mover.momentum = { .walkStop = 1.12f, .jogStop = 1.25f, .sprintStop = 1.18f, .pivotTime = 1.15f };
+			p.mover.brakeSmoothingSec = 0.096f;
 			p.mover.accelRate = 4.3f;
-			p.mover.walkAccelMps2 = 5.0f;              // UE 5.8 WalkAcceleration = 500 cm/s^2
-			p.mover.maxStartAccelMps2 = 7.8f;          // UE 5.8 RunAcceleration = 800 cm/s^2
+			p.mover.walkAccelMps2 = 5.0f;
+			p.mover.maxStartAccelMps2 = 6.6f;
 			p.mover.sprintAccelMps2 = 3.6f;            // UE 5.8 SprintAcceleration top-end ramp (Run -> Sprint)
 			p.mover.maxExitAccelMps2 = 9.0f;
 			p.mover.gaitChangeDecelMps2 = 3.2f;        // UE 5.8 GaitChangeDeceleration = 300 cm/s^2
@@ -408,10 +415,10 @@ namespace OSF::Locomotion::Config
 			p.mover.maxLateralDecelMps2 = weightedSteering.maxLateralDecelMps2;
 			p.mover.sprintLateralFrictionRate = 4.0f;  // UE 5.8 SprintTurnStrength = 4.0 (wider athletic sprint arcs)
 			p.mover.sprintMaxLateralDecelMps2 = 9.5f;
-			p.mover.stopDragRate = 1.9f;               // Full UE 5.8 M_Relaxed_Run_Stop_F (~0.49 s / ~0.92 m)
+			p.mover.stopDragRate = 1.9f;
 			p.mover.stopLinearDecelMps2 = 5.0f;
 			p.mover.stopMinDecelMps2 = 1.8f;
-			p.stopDebounceSec = 0.055f;
+			p.stopDebounceSec = 0.045f;
 			p.mover.jogTurnRateRadS = 4.5f;            // ~258 deg/s UE5 curve rate
 			p.mover.sprintTurnRateRadS = 3.9f;         // ~223 deg/s athletic sweeping sprint arcs
 			p.mover.startTurnRateRadS = 5.6f;          // ~320 deg/s fluid launch turn
@@ -432,7 +439,9 @@ namespace OSF::Locomotion::Config
 			p.leanAndLook.leanHalfLifeSec = 0.135f;
 			p.leanAndLook.lookHalfLifeSec = 0.120f;
 
-			p.blendScale = 1.30f;
+			p.leanAndLook.turnLeanScale = 1.10f;
+			p.leanAndLook.accelLeanScale = 1.10f;
+			p.blendScale = 1.15f;
 			p.turn180SpeedScale = 1.00f;
 			p.trajectory.startTapDebounceSec = 0.040f;    // 40 ms accidental micro-tap filter from standstill Idle
 			return p;
@@ -545,8 +554,8 @@ namespace OSF::Locomotion::Config
 			};
 
 			profile.suitClearanceScale = body.suitClearance / 100.0f;
-			profile.leanAndLook.turnLeanScale = body.turnLean / 100.0f;
-			profile.leanAndLook.accelLeanScale = body.accelLean / 100.0f;
+			profile.leanAndLook.turnLeanScale *= body.turnLean / 100.0f;
+			profile.leanAndLook.accelLeanScale *= body.accelLean / 100.0f;
 			profile.leanAndLook.cameraLookScale = body.cameraLook / 100.0f;
 			const auto scale = [](float base, float percent) {
 				return std::clamp(base * (percent / 100.0f), 0.0f, 2.0f);

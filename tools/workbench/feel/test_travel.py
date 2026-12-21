@@ -123,7 +123,7 @@ class TravelTest(unittest.TestCase):
                         driver="d", release="a", pack="p", stats={g: dict(mps=2., spm=180.) for g in GAITS},
                         speed=dict(profile="Legacy", targets=None, settings=settings_hash(f"Preset = {m}\nWalkSpeedMps = 1.09", m)),
                         momentum=dict(start90_ms=i, stop_ms=rest, stop_cm=dist))
-                for i, (m, rest, dist) in enumerate(zip(MODES, (0, 200, 520, 480), (0, 38, 137, 110)))}
+                for i, (m, rest, dist) in enumerate(zip(MODES, (0, 200, 520, 650), (0, 38, 137, 171)))}
         return data
 
     def test_report_shows_missing_cycle_fit_and_companion_control(self):
@@ -194,6 +194,14 @@ class TravelTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "settings"):
                 check(data)
 
+    def test_weighted_must_carry_farther_and_longer_than_responsive(self):
+        for time, distance in ((480, 110), (520, 137)):
+            with self.subTest(time=time, distance=distance):
+                data = self.captures()
+                data["Weighted"]["momentum"].update(stop_ms=time, stop_cm=distance)
+                self.assertEqual(check(data), ["preset ordering changed for stop_ms",
+                                               "preset ordering changed for stop_cm"])
+
     def test_speed_and_momentum_gates(self):
         data = self.captures()
         self.assertEqual(check(copy.deepcopy(data)), [])
@@ -203,7 +211,7 @@ class TravelTest(unittest.TestCase):
             check(mixed)
         data["Weighted"]["stats"]["sprint"]["mps"] = 1.97
         data["Snappy"]["stats"]["jog"]["spm"] = 213.
-        data["Responsive"]["momentum"]["stop_cm"] = 105
+        data["Responsive"]["momentum"]["stop_cm"] = 175
         self.assertEqual(len(check(data)), 3)
         data["Snappy"]["release"] = "different"
         with self.assertRaisesRegex(ValueError, "release"):

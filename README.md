@@ -51,11 +51,15 @@ Open **Mod Settings → OSF Locomotion** to make changes in game. Menu values ta
 | Vanilla | 1.09 / 5.00 / 7.75 | Keep Starfield's original travel speeds. |
 | Custom | Set Walk, Jog, and Sprint below | Mix speeds. Switching profiles keeps your custom values for later. |
 
-**Movement style** affects acceleration, turns and stops.
+**Movement style** changes how you reach speed, turn and stop. All three styles share the cruising speeds you choose above.
 
-- **Responsive** (default) carries momentum through turns. A straight sprint stop takes about 2.3 m on level ground at Matched speed.
-- **Snappy** gives you the quickest starts and shortest stops.
-- **Weighted** accelerates more slowly and stops sooner than Responsive when jogging.
+| Style | How it feels | Walk stop | Jog stop | Sprint stop |
+| --- | --- | ---: | ---: | ---: |
+| Snappy | Quick starts, tight cuts and a short braking step. | 0.08 m | 0.30 m | 0.59 m |
+| Responsive (default) | Follows the stride and pivot timing of Unreal's Game Animation Sample (GASP) as closely as possible. | 0.32 m | 0.97 m | 2.31 m |
+| Weighted | Builds speed gradually, leans into wider turns and carries the most momentum after release. | 0.36 m | 1.22 m | 2.72 m |
+
+The distances come from releasing movement at full **Matched** speed on level ground in a 60 Hz offline test with default tuning. For the closest fit to the source animations, use **Matched + Responsive**.
 
 During a stop, pivot or landing, speed and style changes take effect once the animation ends.
 
@@ -119,6 +123,8 @@ Lower **Arm spread** to bring the arms closer to the body. Setting a slider to 0
 | Weight transfer | `WeightTransferPct` | 0–105% | Hip dip on steps, stops and landings |
 | Slope posture | `SlopePosturePct` | 0–125% | Upper-body balance on hills and stairs |
 | Head tracking | `CameraLookPct` | 0–100% | Camera-driven head and chest turns. Looking into turns and following other mods’ targets still work. |
+
+At 100%, both lean sliders use the selected style's default. Snappy applies 15% less lean and Weighted applies 10% more than Responsive.
 
 Weight transfer and slope posture multiply `PelvisDynamicsScale` and `SlopePostureScale` in `[Tuning]`, up to a limit of 2. A scale of `0` disables that adjustment.
 

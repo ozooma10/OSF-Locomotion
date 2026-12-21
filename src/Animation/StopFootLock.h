@@ -229,12 +229,13 @@ namespace OSF::Locomotion::Animation
 		}
 		if (!q.walkMode && q.walkSupport < 0) return;
 		cfg.walkStop.directBrake = !q.springStops;
+		cfg.walkStop.longBrake = q.springStops && !q.crispStops;
 		if (clip.gait == Matching::ClipGait::kIdle) {
 			cfg.walkStop.framesLeft = 0.0f;
 			cfg.walkStop.recovery = 1.0f;
 		} else if (clip.walkSupport >= 0) {
 			const float frame = timeSec * clip.fps;
-			cfg.walkStop.pending = cfg.walkStop.directBrake && q.pendingWalkStart && !q.sprintHeld && clip.turnDir == 0;
+			cfg.walkStop.pending = q.pendingWalkStart && !q.sprintHeld && clip.turnDir == 0;
 			cfg.walkStop.framesLeft = std::max(0.0f, clip.walkGatherFrame - 1.0f - frame);
 			// A walk can end mid-swing with no pin to carry. Track the incoming
 			// heel on the clip's support side for every braking model.

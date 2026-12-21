@@ -138,12 +138,21 @@ namespace OSF::Locomotion::Movement
 			float sprintTurn = 1.0f;
 		};
 
+		struct Momentum
+		{
+			float walkStop = 1.0f;
+			float jogStop = 1.0f;
+			float sprintStop = 1.0f;
+			float pivotTime = 0.0f;  // multiple of the source plant duration, zero uses direct braking
+		};
+
 		// Fit to 60 Hz Mover reversals. Sprint takes 160 ms to reach full
 		// braking, the other gaits 120 ms. Ratios of consecutive samples
 		// keep the remaining speed independent of the frame cadence.
-		[[nodiscard]] static float PivotMomentum(float elapsed, float duration) noexcept
+		[[nodiscard]] static float PivotMomentum(float elapsed, float duration, float timeScale) noexcept
 		{
-			const float ramp = duration > 0.30f ? 0.16f : 0.12f;
+			// Stretch both phases together so a longer jog keeps its jog ramp.
+			const float ramp = (duration > 0.30f * timeScale ? 0.16f : 0.12f) * timeScale;
 			const float t = elapsed < ramp ? 0.5f * elapsed * elapsed / ramp : elapsed - 0.5f * ramp;
 			const float u = std::min(t / (duration - 0.5f * ramp), 1.0f);
 			return (1.0f - u) * (1.0f - 0.38f * u);
@@ -152,6 +161,7 @@ namespace OSF::Locomotion::Movement
 		struct Config
 		{
 			Response response{};
+			Momentum momentum{};
 			float walkSpeedMps = kWalkSpeedMps;
 			float crouchSpeedMps = 2.00f;
 			float crouchWalkSpeedMps = 1.35f;
@@ -161,7 +171,7 @@ namespace OSF::Locomotion::Movement
 			// Forward acceleration (clamped exponential approach -> C1 smooth start & gait transitions, zero kink).
 			// Gait-differentiated to match UE 5.8 BP_MovementMode_Walking (Walk 5.0, Run 8.0, Sprint ramp 3.6, GaitDecel 3.2 m/s^2).
 			float accelRate = 5.5f;             // exponential convergence rate (1/s)
-			float walkAccelMps2 = 6.2f;         // Walk/Crouch launch ceiling (Smooth preset = 5.0 m/s^2 UE5 exact)
+			float walkAccelMps2 = 6.2f;         // Walk/Crouch launch ceiling
 			float maxStartAccelMps2 = 9.5f;     // Run/Sprint initial launch (matches M_Relaxed_Run_Start_F)
 			float sprintAccelMps2 = 5.0f;       // Run -> Sprint top-end ramp above jog speed (Smooth = 3.6 m/s^2)
 			float maxExitAccelMps2 = 11.0f;     // crisp athletic push-off out of turns & 180-deg plant apex
@@ -200,6 +210,20 @@ namespace OSF::Locomotion::Movement
 			bool matchPivotTiming = false;
 			std::optional<Steering> jogCurve;
 			std::optional<Launch> straightLaunch;
+
+			// Release can clear the gait flags before the first braking step.
+			// Blend by physical entry speed, then keep the chosen spring until rest.
+			[[nodiscard]] BrakeSpring BeginStop(float speed, float scale, bool crouching = false,
+				BrakeSpring::Phase phase = BrakeSpring::Phase::kCruise) const noexcept
+			{
+				if (!(scale > 0.0f)) return {};
+				const float pace = speed / scale;
+				const float carry = pace < jogSpeedMps ?
+					std::lerp(momentum.walkStop, momentum.jogStop, Math::Smoothstep(walkSpeedMps, jogSpeedMps, pace)) :
+					std::lerp(momentum.jogStop, momentum.sprintStop, Math::Smoothstep(jogSpeedMps, sprintSpeedMps, pace));
+				return BrakeSpring::Begin(speed, scale, brakeSmoothingSec, jogSpeedMps, sprintSpeedMps,
+					surface.brake, crouching ? 1.0f : carry * response.stopDistance, phase);
+			}
 		};
 
 		struct StepOutput
@@ -341,7 +365,8 @@ namespace OSF::Locomotion::Movement
 			m_circlingTimeSec = std::isfinite(state.circlingTimeSec) ? std::clamp(state.circlingTimeSec, 0.0f, 2.0f) : 0.0f;
 			m_circlingSign = std::isfinite(state.circlingSign) ? state.circlingSign : 0.0f;
 			m_inReversalPivot = state.inReversalPivot;
-			m_pivotBrakeSec = state.pivotBrakeSec >= 0.12f && state.pivotBrakeSec <= 0.42f ? state.pivotBrakeSec : 0.0f;
+			// A Weighted sprint plant lasts 1.15 times the 417 ms Mover plant.
+			m_pivotBrakeSec = state.pivotBrakeSec >= 0.12f && state.pivotBrakeSec <= 0.50f ? state.pivotBrakeSec : 0.0f;
 			m_reversalTargetYaw = std::isfinite(state.reversalTargetYaw) ? state.reversalTargetYaw : 0.0f;
 			m_reversalPivotElapsed = std::isfinite(state.reversalPivotElapsed) ? std::max(0.0f, state.reversalPivotElapsed) : 0.0f;
 		}
@@ -590,11 +615,8 @@ namespace OSF::Locomotion::Movement
 							newSpeed = 0.0f;
 						}
 					} else if (springStop) {
-						if (m_brake.tau == 0.0f) {
-							m_brake = BrakeSpring::Begin(
-								speedBefore, accelScale, cfg.brakeSmoothingSec,
-								cfg.jogSpeedMps, cfg.sprintSpeedMps, cfg.surface.brake, response.stopDistance, phase);
-						}
+						if (m_brake.tau == 0.0f)
+							m_brake = cfg.BeginStop(speedBefore, accelScale, crouchMode, phase);
 						newSpeed = std::clamp(m_brake.Advance(dt), 0.0f, speedBefore);
 						if (newSpeed <= 0.0f) m_brake = {};
 					} else {
@@ -733,7 +755,8 @@ namespace OSF::Locomotion::Movement
 					(std::abs(m_prevYawVel) > 2.5f) &&
 					(headingErr * m_turnSign < 0.0f) &&
 					(std::abs(headingErr) > 2.25f);
-				const float slowThreshold = cfg.matchPivotTiming && walkMode && !crouchMode ?
+				const bool timedPlant = cfg.momentum.pivotTime > 0.0f && (!crouchMode || cfg.matchPivotTiming);
+				const float slowThreshold = timedPlant && walkMode && !crouchMode ?
 					std::min(1.25f, 0.8f * cfg.walkSpeedMps) : 1.25f;
 				const float minRevSpeed = ((crouchMode || walkMode) ? slowThreshold : 2.35f) * std::clamp(effScale, 0.55f, 1.45f);
 				// A fresh about-face from straight travel must not inherit a turn
@@ -753,15 +776,19 @@ namespace OSF::Locomotion::Movement
 					m_inReversalPivot = true;
 					// Freeze the braking gait at entry, even if Shift is lifted.
 					m_pivotBrakeSec = 0.0f;
-					if (cfg.matchPivotTiming && velDot < -0.90f) {
+					if (timedPlant && velDot < -0.90f) {
+						// Custom can put sprint just 0.25 m/s above jog. Keep
+						// the plant threshold inside the gap at those speeds.
+						const float sprintMargin = std::min(0.25f, 0.5f * (cfg.sprintSpeedMps - cfg.jogSpeedMps));
 						if (crouchMode) m_pivotBrakeSec = 0.22f;
 						else if (restarting && sprintHeld) {
 							// Credit the momentum already lost in a neutral key gap.
 							const float fraction = std::clamp(speedBefore / (cfg.sprintSpeedMps * accelScale), 0.0f, 1.0f);
 							m_pivotBrakeSec = std::lerp(0.12f, 0.417f, fraction);
-						} else if (speedBefore > (cfg.jogSpeedMps + 0.25f) * effScale)
+						} else if (speedBefore > (cfg.jogSpeedMps + sprintMargin) * effScale)
 							m_pivotBrakeSec = 0.417f;
 						else if (!sprintHeld) m_pivotBrakeSec = walkMode ? 0.267f : 0.30f;
+						m_pivotBrakeSec *= cfg.momentum.pivotTime;
 					}
 					m_reversalTargetYaw = desiredWorldYaw;
 					m_reversalPivotElapsed = 0.0f;
@@ -856,8 +883,8 @@ namespace OSF::Locomotion::Movement
 			const bool plant = m_pivotBrakeSec > 0.0f && m_inReversalPivot && !landHoldActive &&
 				vFwd < 0.0f && (velDot < -0.90f || speedBefore <= 0.25f);
 			if (plant) {
-				const float before = PivotMomentum(m_reversalPivotElapsed, m_pivotBrakeSec);
-				const float after = PivotMomentum(m_reversalPivotElapsed + dt, m_pivotBrakeSec);
+				const float before = PivotMomentum(m_reversalPivotElapsed, m_pivotBrakeSec, cfg.momentum.pivotTime);
+				const float after = PivotMomentum(m_reversalPivotElapsed + dt, m_pivotBrakeSec, cfg.momentum.pivotTime);
 				vFwd *= before > 0.0f ? after / before : 0.0f;
 			} else if (landHoldActive) {
 				const float absFwd = std::abs(vFwd);
@@ -967,7 +994,7 @@ namespace OSF::Locomotion::Movement
 				const float accAlpha = usePreExp && (!launch || response.acceleration == 1.0f)
 					? (launch ? preExp->launchAlpha : preExp->accSmoothAlpha)
 					: Math::ExpAlpha(dt, launch ? launch->halfLifeSec / response.acceleration : cfg.accelSmoothHalfLifeSec, 1e-4f);
-				if (launch && restarting) {
+				if (restarting && (launch || !cfg.straightLaunch)) {
 					// Keep current velocity, but don't integrate the previous
 					// stop's negative acceleration under the new first step.
 					m_smoothedAccelX = m_smoothedAccelY = 0.0f;

@@ -34,7 +34,7 @@
         "key": "locomotion.feelPreset",
         "type": "enum",
         "label": "Movement style",
-        "hint": "Responsive balances momentum and control. Snappy starts, turns, and stops fastest. Weighted feels heavier with slower acceleration.",
+        "hint": "Responsive follows the timing of the source animations. Snappy starts, turns and stops fastest. Weighted builds speed gradually, turns wider and takes the longest to stop.",
         "default": "responsive",
         "options": {
           "snappy": "Snappy",

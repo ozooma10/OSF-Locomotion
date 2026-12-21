@@ -62,7 +62,8 @@ namespace OSF::Locomotion::Matching
 		std::int8_t turnDirHint = 0;
 		// Live capsule turn direction from SmoothMover (including low-speed Reface_Start turns): -1 = left, +1 = right, 0 = straight/auto.
 		std::int8_t capsuleTurnDir = 0;
-		// Snappy keeps upright jog stops. Responsive can use full running plants.
+		// Snappy keeps upright jog stops. Weighted and Responsive use the
+		// braking spring, with the full running plant preferred for Weighted.
 		bool  springStops = false;
 		bool  crispStops = false;
 		bool  earlyJogStop = false;  // the short brake matched just before the debounce deadline
@@ -106,6 +107,7 @@ namespace OSF::Locomotion::Matching
 		struct Config
 		{
 			Movement::SmoothMover::Response response{};
+			Movement::SmoothMover::Momentum momentum{};
 			float stopMinDecelMps2 = 1.8f;
 			float walkSpeedMps = Movement::kWalkSpeedMps;
 			float crouchSpeedMps = 2.00f;
@@ -152,7 +154,7 @@ namespace OSF::Locomotion::Matching
 			bool matchPivotTiming = false;
 			std::optional<Movement::SmoothMover::Launch> straightLaunch;
 			// UE 5.8 IsMoving micro-tap hysteresis from standstill Idle (0 ms lag once already moving):
-			float startTapDebounceSec = 0.025f;   // Responsive=25ms, Smooth=40ms accidental graze filter
+			float startTapDebounceSec = 0.025f;   // standstill intent filter, overridden per style
 			float idleInputExitThresh = Movement::kMoveInputDeadzone; // Matches SmoothMover/GaitSpeedResolver (0.08f) so analog sticks never slide in Stop
 
 			[[nodiscard]] Movement::SmoothMover::Config ToMoverConfig() const noexcept
@@ -175,6 +177,7 @@ namespace OSF::Locomotion::Matching
 				m.sprintMaxLateralDecelMps2 = sprintMaxLateralDecelMps2;
 				m.reversalBrakeDecelMps2 = reversalBrakeDecelMps2;
 				m.response = response;
+				m.momentum = momentum;
 				m.stopMinDecelMps2 = stopMinDecelMps2;
 				m.stopDragRate = stopDragRate;
 				m.brakeSmoothingSec = brakeSmoothingSec;
@@ -491,7 +494,7 @@ namespace OSF::Locomotion::Matching
 
 			bool sustainedCut90 = false;
 			const bool slowGait = walkMode || isCrouching;
-			const bool responsiveCut = cfg.brakeSmoothingSec > 0.0f && !isCrouching && !effSprint;
+			const bool responsiveCut = cfg.matchPivotTiming && !isCrouching && !effSprint;
 			const bool sprintPivot = cfg.matchPivotTiming && !isCrouching && outgoing && outgoing->isTurn && outgoing->isTurn180 &&
 				outgoing->gait == ClipGait::kSprint;
 			const bool pivot = sprintPivot || (responsiveCut && outgoing && outgoing->isTurn &&
@@ -866,9 +869,7 @@ namespace OSF::Locomotion::Matching
 			ioQuery.jogClipSpeedMps = cfg.jogClipSpeedMps;
 			if (ioQuery.springStops && !isMoving && targetClipSpeed < 0.15f) {
 				const auto brake = rolloutMoverState.brake.tau > 0.0f ? rolloutMoverState.brake :
-					Movement::BrakeSpring::Begin(
-						m_speedXY, std::clamp(effSpeedScale, 0.55f, 1.65f), cfg.brakeSmoothingSec,
-						cfg.jogSpeedMps, cfg.sprintSpeedMps, cfg.surface.brake, isCrouching ? 1.0f : cfg.response.stopDistance);
+					cfg.ToMoverConfig().BeginStop(m_speedXY, std::clamp(effSpeedScale, 0.55f, 1.65f), isCrouching);
 				ioQuery.predictedStopDistM = brake.DistanceLeft();
 				ioQuery.predictedStopTimeSec = brake.TimeLeft();
 			} else if (!isMoving && targetClipSpeed < 0.15f) {

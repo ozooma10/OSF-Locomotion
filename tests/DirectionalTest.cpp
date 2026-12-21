@@ -607,8 +607,8 @@ namespace
 		      devIni.presetToggleVk == 0x77,
 			"Dev INI binds F6 (toggle), F7 (record), F8 (marker / preset toggle) and F11 (recent history)");
 		const auto smoothPresetCheck = FeelProfile::MakePreset(FeelPreset::kSmooth);
-		Check(smoothPresetCheck.mover.yawSmoothHalfLifeSec > 0.04f && smoothPresetCheck.blendScale > 1.25f,
-			"Smooth preset enables C1 angular inertia and silkier BlendStack scale");
+		Check(smoothPresetCheck.mover.yawSmoothHalfLifeSec > 0.04f && Near(smoothPresetCheck.blendScale, 1.15f),
+			"Weighted keeps slower steering with a 15 percent longer blend");
 
 		// 2. INI parsing supports Responsive preset + explicit [Tuning] overrides + comments.
 		FeelProfile custom{};
@@ -875,8 +875,8 @@ namespace
 				startSnap, startResp, startWgt, stopSnap, stopResp, stopWgt, turnSnap, turnResp, overSnap);
 			Check(startSnap < startResp && startResp < startWgt,
 				"Start launch time is strictly ordered Snappy < Responsive < Weighted");
-			Check(stopSnap / kJogSpeedMps < 0.08f && stopSnap < stopWgt * 0.65f && stopResp >= 0.90f && stopResp <= 1.05f && stopResp > stopWgt + 0.20f,
-				"Responsive jogs travel farther under braking than Snappy and Weighted");
+			Check(stopSnap / kJogSpeedMps < 0.08f && stopResp >= 0.90f && stopResp <= 1.05f && stopWgt > stopResp + 0.20f,
+				"Jog stops progress from Snappy to the GASP reference to Weighted");
 			Check(turnSnap > turnResp + 10.0f && overSnap < 1.5f,
 				"Snappy turns into 90-deg cuts markedly faster than Responsive with zero heading overshoot");
 		}
@@ -1379,11 +1379,90 @@ namespace
 		}
 	}
 
-	void TestSpringBrake()
+	void TestStyleSeparation()
+	{
+		using namespace OSF::Locomotion::Config;
+		struct Metrics
+		{
+			float launch = 0, turn = 0, plant = 0, travel = 0, rest = 0;
+		};
+		const auto compare = [](SpeedProfile speed, CustomSpeeds custom = {}) {
+			for (int gait : { 0, 1, 2 }) {
+				const bool walk = gait == 0, sprint = gait == 2;
+				for (int hz : { 30, 60, 120, 144, 0 }) {
+					const auto measure = [&](FeelPreset preset) {
+						Preferences prefs{};
+						prefs.options.preset = preset;
+						prefs.options.speedProfile = speed;
+						prefs.options.customSpeeds = custom;
+						const auto profile = prefs.Resolve();
+						const auto& cfg = profile.mover;
+						const auto forecast = profile.trajectory.ToMoverConfig();
+						const float target = walk ? cfg.walkSpeedMps : sprint ? cfg.sprintSpeedMps : cfg.jogSpeedMps;
+						SmoothMover launch, turn, reverse, brake, prediction, predictedPivot;
+						for (auto* mover : { &turn, &reverse, &brake, &prediction }) mover->SeedVelocity(0, target);
+						float heading = 0, reverseHeading = 0, time = 0, lastSpeed = target;
+						Metrics m;
+						for (int i = 0; time < 3.f; ++i) {
+							const float dt = hz ? 1.f / hz : (i % 7 == 4 ? .05f : .008f);
+							time += dt;
+							const auto start = launch.Step(0, 1, sprint, walk, 0, 0, dt, cfg);
+							const auto cut = turn.Step(1, 0, sprint, walk, 0, heading, dt, cfg);
+							predictedPivot.RestorePredictionState(reverse.VelX(), reverse.VelY(), reverse.CapturePredictionState());
+							const auto expected = predictedPivot.Step(0, -1, sprint, walk, 0, reverseHeading, dt, forecast);
+							const auto pivot = reverse.Step(0, -1, sprint, walk, 0, reverseHeading, dt, cfg);
+							Check(Near(pivot.velY, expected.velY), "Restoring a mid-pivot prediction preserves the plant timing");
+							heading += cut.yawVelRadS * dt;
+							reverseHeading += pivot.yawVelRadS * dt;
+							if (!m.launch && start.speed >= .9f * target) m.launch = time;
+							if (!m.turn && std::atan2(cut.velX, cut.velY) >= 80.f * OSF::Locomotion::Math::kDegToRad)
+								m.turn = time;
+							if (!m.plant && pivot.velY <= .01f) m.plant = time;
+							// The release can clear both native gait flags on the first frame.
+							const auto stop = brake.Step(0, 0, false, false, 0, 0, dt, cfg);
+							const auto predicted = prediction.Step(0, 0, false, false, 0, 0, dt, forecast);
+							Check(stop.velY >= 0 && stop.velY <= lastSpeed && stop.velY == predicted.velY,
+								"Release and predicted velocity agree through a monotonic stop");
+							if (i == 0) Check(start.speed > 0 && stop.speed < target, "Launch and braking start on the first sample");
+							m.travel += stop.velY * dt;
+							if (!m.rest && stop.speed <= .05f * target) m.rest = time;
+							lastSpeed = stop.speed;
+						}
+						Check(Near(launch.Speed(), target, .01f) && brake.Speed() == 0 && m.launch && m.turn && m.plant && m.rest,
+							"Each style reaches the same speed and completes the cut, reversal and release");
+						if (hz == 60)
+							std::printf("  %s %s at %.2f m/s, %s launch %.3f cut %.3f plant %.3f stop %.3f m, %.3f s\n",
+								FeelProfile::SpeedProfileName(speed), walk ? "walk" : sprint ? "sprint" : "jog", target, FeelProfile::PresetName(preset),
+								m.launch, m.turn, m.plant, m.travel, m.rest);
+						return m;
+					};
+					const auto fast = measure(FeelPreset::kSnappy);
+					const auto source = measure(FeelPreset::kResponsive);
+					const auto heavy = measure(FeelPreset::kSmooth);
+					const auto ordered = [&](float Metrics::*field) {
+						return fast.*field < source.*field && source.*field < heavy.*field;
+					};
+					Check(ordered(&Metrics::launch), "Acceleration is quickest on Snappy and slowest on Weighted");
+					Check(ordered(&Metrics::turn), "A right-angle cut redirects travel in style order");
+					Check(ordered(&Metrics::rest) && ordered(&Metrics::travel), "Stopping time and distance increase together");
+					Check(Near(heavy.travel / source.travel, walk ? 1.12f : sprint ? 1.18f : 1.25f),
+						"Weighted adds the intended travel for the release gait");
+					Check(ordered(&Metrics::plant), "A reversal brakes through progressively longer approaches");
+				}
+			}
+		};
+		for (auto speed : { SpeedProfile::kMatched, SpeedProfile::kFastSprint, SpeedProfile::kVanilla })
+			compare(speed);
+		compare(SpeedProfile::kCustom, { .70f, 2.75f, 5.75f });
+		compare(SpeedProfile::kCustom, { 2.50f, 5.50f, 10.0f });
+		compare(SpeedProfile::kCustom, { 2.50f, 5.50f, 5.75f });
+	}
+
+	void TestSpringBrake(OSF::Locomotion::Config::FeelPreset preset, float distanceScale)
 	{
 		using namespace OSF::Locomotion::Config;
 		using namespace OSF::Locomotion::Matching;
-		const auto feel = FeelProfile::MakePreset(FeelPreset::kResponsive);
+		const auto feel = FeelProfile::MakePreset(preset);
 		for (int hz : { 30, 60, 120, 144, 0 }) {
 			SmoothMover mover;
 			mover.SeedVelocity(0.0f, kJogSpeedMps);
@@ -1392,7 +1471,11 @@ namespace
 			float time = 0, pos = 0, rest = 0, speed = kJogSpeedMps;
 			float firstDecel = 0, peakDecel = 0, lastDt = 0;
 			const auto brake = BrakeSpring::Begin(speed, 1.0f, feel.mover.brakeSmoothingSec);
-			const float stop = brake.DistanceLeft();
+			const float stop = brake.DistanceLeft() * distanceScale;
+			// A first-frame release can arrive before the mover publishes its spring.
+			predictor.UpdateHistory(0, 0, 0, 0, 0, 0, 0, false, false, q, feel.trajectory,
+				false, false, 0, true, 0, speed, 1, 0, 0, 1.0f / 60);
+			Check(Near(q.predictedStopDistM, stop), "First release prediction includes the style's momentum");
 			for (int i = 0; i < 120 && speed > 0; ++i) {
 				const float dt = hz ? 1.0f / hz : (i % 5 == 3 ? 0.05f : 0.008f);
 				const auto out = mover.Step(0, 0, false, false, 0, 0, dt, feel.mover);
@@ -1421,11 +1504,12 @@ namespace
 					Check(!resumed.CapturePredictionState().brake.tau && resumed.Speed() == 0, "Yield clears the spring");
 				}
 			}
-			if (hz) std::printf("  Spring brake %d Hz", hz);
-			else std::printf("  Spring brake uneven frames");
+			std::printf("  %s spring brake ", FeelProfile::PresetName(preset));
+			if (hz) std::printf("%d Hz", hz);
+			else std::printf("uneven frames");
 			std::printf(": %.3f m, %.0f ms to 1 cm, decel %.2f to %.2f m/s^2\n",
 				pos, 1000 * rest, firstDecel, peakDecel);
-			Check(speed == 0 && std::abs(pos - stop) < 0.001f && rest >= 0.44f && rest < 0.52f,
+			Check(speed == 0 && Near(pos, stop) && rest >= 0.44f * distanceScale && rest < 0.52f * distanceScale,
 				"Spring reaches rest on time without a frame-rate-dependent coast");
 			Check(firstDecel < 0.5f * peakDecel && peakDecel <= 15.1f, "Spring eases into braking");
 		}
@@ -1460,14 +1544,14 @@ namespace
 		}
 		std::printf("  Stop distance (%.2f m/s jog): Responsive=%.2fm (RM=%.2fm) vs Smooth=%.2fm\n",
 			kJogSpeedMps, distResp, distRespRm, distSmooth);
-		Check(distResp >= 0.92f && distResp <= 1.02f && distResp > distSmooth,
+		Check(distResp >= 0.92f && distResp <= 1.02f && distResp < distSmooth,
 			"Spring braking from mocap jog speed carries momentum through the braking stride");
 		Check(distRespRm >= 0.40f && distRespRm <= 0.65f,
 			"Responsive root-motion-coupled jog stop stays tight (< 0.65 m)");
-		Check(distSmooth >= 0.68f && distSmooth <= 0.95f,
-			"Smooth preset preserves weighted stop settle");
-		Check(respProf.stopDebounceSec < smoothProf.stopDebounceSec,
-			"Responsive preset uses shorter stop debounce than Smooth");
+		Check(Near(distSmooth, 1.25f * distResp),
+			"Weighted carries a quarter more travel from steady jog");
+		Check(respProf.stopDebounceSec == smoothProf.stopDebounceSec,
+			"Weighted gains distance through the braking stride without extra release delay");
 
 		// 2. SpeedMult normalization covers Starfield 100%-based values, Amp buffs, debuffs, freeze, and 1.0-based mods.
 		Check(Near(NormalizeSpeedMult(100.0f, 100.0f), 1.0f, 1e-4f), "SpeedMult 100 -> 1.0x");
@@ -2630,7 +2714,9 @@ int main()
 	TestSmoothMoverLandHoldAndLowSpeedSlipGuard();
 	TestSmoothMoverSCurveAccelAndAuthoritativeVelocity();
 	TestBoostedSprintTurns();
-	TestSpringBrake();
+	TestSpringBrake(OSF::Locomotion::Config::FeelPreset::kResponsive, 1.0f);
+	TestSpringBrake(OSF::Locomotion::Config::FeelPreset::kSmooth, 1.25f);
+	TestStyleSeparation();
 	TestResponsiveStrideTiming();
 	TestResponsiveTightStopsDynamicSpeedAndGamepadWalk();
 	TestControlMapBindingsAndGamepadSeparation();
