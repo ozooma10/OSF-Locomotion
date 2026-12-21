@@ -454,19 +454,14 @@ namespace OSF::Locomotion::Telemetry
 
 		enum GraphSlot : std::size_t
 		{
-			kSlotIsFirstPerson = 0,
-			kSlotInJumpState,
+			// Absent variable probes are staggered by slot. Preserve their phases
+			// when a variable that never backs off is read directly.
+			kSlotInJumpState = 1,
 			kSlotSyncJumpState,
-			kSlotIsTouchingGround,
-			kSlotIsInAir,
-			kSlotIsLanding,
-			kSlotGravityScale,
-			kSlotSpeed,
+			kSlotIsInAir = 4,
+			kSlotSpeed = 7,
 			kSlotIsMantling,
-			kSlotSyncGravity,
-			kSlotState,
-			kSlotSyncSwimState,
-			kSlotLadderClimbState,
+			kSlotLadderClimbState = 12,
 			kSlotIsInCover,
 			kSlotIsEnteringCover,
 			kSlotIsExitingCover,
@@ -749,16 +744,17 @@ namespace OSF::Locomotion::Telemetry
 				OSF_PERF_SCOPE(PerfStage::kComposeGraphVarReads);
 				const auto& vars = VarNames();
 				const std::uint32_t gvFrame = g_graphVarCache.NextFrame();
-				const std::uint8_t prevWeapon = g_graphVarCache.ExchangePrevWeaponState(weaponState);
-				const bool weaponChanged = (prevWeapon != weaponState);
+				const bool weaponChanged = g_graphVarCache.WeaponChanged(weaponState);
 				const bool actionTrigger = input.IsHeld(Input::Action::kActivate) || isSittingOrSleeping || weaponChanged;
-				const bool airTrigger = input.IsHeld(Input::Action::kJump) || g_graphVarCache.PrevAirborneOrLanding();
+				const bool wasAirborne = g_graphVarCache.PrevAirborneOrLanding();
+				const bool airTrigger = input.IsHeld(Input::Action::kJump) || wasAirborne;
 
 				bool bv = false;
 				std::int32_t iv = 0;
 				float fv = 0.0f;
 
-				if (g_graphVarCache.ReadBool(kSlotIsFirstPerson, *holder, vars.isFirstPerson, bv, gvFrame, /*forceProbe=*/true)) {
+				// These fixed-type probes always run, even after a failed read.
+				if (holder->GetGraphVariableImplBool(vars.isFirstPerson, bv)) {
 					gvIsFirstPerson = bv ? 1 : 0;
 				}
 				if (g_graphVarCache.ReadBool(kSlotInJumpState, *holder, vars.inJumpState, bv, gvFrame, airTrigger)) {
@@ -768,7 +764,7 @@ namespace OSF::Locomotion::Telemetry
 					hasSyncJumpState = true;
 					syncJumpState = iv;
 				}
-				if (g_graphVarCache.ReadBool(kSlotIsTouchingGround, *holder, vars.isTouchingGround, bv, gvFrame, /*forceProbe=*/true)) {
+				if (holder->GetGraphVariableImplBool(vars.isTouchingGround, bv)) {
 					hasIsTouchingGround = true;
 					isTouchingGround = bv;
 				}
@@ -777,9 +773,9 @@ namespace OSF::Locomotion::Telemetry
 				}
 				const bool airborneOrTouchdownCheck =
 					inJumpState || isInAir || (hasSyncJumpState && syncJumpState != 0) ||
-					(hasIsTouchingGround && !isTouchingGround) || g_graphVarCache.PrevAirborneOrLanding();
+					(hasIsTouchingGround && !isTouchingGround) || wasAirborne;
 				if (airborneOrTouchdownCheck) {
-					if (g_graphVarCache.ReadBool(kSlotIsLanding, *holder, vars.isLanding, bv, gvFrame, /*forceProbe=*/true)) {
+					if (holder->GetGraphVariableImplBool(vars.isLanding, bv)) {
 						isLandingGraph = bv;
 					}
 				}
@@ -789,21 +785,19 @@ namespace OSF::Locomotion::Telemetry
 					(hasIsTouchingGround && !isTouchingGround));
 
 				std::int32_t curStateVal = -1;
-				if (g_graphVarCache.ReadInt(kSlotState, *holder, vars.state, iv, gvFrame, /*forceProbe=*/true)) {
+				if (holder->GetGraphVariableImplInt(vars.state, iv)) {
 					curStateVal = iv;
 					if (iv == 6) isBleedingOut = true;
 					if (iv == 7) isZeroG = true;
 					if (iv == 8) isSwimming = true;
 				}
-				const std::int32_t prevStateVal = g_graphVarCache.ExchangePrevState(curStateVal);
-				const bool stateChanged = (prevStateVal != curStateVal);
+				const bool stateChanged = g_graphVarCache.StateChanged(curStateVal);
 				const bool forceAll = stateChanged || actionTrigger;
 
-				// Planet gravity & slow env states: externally throttled (~4 Hz / ~8 Hz), so pass absentPeriod=1
-				// to probe immediately on every scheduled outer poll without double-modulo phase mismatch.
+				// Gravity and swimming already have an outer cadence. Always probe when due.
 				const bool pollGravity = !g_graphVarCache.HasCachedGravity() || stateChanged || isZeroG || ((gvFrame & 15u) == 0u);
 				if (pollGravity) {
-					if (g_graphVarCache.ReadFloat(kSlotGravityScale, *holder, vars.gravityScale, fv, gvFrame, stateChanged, 1u) && std::isfinite(fv)) {
+					if (holder->GetGraphVariableImplFloat(vars.gravityScale, fv) && std::isfinite(fv)) {
 						g_graphVarCache.SetCachedGravityScale(fv);
 					}
 				}
@@ -825,7 +819,7 @@ namespace OSF::Locomotion::Telemetry
 				}
 
 				if (isZeroG || stateChanged || g_graphVarCache.CachedSyncGravity() == 1 || ((gvFrame & 7u) == 0u)) {
-					if (g_graphVarCache.ReadInt(kSlotSyncGravity, *holder, vars.syncGravity, iv, gvFrame, stateChanged, 1u)) {
+					if (holder->GetGraphVariableImplInt(vars.syncGravity, iv)) {
 						g_graphVarCache.SetCachedSyncGravity(iv);
 					}
 				}
@@ -836,7 +830,7 @@ namespace OSF::Locomotion::Telemetry
 				}
 
 				if (isSwimming || stateChanged || g_graphVarCache.CachedSyncSwim() != 0 || ((gvFrame & 7u) == 1u)) {
-					if (g_graphVarCache.ReadInt(kSlotSyncSwimState, *holder, vars.syncSwimState, iv, gvFrame, stateChanged, 1u)) {
+					if (holder->GetGraphVariableImplInt(vars.syncSwimState, iv)) {
 						g_graphVarCache.SetCachedSyncSwim(iv);
 					}
 				}

@@ -201,10 +201,19 @@ namespace OSF::Locomotion::Telemetry
 		bool PrevAirborneOrLanding() const noexcept { return m_prevAirborneOrLanding.load(std::memory_order_relaxed); }
 		void SetPrevAirborneOrLanding(bool val) noexcept { m_prevAirborneOrLanding.store(val, std::memory_order_relaxed); }
 
-		std::int32_t ExchangePrevState(std::int32_t val) noexcept { return m_prevState.exchange(val, std::memory_order_relaxed); }
-		std::uint8_t ExchangePrevWeaponState(std::uint8_t val) noexcept { return m_prevWeaponState.exchange(val, std::memory_order_relaxed); }
+		bool StateChanged(std::int32_t val) noexcept { return Changed(m_prevState, val); }
+		bool WeaponChanged(std::uint8_t val) noexcept { return Changed(m_prevWeaponState, val); }
 
 	private:
+		// The ordinary frame only needs a load. On an edge use the actual
+		// previous value of the exchange so concurrent resets are still seen.
+		template <class T>
+		static bool Changed(std::atomic<T>& previous, T value) noexcept
+		{
+			return previous.load(std::memory_order_relaxed) != value &&
+			       previous.exchange(value, std::memory_order_relaxed) != value;
+		}
+
 		[[nodiscard]] GraphVarKind LoadKind(std::size_t slot) const noexcept
 		{
 			if (slot >= kSlotCount) return GraphVarKind::kUnknown;

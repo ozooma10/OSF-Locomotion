@@ -267,6 +267,12 @@ namespace
 
 		MockHolder h{};
 		GraphVarCache<4> cache{};
+		Check(cache.StateChanged(0) && !cache.StateChanged(0) && cache.StateChanged(7) &&
+		      !cache.StateChanged(7) && cache.StateChanged(0), "State edges wake probes on the first frame");
+		Check(cache.WeaponChanged(0) && !cache.WeaponChanged(0) && cache.WeaponChanged(2) &&
+		      cache.WeaponChanged(0), "Weapon edges are independent of the locomotion state");
+		cache.Reset();
+		Check(cache.StateChanged(0) && cache.WeaponChanged(0), "Reset wakes unchanged state and weapon probes");
 		cache.Reset();
 
 		// Frame 0: discovers types (slot 0 -> Bool, slot 1 -> Int, slot 2 -> Absent).
