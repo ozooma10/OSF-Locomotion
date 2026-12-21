@@ -1,37 +1,49 @@
 # Make an animation pack
 
-Replace OSF Locomotion's animations with your own GLB files. You need only this folder, not the source code.
+Use this tool to replace the default movement set, add sets for specific game states or do both in one pack. All you need is this tool folder and your [exported GLBs](#prepare-the-animation).
 
-1. Make a folder named after your pack, such as `My Walk`.
-2. Name each animation after the slot it replaces and put it inside. For the normal walk, use `walk.forward.glb`. `slots.txt` lists every slot, the built-in clip it replaces and whether it loops.
-3. Drag the folder onto `osf-locomotion-pack.exe`.
+## Organize your sets
 
-The tool writes `my_walk.ozzpack` next to your folder. Put that file in `Data/SFSE/Plugins/OSF/Locomotion/Packs/` and restart Starfield. Slots you leave out keep their current animations.
-
-## Limit a replacement
-
-Animations directly in the folder apply to everyone. Use these subfolders for anything more specific:
-
-| Subfolder | Applies to |
-| --- | --- |
-| `male`, `female` | Player sex |
-| `pistol`, `rifle`, `shotgun`, `heavy`, `melee`, `unarmed` | Equipped weapon, even when holstered |
-| `weaponDrawn`, `holstered` | Weapon drawn or put away |
-| `spacesuit` | A visible spacesuit |
-| `lowGravity` | Low gravity |
-| `surface.Provider.State` | Named surface from a plugin using Locomotion API v1.4 |
+Name a folder after your pack. Put the default set directly inside. For a heavier idle, walk and run while a spacesuit is visible, put the suit versions in `spacesuit/` with the same filenames.
 
 ```text
-My Walk/
+Frontier Movement/
+  idle.standing.glb
   walk.forward.glb
-  female/
+  run.forward.glb
+  spacesuit/
+    idle.standing.glb
     walk.forward.glb
     run.forward.glb
 ```
 
-A surface provider can supply its own name. For example, put a replacement at `My Walk/surface.DynamicMud.Deep/walk.forward.glb` to match `DynamicMud.Deep`. Match the provider's name using letters, digits, underscores or hyphens in dot-separated segments, up to 63 ASCII bytes. Case is ignored. Without that active context the ordinary packs remain in effect. Use the parent pack folder as input.
+For a suit-only pack, keep just the `spacesuit/` subfolder inside `Frontier Movement/`. When the suit is hidden, the usual animations return.
 
-Slots starting with `combat.` play while strafing with a weapon. The others play during normal movement.
+Each filename matches a slot in `slots.txt`. Use that list to check which clips loop and to add starts, stops, turns or other movements. Slots starting with `combat.` play while strafing. Any slot you omit keeps its next matching animation.
+
+## Limit a replacement
+
+Use one subfolder per condition. The tool reads only the first level of subfolders.
+
+| Subfolder | Applies to |
+| --- | --- |
+| `male`, `female` | Player sex |
+| `pistol`, `rifle`, `shotgun`, `heavy`, `melee` | Equipped weapon, even when holstered |
+| `unarmed` | Empty primary weapon slot |
+| `weaponDrawn`, `holstered` | Weapon drawn or put away |
+| `spacesuit` | A visible spacesuit |
+| `lowGravity` | Above 0.02 G and below 0.8 G |
+| `surface.Provider.State` | Named surface from a plugin using Locomotion API v1.4 |
+
+For a named surface, put the set under `surface.DynamicMud.Deep/` if the provider reports `DynamicMud.Deep`. Use the provider's name with letters, digits, underscores or hyphens in dot-separated segments, up to 63 ASCII bytes. Case is ignored.
+
+To require several conditions at once or set priorities, use the [manifest workflow](https://github.com/ozooma10/OSF-Locomotion/blob/main/docs/ANIMATION_PACKS.md#combine-conditions-in-a-manifest). It requires a source checkout and a motion database.
+
+## Build and install
+
+1. Drag the **parent folder** `Frontier Movement/` onto `osf-locomotion-pack.exe`.
+2. Find `frontier_movement.ozzpack` next to the folder. This file contains all your sets.
+3. Put it in `Data/SFSE/Plugins/OSF/Locomotion/Packs/` and restart Starfield.
 
 ## Prepare the animation
 
@@ -46,6 +58,4 @@ The tool prints the speed, distance and turn it found for each clip. Check that 
 
 ## If it does not show up in game
 
-Check `Documents/My Games/Starfield/SFSE/Logs/OSF Locomotion.log` for your pack ID. Test `walk.forward` by walking straight on level ground in third person for at least eight seconds, because the walk start plays first.
-
-For priorities or combined conditions, see the [animation pack guide](https://github.com/ozooma10/OSF-Locomotion/blob/main/docs/ANIMATION_PACKS.md#build-an-animation-pack).
+Check `Documents/My Games/Starfield/SFSE/Logs/OSF Locomotion.log` for your pack ID. Compare the idle, walk and run in third person with the suit visible and hidden. Walk straight on level ground for at least eight seconds so the walk start finishes and the loop plays.

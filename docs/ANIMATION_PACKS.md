@@ -1,160 +1,97 @@
 # Animation packs
 
-**Already have an `.ozzpack`?** Install it as a separate mod directly in `Data/SFSE/Plugins/OSF/Locomotion/Packs/`. Keep the original `Locomotion.ozzpack` one folder above. Restart Starfield after adding, updating or removing packs.
+Start with a set of GLB animations and the [standalone pack tool](../tools/pack/README.md). Choose when the set should play.
 
-**Making a pack?** Use the [standalone tool](../tools/pack/README.md) for your own GLBs. Use a [JSON manifest](#build-an-animation-pack) to reuse built-in clips, combine conditions or set [priority](#which-pack-wins).
+- **[Replace the default movement set](#replace-the-default-movement-set)** for everyone.
+- **[Add a set for a game state](#conditional-animation-packs)**, such as wearing a spacesuit, carrying a rifle or moving in low gravity.
 
-## Replace a walk with your own GLB
+You can ship either set on its own or both in the same pack.
 
-1. Create a folder called `My Walk`.
-2. Put your [exported animation](../tools/pack/README.md#prepare-the-animation) inside as `walk.forward.glb`. Include the distance traveled on `Root`.
-3. Drag **the whole folder** onto `osf-locomotion-pack.exe`. The tool writes `my_walk.ozzpack` next to the folder. Install it as above.
+## Replace the default movement set
+
+Create a folder named after your pack. Put your [exported GLBs](../tools/pack/README.md#prepare-the-animation) directly inside. This example replaces the standing idle, forward walk and forward run.
+
+```text
+Frontier Movement/
+  idle.standing.glb
+  walk.forward.glb
+  run.forward.glb
+```
 
 ### Animation slots
 
-Each file replaces one movement, called a **slot**. Other slots keep their animations from matching packs or OSF Locomotion. For example, replacing the forward walk leaves uphill walking and running alone.
+A **slot** is a specific movement, such as a forward walk. Name each GLB after its slot. The tool's `slots.txt` lists the names and which clips loop. Slots you leave out keep their animations from other packs or OSF Locomotion.
 
-| Movement to replace | File inside `My Walk/` |
-| --- | --- |
-| Forward walk on level ground | `walk.forward.glb` |
-| Forward run | `run.forward.glb` |
-| Uphill walk | `walk.uphill.glb` |
-| Forward walk for female players | `female/walk.forward.glb` |
-| Run with a visible spacesuit | `spacesuit/run.forward.glb` |
-| Forward strafe walk with a pistol equipped | `pistol/combat.walk.forward.glb` |
-| Walk on a [plugin-defined surface](LOCOMOTION_BUS_SPEC.md#named-surfaces) | `surface.DynamicMud.Deep/walk.forward.glb` |
+<details>
+<summary>Adding starts, stops, turns and other movements</summary>
 
-Check `slots.txt` for exact names and loop requirements. Match the timing of actions like stops and jumps. The tool reads [one level of subfolders](../tools/pack/README.md#limit-a-replacement). To require two conditions at once, use [`sets`](#conditional-animation-packs).
+The three files above cover the loops. For matching starts and stops, include both feet. For example, add these files for the forward walk.
 
-### If nothing changes
-
-- For `walk.forward`, holster your weapon and walk straight on level ground in third person for **at least eight seconds**. The start animation plays before the loop.
-- Check `Documents/My Games/Starfield/SFSE/Logs/OSF Locomotion.log` for your pack ID and warnings. Two packs with the same ID are both skipped.
-- If two packs change the same slot, check [which pack wins](#which-pack-wins).
-
-## Build an animation pack
-
-A JSON manifest maps a **destination slot** to a **source clip**. This [complete example](../tools/pack/examples/simple-female-walk.json) gives female players the built-in neutral walk. Change `female` to `default` to give everyone that walk.
-
-```json
-{
-  "id": "FemaleWalk",
-  "female": { "walk.forward": "M_Neutral_Walk_Loop_F" }
-}
+```text
+walk.start.forward.left_foot.glb
+walk.start.forward.right_foot.glb
+walk.stop.forward.left_foot.glb
+walk.stop.forward.right_foot.glb
 ```
 
-[Set up the source checkout and generate the motion libraries](internal/DEVELOPMENT.md#build-from-a-fresh-checkout). Run from the repository root in PowerShell.
+Look for `run.start.` and `run.stop.` in `slots.txt` for the running equivalents. Turns, slopes and sprints have their own slots. Slots starting with `combat.` cover strafe movement.
 
-```powershell
-xmake build osf-locomotion-pack
-$tool = '.\build\windows\x64\releasedbg\osf-locomotion-pack.exe'
-& $tool --slots
-& $tool --addon tools/pack/examples/simple-female-walk.json assets/gasp_combat/combat.mmdb build/female_walk.ozzpack
-```
-
-- Choose a unique `id` of 1–63 ASCII letters, digits, underscores or hyphens. The tool lowercases IDs. `base` is reserved. Omit `version`.
-- Use `--slots` to find slot names, built-in clips and loop requirements. Match the loop flag.
-- Choose the `.mmdb` containing your **source clip**. Here the neutral walk comes from `combat.mmdb` even though it replaces a holstered walk.
-
-Rebuild after editing the JSON. Share only the resulting `.ozzpack`.
-
-### Manifest shortcuts
-
-| Key | When it applies |
-| --- | --- |
-| `default` | Everyone |
-| `male`, `female` | Player sex |
-| `pistol`, `rifle`, `shotgun`, `heavy`, `melee` | Equipped [weapon type](#weapon-types), even when holstered |
-| `spacesuit`, `lowGravity` | Visible suit or low gravity, respectively |
-| `weaponDrawn`, `holstered` | Weapon drawn or put away |
-| `unarmed` | Empty primary weapon slot |
+</details>
 
 ## Conditional animation packs
 
-Every condition in `when` must match. Omitted fields have no effect. This example changes the forward walk only with a visible suit, low gravity and a holstered weapon. Build it with `combat.mmdb`.
+For a heavier stance and stride **only while a spacesuit is visible**, put the entire set in `spacesuit/`.
 
-```json
-{
-  "id": "LowGravityWalk",
-  "sets": [
-    {
-      "when": { "spacesuit": true, "lowGravity": true, "weaponDrawn": false },
-      "overrides": { "walk.forward": "M_Neutral_Walk_Loop_F" }
-    }
-  ]
-}
+```text
+Frontier Movement/
+  spacesuit/
+    idle.standing.glb
+    walk.forward.glb
+    run.forward.glb
 ```
 
-<details>
-<summary>All <code>when</code> fields and exact weapon matches</summary>
-
-| Field | Values and behavior |
-| --- | --- |
-| `sex` | `"male"`, `"female"` or `"universal"`. In an unversioned manifest, put it in `when` or directly on the set, once. |
-| `spacesuit` | `true` if visible, `false` if hidden or absent. Respects the game's hide-suit setting. |
-| `lowGravity` | `true` above 0.02 G and below 0.8 G, `false` at 0.8 G or higher. Unknown gravity and zero-G match neither. |
-| `weaponDrawn` | `true` includes lowered weapons and transitions while the native weapon state is nonzero. Use `false` for holstered. |
-| `weaponType` | One [weapon category](#weapon-types). Choose either `weaponType` or `equippedWeapon` per set. |
-| `equippedWeapon` | `"any"`, `"none"` or a base record such as `"Example.esm:001234"`. Unknown equipment matches none of these. |
-| `surface` | The active [Character Bus name](LOCOMOTION_BUS_SPEC.md#named-surfaces), such as `"DynamicMud.Deep"`. Case is ignored. |
-
-For one specific weapon, use the plugin filename and 1–6 hex digits of its local record ID. For example, `"when": { "equippedWeapon": "Example.esm:001234", "weaponDrawn": true }` matches any instance of that weapon while drawn. The loader resolves full, medium and light plugins at startup. A missing plugin or out-of-range local ID disables only the affected set.
-
-</details>
+When the suit is hidden, the player goes back to their usual animations.
 
 ### Multiple sets in one pack
 
-Combine shortcuts and `sets` for different situations. Each set needs `overrides`. Omit `when` for a shared set. A slot can appear once per set.
+To ship both sets, keep the default files at the top level and put the suit versions in `spacesuit/` with the same filenames. Locomotion chooses [each slot separately](#which-pack-wins), so you can leave out `spacesuit/idle.standing.glb` to share the default idle.
 
-### Ready-to-build examples
-
-| Manifest to use with `--addon` | Source database |
+| When the set should play | Subfolder |
 | --- | --- |
-| [Crouch while walking without sneaking](../tools/pack/examples/test-crouch-walk.json) | `assets/gasp_combat/combat.mmdb` |
-| [Walk in a suit in low gravity](../tools/pack/examples/low-g-suit.json) | `assets/gasp_combat/combat.mmdb` |
-| [Share a run and vary walks by sex, suit and weapon](../tools/pack/examples/simple-movement.json) | `assets/gasp_holstered/holstered.mmdb` |
-| [Change the strafe walk with a drawn pistol](../tools/pack/examples/pistol-walk.json) | `assets/gasp_holstered/holstered.mmdb` |
-| [Match a named surface](../tools/pack/examples/named-surface.json) | `assets/gasp_holstered/holstered.mmdb` |
+| A spacesuit is visible | `spacesuit/` |
+| Gravity is above 0.02 G and below 0.8 G | `lowGravity/` |
+| A [weapon type](#weapon-types) is equipped, even if holstered | `pistol/`, `rifle/`, `shotgun/`, `heavy/`, `melee/` |
+| The weapon is drawn or put away | `weaponDrawn/`, `holstered/` |
+| The primary weapon slot is empty | `unarmed/` |
+| The player is male or female | `male/`, `female/` |
+| A plugin reports a [named surface](LOCOMOTION_BUS_SPEC.md#named-surfaces) | `surface.DynamicMud.Deep/` for `DynamicMud.Deep` |
+
+The tool reads one level of subfolders. Separate `spacesuit/` and `lowGravity/` folders create independent sets. To require both conditions, [use a manifest](#combine-conditions-in-a-manifest).
+
+## Build an animation pack
+
+Drag the **parent folder** `Frontier Movement/` onto `osf-locomotion-pack.exe`. The tool writes `frontier_movement.ozzpack` next to it. Distribute just this file.
+
+[Install the pack](../README.md#optional-animation-packs) in `Data/SFSE/Plugins/OSF/Locomotion/Packs/` and restart Starfield.
+
+**Test the set** in third person with your weapon holstered. Stand still, walk straight on level ground for at least eight seconds to get past the start animation, then run. For the suit set, compare the same movements with the suit visible and hidden.
+
+If nothing changes, check `Documents/My Games/Starfield/SFSE/Logs/OSF Locomotion.log` for your pack ID and warnings. Two packs with the same ID are both skipped.
+
+## Combine conditions in a manifest
+
+For a suit set that only plays in low gravity with the weapon holstered, put all three conditions in the same `when` block.
+
+```json
+{ "when": { "spacesuit": true, "lowGravity": true, "weaponDrawn": false } }
+```
+
+The [complete manifest](../tools/pack/examples/suit-movement.json) applies this rule to 11 built-in clips covering idle, walking, running, starts and stops. The [manifest guide](../tools/pack/examples/README.md) shows how to build it using a source checkout and a generated motion database.
 
 ## Which pack wins?
 
-**Highest priority wins per slot.** Add `"priority": 10` beside `"id"` to beat the default of 0. A set can override the pack priority. Both accept signed 32-bit integers.
-
-For equal priorities, check these rules in order.
-
-1. A matching sex-specific set.
-2. More matching conditions.
-3. An exact weapon record, then a weapon type.
-4. Alphabetically first pack ID.
-5. First matching entry in `sets`, then [shortcuts in table order](#manifest-shortcuts), regardless of JSON key order.
+Locomotion picks the highest-priority match **for each slot**. At equal priority, a suit set beats a default set when the suit is visible. A missing slot falls back to another matching set or the built-in animation. See [priorities and tie rules](../tools/pack/examples/README.md#which-pack-wins).
 
 ## Weapon types
 
-The category follows the equipped primary weapon even when holstered. Add `"weaponDrawn": true` in `when` to require a drawn weapon. Drawing alone doesn't force strafing. Choose a `combat.` slot for strafe movement.
-
-<details>
-<summary>How weapons are classified</summary>
-
-| Value | Direct Starfield.esm keywords on the base record |
-| --- | --- |
-| `pistol` | `WeaponTypePistol` |
-| `rifle` | `WeaponTypeRifle`, `WeaponTypeAssaultRifle`, `WeaponTypeSniper` |
-| `shotgun` | `WeaponTypeShotgun` |
-| `heavy` | `WeaponTypeHeavyGun`, `WeaponTypeMinigun` |
-| `melee` | `WeaponTypeMelee1H`, `WeaponTypeMelee2H` |
-
-Modded weapons work with these keywords. Instance changes, folder-only keywords and display names have no effect. Multiple keywords in one category agree. Missing or conflicting categories still allow exact record matches, `"any"` and ordinary fallback.
-
-</details>
-
-## Existing versioned manifests
-
-<details>
-<summary>Compiler versions and size limits</summary>
-
-- A single `default`, `male` or `female` uses v1, another single shortcut uses v2, and multiple shortcuts or a nonempty `sets` array use v3. Named surfaces require v5. Older loaders skip unsupported versions.
-- Keep lowercase IDs and the original layout for explicit [v1](../tools/pack/examples/female-walk.json), [v2](../tools/pack/examples/low-g-suit.json) and [v3](../tools/pack/examples/weapon-sets.json) manifests. In v3, sets inherit pack defaults. Put `sex` on the pack or set.
-- Use one database with matching GLBs at its relative paths. Each clip needs baked motion features and a matching loop flag. Invalid sets fail the build.
-- A manifest can contain up to 128 sets including shortcuts and 4,096 distinct slot and clip pairs. Identical pairs share a record. Limits are 1 MiB per manifest, 256 MiB per pack and 512 MiB total accepted input.
-
-</details>
+A `rifle/` set can play with a rifle holstered. For a rifle strafe set, use slots such as `combat.idle.standing`, `combat.walk.forward` and `combat.run.forward`. To require a drawn rifle, combine `"weaponType": "rifle"` and `"weaponDrawn": true` in [the same condition block](../tools/pack/examples/README.md#conditions). The [drawn pistol example](../tools/pack/examples/pistol-walk.json) uses the same pattern.

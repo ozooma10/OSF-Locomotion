@@ -1,0 +1,21 @@
+{
+  "id": "SuitMovement",
+  "sets": [
+    {
+      "when": { "spacesuit": true, "lowGravity": true, "weaponDrawn": false },
+      "overrides": {
+        "idle.standing": "M_Neutral_Stand_Idle_Loop",
+        "walk.start.forward.left_foot": "M_Neutral_Walk_Start_F_Lfoot",
+        "walk.start.forward.right_foot": "M_Neutral_Walk_Start_F_Rfoot",
+        "walk.forward": "M_Neutral_Walk_Loop_F",
+        "walk.stop.forward.left_foot": "M_Neutral_Walk_Stop_F_Lfoot",
+        "walk.stop.forward.right_foot": "M_Neutral_Walk_Stop_F_Rfoot",
+        "run.start.forward.left_foot": "M_Neutral_Run_Start_F_Lfoot",
+        "run.start.forward.right_foot": "M_Neutral_Run_Start_F_Rfoot",
+        "run.forward": "M_Neutral_Run_Loop_F",
+        "run.stop.forward.left_foot": "M_Neutral_Run_Stop_F_Lfoot",
+        "run.stop.forward.right_foot": "M_Neutral_Run_Stop_F_Rfoot"
+      }
+    }
+  ]
+}
