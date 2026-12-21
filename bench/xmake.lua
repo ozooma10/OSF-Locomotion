@@ -20,6 +20,7 @@ target("osf-locomotion-perf-bench")
         "../src/Animation/ClipLoader.cpp", "../src/Animation/ClipArchive.cpp",
         "../src/Animation/LocomotionPack.cpp",
         "../src/Animation/ClipSelection.cpp",
+        "../src/Animation/GroundContact.cpp",
         "../src/Telemetry/AllocationHooks.cpp", "../src/Telemetry/RuntimeProfiler.cpp"
     )
     add_headerfiles("BenchHarness.h", "BenchFixture.h", "Suites.h")

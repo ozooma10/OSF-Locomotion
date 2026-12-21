@@ -6,6 +6,7 @@
 #include "Animation/ClipLoader.h"
 #include "Animation/ClipSelection.h"
 #include "Animation/FootLockIK.h"
+#include "Animation/GroundContact.h"
 #include "Animation/LowerBodyMask.h"
 #include "Animation/PoseWarping.h"
 #include "Animation/StopFootLock.h"
@@ -479,15 +480,19 @@ namespace OSF::Locomotion::Bench
 
 				// Apply OffsetRootBone rot + translation
 				m_sel.offsetRoot.ApplyToPose(pose, static_cast<int>(m_fx.comOzzIndex));
-				const float offPosM = m_sel.offsetRoot.UpdateTranslation(
-					m_capX, m_capY, m_sampled.effectiveRootSpeed, 1.0f,
-					(moveOut.inReversalPivot || activeClip.isTurn || activeClip.isStart)
-						? OffsetRootMode::kAccumulate : OffsetRootMode::kInterpolate,
-					moveOut.inReversalPivot, deltaTime, feel.offsetRoot,
-					activeClip.gait == ClipGait::kIdle || activeClip.isStop);
-				if (offPosM > 1e-4f) {
-					m_sel.offsetRoot.ApplyTranslationToPose(pose, static_cast<int>(m_fx.comOzzIndex), m_heading);
-				}
+				const GroundContactInput contact{
+					.feelCfg = feel,
+					.airStep = airStep,
+					.slideStep = slideStep,
+					.capsulePos = selection.capsulePos,
+					.headingRad = m_heading,
+					.deltaTime = deltaTime,
+					.isSneaking = in.crouch,
+					.combatMode = m_combatMode,
+					.lowerBodyOnly = m_combatMode,
+					.wearingSpacesuit = in.spacesuit,
+				};
+				(void)ApplyRootTranslation(m_sel, contact, query, activeClip, m_sampled);
 
 				// Stage 12: AdditiveLeanAndLook (holstered full-body)
 				if (!m_combatMode && flags.leanAndAimOffset) {
@@ -570,6 +575,7 @@ namespace OSF::Locomotion::Bench
 					actorW.row1 = { sh, ch, 0.0f };
 					actorW.row2 = { 0.0f, 0.0f, 1.0f };
 					if (in.inAir) {
+						m_brake.Reset();
 						m_sel.footLock.ApplyAirborneRelease(pose, m_fx.leftLegChain, m_fx.rightLegChain, actorW, deltaTime);
 					} else {
 						if (m_combatMode && in.crouch) {
@@ -582,21 +588,9 @@ namespace OSF::Locomotion::Bench
 							terr.left = { true, 0.06f, { 0.12f, -0.25f, 0.961f } };
 							terr.right = { true, -0.07f, { 0.12f, -0.25f, 0.961f } };
 						}
-						PelvisDynamicsInput pDyn{};
-						pDyn.enabled = true;
-						pDyn.gravityScaleG = in.gravityG;
-						pDyn.justTouchedDown = airStep.justTouchedDown;
-						pDyn.isLandingPose = in.isLanding;
-						pDyn.impactSpeedMps = airStep.peakImpactSpeedMps;
-						pDyn.isHeavyLanding = airStep.isHeavyLanding;
-						pDyn.inReversalBrake = moveOut.inReversalPivot;
-						pDyn.isStopping = activeClip.isStop;
-						pDyn.isCrouching = in.crouch;
-						pDyn.isCombatLowerOnly = m_combatMode;
-						pDyn.wearingSpacesuit = in.spacesuit;
-						FootLockController::Config ikCfg{};
-						ikCfg.isCrouching = in.crouch;
-						ikCfg.clampAnkleFloor = in.isLanding;
+						m_brake.Update(query.actualSpeedXY, deltaTime);
+						const auto pDyn = MakePelvisInput(contact, query, activeClip, m_sampled, m_brake.DecelMps2());
+						const auto ikCfg = MakeFootLockConfig(m_sel, contact, query, activeClip, m_sampled);
 						(void)m_sel.footLock.Apply(
 							pose, m_fx.leftLegChain, m_fx.rightLegChain, actorW,
 							FootLockController::ApplyParams{
@@ -606,7 +600,7 @@ namespace OSF::Locomotion::Bench
 								.effectiveClipSpeedMps = m_sampled.effectiveRootSpeed,
 								.deltaTime = deltaTime,
 								.cfg = &ikCfg,
-								.strideDirLocal = { std::sin(offsetRootCw), std::cos(offsetRootCw), 0.0f },
+								.strideDirLocal = StrideDirection(m_sel, m_heading, query, offsetRootCw),
 								.terrain = &terr,
 								.preFkL = &preL,
 								.preFkR = &preR,
@@ -662,6 +656,7 @@ namespace OSF::Locomotion::Bench
 
 			ClipSelectionState m_sel;
 			SampledFrame       m_sampled{};
+			BrakeTracker       m_brake;
 
 			SmoothMover                    m_mover;
 			AdditiveLeanAndLookController  m_leanAndLook;

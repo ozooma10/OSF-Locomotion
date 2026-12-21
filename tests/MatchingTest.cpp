@@ -2,6 +2,7 @@
 #include "Animation/LowerBodyMask.h"
 #include "Animation/ClipLoader.h"
 #include "Animation/ClipSelection.h"
+#include "Animation/GroundContact.h"
 #include "Animation/LocomotionPack.h"
 #include "Animation/FootLockIK.h"
 #include "Animation/PoseWarping.h"
@@ -3808,6 +3809,54 @@ namespace
 		return joints;
 	}
 
+	struct GroundedPose
+	{
+		Transform                      actorWorld{};
+		FootLockController::Config     footLock{};
+		FootLockController::DebugState ik{};
+		float                          offsetM = 0.0f;
+	};
+
+	// Put the selected pose on flat ground, as the driver does.
+	GroundedPose PlaceOnGround(ClipSelectionState& state, BrakeTracker& brake, const ClipSelectionInput& in,
+		const QueryFeatures& q, const ClipEntry& clip, const SampledFrame& sampled, bool suited = false)
+	{
+		const GroundContactInput contact{
+			.feelCfg = in.feelCfg,
+			.airStep = in.airStep,
+			.slideStep = in.slideStep,
+			.capsulePos = in.capsulePos,
+			.headingRad = in.headingRad,
+			.deltaTime = in.deltaTime,
+			.isSneaking = in.isSneaking,
+			.wearingSpacesuit = suited,
+		};
+		GroundedPose out;
+		auto& pose = state.displayedPose;
+		state.offsetRoot.ApplyToPose(pose, state.comOzzIndex);
+		out.offsetM = ApplyRootTranslation(state, contact, q, clip, sampled);
+		// row0 is the actor's right and row1 its forward, in Starfield's row-vector convention.
+		const float c = std::cos(in.headingRad), s = std::sin(in.headingRad);
+		out.actorWorld.row0 = { c, -s, 0.0f };
+		out.actorWorld.row1 = { s, c, 0.0f };
+		out.actorWorld.row2 = { 0.0f, 0.0f, 1.0f };
+		out.actorWorld.pos = in.capsulePos;
+		out.footLock = MakeFootLockConfig(state, contact, q, clip, sampled);
+		brake.Update(q.actualSpeedXY, in.deltaTime);
+		const auto pelvis = MakePelvisInput(contact, q, clip, sampled, brake.DecelMps2());
+		out.ik = state.footLock.Apply(pose, state.leftLegChain, state.rightLegChain, out.actorWorld, {
+			.contactL = sampled.contactL,
+			.contactR = sampled.contactR,
+			.actualSpeedMps = q.actualSpeedXY,
+			.effectiveClipSpeedMps = sampled.effectiveRootSpeed,
+			.deltaTime = in.deltaTime,
+			.cfg = &out.footLock,
+			.strideDirLocal = StrideDirection(state, in.headingRad, q, sampled.offsetRootCw),
+			.dyn = &pelvis,
+		});
+		return out;
+	}
+
 	int ReplayMovement(const ResolvedBank& bank, const std::vector<ReplayRow>& rows,
 		bool walk, std::vector<ReplayFacing>* facing, const std::filesystem::path& csvPath,
 		bool verbose, const std::filesystem::path& posePath,
@@ -3953,6 +4002,7 @@ namespace
 		const AirborneStepResult noAir{};
 		const SlideStepResult noSlide{};
 		SampledFrame sampled{};
+		BrakeTracker brake;
 		FootSlipTracker slipTracker;
 
 		float capX = rows[0].capX, capY = rows[0].capY, hdg = rows[0].heading;
@@ -4024,7 +4074,7 @@ namespace
 
 			const std::int32_t prevC = curC;
 			const float prevT = curT + dt * playR;
-			const auto* selected = SelectAndSampleClips(*state, {
+			const ClipSelectionInput input{
 				.feelCfg = feel,
 				.airStep = noAir,
 				.slideStep = noSlide,
@@ -4044,7 +4094,8 @@ namespace
 				.inReversalPivot = out.inReversalPivot,
 				.entryBlendSec = 0.0f,
 				.recordJoints = allJoints,
-			}, q, sampled);
+			};
+			const auto* selected = SelectAndSampleClips(*state, input, q, sampled);
 			if (!selected) {
 				std::fprintf(stderr, "Clip selection produced no pose at frame %zu\n", i);
 				return 1;
@@ -4075,49 +4126,11 @@ namespace
 			}
 			const float cL = sampled.contactL, cR = sampled.contactR;
 			const float effSpd = sampled.effectiveRootSpeed;
-			const bool effRev = sampled.effectiveReversal;
 
-			const bool isIdleOrStop = (actClip.gait == ClipGait::kIdle) || actClip.isStop || actClip.isStandTurn;
-			// OffsetRootBone rot + XY + FootLockIK
-			orb.ApplyToPose(disp, left.com);
-			const bool isT180 = actClip.isTurn && actClip.isTurn180;
-			const bool stopDecel = !q.isMoving && q.desiredSpeedXY < 0.15f && !actClip.isMicroStep;
-			const auto limits = MotionMatcher::GetGroundedLimits(actClip, q, false);
-			const float translationSpeed = limits.TranslationSpeed(effSpd, out.speed);
-			const bool accPos = !isT180 && !stopDecel && !actClip.isStop && (effRev || actClip.isTurn || actClip.isStart ||
-				(actClip.isMicroStep && out.speed >= 0.20f) ||
-				(std::abs(out.speed - translationSpeed) > 0.35f && out.speed > 0.25f));
-			(void)orb.UpdateTranslation(capX, capY, translationSpeed, 1.0f, accPos ? OffsetRootMode::kAccumulate : OffsetRootMode::kInterpolate,
-				!isT180 && !stopDecel && !actClip.isStop && (effRev || actClip.isTurn || actClip.isStart || actClip.isMicroStep), dt, feel.offsetRoot, isIdleOrStop || stopDecel);
-			orb.ApplyTranslationToPose(disp, left.com, hdg);
-
-			// Build actorWorld transform from (capX, capY, 0, hdg) in Starfield row-vector convention:
-			// row0 = actor +X right = (cos H, -sin H, 0), row1 = actor +Y forward = (sin H, cos H, 0).
-			Transform aw{};
-			const float cH = std::cos(hdg), sH = std::sin(hdg);
-			aw.row0 = { cH, -sH, 0.0f };
-			aw.row1 = { sH, cH, 0.0f };
-			aw.row2 = { 0.0f, 0.0f, 1.0f };
-			aw.pos = { capX, capY, 0.0f };
-
-			FootLockController::Config ikCfg{};
-			ConfigureStopRecovery(ikCfg, db, bs, q);
-			ikCfg.minAnkleFloorZ = 0.095f;
-			ikCfg.maxStrideScale = limits.maxStrideScale;
-			ikCfg.followToeRoll = limits.followToeRoll;
-			if (isT180 || actClip.isStop || actClip.isStandTurn) { ikCfg.minStrideScale = 1.0f; ikCfg.maxStrideScale = 1.0f; }
-			if (actClip.isStandTurn || (actClip.gait == ClipGait::kIdle && (bs.ActiveCount() > 1u || out.speed < 0.08f))) ikCfg.lockStrength = 0.0f;
-			else if (actClip.isStop) {
-				const auto* ps = bs.PrimarySlot();
-				ConfigureStopFootLock(ikCfg, db, actClip, q, curT, ps ? ps->weight : 1.0f,
-					state->stopRotation.plan.SprintPivot());
-			}
-			else if (actClip.isTurn || actClip.isMicroStep || actClip.isPivot || actClip.isBoxCut) {
-				ConfigurePivotFootLock(ikCfg, actClip, q);
-				ConfigureSprintPivotClearance(ikCfg, db, actClip, q, bs);
-			}
-			ConfigureWalkStop(ikCfg, db, actClip, q, curT);
-			const auto ikDbg = footLock.Apply(disp, left, right, aw, cL, cR, out.speed, effSpd, dt, ikCfg, { std::sin(sampled.offsetRootCw), std::cos(sampled.offsetRootCw), 0.0f });
+			const auto placed = PlaceOnGround(*state, brake, input, q, actClip, sampled);
+			const auto& aw = placed.actorWorld;
+			const auto& ikCfg = placed.footLock;
+			const auto& ikDbg = placed.ik;
 
 			const LegFkSnapshot postL = ComputeLegFk(disp, left);
 			const LegFkSnapshot postR = ComputeLegFk(disp, right);
@@ -5792,7 +5805,6 @@ namespace
 			const auto selection = StartSelection(bank);
 			auto& state = *selection;
 			auto& orb = state.offsetRoot;
-			auto& bs = state.blendStack;
 			auto& footLock = state.footLock;
 			auto& disp = state.displayedPose;
 			SampledFrame sampled{};
@@ -5809,8 +5821,7 @@ namespace
 			double now = 0.0;
 			float lastMoveX = 0.0f, lastMoveY = 0.0f;
 			std::uint64_t inputChangeNs = 0;
-			bool hasPrevSpd = false;
-			float prevSpd = initSpd, smDecel = 0.0f;
+			BrakeTracker brake;
 
 			bool enteredStop = false, enteredIdleAfterStop = false;
 			bool plantLeft = false;  // Braking foot followed by plantTrace.
@@ -5832,7 +5843,8 @@ namespace
 			float worstDdPreFkCm = 0.0f;
 			float worstPelDynMm = 0.0f;
 			float worstSettlePelDynMm = 0.0f;
-			float maxStopOrbOffsetM = 0.0f;
+			// A start may leave the body trailing the capsule. A stop should only close that gap.
+			float stopOffsetM = std::numeric_limits<float>::infinity(), stopOffsetGrowthM = 0.0f;
 			float maxStopHipsY = -9.0f, minStopHipsY = 9.0f;
 			int hipsYReversals = 0;
 			float hipsYAnchor = 0.0f;
@@ -5985,60 +5997,17 @@ namespace
 					}
 					enteredIdleAfterStop = true;
 				}
-				const float cL = sampled.contactL, cR = sampled.contactR, effSpd = sampled.effectiveRootSpeed;
+				const float cL = sampled.contactL, cR = sampled.contactR;
 
 				const LegFkSnapshot hL = ComputeLegFk(disp, left);
 				const LegFkSnapshot hR = ComputeLegFk(disp, right);
-
-				const bool stopDecel = !holdingW && q.desiredSpeedXY < 0.15f && !actClip.isMicroStep;
-				const auto limits = MotionMatcher::GetGroundedLimits(actClip, q, false);
-				const float translationSpeed = limits.TranslationSpeed(effSpd, out.speed);
-				const bool accPos = !stopDecel && !actClip.isStop && (std::abs(out.speed - translationSpeed) > 0.35f && out.speed > 0.25f);
-				const float orbPosM = orb.UpdateTranslation(capX, capY, translationSpeed, 1.0f,
-					accPos ? OffsetRootMode::kAccumulate : OffsetRootMode::kInterpolate,
-					false, dt, feel.offsetRoot, actClip.isStop || actClip.gait == ClipGait::kIdle || stopDecel);
+				const auto placed = PlaceOnGround(state, brake, input, q, actClip, sampled, suited);
+				const auto& aw = placed.actorWorld;
+				const auto& ikDbg = placed.ik;
 				if (!holdingW && (actClip.isStop || enteredStop)) {
-					maxStopOrbOffsetM = std::max(maxStopOrbOffsetM, orbPosM);
+					stopOffsetM = std::min(stopOffsetM, placed.offsetM);
+					stopOffsetGrowthM = std::max(stopOffsetGrowthM, placed.offsetM - stopOffsetM);
 				}
-				orb.ApplyToPose(disp, left.com);
-				orb.ApplyTranslationToPose(disp, left.com, hdg);
-
-				if (hasPrevSpd) {
-					const float rawD = std::clamp((prevSpd - out.speed) / dt, 0.0f, 24.0f);
-					smDecel += (rawD - smDecel) * OSF::Locomotion::Math::ExpAlpha(dt, 0.030f);
-				}
-				prevSpd = out.speed; hasPrevSpd = true;
-
-				Transform aw{};
-				aw.row0 = { std::cos(hdg), -std::sin(hdg), 0.0f };
-				aw.row1 = { std::sin(hdg), std::cos(hdg), 0.0f };
-				aw.row2 = { 0.0f, 0.0f, 1.0f };
-				aw.pos = { capX, capY, 0.0f };
-
-				FootLockController::Config ikCfg{};
-				ConfigureStopRecovery(ikCfg, db, bs, q);
-				ikCfg.pelvisDynamicsScale = feel.pelvisDynamicsScale;
-				ikCfg.minAnkleFloorZ = 0.095f;
-				ikCfg.maxStrideScale = limits.maxStrideScale;
-				ikCfg.followToeRoll = limits.followToeRoll;
-				if (actClip.isStop) {
-					ikCfg.minStrideScale = 1.0f;
-					ikCfg.maxStrideScale = 1.0f;
-				}
-				if (actClip.gait == ClipGait::kIdle && (bs.ActiveCount() > 1u || state.stackInertializer.IsActive() || out.speed < 0.08f)) {
-					ikCfg.lockStrength = 0.0f;
-				} else if (actClip.isStop) {
-					const auto* ps = bs.PrimarySlot();
-					ConfigureStopFootLock(ikCfg, db, actClip, q, curT, ps ? ps->weight : 1.0f);
-				}
-				ConfigureWalkStop(ikCfg, db, actClip, q, curT);
-				PelvisDynamicsInput pelDyn{};
-				pelDyn.enabled = true;
-				pelDyn.wearingSpacesuit = suited;
-				pelDyn.isStopping = actClip.isStop || !holdingW;
-				pelDyn.forwardDecelMps2 = smDecel;
-				const auto ikDbg = footLock.Apply(disp, left, right, aw, cL, cR, out.speed, effSpd, dt, ikCfg,
-					{ 0.0f, 1.0f, 0.0f }, {}, nullptr, nullptr, pelDyn);
 
 				const LegFkSnapshot postL = ComputeLegFk(disp, left);
 				const LegFkSnapshot postR = ComputeLegFk(disp, right);
@@ -6093,7 +6062,7 @@ namespace
 				}
 				if (!holdingW && walkTrace.support >= 0) {
 					const bool isLeft = walkTrace.support == 0;
-					walkTrace.Observe(curWL, curWR, WorldToe(aw, isLeft ? postL : postR, disp[isLeft ? left.toe : right.toe]), ikCfg.walkStop.recovery);
+					walkTrace.Observe(curWL, curWR, WorldToe(aw, isLeft ? postL : postR, disp[isLeft ? left.toe : right.toe]), placed.footLock.walkStop.recovery);
 				}
 				if (step >= cruiseFrames && !holdingW && restStep < 0 && q.predictedStopDistM >= 0.0f && q.predictedStopDistM <= 0.01f) {
 					restStep = step;
@@ -6302,8 +6271,8 @@ namespace
 			}
 			Check(worstPelDynMm > -12.5f && worstSettlePelDynMm > -6.5f,
 				"PelvisDynamics attenuates redundant braking sag during authored Stop clips (> -6.5 mm at settle vs legacy -21.7 mm)");
-			Check(maxStopOrbOffsetM < 0.025f && hipsYReversals <= 3,
-				"OffsetRootBone stays quiet (< 2.5 cm) through Stop -> Idle (no 4-way pelvis fore-aft yo-yo)");
+			Check(stopOffsetGrowthM < 0.001f && hipsYReversals <= 3,
+				"A stop never pushes the body away from the capsule (no 4-way pelvis fore-aft yo-yo)");
 			if (sweepWeight) {
 				const StopOutcome outcome{ stopClipName, stopEntryF, restStep, idleStep };
 				const auto [it, inserted] = stops.try_emplace(StopCase{ preset, speedProfile, walkMode, hz }, outcome);
@@ -6328,8 +6297,8 @@ namespace
 				if (plantTrace.samples) plantTrace.Print();
 				std::printf("  Recovery %s after %d frames: %.1f cm, %.0f ms to idle blend after braking\n",
 					label, cruiseFrames, 100 * recoveryM, (idleStep - restStep) * dt * 1000);
-				std::printf("  Braking %s: pelvis %.2f mm, settle %.2f mm, offset %.2f cm, reversals %d\n",
-					label, worstPelDynMm, worstSettlePelDynMm, maxStopOrbOffsetM * 100.0f, hipsYReversals);
+				std::printf("  Braking %s: pelvis %.2f mm, settle %.2f mm, offset growth %.2f cm, reversals %d\n",
+					label, worstPelDynMm, worstSettlePelDynMm, stopOffsetGrowthM * 100.0f, hipsYReversals);
 			}
 			return recoveryM;
 		};
