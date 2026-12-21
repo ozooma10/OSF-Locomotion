@@ -6215,10 +6215,10 @@ namespace
 				const bool resumeEdge = resumeStep >= 0 && !acceptedStart && q.isMoving;
 				acceptedStart |= resumeEdge;
 				if (resumeEdge) {
-					directStart = sampled.switchedClip && actClip.isStart && actClip.turnDir == 0 && cf == 0 &&
+					directStart = sampled.SwitchedClip() && actClip.isStart && actClip.turnDir == 0 && cf == 0 &&
 						actClip.gait == (walkMode ? ClipGait::kWalk : ClipGait::kRunStart);
 				}
-				if (sampled.switchedClip && !holdingW && actClip.isStop && !enteredStop) {
+				if (sampled.SwitchedClip() && !holdingW && actClip.isStop && !enteredStop) {
 					enteredStop = true;
 					stopClipName = actClip.name;
 					stopEntryF = static_cast<std::uint32_t>(cf);
@@ -6227,7 +6227,7 @@ namespace
 							"Planted walk selects the matching foot inside the source entry window");
 					}
 				}
-				if (sampled.switchedClip && enteredStop && actClip.gait == ClipGait::kIdle) {
+				if (sampled.SwitchedClip() && enteredStop && actClip.gait == ClipGait::kIdle) {
 					if (!enteredIdleAfterStop && prevC >= 0 && MotionMatcher::FullForwardStop(db.clips[prevC], q)) {
 						const auto& stop = db.clips[prevC];
 						const auto remaining = (static_cast<float>(stop.frameCount) - 1.0f - std::round(prevT * stop.fps)) / stop.fps;

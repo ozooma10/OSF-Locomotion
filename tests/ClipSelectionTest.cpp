@@ -79,6 +79,9 @@ namespace
 		bool  airborne = false;
 		bool  sliding = false;
 		bool  wallBlocked = false;
+		bool  handsOnWall = false;
+		bool  loweredWeapon = false;
+		bool  freeOrbit = false;
 		bool  release = false;  // Start handing the pose back, then take over again.
 	};
 
@@ -192,7 +195,8 @@ namespace
 		constexpr float kHoldSec[] = { 0.02f, 0.05f, 0.12f, 0.3f, 0.8f, 2.0f };
 		std::minstd_rand random(seed + 1);
 		const auto oneIn = [&](std::uint32_t n) { return random() % n == 0; };
-		const bool combat = seed % 3 == 2;
+		const bool lookAround = seed % 5 == 4;  // Combat, mostly standing and turning the camera.
+		const bool combat = lookAround || seed % 3 == 2;
 		std::vector<Frame> frames;
 		while (frames.size() < kFrames) {
 			Frame f{};
@@ -200,14 +204,17 @@ namespace
 			f.release = false;
 			f.moveX = static_cast<float>(random() % 3) - 1.0f;
 			f.moveY = static_cast<float>(random() % 3) - 1.0f;
-			if (oneIn(3)) f.moveX = f.moveY = 0.0f;
-			if (oneIn(4)) f.camYaw = static_cast<float>(random() % 628) * 0.01f;
+			if (lookAround ? !oneIn(6) : oneIn(3)) f.moveX = f.moveY = 0.0f;
+			if (lookAround || oneIn(4)) f.camYaw = static_cast<float>(random() % 628) * 0.01f;
 			if (oneIn(4)) f.sprint = !f.sprint;
 			if (oneIn(6)) f.walk = !f.walk;
-			if (oneIn(3)) f.crouch = !f.crouch;
-			f.airborne = oneIn(8);
+			if (oneIn(lookAround ? 12 : 3)) f.crouch = !f.crouch;
+			f.airborne = oneIn(lookAround ? 30 : 8);
 			f.sliding = !combat && !f.airborne && oneIn(10);
 			f.wallBlocked = oneIn(12);
+			f.handsOnWall = f.wallBlocked && oneIn(2);
+			f.loweredWeapon = combat && oneIn(8);
+			f.freeOrbit = combat && oneIn(8);
 			// Runs of short holds are what stack up blends.
 			const auto shortest = seed % 2 ? 3u : 6u;
 			const int hold = std::max(1, static_cast<int>(kHoldSec[random() % shortest] / kDt));
@@ -451,7 +458,10 @@ namespace
 				.inReversalPivot = !m_combat && m_move.inReversalPivot,
 				.combatMode = m_combat,
 				.lowerBodyOnly = m_combat,
+				.loweredWeapon = in.loweredWeapon,
+				.cameraFreeOrbiting = in.freeOrbit,
 				.wallBlocked = in.wallBlocked,
+				.wallPlanted = in.handsOnWall,
 				.entryPose = &m_vanillaPose,
 				.recordJoints = m_recordJoints,
 			};
@@ -525,7 +535,7 @@ namespace
 			}
 			const auto& s = player.sampled;
 			const auto& rm = s.rootMotion;
-			const bool switched = state.currentClip != previous || s.switchedClip;
+			const bool switched = state.currentClip != previous || s.SwitchedClip();
 			previous = state.currentClip;
 			char line[512];
 			if (switched || i % 15 == 0) {
@@ -624,7 +634,7 @@ int main(int argc, char** argv)
 	}
 
 	if (dump) {
-		for (std::uint32_t seed = 0; seed < 60; ++seed) {
+		for (std::uint32_t seed = 0; seed < 120; ++seed) {
 			const auto& [preset, name] = presets[seed % 3];
 			Run(banks, RandomPlay(seed), preset, (std::to_string(seed) + "/" + name).c_str(), true, traces);
 		}

@@ -37,6 +37,48 @@
 
 namespace OSF::Locomotion::Animation
 {
+	// Why the clip changed. Ordered from weakest to strongest: when several apply on one frame,
+	// the last one wins.
+	enum class SwitchReason : std::uint8_t
+	{
+		kNone,
+
+		// Free choice: the clip on screen could have kept playing.
+		kBetterMatch,
+		kGroundSelector,  // The sprint curve or a foot change picked the clip.
+		kIdleBreak,
+		kAirborne,
+		kSlide,
+
+		// The clip has to change, but the stride carries on, so planted feet stay planted.
+		kSteered,
+		kGaitChanged,
+		kClipEnded,
+		kLanded,
+		kSlideEnded,
+		kLeftGroundSelector,
+		kStoppedAtWall,
+
+		// The clip has to change, and planted feet let go. A cancelled turn also changes how the
+		// blend starts, so only taking over from vanilla may outrank it.
+		kMoveStarted,
+		kStopResumed,
+		kStopped,
+		kReversed,
+		kStrafeCut,
+		kStanceSettled,
+		kIdleInterrupted,
+		kStandTurn,
+		kStandTurnEnded,
+		kStanceChanged,
+		kStandTurnReversed,
+		kTurnCancelled,
+		kEntry,  // Taking over from vanilla.
+	};
+
+	[[nodiscard]] constexpr bool ForcesSwitch(SwitchReason reason) noexcept { return reason >= SwitchReason::kSteered; }
+	[[nodiscard]] constexpr bool ReleasesFeet(SwitchReason reason) noexcept { return reason >= SwitchReason::kMoveStarted; }
+
 	enum class DriveMode : std::uint8_t
 	{
 		kInactive = 0,
@@ -151,9 +193,11 @@ namespace OSF::Locomotion::Animation
 		bool                               hasMoveInput = false;
 		bool                               entering = false;
 		bool                               combatFreeOrbit = false;
-		bool                               switchedClip = false;
+		SwitchReason                       switchReason = SwitchReason::kNone;  // kNone while the same clip plays on.
 		Matching::TurnPhaseMatcher::Output turnMatch{};
 		Movement::RootMotionDrive          rootMotion{};  // kNone releases the mover from clip root motion.
+
+		[[nodiscard]] bool SwitchedClip() const noexcept { return switchReason != SwitchReason::kNone; }
 	};
 
 	// State that clip selection advances from frame to frame. The driver extends it

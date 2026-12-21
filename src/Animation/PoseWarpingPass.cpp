@@ -1001,7 +1001,7 @@ namespace OSF::Locomotion::Animation
 			bt.primarySlotWeight255 = prim
 				? static_cast<std::uint8_t>(std::clamp(prim->weight, 0.0f, 1.0f) * 255.0f + 0.5f)
 				: 0u;
-			if (sampled.switchedClip)         bt.flags |= Telemetry::BoneTraceFlags::kSwitchedClip;
+			if (sampled.SwitchedClip())       bt.flags |= Telemetry::BoneTraceFlags::kSwitchedClip;
 			if (sampled.entering)             bt.flags |= Telemetry::BoneTraceFlags::kEntering;
 			if (inertializer.IsActive())      bt.flags |= Telemetry::BoneTraceFlags::kInertializerActive;
 			if (stackInertializer.IsActive()) bt.flags |= Telemetry::BoneTraceFlags::kStackInertializerActive;
