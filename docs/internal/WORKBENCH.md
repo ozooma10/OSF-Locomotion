@@ -223,7 +223,7 @@ The runner reports capture completion and cleanup. The Python report reads the r
 
 ### OSF Animation prerequisites
 
-`-WithAnimation` needs the installed OSF Animation and OSF Settings DLLs plus `../OSF Animation/build/compose-probe/OSFComposeProbe.dll`. The runner checks loaded DLL hashes and verifies stage 200, paired compose callbacks and joint transforms through playback and fade-out.
+`-WithAnimation` needs the installed OSF Animation and OSF Settings DLLs plus `../OSF Animation/build/compose-probe/OSFComposeProbe.dll`. Build the probe with `xmake build OSFComposeProbe` in the Animation development checkout against the same Character Bus v1 header. The runner checks loaded DLL hashes and verifies stage 200, paired compose callbacks and joint transforms through playback and fade-out.
 
 `-MultiActor` also uses the sibling Animation SDK and `../OSF Animation/build/release-author-validation/Scripts/OSFAnimationSmoke.pex`. Use `-PeerScript` to select another build of that fixture. Run `xmake build OSFPairProbe` before using `-SkipBuild` for this case.
 

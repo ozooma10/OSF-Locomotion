@@ -1693,15 +1693,15 @@ namespace OSF::Locomotion::Telemetry
 	}
 }
 
-extern "C" __declspec(dllexport) bool __cdecl OSF_RegisterComposeV1(
-	OSF::API::PreComposeCallbackV1 pre, OSF::API::PostComposeCallbackV1 post, void* userData) noexcept
+std::uint8_t __cdecl OSF::Compose::RegisterCallbacks(
+	OSFPreComposeCallbackV1 pre, OSFPostComposeCallbackV1 post, void* userData) noexcept
 {
 	try {
 		// Older Animation builds can still stamp after us, so never promise
 		// final-pose ordering through the standalone path when Animation is present.
 		if (auto animation = REX::W32::GetModuleHandleW(L"OSF Animation.dll")) {
-			auto add = reinterpret_cast<OSF::API::RegisterComposeV1>(
-				REX::W32::GetProcAddress(animation, OSF::API::kRegisterComposeV1));
+			auto add = reinterpret_cast<OSF::Compose::Register>(
+				REX::W32::GetProcAddress(animation, OSF::Compose::kRegister));
 			return add && add(pre, post, userData);
 		}
 		return OSF::Locomotion::State::InterOp::GameplayReady() &&

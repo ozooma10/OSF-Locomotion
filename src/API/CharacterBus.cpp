@@ -1,4 +1,5 @@
 #include "API/CharacterBus.h"
+#include "API/ComposeCallbacks.h"
 
 #include "Animation/TerrainProbe.h"
 #include "Audio/FootstepAudioBridge.h"
@@ -441,28 +442,16 @@ namespace OSF::Locomotion::API
 			return CharacterBus::GetSingleton().Core().GetActionPriority(action, CharacterBus::NowSteadyNs());
 		}
 
-		OSFSurfaceHandle __cdecl ApiSubmitSurfaceModifierV2(const char* owner, const OSFSurfaceModifierV2* mod) noexcept
+		OSFSurfaceHandle __cdecl ApiSubmitSurfaceModifier(const char* owner, const OSFSurfaceModifierV1* mod) noexcept
 		{
 			const auto handle = CharacterBus::GetSingleton().Core().SubmitSurfaceModifier(mod, CharacterBus::NowSteadyNs());
 			if (handle) REX::DEBUG("[Bus] Surface modifier #{} submitted by '{}'", handle, OwnerLabel(owner));
 			return handle;
 		}
 
-		uint8_t __cdecl ApiUpdateSurfaceModifierV2(OSFSurfaceHandle handle, const OSFSurfaceModifierV2* mod) noexcept
+		uint8_t __cdecl ApiUpdateSurfaceModifier(OSFSurfaceHandle handle, const OSFSurfaceModifierV1* mod) noexcept
 		{
 			return CharacterBus::GetSingleton().Core().UpdateSurfaceModifier(handle, mod, CharacterBus::NowSteadyNs());
-		}
-
-		OSFSurfaceHandle __cdecl ApiSubmitSurfaceModifier(const char* owner, const OSFSurfaceModifierV1* old) noexcept
-		{
-			const auto mod = CharacterBusCore::UniformSurface(old);
-			return ApiSubmitSurfaceModifierV2(owner, &mod);
-		}
-
-		uint8_t __cdecl ApiUpdateSurfaceModifier(OSFSurfaceHandle handle, const OSFSurfaceModifierV1* old) noexcept
-		{
-			const auto mod = CharacterBusCore::UniformSurface(old);
-			return ApiUpdateSurfaceModifierV2(handle, &mod);
 		}
 
 		void __cdecl ApiReleaseSurfaceModifier(OSFSurfaceHandle handle) noexcept
@@ -493,7 +482,7 @@ namespace OSF::Locomotion::API
 
 		constexpr OSFLocomotionAPIv1 kApiTableV1{
 			.structSize = static_cast<uint32_t>(sizeof(OSFLocomotionAPIv1)),
-			.apiVersion = OSF_LOCOMOTION_API_VERSION_1_5,
+			.apiVersion = OSF_LOCOMOTION_API_VERSION_1,
 			.GetPlayerBlackboard = &ApiGetPlayerBlackboard,
 			.AcquireLease = &ApiAcquireLease,
 			.RefreshLease = &ApiRefreshLease,
@@ -505,6 +494,7 @@ namespace OSF::Locomotion::API
 			.ReleaseMovementDrive = &ApiReleaseMovementDrive,
 			.RegisterPoseLayer = &ApiRegisterPoseLayer,
 			.UnregisterPoseLayer = &ApiUnregisterPoseLayer,
+			.RegisterComposeCallbacks = &Compose::RegisterCallbacks,
 			.SetPoseHandoffBlend = &ApiSetPoseHandoffBlend,
 			.FindBoneRigIndex = &ApiFindBoneRigIndex,
 			.GetBoneParentIndex = &ApiGetBoneParentIndex,
@@ -525,8 +515,6 @@ namespace OSF::Locomotion::API
 			.SubmitSurfaceModifier = &ApiSubmitSurfaceModifier,
 			.UpdateSurfaceModifier = &ApiUpdateSurfaceModifier,
 			.ReleaseSurfaceModifier = &ApiReleaseSurfaceModifier,
-			.SubmitSurfaceModifierV2 = &ApiSubmitSurfaceModifierV2,
-			.UpdateSurfaceModifierV2 = &ApiUpdateSurfaceModifierV2,
 			.SubmitLookTarget = &ApiSubmitLookTarget,
 			.UpdateLookTarget = &ApiUpdateLookTarget,
 			.ReleaseLookTarget = &ApiReleaseLookTarget,
@@ -689,7 +677,7 @@ namespace OSF::Locomotion::API
 
 extern "C" __declspec(dllexport) const OSFLocomotionAPIv1* __cdecl OSF_RequestLocomotionAPI(uint32_t requestedVersion) noexcept
 {
-	if ((requestedVersion >> 16) != OSF_LOCOMOTION_API_MAJOR) {
+	if (requestedVersion != OSF_LOCOMOTION_API_VERSION_1) {
 		return nullptr;
 	}
 	return &OSF::Locomotion::API::kApiTableV1;

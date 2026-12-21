@@ -1,6 +1,6 @@
 # Development
 
-Start with the [player guide](../../README.md), [animation pack guide](../ANIMATION_PACKS.md), [Character Bus](../LOCOMOTION_BUS_SPEC.md) or [compose callbacks](../COMPOSE_API.md) for public behavior.
+Start with the [player guide](../../README.md), [animation pack guide](../ANIMATION_PACKS.md) or [Character Bus](../LOCOMOTION_BUS_SPEC.md) for public behavior.
 
 For changes to Locomotion itself, [build the plugin](#choose-a-build), run the [offline tests](WORKBENCH.md#offline-tests) and review the [packaging checklist](#before-packaging). The [first-person proposal](FIRST_PERSON_PLAN.md) covers future work.
 

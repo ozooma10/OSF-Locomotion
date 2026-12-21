@@ -28,6 +28,7 @@ namespace
 		Compose::Callbacks callbacks;
 		std::string order;
 		bool animation;
+		std::uint64_t composeId{};
 	};
 
 	std::uint64_t ComposeModel(RE::BGSModelNode* model, void* root, void* data, void* output,
@@ -79,15 +80,24 @@ int main()
 		CHECK(owner.order == (shared ? "LSFINCT" : "LFINT"));
 
 		// A faulty subscriber must not skip a later callback, native compose or cleanup.
-		CHECK(owner.callbacks.Register([](const API::PreComposeV1*, void*) { throw 1; },
-			[](const API::PostComposeV1*, void*) { throw 2; }, nullptr));
-		CHECK(owner.callbacks.Register([](const API::PreComposeV1* view, void* ctx) {
-			static_cast<Owner*>(ctx)->order += 'P';
+		CHECK(owner.callbacks.Register([](const OSFPreComposeV1*, void*) { throw 1; },
+			[](const OSFPostComposeV1*, void*) { throw 2; }, nullptr));
+		const OSFPreComposeCallbackV1 pre = [](const OSFPreComposeV1* view, void* ctx) {
+			auto& state = *static_cast<Owner*>(ctx);
+			CHECK(view->structSize == sizeof(*view) && view->composeId > state.composeId);
+			state.composeId = view->composeId;
+			state.order += 'P';
 			view->locals[12] += 1.0f;
-		}, [](const API::PostComposeV1* view, void* ctx) {
-			static_cast<Owner*>(ctx)->order += 'A';
+		};
+		const OSFPostComposeCallbackV1 post = [](const OSFPostComposeV1* view, void* ctx) {
+			auto& state = *static_cast<Owner*>(ctx);
+			CHECK(view->structSize == sizeof(*view) && view->composeId == state.composeId);
+			state.order += 'A';
 			CHECK(view->world && view->world[12] == 6.0f);
-		}, &owner));
+		};
+		CHECK(!owner.callbacks.Register(nullptr, nullptr, &owner));
+		CHECK(owner.callbacks.Register(pre, post, &owner));
+		CHECK(owner.callbacks.Register(pre, post, &owner));
 		for (int replay = 0; replay < 2; ++replay) {
 			owner.order.clear();
 			locals[12] = 5;
@@ -96,5 +106,17 @@ int main()
 			CHECK(errors == 2u * (replay + 1));
 		}
 	}
+	// A post-only subscriber must get a closing callback even on rig replacement.
+	Compose::Callbacks callbacks;
+	int closed{};
+	CHECK(callbacks.Register(nullptr, [](const OSFPostComposeV1* post, void* ctx) {
+		CHECK(!post->locals && !post->world && !post->boneCount && post->result == 23);
+		++*static_cast<int*>(ctx);
+	}, &closed));
+	CHECK(callbacks.Compose(&model, &model, nullptr, nullptr, [&] {
+		model.rig = nullptr;
+		return 23ULL;
+	}) == 23);
+	CHECK(closed == 1);
 	return failures;
 }

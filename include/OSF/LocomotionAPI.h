@@ -1,8 +1,8 @@
 #pragma once
 
-// OSF Locomotion Character Bus v1.5 for Starfield 1.16.244.0.
+// OSF Locomotion Character Bus v1 for Starfield 1.16.244.0.
 // Resolve OSF_RequestLocomotionAPI from OSF Locomotion.dll after SFSE startup.
-// Check the returned major version and structSize before using optional members.
+// Check OSF_IsLocomotionAPIv1 before using the table. Set structSize on every sized input.
 // See docs/LOCOMOTION_BUS_SPEC.md for a working example.
 //
 // World positions use meters. Heading increases clockwise from +Y, with +Z up.
@@ -15,15 +15,8 @@
 extern "C" {
 #endif
 
-// Semantic version encoded as (major << 16) | minor.
-#define OSF_LOCOMOTION_API_MAJOR       1u
-#define OSF_LOCOMOTION_API_MINOR       5u
-#define OSF_LOCOMOTION_API_VERSION_1   ((OSF_LOCOMOTION_API_MAJOR << 16) | 0u)
-#define OSF_LOCOMOTION_API_VERSION_1_1 ((OSF_LOCOMOTION_API_MAJOR << 16) | 1u)
-#define OSF_LOCOMOTION_API_VERSION_1_2 ((OSF_LOCOMOTION_API_MAJOR << 16) | 2u)
-#define OSF_LOCOMOTION_API_VERSION_1_3 ((OSF_LOCOMOTION_API_MAJOR << 16) | 3u)
-#define OSF_LOCOMOTION_API_VERSION_1_4 ((OSF_LOCOMOTION_API_MAJOR << 16) | 4u)
-#define OSF_LOCOMOTION_API_VERSION_1_5 ((OSF_LOCOMOTION_API_MAJOR << 16) | 5u)
+// Request this exact interface. All members belong to the same contract.
+#define OSF_LOCOMOTION_API_VERSION_1 1u
 
 typedef uint64_t OSFLocomotionLeaseHandle;
 typedef uint64_t OSFPoseLayerHandle;
@@ -211,12 +204,12 @@ typedef struct OSFLocomotionBlackboardV1
 	float    groundNormal[3];         // Latest walkable world ground normal XYZ (defaults to {0, 0, 1})
 	int8_t   slopeGrade;              // Filtered travel slope grade (-1 downhill, 0 flat, +1 uphill)
 	uint8_t  externalMoveDriveActive; // 1 while an external SubmitMovementDrive override is active
-	uint8_t  havokWallContact;        // v1.1: 1 when bhkCharacterController+0x4B3 wall-contact/mantle flag is set
+	uint8_t  havokWallContact;        // 1 when bhkCharacterController+0x4B3 wall-contact/mantle flag is set
 	uint8_t  reserved0;               // Zero-filled alignment padding
-	float    havokCapsuleRadiusM;     // v1.1: live bhkCharacterController+0x3B0 capsule radius (m; default 0.35f)
-	uint32_t reserved2;               // Zero-filled for forward ABI compatibility
-	float    havokWallNormal[3];      // v1.1 tail: outward world wall normal from bhkCharacterController+0x120 (unit XYZ, or {0,0,0})
-	float    visualHeadingRad;        // v1.5: visual body world yaw after root-offset lag (radians, CW from +Y; check apiVersion >= 1.5)
+	float    havokCapsuleRadiusM;     // live bhkCharacterController+0x3B0 capsule radius (m; default 0.35f)
+	uint32_t reserved2;               // Reserved, zero
+	float    havokWallNormal[3];      // outward world wall normal from bhkCharacterController+0x120 (unit XYZ, or {0,0,0})
+	float    visualHeadingRad;        // visual body world yaw after root-offset lag (radians, CW from +Y)
 } OSFLocomotionBlackboardV1;
 
 // ----------------------------------------------------------------------------
@@ -265,7 +258,6 @@ typedef struct OSFMovementDriveV1
 // Ordered Pre-Compose Pose Layer Pipeline
 // ----------------------------------------------------------------------------
 // Callbacks execute synchronously on the player's BGSModelNode::Update.
-// A compatible OSF Animation owns this hook when both plugins are installed.
 enum OSFPoseLayerStage : uint32_t
 {
 	// Runs after the base graph pose and before the driver reads the lease mask.
@@ -276,9 +268,7 @@ enum OSFPoseLayerStage : uint32_t
 	// Edit the driver's output or the pose left by the graph or ActionOverride.
 	kOSFPoseStage_PostLocomotion  = 100u,
 
-	// Runs after PostLocomotion and any shared Animation blend/contact edits.
-	// OSFComposeAPI.h offers paired callbacks after this stage and after native
-	// composition. Legacy Animation hook chains cannot guarantee final ordering.
+	// Last ordered pose layer, after scene and contact edits and before compose callbacks.
 	kOSFPoseStage_PreComposeFinal = 200u,
 };
 
@@ -298,6 +288,37 @@ typedef struct OSFPoseLayerContextV1
 } OSFPoseLayerContextV1;
 
 typedef void(__cdecl* OSFPoseLayerCallbackV1)(const OSFPoseLayerContextV1* a_ctx, void* a_userData);
+
+// Composition of the third-person player model, including vanilla playback.
+// Both views share an ID per model update. A frame can contain several updates.
+// Buffers hold boneCount transforms of 16 floats each. Preserve scale at slot 15.
+// All pointers are borrowed for this call. Recheck bone indices after a model change.
+typedef struct OSFPreComposeV1
+{
+	uint32_t        structSize;
+	uint32_t        boneCount;
+	uint64_t        composeId;
+	const void*     player;
+	const void*     modelNode;
+	const float*    root;       // May be null
+	const uint16_t* parents;    // May be null
+	float*          locals;     // Write only your own joints
+} OSFPreComposeV1;
+
+typedef struct OSFPostComposeV1
+{
+	uint32_t     structSize;
+	uint32_t     boneCount;     // Zero and both buffers null if the rig changed
+	uint64_t     composeId;
+	const void*  player;
+	const void*  modelNode;
+	const float* locals;
+	const float* world;         // Null if unavailable
+	uint64_t     result;        // Native model update result
+} OSFPostComposeV1;
+
+typedef void(__cdecl* OSFPreComposeCallbackV1)(const OSFPreComposeV1*, void*);
+typedef void(__cdecl* OSFPostComposeCallbackV1)(const OSFPostComposeV1*, void*);
 
 // ----------------------------------------------------------------------------
 // World / Obstacle Havok Raycast Probes (Player-Ignoring, Batch-Friendly)
@@ -329,7 +350,7 @@ typedef struct OSFWorldRayHitV1
 	float    fraction;        // Normalized hit fraction along ray segment [0, 1]
 } OSFWorldRayHitV1;
 
-// Native Havok sphere-sweep probes (v1.1) — backed by Starfield's hknpWorld::castShape
+// Native Havok sphere-sweep probes — backed by Starfield's hknpWorld::castShape
 // with vanilla TryStartMantle's player-ignoring collision filter so obstacle clearance and
 // ledge-top landings validate the real 3D Havok capsule volume instead of thin 1D rays.
 enum OSFWorldSweepFlags : uint32_t
@@ -396,15 +417,15 @@ enum OSFFootstepSoundKind : uint32_t
 };
 
 // ----------------------------------------------------------------------------
-// Exclusive player actions (v1.2)
+// Exclusive player actions
 // ----------------------------------------------------------------------------
-// Legacy claims with any of these flags or an independent movement drive
-// conflict with exclusive actions. Existing legacy claims keep their controls.
+// Leases with any of these flags or an independent movement drive
+// conflict with exclusive actions. Existing claims keep their controls.
 #define OSF_ACTION_CONFLICTING_LEASES (kOSFLease_YieldMovement | kOSFLease_YieldFullBodyPose | \
 	kOSFLease_YieldAirbornePose | kOSFLease_YieldUpperBody | kOSFLease_YieldHeadNeck)
 
 // Only these priorities are accepted. Higher wins, ties keep the incumbent.
-// Pose layer ordering and legacy movement drive priorities are independent.
+// Pose layer ordering and independent movement drive priorities are independent.
 enum OSFActionPriority : uint32_t
 {
 	kOSFActionPriority_Ambient   = 50u,   // Idle gestures
@@ -447,22 +468,10 @@ typedef struct OSFActionRequestV1
 // ----------------------------------------------------------------------------
 // Environmental surface modifiers
 // ----------------------------------------------------------------------------
-// v1.3 binary prefix. Legacy providers supply uniform speed and acceleration.
-// The experimental context bit and trailing payload no longer select a pack.
-typedef struct OSFSurfaceModifierV1
-{
-	uint32_t structSize;
-	uint32_t flags;             // Reserved
-	uint32_t ttlMs;
-	float    speedMultiplier;
-	float    accelMultiplier;
-	float    reserved;
-} OSFSurfaceModifierV1;
-
-// v1.4. Zero-initialize, then set structSize. The host copies the entire request.
+// Zero-initialize, then set structSize. The host copies the entire request.
 // All scales default to 1. A zero gait scale inherits speedMultiplier.
 // Providers own transitions. The host applies the latest accepted values directly.
-typedef struct OSFSurfaceModifierV2
+typedef struct OSFSurfaceModifierV1
 {
 	uint32_t structSize;
 	uint32_t ttlMs;             // 50..2000 ms, zero selects 300
@@ -475,10 +484,10 @@ typedef struct OSFSurfaceModifierV2
 	float    turnMultiplier;    // Ground turning and lateral response [0.30, 1]
 	float    brakeMultiplier;   // Stopping force [1, 3]
 	char     context[64];       // Empty or ASCII Provider.State, case-insensitive, NUL terminated
-} OSFSurfaceModifierV2;
+} OSFSurfaceModifierV1;
 
 // ----------------------------------------------------------------------------
-// Cooperative look targets (v1.5)
+// Cooperative look targets
 // ----------------------------------------------------------------------------
 // Blend an external look direction into Locomotion's upper-body AimOffset
 // (head, neck and cascaded upper torso). Unlike kOSFLease_YieldHeadNeck, a
@@ -509,12 +518,12 @@ typedef struct OSFLookTargetV1
 } OSFLookTargetV1;
 
 // ----------------------------------------------------------------------------
-// Exported C Function Table (v1.5)
+// Exported C Function Table
 // ----------------------------------------------------------------------------
 typedef struct OSFLocomotionAPIv1
 {
 	uint32_t structSize;   // sizeof(OSFLocomotionAPIv1)
-	uint32_t apiVersion;   // OSF_LOCOMOTION_API_VERSION_1_5
+	uint32_t apiVersion;   // OSF_LOCOMOTION_API_VERSION_1
 
 	// --- 1. Blackboard ------------------------------------------------------
 	// Copies the latest player blackboard snapshot into *a_out.
@@ -595,6 +604,15 @@ typedef struct OSFLocomotionAPIv1
 	// user data or unloading the DLL. Hold no locks needed by the callback.
 	void(__cdecl* UnregisterPoseLayer)(OSFPoseLayerHandle a_handle);
 
+	// Runs after stage 200 (pre) and after native composition (post), in registration
+	// order. Supply either or both. Repeated registrations succeed without duplicates.
+	// Keep code and user data alive until process exit. No unregister. Do not block,
+	// throw, call engine services or retain pointers. Returns 1 on success, 0 on refusal.
+	uint8_t(__cdecl* RegisterComposeCallbacks)(
+		OSFPreComposeCallbackV1  a_pre,
+		OSFPostComposeCallbackV1 a_post,
+		void*                    a_userData);
+
 	// Optional hint configuring Dead-Blending inertialization durations for the next
 	// Locomotion -> External (entry) and External -> Locomotion (exit) full-body handoff.
 	//   a_entryBlendSec : [0.0, 0.50] s (0.0 = instant cut; < 0 = keep default 0.14s)
@@ -663,7 +681,7 @@ typedef struct OSFLocomotionAPIv1
 	// Returns 1 if dispatched, 0 if unavailable or invalid tag.
 	uint8_t(__cdecl* NotifyPlayerAnimGraph)(const char* a_eventTag);
 
-	// --- 8. Native Havok Sphere Sweeps (v1.1; guard with structSize check) --
+	// --- 8. Native Havok Sphere Sweeps --
 	// Sweeps up to 32 player-ignoring Havok spheres in a single batch using
 	// Starfield's exact hknpWorld::castShape + TryStartMantle collision filter.
 	// Returns the number of sweeps in [0, a_count] that produced a hit.
@@ -672,7 +690,7 @@ typedef struct OSFLocomotionAPIv1
 		OSFWorldSphereSweepHitV1*           a_outHits,
 		uint32_t                            a_count);
 
-	// --- 9. Exclusive full-body actions (v1.2) -------------------------------
+	// --- 9. Exclusive full-body actions -------------------------------
 	// Register once. Interruptions can arrive on any calling thread, including
 	// during a bus call. Record the token without blocking or touching the rig.
 	OSFActionOwnerHandle(__cdecl* RegisterActionOwner)(
@@ -692,13 +710,13 @@ typedef struct OSFLocomotionAPIv1
 	// Zero handle queries the current priority. A stale token or no action returns 0.
 	uint32_t(__cdecl* GetActionPriority)(OSFActionHandle a_action);
 
-	// --- 10. Environmental surface modifiers (v1.3; guard with apiVersion/structSize) ---
-	// Legacy uniform drag. New clients should use SubmitSurfaceModifierV2.
-	// Returns non-zero handle on success, or OSF_LOCOMOTION_INVALID_HANDLE on failure.
+	// --- 10. Environmental surface modifiers --------------------------------
+	// Min per gait/acceleration/turn, max braking across all active providers.
+	// Expiry and world reset invalidate the handle. Zero on submission means refusal.
 	OSFSurfaceHandle(__cdecl* SubmitSurfaceModifier)(
 		const char*                 a_ownerTag,
 		const OSFSurfaceModifierV1* a_modifier);
-	// Refreshes uniform drag and TTL on an active handle.
+	// Replaces the entire request and refreshes the TTL on an active handle.
 	// Returns 1 if active and updated, 0 if expired/unknown.
 	uint8_t(__cdecl* UpdateSurfaceModifier)(
 		OSFSurfaceHandle            a_handle,
@@ -706,19 +724,7 @@ typedef struct OSFLocomotionAPIv1
 	// Releases an active surface modifier immediately. Safe with invalid/expired handles.
 	void(__cdecl* ReleaseSurfaceModifier)(OSFSurfaceHandle a_handle);
 
-	// --- 11. Named surfaces (v1.4) ------------------------------------------
-	// Check apiVersion and structSize through UpdateSurfaceModifierV2.
-	// Min per gait/acceleration/turn, max braking across all active providers.
-	// Expiry and world reset invalidate the handle. Release via ReleaseSurfaceModifier.
-	OSFSurfaceHandle(__cdecl* SubmitSurfaceModifierV2)(
-		const char*                 a_ownerTag,
-		const OSFSurfaceModifierV2* a_modifier);
-	uint8_t(__cdecl* UpdateSurfaceModifierV2)(
-		OSFSurfaceHandle            a_handle,
-		const OSFSurfaceModifierV2* a_modifier);
-
-	// --- 12. Cooperative look targets (v1.5) --------------------------------
-	// Check OSF_HasLookTargets(api) before calling.
+	// --- 11. Cooperative look targets ---------------------------------------
 	// Highest priority with nonzero weight wins; oldest live handle breaks ties.
 	// Expiry and world reset invalidate the handle.
 	OSFLookTargetHandle(__cdecl* SubmitLookTarget)(
@@ -730,21 +736,10 @@ typedef struct OSFLocomotionAPIv1
 	void(__cdecl* ReleaseLookTarget)(OSFLookTargetHandle a_handle);
 } OSFLocomotionAPIv1;
 
-// The request export checks only the major version. Use this before calling
-// any v1.4 surface function, including on a host with a newer minor version.
-static inline uint8_t OSF_HasSurfaceModifiersV2(const OSFLocomotionAPIv1* api)
+// Validate the complete table before reading any function pointer.
+static inline uint8_t OSF_IsLocomotionAPIv1(const OSFLocomotionAPIv1* api)
 {
-	return api && api->structSize >= offsetof(OSFLocomotionAPIv1, UpdateSurfaceModifierV2) + sizeof(api->UpdateSurfaceModifierV2) &&
-		(api->apiVersion >> 16) == OSF_LOCOMOTION_API_MAJOR && api->apiVersion >= OSF_LOCOMOTION_API_VERSION_1_4 &&
-		api->SubmitSurfaceModifierV2 && api->UpdateSurfaceModifierV2 && api->ReleaseSurfaceModifier;
-}
-
-// Use this before calling any v1.5 look-target function or reading visualHeadingRad.
-static inline uint8_t OSF_HasLookTargets(const OSFLocomotionAPIv1* api)
-{
-	return api && api->structSize >= offsetof(OSFLocomotionAPIv1, ReleaseLookTarget) + sizeof(api->ReleaseLookTarget) &&
-		(api->apiVersion >> 16) == OSF_LOCOMOTION_API_MAJOR && api->apiVersion >= OSF_LOCOMOTION_API_VERSION_1_5 &&
-		api->SubmitLookTarget && api->UpdateLookTarget && api->ReleaseLookTarget;
+	return api && api->structSize == sizeof(*api) && api->apiVersion == OSF_LOCOMOTION_API_VERSION_1;
 }
 
 typedef const OSFLocomotionAPIv1* (__cdecl* OSF_RequestLocomotionAPI_t)(uint32_t a_requestedVersion);

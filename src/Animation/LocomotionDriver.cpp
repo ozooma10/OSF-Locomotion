@@ -2910,7 +2910,7 @@ namespace OSF::Locomotion::Animation
 						? 0.0f
 						: (slideStep.isSlidingPose ? 0.35f : (airStep.isAirbornePose ? 0.45f : 1.0f));
 
-					// Optional cooperative look target from Character Bus v1.5 (e.g. external NPC gaze or headtracking mods).
+					// Optional cooperative look target from Character Bus v1 (e.g. external NPC gaze or headtracking mods).
 					OSF_PERF_SCOPE(Telemetry::PerfStage::kDriverAdditiveLeanAndLook);
 					const bool lookTargetAllowed =
 						!combatMode && !lowerBodyOnly &&

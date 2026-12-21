@@ -643,8 +643,8 @@ namespace
 		Require(report.loaded.size() == 3 && report.warnings.empty() && packs.HasSurfaces() &&
 			!packs.NeedsEquipment(), "named surfaces should work without equipment");
 		API::CharacterBusCore bus;
-		OSFSurfaceModifierV2 mud{ .structSize = sizeof(mud), .ttlMs = 500, .context = "DYNAMICMUD.deep" };
-		OSFSurfaceModifierV2 sand{ .structSize = sizeof(sand), .ttlMs = 100, .priority = 1, .context = "sand.dune" };
+		OSFSurfaceModifierV1 mud{ .structSize = sizeof(mud), .ttlMs = 500, .context = "DYNAMICMUD.deep" };
+		OSFSurfaceModifierV1 sand{ .structSize = sizeof(sand), .ttlMs = 100, .priority = 1, .context = "sand.dune" };
 		auto select = [&](std::uint64_t ms, bool suit = false) {
 			const auto snapshot = bus.QuerySurfaceModifier(ms * 1'000'000);
 			PackState state{};

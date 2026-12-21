@@ -2998,7 +2998,7 @@ namespace
 		constexpr float dt = 1.0f / 60.0f;
 		constexpr float kRadToDeg = 57.2957795f;
 
-		// End-to-end Character Bus v1.5 LookTarget -> ResolveLookTarget -> AdditiveLeanAndLookController
+		// End-to-end Character Bus v1 LookTarget -> ResolveLookTarget -> AdditiveLeanAndLookController
 		// with cascaded Head->Chest lead-lag and kOSFLease_YieldHeadNeck suppression.
 		{
 			OSF::Locomotion::API::CharacterBusCore bus;

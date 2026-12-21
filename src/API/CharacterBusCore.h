@@ -597,23 +597,12 @@ namespace OSF::Locomotion::API
 
 		[[nodiscard]] bool CopyBlackboard(OSFLocomotionBlackboardV1* out) const noexcept
 		{
-			if (!out) {
-				return false;
-			}
-			constexpr std::size_t kMinV10Size = offsetof(OSFLocomotionBlackboardV1, havokWallNormal);
-			const std::uint32_t callerSize = out->structSize;
-			if (callerSize != 0u && callerSize < kMinV10Size) {
-				return false;
-			}
+			if (!out || out->structSize != sizeof(*out)) return false;
 			std::scoped_lock lock{ m_mutex };
 			if (!m_hasBlackboard) {
 				return false;
 			}
-			const std::size_t copyBytes = (callerSize == 0u)
-				? sizeof(OSFLocomotionBlackboardV1)
-				: std::min<std::size_t>(callerSize, sizeof(OSFLocomotionBlackboardV1));
-			std::memcpy(out, &m_blackboard, copyBytes);
-			out->structSize = static_cast<std::uint32_t>(copyBytes);
+			*out = m_blackboard;
 			return true;
 		}
 
@@ -752,7 +741,7 @@ namespace OSF::Locomotion::API
 		}
 
 		// The action token covers both pose and drive. No intermediate lease or
-		// movement handle is visible to legacy release/update calls.
+		// movement handle is visible to independent release/update calls.
 		OSFActionOwnerHandle RegisterActionOwner(OSFActionInterruptedCallbackV1 callback, void* userData)
 		{
 			if (!callback) return 0;
@@ -773,7 +762,7 @@ namespace OSF::Locomotion::API
 		{
 			constexpr std::uint32_t allowed = kOSFLease_YieldFullBodyPose |
 				kOSFLease_SuppressVanillaFootsteps | kOSFLease_TakeOverVanillaMantle;
-			if (!owner || !request || request->structSize < sizeof(*request) ||
+			if (!owner || !request || request->structSize != sizeof(*request) ||
 			    !ValidActionPriority(request->priority) || (request->leaseFlags & ~allowed) ||
 			    !ValidActionUpdate(request->ttlMs, drive)) return 0;
 
@@ -784,7 +773,7 @@ namespace OSF::Locomotion::API
 				if (m_action.owner == owner || request->priority <= m_action.priority) return 0;
 				InterruptLocked(lock, kOSFActionInterrupt_Preempted, request->priority);
 			} else if ((m_cachedLeaseMask & kConflictingLeases) || !m_moveDrives.empty()) {
-				// A legacy client has no interruption contract. Never steal its controls.
+				// Independent leases and drives have no interruption contract. Never steal its controls.
 				return 0;
 			}
 			m_action.handle = NextHandleLocked();
@@ -882,25 +871,9 @@ namespace OSF::Locomotion::API
 			std::memset(&m_blackboard, 0, sizeof(m_blackboard));
 		}
 
-		// Keep v1.3's uniform drag limits and defaults. Read only the 24-byte
-		// legacy prefix. Retired metadata cannot select a named pack.
-		static OSFSurfaceModifierV2 UniformSurface(const OSFSurfaceModifierV1* old) noexcept
-		{
-			OSFSurfaceModifierV2 mod{};
-			if (!old || (old->structSize && old->structSize < sizeof(*old)) || (old->flags & ~1u)) return mod;
-			const auto scale = [](float v) {
-				return std::isfinite(v) && v > 0 ? std::clamp(v, 0.35f, 1.0f) : 1.0f;
-			};
-			mod.structSize = sizeof(mod);
-			mod.ttlMs = old->ttlMs;
-			mod.speedMultiplier = scale(old->speedMultiplier);
-			mod.accelMultiplier = scale(old->accelMultiplier);
-			return mod;
-		}
-
 		// Surface heartbeats may arrive from a renderer. Expire only surfaces
 		// here so a render lock can never surround a foreign action callback.
-		OSFSurfaceHandle SubmitSurfaceModifier(const OSFSurfaceModifierV2* mod,
+		OSFSurfaceHandle SubmitSurfaceModifier(const OSFSurfaceModifierV1* mod,
 			std::uint64_t now) noexcept
 		{
 			SurfaceModifierEntry next{};
@@ -916,7 +889,7 @@ namespace OSF::Locomotion::API
 			return OSF_LOCOMOTION_INVALID_HANDLE;
 		}
 
-		bool UpdateSurfaceModifier(OSFSurfaceHandle handle, const OSFSurfaceModifierV2* mod,
+		bool UpdateSurfaceModifier(OSFSurfaceHandle handle, const OSFSurfaceModifierV1* mod,
 			std::uint64_t now) noexcept
 		{
 			SurfaceModifierEntry next{};
@@ -965,7 +938,7 @@ namespace OSF::Locomotion::API
 			return out;
 		}
 
-		// --- 9. Cooperative Look Targets (v1.5) -----------------------------
+		// --- 9. Cooperative Look Targets -----------------------------
 		OSFLookTargetHandle SubmitLookTarget(const OSFLookTargetV1* target, std::uint64_t nowNs) noexcept
 		{
 			LookTargetEntry next{};
@@ -1179,7 +1152,7 @@ namespace OSF::Locomotion::API
 
 		// Each transaction can retire at most one incumbent. Publish its replacement
 		// first, then recheck registration and deliver outside the lock, even when
-		// expiry was discovered on a legacy query or an early return.
+		// expiry was discovered on an independent query or an early return.
 		struct ActionLock
 		{
 			CharacterBusCore& bus;
@@ -1224,7 +1197,7 @@ namespace OSF::Locomotion::API
 			if (!drive) return true;
 			constexpr auto known = kOSFMoveDrive_OverrideXY | kOSFMoveDrive_OverrideZ | kOSFMoveDrive_AdditiveZ |
 				kOSFMoveDrive_TargetHeading | kOSFMoveDrive_YawRate | kOSFMoveDrive_SeedExitVelocity;
-			return drive->structSize >= sizeof(*drive) && !(drive->flags & ~known) && ValidateMovementDriveInput(drive);
+			return ValidateMovementDriveInput(drive) && !(drive->flags & ~known);
 		}
 
 		void RefreshActionLocked(std::uint32_t ttlMs, const OSFMovementDriveV1* drive, std::uint64_t now) noexcept
@@ -1317,10 +1290,10 @@ namespace OSF::Locomotion::API
 			}
 		}
 
-		static bool DecodeSurface(const OSFSurfaceModifierV2* mod, std::uint64_t now,
+		static bool DecodeSurface(const OSFSurfaceModifierV1* mod, std::uint64_t now,
 			SurfaceModifierEntry& out) noexcept
 		{
-			if (!mod || mod->structSize < sizeof(*mod) || !std::memchr(mod->context, 0, sizeof(mod->context))) return false;
+			if (!mod || mod->structSize != sizeof(*mod) || !std::memchr(mod->context, 0, sizeof(mod->context))) return false;
 			if (mod->context[0] && !out.context.Assign(mod->context)) return false;
 			for (float value : { mod->speedMultiplier, mod->walkMultiplier, mod->jogMultiplier,
 				mod->sprintMultiplier, mod->accelMultiplier, mod->turnMultiplier, mod->brakeMultiplier }) {
@@ -1342,7 +1315,7 @@ namespace OSF::Locomotion::API
 		static bool DecodeLookTarget(const OSFLookTargetV1* target, std::uint64_t nowNs,
 			LookTargetEntry& out) noexcept
 		{
-			if (!target || target->structSize < sizeof(*target)) return false;
+			if (!target || target->structSize != sizeof(*target)) return false;
 			if (!std::isfinite(target->weight) || target->weight < 0.0f) return false;
 			out = {};
 			out.mode = target->mode;
@@ -1380,7 +1353,7 @@ namespace OSF::Locomotion::API
 			if (!drive) {
 				return false;
 			}
-			if (drive->structSize != 0u && drive->structSize < sizeof(OSFMovementDriveV1)) {
+			if (drive->structSize != sizeof(*drive)) {
 				return false;
 			}
 			if ((drive->flags & (kOSFMoveDrive_OverrideXY | kOSFMoveDrive_OverrideZ |

@@ -1,6 +1,8 @@
 #pragma once
 
-#include "OSFComposeAPI.h"
+#include "OSF/LocomotionAPI.h"
+
+#include <cstdint>
 
 #include <array>
 #include <atomic>
@@ -25,6 +27,16 @@ namespace OSF::Compose
 	using Attach = bool (*)(Driver);
 	inline constexpr char kAttach[] = "OSF_AttachLocomotionV1";
 
+	// The shared hook owner accepts the same x64 views and returns a C++ bool.
+	// Only the owner exports this symbol. Locomotion exposes registration on the bus.
+	using Register = bool (__cdecl *)(OSFPreComposeCallbackV1, OSFPostComposeCallbackV1, void*);
+	inline constexpr char kRegister[] = "OSF_RegisterComposeV1";
+	static_assert(sizeof(OSFPreComposeV1) == 56 && offsetof(OSFPreComposeV1, locals) == 48);
+	static_assert(sizeof(OSFPostComposeV1) == 56 && offsetof(OSFPostComposeV1, world) == 40);
+
+	std::uint8_t __cdecl RegisterCallbacks(OSFPreComposeCallbackV1 pre, OSFPostComposeCallbackV1 post,
+		void* userData) noexcept;
+
 	class Callbacks
 	{
 	public:
@@ -35,8 +47,8 @@ namespace OSF::Compose
 	private:
 		struct Entry
 		{
-			API::PreComposeCallbackV1 pre;
-			API::PostComposeCallbackV1 post;
+			OSFPreComposeCallbackV1 pre;
+			OSFPostComposeCallbackV1 post;
 			void* context;
 		};
 		template <class Callback, class View>
@@ -57,7 +69,7 @@ namespace OSF::Compose
 		std::atomic<std::uint64_t> m_nextId{};
 
 	public:
-		bool Register(API::PreComposeCallbackV1 pre, API::PostComposeCallbackV1 post, void* context)
+		bool Register(OSFPreComposeCallbackV1 pre, OSFPostComposeCallbackV1 post, void* context)
 		{
 			if (!pre && !post) return false;
 			std::lock_guard lock(m_registration);
@@ -94,7 +106,7 @@ namespace OSF::Compose
 			const auto bones = model->rigBoneCount;
 			auto* locals = reinterpret_cast<float*>(rig->local->data);
 			const auto id = m_nextId.fetch_add(1, std::memory_order_relaxed) + 1;
-			const API::PreComposeV1 pre{ sizeof(pre), bones, id, player, model,
+			const OSFPreComposeV1 pre{ sizeof(pre), bones, id, player, model,
 				static_cast<const float*>(root), rig->parents, locals };
 			for (std::size_t i = 0; i < count; ++i) {
 				Invoke(i, "pre", m_entries[i].pre, pre);
@@ -107,7 +119,7 @@ namespace OSF::Compose
 			const bool same = model->rig == rig && model->rigBoneCount == bones && rig->local &&
 				reinterpret_cast<float*>(rig->local->data) == locals;
 			const auto* world = same && rig->world ? reinterpret_cast<const float*>(rig->world->data) : nullptr;
-			const API::PostComposeV1 post{ sizeof(post), same ? bones : 0u, id,
+			const OSFPostComposeV1 post{ sizeof(post), same ? bones : 0u, id,
 				player, model, same ? locals : nullptr, world, result };
 			for (std::size_t i = 0; i < count; ++i) {
 				Invoke(i, "post", m_entries[i].post, post);

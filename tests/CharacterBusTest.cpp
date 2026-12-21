@@ -41,24 +41,25 @@ namespace
 		return ms * 1'000'000ull;
 	}
 
-	static_assert(OSF_LOCOMOTION_API_VERSION_1_1 == 0x10001u);
-	static_assert(OSF_LOCOMOTION_API_VERSION_1_2 == 0x10002u);
-	static_assert(OSF_LOCOMOTION_API_VERSION_1_3 == 0x10003u);
-	static_assert(offsetof(OSFLocomotionAPIv1, RegisterActionOwner) ==
-		offsetof(OSFLocomotionAPIv1, SweepWorldSpheres) + sizeof(OSFLocomotionAPIv1::SweepWorldSpheres));
-	static_assert(offsetof(OSFLocomotionAPIv1, SubmitSurfaceModifier) ==
-		offsetof(OSFLocomotionAPIv1, GetActionPriority) + sizeof(OSFLocomotionAPIv1::GetActionPriority));
-
-	static_assert(OSF_LOCOMOTION_API_VERSION_1_4 == 0x10004u);
-	static_assert(OSF_LOCOMOTION_API_VERSION_1_5 == 0x10005u);
-	static_assert(sizeof(OSFSurfaceModifierV1) == 24 && sizeof(OSFSurfaceModifierV2) == 104);
+	static_assert(OSF_LOCOMOTION_API_VERSION_1 == 1u);
+	static_assert(sizeof(OSFSurfaceModifierV1) == 104);
 	static_assert(sizeof(OSFLookTargetV1) == 40);
-	static_assert(offsetof(OSFLocomotionAPIv1, SubmitSurfaceModifierV2) ==
-		offsetof(OSFLocomotionAPIv1, ReleaseSurfaceModifier) + sizeof(OSFLocomotionAPIv1::ReleaseSurfaceModifier));
-	static_assert(offsetof(OSFLocomotionAPIv1, SubmitLookTarget) ==
-		offsetof(OSFLocomotionAPIv1, UpdateSurfaceModifierV2) + sizeof(OSFLocomotionAPIv1::UpdateSurfaceModifierV2));
-	static_assert(offsetof(OSFLocomotionBlackboardV1, visualHeadingRad) ==
-		offsetof(OSFLocomotionBlackboardV1, havokWallNormal) + sizeof(OSFLocomotionBlackboardV1::havokWallNormal));
+
+	void TestBusVersion()
+	{
+		OSFLocomotionAPIv1 api{ .structSize = sizeof(api), .apiVersion = OSF_LOCOMOTION_API_VERSION_1 };
+		EXPECT(!OSF_IsLocomotionAPIv1(nullptr));
+		EXPECT(OSF_IsLocomotionAPIv1(&api));
+		for (auto version : { 0u, 2u, 0x10000u, 0x10005u }) {
+			api.apiVersion = version;
+			EXPECT(!OSF_IsLocomotionAPIv1(&api));
+		}
+		api.apiVersion = OSF_LOCOMOTION_API_VERSION_1;
+		--api.structSize;
+		EXPECT(!OSF_IsLocomotionAPIv1(&api));
+		api.structSize = sizeof(api) + 8;
+		EXPECT(!OSF_IsLocomotionAPIv1(&api));
+	}
 
 	void TestExclusiveActions()
 	{
@@ -96,9 +97,9 @@ namespace
 		const auto head = bus.AcquireLease(kOSFLease_YieldHeadNeck, 0, 0, now);
 		EXPECT(!bus.AcquireAction(parkour, &request, &drive, now));
 		EXPECT(bus.ReleaseLease(head));
-		const auto legacy = bus.SubmitMovementDrive(&drive, now);
+		const auto independent = bus.SubmitMovementDrive(&drive, now);
 		EXPECT(!bus.AcquireAction(parkour, &request, &drive, now));
-		EXPECT(bus.ReleaseMovementDrive(legacy, now));
+		EXPECT(bus.ReleaseMovementDrive(independent, now));
 		const auto first = bus.AcquireAction(parkour, &request, &drive, now);
 		EXPECT(first && !bus.ConsumePendingExitVelocity(now).hasVelocity);
 		EXPECT(!bus.AcquireLease(kOSFLease_YieldFullBodyPose, 0, 0, now));
@@ -346,6 +347,8 @@ namespace
 		EXPECT(bus.SubmitMovementDrive(nullptr, now) == OSF_LOCOMOTION_INVALID_HANDLE);
 		EXPECT(bus.SubmitMovementDrive(&bad, now) == OSF_LOCOMOTION_INVALID_HANDLE);
 		bad.flags = kOSFMoveDrive_OverrideXY;
+		bad.structSize = 0u;
+		EXPECT(bus.SubmitMovementDrive(&bad, now) == OSF_LOCOMOTION_INVALID_HANDLE);
 		bad.structSize = 8u;
 		EXPECT(bus.SubmitMovementDrive(&bad, now) == OSF_LOCOMOTION_INVALID_HANDLE);
 
@@ -852,7 +855,7 @@ namespace
 		EXPECT(res.yieldReason == Animation::AirborneYieldReason::kExternalLease);
 	}
 
-	void TestV11MantleTakeoverAndBlackboardCompat()
+	void TestMantleTakeoverAndBlackboard()
 	{
 		API::CharacterBusCore bus;
 		constexpr std::uint64_t t0 = 5'000'000'000ull;
@@ -870,7 +873,7 @@ namespace
 		EXPECT(bus.ReleaseLease(hMantle));
 		EXPECT((bus.ActiveLeaseMask(t0 + 2'000'000ull) & kOSFLease_TakeOverVanillaMantle) == 0u);
 
-		// 2. Blackboard v1.1 Havok contact fields + v1.0 prefix backward-compatibility.
+		// 2. Blackboard includes Havok contact and visual heading in one snapshot.
 		OSFLocomotionBlackboardV1 bb{};
 		bb.engineFrameStamp = 777u;
 		bb.havokWallContact = 1u;
@@ -881,7 +884,6 @@ namespace
 		bb.visualHeadingRad = 0.65f;
 		bus.PublishBlackboard(bb);
 
-		// v1.1+ full copy:
 		OSFLocomotionBlackboardV1 fullOut{};
 		fullOut.structSize = static_cast<uint32_t>(sizeof(OSFLocomotionBlackboardV1));
 		EXPECT(bus.CopyBlackboard(&fullOut));
@@ -892,20 +894,13 @@ namespace
 		EXPECT(std::abs(fullOut.havokWallNormal[1] - (-1.0f)) < 1e-4f);
 		EXPECT(std::abs(fullOut.visualHeadingRad - 0.65f) < 1e-4f);
 
-		// v1.0 caller prefix copy (smaller structSize):
-		OSFLocomotionBlackboardV1 v10Out{};
-		constexpr std::uint32_t kV10Size = static_cast<std::uint32_t>(offsetof(OSFLocomotionBlackboardV1, havokWallNormal));
-		v10Out.structSize = kV10Size;
-		v10Out.havokWallNormal[1] = 42.0f;  // sentinel past v1.0 boundary must NOT be overwritten
-		EXPECT(bus.CopyBlackboard(&v10Out));
-		EXPECT(v10Out.structSize == kV10Size);
-		EXPECT(v10Out.engineFrameStamp == 777u);
-		EXPECT(std::abs(v10Out.havokWallNormal[1] - 42.0f) < 1e-4f);
-
-		// Too-small structSize rejected:
-		OSFLocomotionBlackboardV1 badOut{};
-		badOut.structSize = 16u;
-		EXPECT(!bus.CopyBlackboard(&badOut));
+		// Reject incorrect sizes without writing a partial snapshot.
+		for (auto size : { 0u, static_cast<uint32_t>(offsetof(OSFLocomotionBlackboardV1, havokWallNormal)),
+		                   static_cast<uint32_t>(sizeof(fullOut) + 1) }) {
+			OSFLocomotionBlackboardV1 out{ .structSize = size };
+			EXPECT(!bus.CopyBlackboard(&out));
+			EXPECT(out.structSize == size && out.engineFrameStamp == 0);
+		}
 	}
 
 	void TestDuplicateComposeAndLosingDriveAndGraphVarRetries()
@@ -1113,13 +1108,7 @@ namespace
 		API::CharacterBusCore bus;
 		const auto t = MsToNs(10'000);
 		EXPECT(!bus.QuerySurfaceModifier(t).active);
-		OSFSurfaceModifierV1 legacy{ sizeof(legacy), 1, 200, .1f, .75f, .5f };
-		const auto adapted = bus.UniformSurface(&legacy);
-		EXPECT(adapted.structSize == sizeof(adapted) && !adapted.context[0]);
-		EXPECT(adapted.speedMultiplier == .35f && adapted.accelMultiplier == .75f);
-		legacy.structSize--;
-		EXPECT(!bus.UniformSurface(&legacy).structSize);
-		OSFSurfaceModifierV2 plain{ .structSize = sizeof(plain), .ttlMs = 200, .speedMultiplier = 0.5f };
+		OSFSurfaceModifierV1 plain{ .structSize = sizeof(plain), .ttlMs = 200, .speedMultiplier = 0.5f };
 		EXPECT(!bus.SubmitSurfaceModifier(nullptr, t));
 		auto bad = plain;
 		bad.structSize--;
@@ -1140,7 +1129,7 @@ namespace
 		EXPECT(snap.motion.walk == .5f && snap.motion.jog == .5f && snap.motion.sprint == .5f);
 		EXPECT(snap.motion.accel == 1 && snap.motion.turn == 1 && snap.motion.brake == 1);
 
-		OSFSurfaceModifierV2 mud{ .structSize = sizeof(mud), .priority = 10, .speedMultiplier = .8f,
+		OSFSurfaceModifierV1 mud{ .structSize = sizeof(mud), .priority = 10, .speedMultiplier = .8f,
 			.jogMultiplier = .45f, .sprintMultiplier = .1f, .accelMultiplier = .65f,
 			.turnMultiplier = .85f, .brakeMultiplier = 1.5f, .context = "DynamicMud.Deep" };
 		const auto b = bus.SubmitSurfaceModifier(&mud, t);
@@ -1149,7 +1138,7 @@ namespace
 		EXPECT(b && snap.context.View() == "dynamicmud.deep");
 		EXPECT(snap.motion.walk == .5f && snap.motion.jog == .45f && snap.motion.sprint == .30f);
 		EXPECT(snap.motion.accel == .65f && snap.motion.turn == .85f && snap.motion.brake == 1.5f);
-		OSFSurfaceModifierV2 other{ .structSize = sizeof(other), .ttlMs = 1, .priority = 10,
+		OSFSurfaceModifierV1 other{ .structSize = sizeof(other), .ttlMs = 1, .priority = 10,
 			.turnMultiplier = .6f, .brakeMultiplier = 5, .context = "Sand.Dune" };
 		const auto c = bus.SubmitSurfaceModifier(&other, t);
 		EXPECT(c && bus.QuerySurfaceModifier(t).context.View() == "dynamicmud.deep");
@@ -1179,26 +1168,6 @@ namespace
 
 	void TestLookTargets()
 	{
-		// Capability guard checks major, minor, structSize, and all three pointers.
-		{
-			OSFLocomotionAPIv1 tbl{};
-			tbl.structSize = sizeof(tbl);
-			tbl.apiVersion = OSF_LOCOMOTION_API_VERSION_1_5;
-			tbl.SubmitLookTarget = [](const char*, const OSFLookTargetV1*) -> OSFLookTargetHandle { return 1; };
-			tbl.UpdateLookTarget = [](OSFLookTargetHandle, const OSFLookTargetV1*) -> uint8_t { return 1; };
-			tbl.ReleaseLookTarget = [](OSFLookTargetHandle) {};
-			EXPECT(OSF_HasLookTargets(&tbl) == 1u);
-			tbl.apiVersion = OSF_LOCOMOTION_API_VERSION_1_4;
-			EXPECT(OSF_HasLookTargets(&tbl) == 0u);
-			tbl.apiVersion = OSF_LOCOMOTION_API_VERSION_1_5;
-			tbl.structSize = offsetof(OSFLocomotionAPIv1, ReleaseLookTarget);
-			EXPECT(OSF_HasLookTargets(&tbl) == 0u);
-			tbl.structSize = sizeof(tbl);
-			tbl.ReleaseLookTarget = nullptr;
-			EXPECT(OSF_HasLookTargets(&tbl) == 0u);
-			EXPECT(OSF_HasLookTargets(nullptr) == 0u);
-		}
-
 		API::CharacterBusCore bus;
 		const auto t = MsToNs(20'000);
 		EXPECT(!bus.QueryLookTarget(t).active);
@@ -1382,6 +1351,7 @@ namespace
 int main()
 {
 	TestLeaseLifecycleAndWorldReset();
+	TestBusVersion();
 	TestExclusiveActions();
 	TestActionCallbackLifetime();
 	TestConcurrentActions();
@@ -1394,7 +1364,7 @@ int main()
 	TestDispatchRemoval<false>();
 	TestLeaseChangesDuringReplay();
 	TestAirborneAerialCompatYields();
-	TestV11MantleTakeoverAndBlackboardCompat();
+	TestMantleTakeoverAndBlackboard();
 	TestDuplicateComposeAndLosingDriveAndGraphVarRetries();
 	TestSurfaceModifiers();
 	TestLookTargets();
@@ -1403,6 +1373,6 @@ int main()
 		std::fprintf(stderr, "CharacterBusTest FAILED (%d failure(s))\n", g_failures);
 		return EXIT_FAILURE;
 	}
-	std::printf("CharacterBusTest PASSED (leases, blink carry, movement drives, pose handoff, 3-stage pose layers, graph events, aerial yields, v1.1 mantle takeover & compat)\n");
+	std::printf("CharacterBusTest PASSED (leases, blink carry, movement drives, pose handoff, 3-stage pose layers, graph events, aerial yields, mantle takeover, surfaces, look targets)\n");
 	return EXIT_SUCCESS;
 }

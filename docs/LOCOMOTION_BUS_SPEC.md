@@ -1,14 +1,13 @@
-# Character Bus v1.5
+# Character Bus v1
 
-Use [LocomotionAPI.h](../include/OSF/LocomotionAPI.h) to read player state, drive movement or edit the third-person pose. All bus pose stages run before Starfield calculates each bone's world transform. Use [Compose callbacks](COMPOSE_API.md#why-compose-is-separate-from-the-character-bus) to edit the pose after stage 200 or read the resulting world transforms.
+Use [LocomotionAPI.h](../include/OSF/LocomotionAPI.h) to read player state, control movement and work with the third-person player pose. Use [pose stages](#choose-a-pose-stage) for ordered edits and [compose callbacks](#compose-callbacks) for the last local edits or the resulting world transforms.
 
 ## Read player state
 
-Add `include` to your include path. Resolve the API after SFSE startup and cache the returned table. The example checks for exclusive actions. The v1.0 and v1.1 table prefixes are unchanged. Sphere sweeps require v1.1 and a non-null `SweepWorldSpheres`.
+Add `include` to your include path. Request the table once after SFSE startup and cache it. The same table provides every bus feature. A missing DLL, missing export or mismatched v1 table makes the bus unavailable.
 
 ```cpp
 #include <Windows.h>
-#include <cstddef>
 #include "OSF/LocomotionAPI.h"
 
 const OSFLocomotionAPIv1* FindLocomotion()
@@ -19,28 +18,21 @@ const OSFLocomotionAPIv1* FindLocomotion()
         GetProcAddress(mod, "OSF_RequestLocomotionAPI"));
     if (!request) return nullptr;
 
-    auto api = request(OSF_LOCOMOTION_API_VERSION_1_2);
-    if (!api || (api->apiVersion >> 16) != OSF_LOCOMOTION_API_MAJOR ||
-        api->apiVersion < OSF_LOCOMOTION_API_VERSION_1_2 ||
-        api->structSize < offsetof(OSFLocomotionAPIv1, GetActionPriority)
-                          + sizeof(api->GetActionPriority) ||
-        !api->GetPlayerBlackboard || !api->RegisterActionOwner || !api->UnregisterActionOwner ||
-        !api->AcquireAction || !api->UpdateAction || !api->ReleaseAction ||
-        !api->GetActionPriority) return nullptr;
-    return api;
+    auto api = request(OSF_LOCOMOTION_API_VERSION_1);
+    return OSF_IsLocomotionAPIv1(api) ? api : nullptr;
 }
 
 bool ReadPlayer(const OSFLocomotionAPIv1* api, OSFLocomotionBlackboardV1& state)
 {
     state = {};
     state.structSize = sizeof(state);
-    return api && api->GetPlayerBlackboard(&state) && state.structSize >= sizeof(state);
+    return api && api->GetPlayerBlackboard(&state);
 }
 ```
 
-The export checks only the major version. Check the returned version and table size before using a newer member. `GetPlayerBlackboard` returns false until the first player update after startup or a world reset. On success, `structSize` is the number of bytes copied.
+The version is the integer `1`. Set `structSize` to the full size of each request or output structure. The bus rejects mismatched sizes. `GetPlayerBlackboard` returns false until the first player update after startup or a world reset.
 
-- Positions use meters and velocities use m/s. Z points up. Heading increases clockwise from +Y in radians, so forward is `(sin H, cos H)`. On v1.5+, `visualHeadingRad` reports the live visual body facing after root-offset lag.
+- Positions use meters and velocities use m/s. Z points up. Heading increases clockwise from +Y in radians, so forward is `(sin H, cos H)`. `visualHeadingRad` reports the live visual body facing after root-offset lag.
 - `inputMoveX` and `inputMoveY` are camera-relative, from −1 to 1. Positive values mean right and forward. Check `inputFlags` for actions.
 - Use `havokWallContact` and `havokWallNormal` for current contact. To check ahead, batch up to 32 requests with `CastWorldRays` or `SweepWorldSpheres`. Both ignore the player. Check each hit separately.
 
@@ -48,21 +40,19 @@ The export checks only the major version. Check the returned version and table s
 
 Use a surface modifier to change ground movement or activate a [conditional animation pack](ANIMATION_PACKS.md#conditional-animation-packs). A provider decides when a surface applies and computes its movement response. Locomotion applies the latest submitted values without additional smoothing. You can supply a name, movement scales or both. No movement drive or pose lease is needed.
 
-Resolve the export as above, request `OSF_LOCOMOTION_API_VERSION_1_4` and call `OSF_HasSurfaceModifiersV2(api)`. This checks major, minor, table size and all three required functions. Leave the feature off when the check fails. The optional feature can coexist with older bus features.
-
 ```cpp
 // One handle per active contribution. Call from a single owner with fresh samples.
 void UpdateMud(const OSFLocomotionAPIv1* api, OSFSurfaceHandle& handle, bool deep)
 {
-    if (!OSF_HasSurfaceModifiersV2(api)) return;
+    if (!api) return;
     if (!deep) {
         if (handle) api->ReleaseSurfaceModifier(handle);
         handle = 0;
         return;
     }
 
-    OSFSurfaceModifierV2 mod{
-        .structSize = sizeof(OSFSurfaceModifierV2),
+    OSFSurfaceModifierV1 mod{
+        .structSize = sizeof(OSFSurfaceModifierV1),
         .ttlMs = 350,
         .priority = 10,
         .walkMultiplier = 0.80f,
@@ -73,8 +63,8 @@ void UpdateMud(const OSFLocomotionAPIv1* api, OSFSurfaceHandle& handle, bool dee
         .brakeMultiplier = 1.20f,
         .context = "DynamicMud.Deep"
     };
-    if (!handle || !api->UpdateSurfaceModifierV2(handle, &mod))
-        handle = api->SubmitSurfaceModifierV2("DynamicMud", &mod);
+    if (!handle || !api->UpdateSurfaceModifier(handle, &mod))
+        handle = api->SubmitSurfaceModifier("DynamicMud", &mod);
 }
 ```
 
@@ -83,20 +73,17 @@ void UpdateMud(const OSFLocomotionAPIv1* api, OSFSurfaceHandle& handle, bool dee
 - Use an empty context for movement alone. Names have at least two nonempty dot-separated segments, up to 63 ASCII bytes total, with letters, digits, underscores and hyphens. Names ignore ASCII case. Use a provider prefix to avoid collisions. The pack tool accepts `surface.DynamicMud.Deep/` or a [manifest](../tools/pack/examples/named-surface.json) with `when.surface` set to `DynamicMud.Deep`.
 - Up to 16 handles coexist. The smallest multiplier for each gait, acceleration and turning wins independently. The largest braking multiplier wins. The highest-priority nonempty context selects the animation condition. Ties favor the oldest live handle. An unknown context uses ordinary pack selection. Pack priority still determines each slot.
 - A zero timeout selects 300 ms. Other timeouts clamp to 50–2,000 ms of steady time. An update replaces the whole request and renews the timeout. A rejected update leaves any unexpired request untouched. Zero on submission means refusal. Stop publishing stale samples, release on exit and reacquire from fresh data after expiry or a world reset.
-- The v1.0–v1.3 table prefixes remain in place. The v1.3 surface functions support uniform movement only. Rebuild experimental v4 add-ons as OSFA v5 for named contexts.
 
 ## Cooperative look targets
 
 Use a look target to steer the character's head, neck and upper torso through Locomotion's AimOffset (for example, an NPC gaze, point-of-interest or headtracking mod). No pose lease or rig hook is needed, and active look targets never block exclusive full-body actions.
-
-Resolve the export, request `OSF_LOCOMOTION_API_VERSION_1_5` and call `OSF_HasLookTargets(api)`. Leave the feature off when the check fails.
 
 ```cpp
 // Submit a world-space point (e.g. an NPC's head) from a game-thread scan or stage 50 callback.
 void UpdateNpcGaze(const OSFLocomotionAPIv1* api, OSFLookTargetHandle& handle,
                    bool active, const float headWorld[3], float weight)
 {
-    if (!OSF_HasLookTargets(api)) return;
+    if (!api) return;
     if (!active) {
         if (handle) api->ReleaseLookTarget(handle);
         handle = 0;
@@ -133,7 +120,7 @@ Use one action token for the player's full-body pose, optional movement drive an
 | Reaction | 300 | Forced stagger |
 | Scripted | 400 | Scripted full-body sequence |
 
-Only these five values are valid. A different owner with higher priority replaces the current action. Equal priority keeps the incumbent. One owner cannot start a second action before ending the first. A blocking OSF Animation scene takes precedence over every tier. A world reset ends the action and blocks acquisition until the next fresh, unblocked player update.
+Only these five values are valid. A different owner with higher priority replaces the current action. Equal priority keeps the incumbent. One owner cannot start a second action before ending the first. A blocking scene takes precedence over every tier. A world reset ends the action and blocks acquisition until the next fresh, unblocked player update.
 
 1. Call `RegisterActionOwner` once with a diagnostic name, interruption callback and stable context. Keep this registration across loads. Store the returned owner handle separately from the token for each maneuver.
 2. At stage 50, fill `OSFActionRequestV1` including `structSize`, priority, timeout and both blend times. Pass an optional sized `OSFMovementDriveV1` to `AcquireAction`. The action supplies its priority and timeout. The full-body pose flag is implicit. Optional flags suppress vanilla steps or take over native mantling. A zero token means refusal. Skip the pose, movement and audio for that action.
@@ -162,7 +149,7 @@ Pass the address of a long-lived atomic token to `RegisterActionOwner` for this 
 
 ### Cooperative leases and independent drives
 
-Existing independent drives and leases covered by `OSF_ACTION_CONFLICTING_LEASES` block exclusive acquisition. These cover movement and any pose region. While an action is active the bus rejects conflicting leases, lease changes and independent drives, and ignores standalone blend hints. Legacy clients continue to share leases with each other.
+Existing independent drives and leases covered by `OSF_ACTION_CONFLICTING_LEASES` block exclusive acquisition. These cover movement and any pose region. While an action is active the bus rejects conflicting leases, lease changes and independent drives, and ignores standalone blend hints.
 
 A **lease** asks Locomotion to yield specific controls. For example, call the following helper on each update while providing head tracking. Start with a zero handle and write the pose only if the call succeeds.
 
@@ -193,10 +180,38 @@ Call `RegisterPoseLayer` with a stage and priority. Lower priorities run first w
 | Stage | When it runs | Typical use |
 | --- | --- | --- |
 | `kOSFPoseStage_ActionOverride` (50) | After Starfield's base pose, before Locomotion. The driver reads the lease mask again after this stage. | Read live input from `ctx->blackboard`, acquire a lease and apply an action in the same update. Driver outputs still reflect the previous update. |
-| `kOSFPoseStage_PostLocomotion` (100) | After motion matching and foot IK, before Animation blends a scene. | Add breathing or head tracking. |
-| `kOSFPoseStage_PreComposeFinal` (200) | After scene blending, root pinning and contact edits, before shared pre-compose callbacks. | Adjust extra joints against the final pose. |
+| `kOSFPoseStage_PostLocomotion` (100) | After motion matching and foot IK, before scene blending. | Add breathing or head tracking. |
+| `kOSFPoseStage_PreComposeFinal` (200) | After scene blending, root pinning and contact edits, before pre-compose callbacks. | Adjust extra joints against the final pose. |
 
 Resolve joints with `FindBoneRigIndex` after a model change. Each `rigLocalTransforms` entry holds 16 floats. Rotation occupies slots 0–11 and translation 12–14. Preserve scale at 15. Check `hasActorRootWorld` before reading `actorRootWorld`.
+
+## Compose callbacks
+
+Starfield combines each bone's local transform with its parents' transforms to calculate its position and orientation in the world. This is **composition**. All three pose stages run before it. Use `RegisterComposeCallbacks` on the same bus table when you need the pose immediately before or after this calculation.
+
+For example, a footprint mod can read gait and resolve ankle and toe indices at stage 200. In post-compose it copies the world positions of those bones. The ankle locates the print and the direction from ankle to toe orients it.
+
+```cpp
+void __cdecl ReadPose(const OSFPostComposeV1* pose, void*) noexcept
+{
+    if (!pose->world || !pose->boneCount) return;
+    // Copy the transforms you need before returning.
+}
+
+bool Subscribe(const OSFLocomotionAPIv1* api)
+{
+    return api && api->RegisterComposeCallbacks(nullptr, ReadPose, nullptr);
+}
+```
+
+Register once after SFSE finishes dispatching `kPostPostDataLoad`. Supply either callback or both, followed by your user data. An early attempt may fail during startup. If registration still returns zero after startup, skip this feature.
+
+- **Pre-compose** runs after stage 200. Write only joints you own in `OSFPreComposeV1::locals`. The `root` and `parents` pointers can be null.
+- **Post-compose** runs immediately after the model update, before contact cleanup. Both `locals` and `world` are read-only. Skip missing `world` data. If the rig or local buffer changed during the update, both views are null and `boneCount` is zero. Resolve joint indices again on the new model.
+
+Both buffers use the same 16-float layout as pose layers. Each phase runs in registration order and shares a `composeId` with its matching phase. The third-person player model can update several times per frame, including during vanilla playback. NPCs and the separate first-person skeleton are outside these callbacks.
+
+**Compose registrations last until the game exits.** Keep callback code and user data alive for that entire time. There is no unregister function. The registry holds 32 entries. Registering the same callbacks and user data again succeeds without duplication. Callbacks run synchronously on engine jobs. Never block, throw, re-enter the engine or retain pose pointers.
 
 ## Events and cleanup
 

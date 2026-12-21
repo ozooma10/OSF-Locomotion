@@ -83,9 +83,8 @@ namespace
 		const auto module = GetModuleHandleW(L"OSF Locomotion.dll");
 		const auto request = module ? reinterpret_cast<OSF_RequestLocomotionAPI_t>(
 			GetProcAddress(module, "OSF_RequestLocomotionAPI")) : nullptr;
-		const auto* bus = request ? request(OSF_LOCOMOTION_API_VERSION_1_5) : nullptr;
-		if (!bus || bus->structSize < sizeof(*bus) || (bus->apiVersion >> 16) != OSF_LOCOMOTION_API_MAJOR ||
-			bus->apiVersion < OSF_LOCOMOTION_API_VERSION_1_5 || !bus->RegisterGraphEventListener || !bus->RegisterPoseLayer) {
+		const auto* bus = request ? request(OSF_LOCOMOTION_API_VERSION_1) : nullptr;
+		if (!OSF_IsLocomotionAPIv1(bus) || !bus->RegisterGraphEventListener || !bus->RegisterPoseLayer) {
 			REX::ERROR("[PowerProbe] Missing Locomotion API 1.5");
 			return;
 		}

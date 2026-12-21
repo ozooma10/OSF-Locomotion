@@ -186,7 +186,7 @@ namespace
 		engine = RequestEngineAPI();
 		scenes = RequestSceneAPI();
 		deadline = Clock::now() + std::chrono::seconds(32);
-		if (!bus || !flags || !scenes || !engine || !engine->Post(Frame, nullptr)) Finish("api");
+		if (!OSF_IsLocomotionAPIv1(bus) || !bus->GetPlayerBlackboard || !flags || !scenes || !engine || !engine->Post(Frame, nullptr)) Finish("api");
 	}
 }
 

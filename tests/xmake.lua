@@ -133,7 +133,7 @@ target("osf-locomotion-compose-test")
     set_default(false)
     add_tests("default")
     add_files("ComposeConnectionTest.cpp")
-    add_includedirs("../src", "../include/OSF")
+    add_includedirs("../src", "../include")
 target_end()
 
 target("osf-locomotion-character-bus-test")
