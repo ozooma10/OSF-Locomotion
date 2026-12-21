@@ -1,6 +1,8 @@
 #pragma once
 
-#include "Animation/FootLockIK.h"
+#include "Animation/TwoBoneLegIK.h"
+
+#include <algorithm>
 
 namespace OSF::Locomotion::Animation
 {

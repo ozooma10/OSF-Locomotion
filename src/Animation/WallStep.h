@@ -1,6 +1,10 @@
 #pragma once
 
-#include "Animation/FootLockIK.h"
+#include "Animation/TwoBoneLegIK.h"
+#include "Telemetry/MovementTrace.h"
+
+#include <algorithm>
+#include <cmath>
 
 namespace OSF::Locomotion::Animation
 {
