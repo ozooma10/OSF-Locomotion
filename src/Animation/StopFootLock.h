@@ -173,24 +173,22 @@ namespace OSF::Locomotion::Animation
 		}
 	}
 
-	// Preserve the outgoing pose and decay joint velocities with a 120 ms
-	// half-life. Blend in pre-IK space so an interrupted
-	// recovery cannot keep running the old backward step under the start.
-	inline bool BeginStopBlend(BlendStack& stack, Matching::Inertializer& history,
-		const Matching::ClipEntry* from, const Matching::ClipEntry& to, const Matching::QueryFeatures& q,
-		int index, float time, float rate, float orientation, float duration) noexcept
+	// Leaving a stop, or starting off from idle, keeps the displayed pose and its momentum so an
+	// interrupted recovery cannot keep running the old backward step under the start.
+	[[nodiscard]] inline bool CarriesStopMomentum(
+		const Matching::ClipEntry& from, const Matching::ClipEntry& to, const Matching::QueryFeatures& q) noexcept
 	{
-		if (!from || !history.HasHistory() || q.strafeMode || q.isCrouching || q.inReversal) return false;
+		if (q.strafeMode || q.isCrouching || q.inReversal) return false;
 		const bool forwardStart = to.isStart && to.turnDir == 0 &&
 			(to.gait == Matching::ClipGait::kWalk || to.gait == Matching::ClipGait::kRunStart);
-		const bool fromStop = Matching::MotionMatcher::FullForwardStop(*from, q);
-		const bool fromIdle = from->gait == Matching::ClipGait::kIdle && !from->isIdleBreak;
-		if (!((fromStop || fromIdle) && forwardStart) &&
-		    !(fromStop && to.gait == Matching::ClipGait::kIdle && !to.isIdleBreak)) return false;
-		stack.ReplaceWithSingleClip(index, time, to.isLoop, to.DurationSec(), rate, orientation);
-		history.TriggerTransition({}, duration, { .extrapHalfLifeSec = 0.12f });
-		return true;
+		const bool fromStop = Matching::MotionMatcher::FullForwardStop(from, q);
+		const bool fromIdle = from.gait == Matching::ClipGait::kIdle && !from.isIdleBreak;
+		return ((fromStop || fromIdle) && forwardStart) ||
+			(fromStop && to.gait == Matching::ClipGait::kIdle && !to.isIdleBreak);
 	}
+
+	// Joint velocities fade with a 120 ms half-life.
+	inline constexpr Matching::Inertializer::DeadBlendConfig kStopMomentumBlend{ .extrapHalfLifeSec = 0.12f };
 
 	// The native walk flag can clear with the key. Carry the last displayed
 	// support through debounce, even when release occurs during Walk_Start.

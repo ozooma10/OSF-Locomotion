@@ -281,6 +281,10 @@ namespace OSF::Locomotion::Animation
 			float        elapsedSec = 0.0f;
 			float        upperBlendScale = 1.0f;
 			float        rootBlendScale = 1.0f;
+
+			// Drop the outgoing clips and carry on from the displayed pose instead of crossfading.
+			// Uses only the blend time and orientation above.
+			std::optional<Matching::Inertializer::DeadBlendConfig> deadBlend;
 		};
 
 		// Every clip change goes through here, so the current clip, its clock and the blend
@@ -292,12 +296,17 @@ namespace OSF::Locomotion::Animation
 			const ClipSwitch&          next,
 			bool&                      ioSwitchedClip) noexcept
 		{
-			auto& incoming = self.blendStack.PushClip(
-				next.clipIndex, next.startSec, clip.isLoop, clip.DurationSec(), next.playRate, next.blendSec,
-				next.orientWarpCw, next.curve, next.elapsedSec, next.upperBlendScale, next.rootBlendScale);
-			// A full stack drops its faintest clip. Hide the pop if that clip was still visible.
-			if (self.mode == DriveMode::kActive && !self.inertializer.IsActive() &&
-			    self.blendStack.LastEvictedWeight() >= 0.03f) {
+			auto& incoming = next.deadBlend
+				? self.blendStack.ReplaceWithSingleClip(
+					next.clipIndex, next.startSec, clip.isLoop, clip.DurationSec(), next.playRate, next.orientWarpCw)
+				: self.blendStack.PushClip(
+					next.clipIndex, next.startSec, clip.isLoop, clip.DurationSec(), next.playRate, next.blendSec,
+					next.orientWarpCw, next.curve, next.elapsedSec, next.upperBlendScale, next.rootBlendScale);
+			if (next.deadBlend) {
+				self.stackInertializer.TriggerTransition(self.displayedPose, next.blendSec, *next.deadBlend);
+			} else if (self.mode == DriveMode::kActive && !self.inertializer.IsActive() &&
+			           self.blendStack.LastEvictedWeight() >= 0.03f) {
+				// A full stack drops its faintest clip. Hide the pop if that clip was still visible.
 				self.stackInertializer.TriggerTransition(self.displayedPose, 0.09f);
 			}
 			self.currentClip = incoming.clipIndex;
@@ -443,11 +452,8 @@ namespace OSF::Locomotion::Animation
 			const bool wasStanceTrans = !sig.entering && sig.curIsStanceTrans;
 			const auto* selected = match.Resolve(db);
 			if (!selected) return false;
-			self.currentClip = match.clipIndex;
 			const auto& nextClip = *selected;
-			self.localTimeSec = static_cast<float>(match.localFrame) / std::max(nextClip.fps, 1.0f);
-			self.lastSwitchSec = pass.nowSec;
-			ioSwitchedClip = true;
+			const float startSec = static_cast<float>(match.localFrame) / std::max(nextClip.fps, 1.0f);
 			if (nextClip.isStandTurn) {
 				self.standTurnStartHeading = pass.headingRad;
 				self.standTurnStartVisualHeading = pass.preVisualHeading;
@@ -478,7 +484,7 @@ namespace OSF::Locomotion::Animation
 				: ((nextClip.isTurn && nextClip.isTurn180)
 					? pass.feelCfg.turn180SpeedScale
 					: (useDistMatchedStopEntry
-						? Matching::MotionMatcher::StopPlayRate(db, nextClip, self.localTimeSec, pass.deltaTime, query, pass.combatMode)
+						? Matching::MotionMatcher::StopPlayRate(db, nextClip, startSec, pass.deltaTime, query, pass.combatMode)
 						: Matching::MotionMatcher::ComputeGroundedPlayRate(
 							query.actualSpeedXY, entryMf.rootSpeedXY, query.speedScale,
 							pass.combatMode, nextClip.isStart, nextClip.isLoop, sig.hasMoveIntent, entryVelDot,
@@ -498,66 +504,54 @@ namespace OSF::Locomotion::Animation
 					curve.clip >= 0 ? 0.0f : entryMf.trajPosXY[1][0],
 					curve.clip >= 0 ? 1.0f : entryMf.trajPosXY[1][1],
 					initOrientWeight, initOrientCfg);
-			self.playRate = initRate;
 
+			const bool fullBodyTravel = !pass.combatMode && !pass.lowerBodyOnly;
 			const bool naturalPlant =
 				nextClip.isPivot || nextClip.isBoxCut || nextClip.isStandTurn || nextClip.isMicroStep;
-			const bool runningStop = !pass.combatMode && !pass.lowerBodyOnly &&
-				Matching::MotionMatcher::IsSpringRunStop(nextClip, query);
-			const float upperProfileScale = (pass.combatMode || pass.lowerBodyOnly || matchedTurn)
+			const bool runningStop = fullBodyTravel && Matching::MotionMatcher::IsSpringRunStop(nextClip, query);
+			const float upperProfileScale = (!fullBodyTravel || matchedTurn)
 				? 1.0f
 				: ((nextClip.isTurn && nextClip.isTurn180) ? 1.22f : 1.38f);
-			const float initElapsed = sig.entering ? 0.0f :
-				Matching::MotionMatcher::InitialBlendElapsed(nextClip, query, pass.deltaTime, blendDur);
+			const int poseIndex = fullBodyTravel ? SprintPivotPose(db, match.clipIndex, query) : match.clipIndex;
 
-			InterruptionDeadBlendDecision interruptDec{};
+			ClipSwitch next{
+				.clipIndex = match.clipIndex,
+				.startSec = startSec,
+				.playRate = initRate,
+				.blendSec = blendDur,
+				.orientWarpCw = initOrientWarpCw,
+				.curve = matchedTurn ? BlendCurve::kQuadraticInOut : (naturalPlant ? BlendCurve::kNatural : BlendCurve::kQuintic),
+				.elapsedSec = sig.entering ? 0.0f :
+					Matching::MotionMatcher::InitialBlendElapsed(nextClip, query, pass.deltaTime, blendDur),
+				.upperBlendScale = runningStop ? (4.0f / 3.0f) : upperProfileScale,
+				.rootBlendScale = Matching::MotionMatcher::RootBlendScale(nextClip, query),
+			};
 			if (!sig.entering && sig.curClipPtr) {
-				interruptDec = self.blendStack.PrepareInterruption(
-					db, self.currentClip, sig.turn180Cancelled || standTurnRevCancel, pass.feelCfg.blendScale);
-			}
-			const bool stopBlend = !sig.entering && !pass.combatMode && !pass.lowerBodyOnly && !self.inertializer.IsActive() &&
-				BeginStopBlend(self.blendStack, self.stackInertializer, sig.curClipPtr, nextClip, query,
-					self.currentClip, self.localTimeSec, initRate, initOrientWarpCw, blendDur);
-			const int poseIndex = (pass.combatMode || pass.lowerBodyOnly)
-				? self.currentClip
-				: SprintPivotPose(db, self.currentClip, query);
-
-			if (!stopBlend && interruptDec.useDeadBlend && !self.inertializer.IsActive() && self.stackInertializer.HasHistory()) {
-				auto& incoming = self.blendStack.ReplaceWithSingleClip(
-					self.currentClip, self.localTimeSec, nextClip.isLoop, nextClip.DurationSec(),
-					initRate, initOrientWarpCw);
-				incoming.poseIndex = poseIndex;
-				incoming.sprintPlant = matchedTurn && query.SprintPlant(nextClip);
-				Matching::Inertializer::DeadBlendConfig deadCfg{};
-				deadCfg.extrapHalfLifeSec = interruptDec.extrapHalfLifeSec;
-				deadCfg.interruptionJoints = {
-					self.leftLegChain.hips, self.leftLegChain.thigh, self.leftLegChain.calf, self.leftLegChain.foot,
-					self.rightLegChain.thigh, self.rightLegChain.calf, self.rightLegChain.foot
-				};
-				// The short cancel time suits a return to the same stride. A stop is a new pose,
-				// and reaching it that fast jolts the hips, so it keeps its own blend time.
-				const bool keepBlendTime = matchedTurn || poseIndex != self.currentClip || (nextClip.isStop && !pass.combatMode);
-				const float duration = keepBlendTime
-					? std::max(interruptDec.durationSec, blendDur)
-					: interruptDec.durationSec;
-				self.stackInertializer.TriggerTransition(self.displayedPose, duration, deadCfg);
-			} else if (!stopBlend) {
-				if (interruptDec.useDeadBlend) {
+				const auto interrupted = self.blendStack.PrepareInterruption(
+					db, next.clipIndex, sig.turn180Cancelled || standTurnRevCancel, pass.feelCfg.blendScale);
+				const bool canDeadBlend = !self.inertializer.IsActive() && self.stackInertializer.HasHistory();
+				if (canDeadBlend && fullBodyTravel && CarriesStopMomentum(*sig.curClipPtr, nextClip, query)) {
+					next.deadBlend = kStopMomentumBlend;
+				} else if (canDeadBlend && interrupted.useDeadBlend) {
+					next.deadBlend = {
+						.extrapHalfLifeSec = interrupted.extrapHalfLifeSec,
+						.interruptionJoints = {
+							self.leftLegChain.hips, self.leftLegChain.thigh, self.leftLegChain.calf, self.leftLegChain.foot,
+							self.rightLegChain.thigh, self.rightLegChain.calf, self.rightLegChain.foot },
+					};
+					// The short cancel time suits a return to the same stride. A stop is a new pose,
+					// and reaching it that fast jolts the hips, so it keeps its own blend time.
+					const bool keepBlendTime = matchedTurn || poseIndex != next.clipIndex || (nextClip.isStop && !pass.combatMode);
+					next.blendSec = keepBlendTime ? std::max(interrupted.durationSec, blendDur) : interrupted.durationSec;
+				} else if (interrupted.useDeadBlend) {
 					self.blendStack.FreezeDemotedBlendIn();
 				}
-				auto& incoming = self.blendStack.PushClip(
-					self.currentClip, self.localTimeSec, nextClip.isLoop, nextClip.DurationSec(),
-					initRate, blendDur, initOrientWarpCw,
-					matchedTurn ? BlendCurve::kQuadraticInOut : (naturalPlant ? BlendCurve::kNatural : BlendCurve::kQuintic),
-					initElapsed, runningStop ? (4.0f / 3.0f) : upperProfileScale,
-					Matching::MotionMatcher::RootBlendScale(nextClip, query));
-				incoming.poseIndex = poseIndex;
-				incoming.sprintPlant = matchedTurn && query.SprintPlant(nextClip);
-				if (!pass.combatMode && !pass.lowerBodyOnly) BrakeOutgoingSprint(self.blendStack, db, nextClip, query);
-				if (!sig.entering && !self.inertializer.IsActive() && self.blendStack.LastEvictedWeight() >= 0.03f) {
-					self.stackInertializer.TriggerTransition(self.displayedPose, 0.09f);
-				}
 			}
+
+			auto& incoming = SwitchClip(self, pass.nowSec, nextClip, next, ioSwitchedClip);
+			incoming.poseIndex = poseIndex;
+			incoming.sprintPlant = matchedTurn && query.SprintPlant(nextClip);
+			if (fullBodyTravel) BrakeOutgoingSprint(self.blendStack, db, nextClip, query);
 			return true;
 		}
 

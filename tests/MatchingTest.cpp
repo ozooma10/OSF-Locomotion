@@ -4140,7 +4140,10 @@ namespace
 					const float initialWarp = entering || nc.RefacingStop() || nc.isTurn180 || nc.isStandTurn || nc.isPivot || nc.isBoxCut ? 0.0f :
 						OrientationWarper::ComputeTargetWarpCw(tp.SmoothedVelX(), tp.SmoothedVelY(), preVis,
 							eMf.trajPosXY[1][0], eMf.trajPosXY[1][1], eMf.enableWarping, {});
-					if (!BeginStopBlend(bs, stopHistory, prevC < 0 ? nullptr : &db.clips[prevC], nc, q, curC, curT, iRate, initialWarp, bDur)) {
+					if (prevC >= 0 && stopHistory.HasHistory() && CarriesStopMomentum(db.clips[prevC], nc, q)) {
+						bs.ReplaceWithSingleClip(curC, curT, nc.isLoop, nc.DurationSec(), iRate, initialWarp);
+						stopHistory.TriggerTransition({}, bDur, kStopMomentumBlend);
+					} else {
 						auto& incoming = bs.PushClip(curC, curT, nc.isLoop, nc.DurationSec(), iRate, bDur, initialWarp,
 							matchedTurn ? BlendCurve::kQuadraticInOut : BlendCurve::kQuintic,
 							MotionMatcher::InitialBlendElapsed(nc, q, dt, bDur),
