@@ -290,7 +290,10 @@ namespace OSF::Locomotion::Animation
 
 				// Even a barely visible interrupted slot can grow on a later frame.
 				// Freeze that envelope without restarting a blend for a tiny residual.
-				if (!slot.isPrimary && weight < 0.02f) {
+				// Do the same for a start that is already handing over to its loop. Cancelling it
+				// would also drop the loop, whose weight tells a turn how far to lift the braking boot.
+				const bool startHandingOver = reface && next.isTurn;
+				if (!slot.isPrimary && (weight < 0.02f || startHandingOver)) {
 					slot.freezeBlendIn = true;
 					continue;
 				}

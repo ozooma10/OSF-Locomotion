@@ -5129,6 +5129,8 @@ namespace
 			{ 920, 0 }, { 920, 24 }, { 920, 48 }, { 1280, 0 }, { 1280, 48 },
 			{ 1320, 48 }, { 1420, 0 }, { 820, 0, false, true }, { 1230, 0, false, true },
 			{ 1420, 48, false, true },
+			// These reverse while the turning start is still handing over to the sprint loop.
+			{ 780, 48, true }, { 820, 0, true }, { 860, 24, true },
 			{ 920, 48, true }, { 1120, 48, true }, { 1220, 0, true }, { 1220, 48, true },
 			{ 1420, 48, true }, { 1520, 48, true }
 		};
@@ -5165,11 +5167,7 @@ namespace
 								drift = std::max(drift, LengthXY(toe - frames[i - window].toe[foot]));
 						}
 					}
-					// Known defect: this reversal arrives while the turning start is still fading, so
-					// PrepareInterruption drops the crossfade whose weight lifts the braking boot. The
-					// boot drags at 30 and 75 Hz. Hold it at today's level until that is fixed.
-					const bool interruptsStart = dropSprint && approach == 920;
-					const float limit = interruptsStart ? 0.55f : 0.15f;
+					constexpr float limit = 0.15f;
 					if (drift > limit)
 						std::printf("Sprint scrape: %d Hz, %d ms approach, %d ms gap, side %.0f, %.2f cm\n",
 							hz, approach, gap, side, 100.0f * drift);
