@@ -73,7 +73,7 @@ class FemaleRetargetTests(unittest.TestCase):
         cls.sk = load_uefn_skeleton(VAULT / "Meshes" / "SK_UEFN_Mannequin.uasset")
         cls.sf = load_starfield_rig(SF_RIG)
 
-    def test_idle_narrows_stance_and_arms_while_preserving_floor_and_gaze(self) -> None:
+    def test_idle_narrows_stance_and_keeps_arms_clear_while_preserving_floor_and_gaze(self) -> None:
         raw = load_gasp_clip(VAULT / "Animations" / "Idle" / "M_Relaxed_Stand_Idle_Loop.uasset", self.sk)
         base = retarget_clip(raw, self.sk, self.sf, is_loop=True, apply_gaze_leveling=False)
         fem = retarget_gasp_female_clip(raw, self.sk, self.sf, is_loop=True, apply_gaze_leveling=False)
@@ -84,9 +84,10 @@ class FemaleRetargetTests(unittest.TestCase):
         self.assertLess(mf["foot_cm"], mb["foot_cm"] - 8.0)
         self.assertGreater(mf["foot_cm"], 18.0)
         self.assertLess(mf["knee_cm"], mb["knee_cm"] - 6.0)
-        # Relaxes arm carriage cleanly while keeping hands clear of hips.
-        self.assertLess(mf["elbow_cm"], mb["elbow_cm"] - 4.0)
-        self.assertGreater(mf["elbow_cm"], 35.0)
+        # Keeps the hands clear of the hips instead of pressing the arms against the torso.
+        self.assertLessEqual(mf["elbow_cm"], mb["elbow_cm"])
+        self.assertGreater(mf["elbow_cm"], 44.0)
+        self.assertGreater(mf["wrist_cm"], 51.0)
         self.assertAlmostEqual(fem.min_foot_z, 0.1154, places=2)
 
     def test_walk_fixes_bow_legs_enhances_pelvis_obliquity_and_upright_posture(self) -> None:
@@ -105,7 +106,7 @@ class FemaleRetargetTests(unittest.TestCase):
         self.assertLess(mf["pel_roll_p2p"], 19.0)
         # More upright torso and tucked elbows.
         self.assertLess(mf["spine_pitch_deg"], mb["spine_pitch_deg"] - 0.5)
-        self.assertLess(mf["elbow_cm"], mb["elbow_cm"] - 5.0)
+        self.assertLess(mf["elbow_cm"], mb["elbow_cm"] - 1.0)
         self.assertAlmostEqual(fem.min_foot_z, base.min_foot_z, places=3)
 
     def test_run_and_sprint_tuck_chicken_wing_elbows_without_pinching_knees(self) -> None:
@@ -116,8 +117,8 @@ class FemaleRetargetTests(unittest.TestCase):
             mb = _measure_clip_geometry(base, self.sf)
             mf = _measure_clip_geometry(fem, self.sf)
 
-            self.assertLess(mf["arm_abd_deg"], mb["arm_abd_deg"] - 10.0, rel)
-            self.assertLess(mf["elbow_cm"], mb["elbow_cm"] - 7.0, rel)
+            self.assertLess(mf["arm_abd_deg"], mb["arm_abd_deg"] - 4.0, rel)
+            self.assertLess(mf["elbow_cm"], mb["elbow_cm"] - 3.5, rel)
             self.assertGreater(mf["knee_cm"], 12.0, f"{rel} must not pinch inner thighs")
             self.assertAlmostEqual(fem.min_foot_z, base.min_foot_z, places=3, msg=rel)
 

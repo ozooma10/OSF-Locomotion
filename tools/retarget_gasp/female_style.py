@@ -15,8 +15,8 @@ feminine vs. masculine gait measurements and Starfield's skeleton_female.rig geo
   4. Upright thoracic posture: reduces GASP's masculine forward chest hunch in walk/run/sprint
      while keeping C_Head world orientation verbatim.
   5. Feminine shoulder & upper-arm carriage across Idle, Walk, Run, Sprint, and Crouch:
-     removes baked male arm flare (+2 deg) and tucks flared elbows inward (Run/Sprint
-     elbow_dx 50-53 cm -> ~36-40 cm) while preserving raised/overhead arm gestures and
+     keeps the idle hands clear of the hips (~15 deg) and tucks flared elbows inward
+     (Run/Sprint elbow_dx 50-53 cm -> ~45-47 cm) while preserving raised/overhead arm gestures and
      re-solving axial twist bones cleanly afterward.
 """
 from __future__ import annotations
@@ -75,10 +75,10 @@ class FemaleStyleConfig:
 
     # Feminine clavicle relaxation (deg downward slope) & chest-space upper-arm inward tuck.
     clavicle_relax_deg: float = 2.2
-    arm_tuck_knee_deg: float = 7.0
-    arm_tuck_ratio_hang: float = 0.62
-    arm_tuck_ratio_bent: float = 0.56
-    arm_min_safe_abd_deg: float = 6.5
+    arm_tuck_knee_deg: float = 14.0
+    arm_tuck_ratio_hang: float = 0.40
+    arm_tuck_ratio_bent: float = 0.45
+    arm_min_safe_abd_deg: float = 12.0
     arm_max_inward_deg: float = 18.0
 
 
@@ -585,13 +585,12 @@ def retarget_gasp_female_clip(
     apply_gaze_leveling: bool = True,
     cfg: FemaleStyleConfig = FemaleStyleConfig(),
 ) -> RetargetedClip:
-    """Retargets a GASP clip onto Starfield's rig without baked male arm flare, then applies female style."""
+    """Retargets a GASP clip onto Starfield's rig, then applies female style."""
     base = retarget_clip(
         clip,
         uefn_sk,
         sf_rig,
         is_loop=is_loop,
         apply_gaze_leveling=apply_gaze_leveling,
-        apply_arm_clearance=False,
     )
     return apply_female_style_to_clip(base, sf_rig, cfg=cfg)

@@ -1,14 +1,14 @@
 """Build female animation add-on packs (.ozzpack) for OSF Locomotion.
 
-Builds two local comparison packs from Epic's GASP 5.8 vault + optional Bandai Namco Research
-Motion Dataset 2 (CC BY-NC 4.0) BVH overrides:
+Builds the female pack from Epic's GASP 5.8 vault. Pass --bandai to also build an experimental
+variant with Bandai Namco Research Motion Dataset 2 (CC BY-NC 4.0) BVH overrides:
 
   1. OSF_Locomotion_Female.ozzpack
      Full 566-slot (Holstered + Combat) female-retargeted GASP set with Bandai-calibrated
      Q-angle knee-pole alignment, narrower idle/walk stance, subtle pelvic obliquity,
      upright thoracic posture, and natural feminine arm carriage.
 
-  2. OSF_Locomotion_Female_BandaiLoops.ozzpack (when --bandai-dir is present)
+  2. OSF_Locomotion_Female_BandaiLoops.ozzpack (with --bandai)
      Same 566-slot female-retargeted base with direct Bandai Namco Dataset-2 `feminine` BVH
      mocap overriding `walk.forward` and `run.forward` for side-by-side in-game A/B testing.
 """
@@ -16,15 +16,17 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import subprocess
 import sys
+from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 from asset_paths import DEFAULT_RIG, DEFAULT_VAULT
 from bandai_bvh import extract_relaxed_finger_rots, load_bvh, retarget_bandai_loop
-from base_slots import COMBAT, HOLSTERED
-from female_style import FemaleStyleConfig, apply_female_style_to_clip, retarget_gasp_female_clip
+from base_slots import COMBAT, HOLSTERED, BaseClip
+from female_style import apply_female_style_to_clip
 from retarget_starfield import (
     RetargetedClip,
     apply_mesh_space_upper_body_deltas,
@@ -74,6 +76,35 @@ def _build_pack_with_exe(
     print(res.stdout.strip())
 
 
+def _clip_key(spec: BaseClip) -> Tuple[str, bool, bool]:
+    holstered_micro = not spec.slot.startswith("combat.") and "avoid_idle_move_" in spec.source
+    return spec.source, spec.loop, holstered_micro
+
+
+def _init_worker(vault: Path, rig: Path, work_dir: Path, micro_deltas) -> None:
+    global _worker
+    skeleton = load_uefn_skeleton(vault / "Meshes" / "SK_UEFN_Mannequin.uasset")
+    _worker = (vault, skeleton, load_starfield_rig(rig), work_dir, micro_deltas)
+
+
+def _build_clip(spec: BaseClip) -> Optional[RetargetedClip]:
+    vault, uefn_sk, sf_rig, work_dir, micro_deltas = _worker
+    raw = load_gasp_clip(vault / "Animations" / spec.source, uefn_sk)
+    # OSFA add-on validation requires >= 2 frames per clip (e.g. skip GASP's 1-frame stub).
+    if raw.num_frames < 2:
+        return None
+    holstered_micro = _clip_key(spec)[2]
+    level_gaze = "Stand_Idle_" not in spec.source and "avoid_idle_move_" not in spec.source
+    base = retarget_clip(raw, uefn_sk, sf_rig, is_loop=spec.loop, apply_gaze_leveling=level_gaze)
+    if holstered_micro:
+        apply_mesh_space_upper_body_deltas(base, micro_deltas, sf_rig)
+    fem = apply_female_style_to_clip(base, sf_rig)
+    if holstered_micro:
+        fem.name = f"{fem.name}_holstered"
+    write_glb(fem, sf_rig, work_dir / "clips" / f"{fem.name}.glb")
+    return fem
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="Build local female test .ozzpack add-ons for OSF Locomotion.")
     ap.add_argument("--vault", type=Path, default=DEFAULT_VAULT)
@@ -81,7 +112,8 @@ def main() -> int:
     ap.add_argument("--out", type=Path, default=DEFAULT_OUT)
     ap.add_argument("--bandai-dir", type=Path, default=DEFAULT_BANDAI)
     ap.add_argument("--holstered-only", action="store_true", help="Only include the 252 holstered slots")
-    ap.add_argument("--skip-bandai", action="store_true", help="Skip building the Bandai-loop hybrid variant")
+    ap.add_argument("--bandai", action="store_true", help="Also build the experimental Bandai-loop variant")
+    ap.add_argument("--jobs", type=int, default=min(8, os.cpu_count() or 1), help="Parallel retargeting processes")
     ap.add_argument("--pack-exe", type=Path, default=None, help="Path to osf-locomotion-pack.exe")
     args = ap.parse_args()
 
@@ -100,7 +132,6 @@ def main() -> int:
 
     uefn_sk = load_uefn_skeleton(sk_path)
     sf_rig = load_starfield_rig(args.rig)
-    cfg = FemaleStyleConfig()
     print(f"Loaded UEFN skeleton ({len(uefn_sk.bones)} bones) and Starfield rig ({len(sf_rig.bones)} bones)")
 
     work_dir = args.out / "work"
@@ -116,7 +147,6 @@ def main() -> int:
             sf_rig,
             is_loop=True,
             apply_gaze_leveling=False,
-            apply_arm_clearance=False,
         )
 
     neutral_to_relaxed = compute_mesh_space_lean_deltas(_idle_base("Relaxed"), _idle_base("Neutral"), sf_rig)
@@ -128,35 +158,18 @@ def main() -> int:
     built_list: List[Tuple[RetargetedClip, str]] = []
     overrides: Dict[str, str] = {}
 
+    unique: Dict[Tuple[str, bool, bool], BaseClip] = {}
     for spec in slot_specs:
-        is_holstered_micro = (not spec.slot.startswith("combat.")) and ("avoid_idle_move_" in spec.source)
-        key = (spec.source, spec.loop, is_holstered_micro)
-        if key not in built_by_key:
-            src = args.vault / "Animations" / spec.source
-            raw = load_gasp_clip(src, uefn_sk)
-            # OSFA add-on validation requires >= 2 frames per clip (e.g. skip GASP's 1-frame stub).
-            if raw.num_frames < 2:
-                continue
-            is_stand_idle = ("Stand_Idle_" in spec.source)
-            is_avoid_micro = ("avoid_idle_move_" in spec.source)
-            base = retarget_clip(
-                raw,
-                uefn_sk,
-                sf_rig,
-                is_loop=spec.loop,
-                apply_gaze_leveling=not (is_stand_idle or is_avoid_micro),
-                apply_arm_clearance=False,
-            )
-            if is_holstered_micro:
-                apply_mesh_space_upper_body_deltas(base, neutral_to_relaxed, sf_rig)
-            fem = apply_female_style_to_clip(base, sf_rig, cfg=cfg)
-            if is_holstered_micro:
-                fem.name = f"{fem.name}_holstered"
-            glb_rel = f"clips/{fem.name}.glb"
-            write_glb(fem, sf_rig, work_dir / glb_rel)
-            built_by_key[key] = fem
-            built_list.append((fem, glb_rel))
-        overrides[spec.slot] = built_by_key[key].name
+        unique.setdefault(_clip_key(spec), spec)
+    with ProcessPoolExecutor(args.jobs, initializer=_init_worker,
+                             initargs=(args.vault, args.rig, work_dir, neutral_to_relaxed)) as pool:
+        for key, fem in zip(unique, pool.map(_build_clip, unique.values(), chunksize=4)):
+            if fem is not None:
+                built_by_key[key] = fem
+                built_list.append((fem, f"clips/{fem.name}.glb"))
+    for spec in slot_specs:
+        if (fem := built_by_key.get(_clip_key(spec))) is not None:
+            overrides[spec.slot] = fem.name
 
     print(f"Retargeted {len(built_list)} unique female GASP clips covering {len(overrides)} slots")
 
@@ -172,10 +185,13 @@ def main() -> int:
     out_gasp_pack = args.out / "OSF_Locomotion_Female.ozzpack"
     _build_pack_with_exe(pack_exe, manifest_gasp, mmdb_gasp, out_gasp_pack)
 
-    # 2. Optional Bandai Namco D2 feminine BVH loop hybrid variant (CC BY-NC 4.0)
+    if not args.bandai:
+        return 0
+
+    # 2. Experimental Bandai Namco D2 feminine BVH loop variant (CC BY-NC 4.0)
     walk_bvh = args.bandai_dir / "dataset-2_walk_feminine_008.bvh"
     run_bvh = args.bandai_dir / "dataset-2_run_feminine_002.bvh"
-    if not args.skip_bandai and walk_bvh.is_file() and run_bvh.is_file():
+    if walk_bvh.is_file() and run_bvh.is_file():
         idle_key = ("Idle/M_Relaxed_Stand_Idle_Loop.uasset", True, False)
         fingers = extract_relaxed_finger_rots(built_by_key[idle_key], sf_rig)
 
@@ -220,7 +236,8 @@ def main() -> int:
         out_hybrid_pack = args.out / "OSF_Locomotion_Female_BandaiLoops.ozzpack"
         _build_pack_with_exe(pack_exe, manifest_hybrid, mmdb_hybrid, out_hybrid_pack)
     else:
-        print("Skipping Bandai Namco hybrid variant (BVH files not present or --skip-bandai set).")
+        print(f"ERROR: Bandai BVH files not found in {args.bandai_dir}", file=sys.stderr)
+        return 1
 
     return 0
 

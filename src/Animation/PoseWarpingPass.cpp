@@ -320,12 +320,9 @@ namespace OSF::Locomotion::Animation
 
 			if (!pass.lowerBodyOnly) {
 				OSF_PERF_SCOPE(Telemetry::PerfStage::kDriverArmClearance);
-				ArmClearanceController::Config armCfg{};
+				auto armCfg = pass.isFemalePlayer ? ArmClearanceController::Config::Female() : ArmClearanceController::Config{};
 				armCfg.userAbductDeg = feelCfg.armCarriageDeg;
 				armCfg.suitClearanceScale = feelCfg.suitClearanceScale;
-				if (pass.isFemalePlayer) {
-					armCfg.athleticSplayRatio = 0.55f;
-				}
 				self.armClearance.UpdateAndApply(self.displayedPose, self.armClearanceChain, ctx.isWearingSpacesuit, pass.deltaTime, armCfg, query.actualSpeedXY);
 				if (!airStep.ownsPose) {
 					self.wall.ApplyArms(self.displayedPose, self.armClearanceChain, ctx.headingRad, ctx.isWearingSpacesuit);

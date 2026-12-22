@@ -58,8 +58,8 @@ namespace OSF::Locomotion::Animation
 			float splayKneeSuitDeg = 20.5f;     // spacesuit splay knee: zero inward tuck in Idle, gentle tuck on wide Walk flare
 			float splaySmoothSpanDeg = 4.0f;    // C1 quadratic-to-linear onset span above splay knee
 			float splayTuckRatio = 0.72f;       // fraction of excess hanging-arm splay tucked toward natural carriage
-			float athleticSplayKneeDeg = 13.0f; // soft splay knee for bent/running female arms in clothing (0 ratio = off)
-			float athleticSplayRatio = 0.0f;    // fraction of excess bent-arm flare tucked in clothing (female default: 0.55)
+			float athleticSplayKneeDeg = 20.0f; // soft splay knee for bent/running arms in clothing (0 ratio = off)
+			float athleticSplayRatio = 0.0f;    // fraction of excess bent-arm flare tucked in clothing
 			float hangUdnLo = 0.62f;            // downward arm gate (~52 deg from vertical; 0 for raised/airborne arms)
 			float hangUdnHi = 0.84f;            // full hanging gate (~33 deg from vertical; 1.0 across Idle & Walk)
 			float hangElbowFlexLoDeg = 56.0f;   // full hanging-arm clearance/tuck below 56 deg elbow bend (covers Idle & Walk)
@@ -69,6 +69,16 @@ namespace OSF::Locomotion::Animation
 			float blendHalfLifeSec = 0.10f;     // smooth transition on equip/hide-spacesuit or live slider change
 			float perArmHalfLifeSec = 0.045f;   // per-side abduction smoothing (prevents +10 deg 1-frame sprint swing snaps)
 			float maxBoostRateDegS = 110.0f;    // physiological shoulder correction slew cap (~1.8 deg/frame @ 60 Hz)
+
+			// Leave the ~15 deg female idle and ~21 deg run alone and tuck only wider flare.
+			// The 6.5 deg clothing knee would press the hands against the hips.
+			[[nodiscard]] static Config Female() noexcept
+			{
+				Config cfg;
+				cfg.splayKneeClothDeg = 15.0f;
+				cfg.athleticSplayRatio = 0.55f;
+				return cfg;
+			}
 		};
 
 		void Reset() noexcept

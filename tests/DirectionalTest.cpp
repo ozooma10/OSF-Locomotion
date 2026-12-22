@@ -1960,22 +1960,21 @@ namespace
 		// 7. Female clothing athletic carriage tucks flared Run/Sprint arms smoothly, stays silent below knee
 		//    (preventing double-tucking with female animation packs), and yields completely in spacesuits.
 		{
-			ArmClearanceController::Config femCfg{};
-			femCfg.athleticSplayRatio = 0.55f;
+			const auto femCfg = ArmClearanceController::Config::Female();
 
 			// 7a. Flared male-source run arm (26 deg abduct, 90 deg elbow flex, 3.8 m/s) in clothing tucks inward.
 			auto pFlared = makePose(26.0f, 90.0f);
 			ArmClearanceController ctrlFlared;
 			ctrlFlared.UpdateAndApply(pFlared, chain, false, 1.0f / 60.0f, femCfg, 3.8f);
 			const float flaredDeg = measureRightAbductDeg(pFlared);
-			Check(flaredDeg > 17.0f && flaredDeg < 21.0f,
-				"Female clothing athletic carriage tucks flared 26 deg run arm smoothly (~19 deg)");
+			Check(flaredDeg > 22.5f && flaredDeg < 25.0f,
+				"Female clothing athletic carriage tucks flared 26 deg run arm smoothly (~24 deg)");
 
-			// 7b. Already-narrow female-pack run arm (12 deg <= 13 deg knee) stays completely untouched.
-			auto pNarrow = makePose(12.0f, 90.0f);
+			// 7b. Already-narrow female-pack run arm (18 deg <= 20 deg knee) stays completely untouched.
+			auto pNarrow = makePose(18.0f, 90.0f);
 			ArmClearanceController ctrlNarrow;
 			ctrlNarrow.UpdateAndApply(pNarrow, chain, false, 1.0f / 60.0f, femCfg, 3.8f);
-			Check(Near(measureRightAbductDeg(pNarrow), 12.0f, 0.05f),
+			Check(Near(measureRightAbductDeg(pNarrow), 18.0f, 0.05f),
 				"Female clothing athletic carriage avoids double-tucking already-tucked female packs");
 
 			// 7c. Spacesuit wearing disables athletic inward tuck so bulky suit clearance stays intact.
@@ -1984,6 +1983,15 @@ namespace
 			ctrlSuit.UpdateAndApply(pSuit, chain, true, 1.0f / 60.0f, femCfg, 3.8f);
 			Check(Near(measureRightAbductDeg(pSuit), 26.0f, 0.05f),
 				"Female athletic inward tuck disables completely when wearing a spacesuit");
+
+			// 7d. The female idle keeps its spacing where the default clothing tuck would close it.
+			auto pIdle = makePose(14.7f);
+			auto pIdleDefault = pIdle;
+			ArmClearanceController ctrlIdle, ctrlIdleDefault;
+			ctrlIdle.UpdateAndApply(pIdle, chain, false, 1.0f / 60.0f, femCfg);
+			ctrlIdleDefault.UpdateAndApply(pIdleDefault, chain, false, 1.0f / 60.0f);
+			Check(Near(measureRightAbductDeg(pIdle), 14.7f, 0.05f) && measureRightAbductDeg(pIdleDefault) < 11.0f,
+				"Female idle arms keep clear of the hips in clothing");
 		}
 	}
 
