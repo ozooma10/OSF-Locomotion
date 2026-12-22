@@ -534,20 +534,30 @@ namespace
 
 	[[nodiscard]] bool SameLine(const std::string& expected, const std::string& actual)
 	{
+		// Columns: frame, clip, clip time, then the rest.
+		constexpr int kClipColumn = 1;
+		constexpr int kTimeColumn = 2;
+		constexpr float kRounding = 0.0021f;
+		// Nearby idle frames match almost equally well, so rounding in a rebuilt bank can
+		// change where an idle loop starts. Everything else about the switch must still agree.
+		constexpr float kIdlePhaseSec = 0.25f;
 		std::istringstream a(expected), b(actual);
 		std::string x, y;
-		while (true) {
+		bool idleLoop = false;
+		for (int column = 0;; ++column) {
 			const bool hasA = static_cast<bool>(a >> x);
 			const bool hasB = static_cast<bool>(b >> y);
 			if (hasA != hasB) return false;
 			if (!hasA) return true;
+			if (column == kClipColumn) idleLoop = x.ends_with("_Idle_Loop");
 			if (x == y) continue;
 			char* endX = nullptr;
 			char* endY = nullptr;
 			const float fx = std::strtof(x.c_str(), &endX);
 			const float fy = std::strtof(y.c_str(), &endY);
 			// Integers and names must match exactly. Allow last-digit rounding in the rest.
-			if (*endX || *endY || x.find('.') == std::string::npos || !(std::abs(fx - fy) <= 0.0021f)) return false;
+			const float tolerance = idleLoop && column == kTimeColumn ? kIdlePhaseSec : kRounding;
+			if (*endX || *endY || x.find('.') == std::string::npos || !(std::abs(fx - fy) <= tolerance)) return false;
 		}
 	}
 
