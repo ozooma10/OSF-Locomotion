@@ -23,7 +23,7 @@ task("release")
         if not dllbytes or #dllbytes == 0 then
             raise("Missing or empty release DLL: %s", reltarget:targetfile())
         end
-        for _, marker in ipairs({"OSFLocomotionProfilingBuild", "Recent capture saved", "ws_take"}) do
+        for _, marker in ipairs({"OSFLocomotionProfilingBuild", "OSFLocomotionDiagnosticBuild", "Recent capture saved", "ws_take"}) do
             if dllbytes:find(marker, 1, true) then
                 raise("Release DLL contains development instrumentation: %s", marker)
             end

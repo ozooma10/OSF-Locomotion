@@ -8,6 +8,7 @@
 #include "State/EngineBindings.h"
 #include "State/EntryPoints.h"
 #include "State/InterOp.h"
+#include "Telemetry/DiagLog.h"
 #include "Telemetry/RuntimeProfiler.h"
 
 #include <cmath>
@@ -366,6 +367,26 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 			}
 
 			const bool steersPlayer = out.activeNow || combatSmoothGateNow;
+#if OSF_LOCOMOTION_DIAGNOSTIC
+			{
+				auto& diag = Telemetry::DiagLog::Get();
+				if (out.activeNow) diag.tpActiveCount.fetch_add(1u, std::memory_order_relaxed);
+				if (combatSmoothGateNow) diag.tpCombatSmoothCount.fetch_add(1u, std::memory_order_relaxed);
+				const std::uint32_t flags =
+					(out.inThirdPersonNow ? 0x001u : 0u) |
+					(out.paused ? 0x002u : 0u) |
+					(out.masterEnabled ? 0x004u : 0u) |
+					(out.enabledNow ? 0x008u : 0u) |
+					(out.facingBlocked ? 0x010u : 0u) |
+					(holstered ? 0x020u : 0u) |
+					(lowered360ActiveNow ? 0x040u : 0u) |
+					(animation.rigCompatible ? 0x080u : 0u) |
+					((*reinterpret_cast<const std::uint8_t*>(bytes + kTpFreeRotEnabledOffset) != 0u) ? 0x100u : 0u) |
+					((*reinterpret_cast<const std::uint8_t*>(bytes + kTpScreenSpaceFreeRotOffset) != 0u) ? 0x200u : 0u) |
+					(animation.combatSmoothAllowed ? 0x400u : 0u);
+				diag.tpLastFlags.store(flags, std::memory_order_relaxed);
+			}
+#endif
 			rt.active.store(out.activeNow, std::memory_order_relaxed);
 			rt.combatSmoothActive.store(combatSmoothGateNow, std::memory_order_relaxed);
 			rt.movement.Update([&](SteeringState& steering, CameraState& camera) {
@@ -447,7 +468,22 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 		{
 			static void Modified(void* self, void* cameraNode)
 			{
+#if OSF_LOCOMOTION_DIAGNOSTIC
+				Telemetry::DiagLog::Get().tpCalls.fetch_add(1u, std::memory_order_relaxed);
+#endif
 				if (!State::IsThirdPersonState(self)) {
+#if OSF_LOCOMOTION_DIAGNOSTIC
+					auto& diag = Telemetry::DiagLog::Get();
+					diag.tpRejected.fetch_add(1u, std::memory_order_relaxed);
+					if (self) {
+						const auto vtbl = *static_cast<const std::uintptr_t*>(self);
+						const auto base = REX::FModule::GetExecutingModule().GetBaseAddress();
+						diag.tpRejectedVtblRva.store(vtbl >= base ? (vtbl - base) : vtbl, std::memory_order_relaxed);
+						diag.tpRejectedStateId.store(
+							*reinterpret_cast<const std::uint32_t*>(static_cast<const std::byte*>(self) + 0x50),
+							std::memory_order_relaxed);
+					}
+#endif
 					Original()(self, cameraNode);
 					return;
 				}

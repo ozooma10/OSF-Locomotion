@@ -24,13 +24,18 @@
 #define OSF_LOCOMOTION_PROFILING_ALLOC_HOOKS 0
 #endif
 
+#ifndef OSF_LOCOMOTION_DIAGNOSTIC
+#define OSF_LOCOMOTION_DIAGNOSTIC 0
+#endif
+
 namespace OSF::Locomotion::Build
 {
 	inline constexpr bool kDevTelemetry = (OSF_LOCOMOTION_DEV_TELEMETRY != 0);
 	inline constexpr bool kProfiling = (OSF_LOCOMOTION_PROFILING != 0);
 	inline constexpr bool kProfilingAllocHooks = (OSF_LOCOMOTION_PROFILING_ALLOC_HOOKS != 0);
+	inline constexpr bool kDiagnostic = (OSF_LOCOMOTION_DIAGNOSTIC != 0);
 
-	// Embedded in every build with OSF_LOCOMOTION_PROFILING != 0 so `xmake release` refuses
-	// to package any DLL containing profiling instrumentation by accident.
+	// Embedded in instrumented builds so `xmake release` refuses to package them by accident.
 	inline constexpr char kProfilingBuildMarker[] = "OSFLocomotionProfilingBuild";
+	inline constexpr char kDiagnosticBuildMarker[] = "OSFLocomotionDiagnosticBuild";
 }

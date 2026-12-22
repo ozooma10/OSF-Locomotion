@@ -6,6 +6,7 @@
 #include "Audio/FootstepAudioBridge.h"
 #include "Movement/DirectionalController.h"
 #include "State/InterOp.h"
+#include "Telemetry/DiagLog.h"
 #include "Telemetry/RuntimeProfiler.h"
 
 #include <algorithm>
@@ -611,11 +612,17 @@ namespace OSF::Locomotion::Animation
 		Audio::FootstepKind pendingFootstep = Audio::FootstepKind::kNone;
 		{
 			std::scoped_lock l{ m_impl->lock };
+#if OSF_LOCOMOTION_DIAGNOSTIC
+			Telemetry::DiagLog::Get().driverCalls.fetch_add(1u, std::memory_order_relaxed);
+#endif
 			status.loaded = m_impl->loaded.load(std::memory_order_relaxed);
 			status.enabled = status.loaded && State::InterOp::GameplayReady() && ctx.movement.settings && ctx.movement.settings->profile.enabled;
 			status.visualHeadingRad = ctx.headingRad;
 			const bool allowRigWarn = !ctx.isFirstPerson && (ctx.cameraState == RE::CameraState::kThirdPerson);
 			if (!status.loaded || !ctx.movement.settings || !modelNode || !m_impl->EnsureBound(modelNode, allowRigWarn)) {
+#if OSF_LOCOMOTION_DIAGNOSTIC
+				Telemetry::DiagLog::Get().driverEnsureFail.fetch_add(1u, std::memory_order_relaxed);
+#endif
 				Movement::Directional::ResetSettingsPose();
 				m_impl->wall.Reset();
 				m_impl->jumpHandoff = {};
@@ -1021,6 +1028,71 @@ namespace OSF::Locomotion::Animation
 			Movement::Directional::PublishAnimation(feedback);
 			Movement::Directional::EndSettingsCompose(
 				ctx.movement.settings, HoldsMovementSettings(sampledClip, airStep.isLandingPose));
+#if OSF_LOCOMOTION_DIAGNOSTIC
+			{
+				auto& diag = Telemetry::DiagLog::Get();
+				if (sampledClip) {
+					diag.driverActive.fetch_add(1u, std::memory_order_relaxed);
+				} else {
+					diag.driverYield.fetch_add(1u, std::memory_order_relaxed);
+					if (gate.wantsActive) diag.driverSampleNull.fetch_add(1u, std::memory_order_relaxed);
+				}
+				using namespace Telemetry::DiagLog;
+				std::uint32_t blk = 0u;
+				if (ctx.isSittingOrSleeping) blk |= kBlkSit;
+				if (ctx.isScannerOpen) blk |= kBlkScan;
+				if (ctx.isZeroG) blk |= kBlkZeroG;
+				if (ctx.isSwimming) blk |= kBlkSwim;
+				if (ctx.isClimbingLadder) blk |= kBlkLadder;
+				if (ctx.isMantling) blk |= kBlkMantle;
+				if (ctx.isInCover) blk |= kBlkCover;
+				if (ctx.isSliding) blk |= kBlkSlide;
+				if (ctx.inJumpState || ctx.isInAir || (ctx.hasSyncJumpState && ctx.syncJumpState != 0) ||
+				    (ctx.hasIsTouchingGround && !ctx.isTouchingGround)) blk |= kBlkAir;
+				if (ctx.isLandingGraph) blk |= kBlkLand;
+				if (ctx.animObjActive || interactYield.animObjHeld) blk |= kBlkAnimObj;
+				if (ctx.isPowerCasting || interactYield.powerCastHeld) blk |= kBlkPowerCast;
+				if (ctx.isFurnitureExit) blk |= kBlkFurnExit;
+				if (ctx.isPairedAnim) blk |= kBlkPaired;
+				if (ctx.isStaggered) blk |= kBlkStagger;
+				if (ctx.isBleedingOut) blk |= kBlkBleed;
+				if (ctx.player && ctx.player->IsParalyzed()) blk |= kBlkParalyze;
+				if (ctx.osfBlocksLocomotion) blk |= kBlkOsfScene;
+				if (ctx.input.IsHeld(Input::Action::kDraw)) blk |= kBlkDrawKey;
+				if (extDriveActive) blk |= kBlkExtDrive;
+				if (interactYield.fullBodyActionHeld) blk |= kBlkFullHold;
+				if (ctx.hasSyncJumpState && ctx.syncJumpState == 3) blk |= kBlkBoost;
+
+				RecordDriverSnapshot({
+					.valid = true,
+					.wantsActive = gate.wantsActive,
+					.active = status.active,
+					.mode = static_cast<std::uint8_t>(m_impl->mode),
+					.bankMode = static_cast<std::uint8_t>(m_impl->activeBankMode),
+					.clipIndex = status.clipIndex,
+					.camState = ctx.cameraState,
+					.gvFirstPerson = ctx.isFirstPerson ? 1 : 0,
+					.weaponState = ctx.weaponState,
+					.weaponLowered = ctx.isWeaponLowered,
+					.allow360Smooth = gate.allow360Smooth,
+					.allowCombatSmooth = gate.allowCombatSmooth,
+					.nativeOverride = gate.realNativeOverride,
+					.facingBlocked = gate.interactionFacingBlocked,
+					.hasAuthVel = authMotion.hasVelocity,
+					.driverEnabled = status.enabled,
+					.mmEnabled = feelCfg.enableMotionMatching,
+					.dirEnabled = camera.directionalEnabled,
+					.combatEnabled = feelCfg.enableCombatLocomotion,
+					.gravityG = airStep.effectiveGravityG,
+					.actualSpeed = query.actualSpeedXY,
+					.desiredSpeed = query.desiredSpeedXY,
+					.leaseMask = ctx.externalLeaseMask,
+					.blockerBits = blk,
+					.yieldReason = gate.yieldReason,
+					.airYieldReason = AirborneController::YieldReasonName(airStep.yieldReason),
+				});
+			}
+#endif
 		}
 
 		// Dispatch native BGSFootstepManager outside m_impl->lock.
