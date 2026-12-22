@@ -399,7 +399,16 @@ try {
         $script:Run.archiveSha256 = (Get-FileHash -LiteralPath $FeelArchive).Hash
         if (-not $vanilla) {
             $PayloadSource = Join-Path $script:Run.path 'release'
-            Expand-Archive -LiteralPath $FeelArchive -DestinationPath $PayloadSource
+            $archiveDir = Join-Path $script:Run.path 'release-archive'
+            Expand-Archive -LiteralPath $FeelArchive -DestinationPath $archiveDir
+            if (Test-Path -LiteralPath (Join-Path $archiveDir 'fomod\ModuleConfig.xml') -PathType Leaf) {
+                [IO.Directory]::CreateDirectory($PayloadSource) | Out-Null
+                foreach ($layer in 'Core', 'Presets\Full') {
+                    Copy-Item -Path (Join-Path $archiveDir "$layer\*") -Destination $PayloadSource -Recurse -Force
+                }
+            } else {
+                Move-Item -LiteralPath $archiveDir -Destination $PayloadSource
+            }
         }
     }
     if ($Workbench) {

@@ -1,0 +1,98 @@
+<?xml version="1.0" encoding="utf-8"?>
+<config xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://qconsulting.ca/fo3/ModConfig5.0.xsd">
+  <moduleName>OSF Locomotion</moduleName>
+  <moduleImage path="fomod\images\header.jpg"/>
+  <requiredInstallFiles>
+    <folder source="Core" destination="" priority="0"/>
+  </requiredInstallFiles>
+  <installSteps order="Explicit">
+    <installStep name="Features">
+      <optionalFileGroups order="Explicit">
+        <group name="Motion Matching" type="SelectExactlyOne">
+          <plugins order="Explicit">
+            <plugin name="Enabled">
+              <description>Starts with OSF's motion-matched animations, foot planting, combat footwork, jumps, landings, wall bracing and female animations enabled. You can turn this off later in OSF Settings or OSF Locomotion.ini.</description>
+              <conditionFlags>
+                <flag name="MotionMatching">On</flag>
+              </conditionFlags>
+              <typeDescriptor>
+                <type name="Recommended"/>
+              </typeDescriptor>
+            </plugin>
+            <plugin name="Disabled (Vanilla Animations)">
+              <description>Starts with Motion matching off so Starfield keeps its vanilla animations. The animation packs are still installed so you can turn Motion matching on later in OSF Settings or OSF Locomotion.ini without reinstalling.</description>
+              <conditionFlags>
+                <flag name="MotionMatching">Off</flag>
+              </conditionFlags>
+              <typeDescriptor>
+                <type name="Optional"/>
+              </typeDescriptor>
+            </plugin>
+          </plugins>
+        </group>
+        <group name="360 Movement" type="SelectExactlyOne">
+          <plugins order="Explicit">
+            <plugin name="Enabled">
+              <description>Starts with 360-degree movement relative to the camera (including with a lowered weapon) enabled. You can turn this off later in OSF Settings or OSF Locomotion.ini.</description>
+              <conditionFlags>
+                <flag name="DirectionalMovement">On</flag>
+              </conditionFlags>
+              <typeDescriptor>
+                <type name="Recommended"/>
+              </typeDescriptor>
+            </plugin>
+            <plugin name="Disabled (Camera-Facing / External 360 Mod)">
+              <description>Starts with 360 movement off for camera-facing movement or to let another 360 movement mod (such as Stride) control facing. You can turn 360 movement on later in OSF Settings or OSF Locomotion.ini without reinstalling.</description>
+              <conditionFlags>
+                <flag name="DirectionalMovement">Off</flag>
+              </conditionFlags>
+              <typeDescriptor>
+                <type name="Optional"/>
+              </typeDescriptor>
+            </plugin>
+          </plugins>
+        </group>
+      </optionalFileGroups>
+    </installStep>
+  </installSteps>
+  <conditionalFileInstalls>
+    <patterns>
+      <pattern>
+        <dependencies operator="And">
+          <flagDependency flag="MotionMatching" value="On"/>
+          <flagDependency flag="DirectionalMovement" value="On"/>
+        </dependencies>
+        <files>
+          <folder source="Presets\Full" destination="" priority="1"/>
+        </files>
+      </pattern>
+      <pattern>
+        <dependencies operator="And">
+          <flagDependency flag="MotionMatching" value="On"/>
+          <flagDependency flag="DirectionalMovement" value="Off"/>
+        </dependencies>
+        <files>
+          <folder source="Presets\MotionMatchingOnly" destination="" priority="1"/>
+        </files>
+      </pattern>
+      <pattern>
+        <dependencies operator="And">
+          <flagDependency flag="MotionMatching" value="Off"/>
+          <flagDependency flag="DirectionalMovement" value="On"/>
+        </dependencies>
+        <files>
+          <folder source="Presets\Directional360Only" destination="" priority="1"/>
+        </files>
+      </pattern>
+      <pattern>
+        <dependencies operator="And">
+          <flagDependency flag="MotionMatching" value="Off"/>
+          <flagDependency flag="DirectionalMovement" value="Off"/>
+        </dependencies>
+        <files>
+          <folder source="Presets\FrameworkOnly" destination="" priority="1"/>
+        </files>
+      </pattern>
+    </patterns>
+  </conditionalFileInstalls>
+</config>

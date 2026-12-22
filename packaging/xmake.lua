@@ -32,6 +32,7 @@ task("release")
         local builddir = config.builddir()
         local relroot = path.join(builddir, "release")
         local distdir = path.join(relroot, "dist")
+        local fomoddir = path.join(relroot, "fomod")
         local symboldir = path.join(relroot, "symbols")
 
         local function copy_required(src, dst)
@@ -66,14 +67,13 @@ task("release")
             { packfile, "SFSE/Plugins/OSF/Locomotion/Locomotion.ozzpack" },
             { femalepack, "SFSE/Plugins/OSF/Locomotion/Packs/OSF_Locomotion_Female.ozzpack" },
         }
-        local allowlist, archive_files = {}, {}
+        local allowlist = {}
         for _, entry in ipairs(manifest) do
             local norm = normalize_rel(entry[2])
             if allowlist[norm] or not os.isfile(entry[1]) or os.filesize(entry[1]) == 0 then
                 raise("Duplicate, missing or empty release file: %s", entry[1])
             end
             allowlist[norm] = true
-            table.insert(archive_files, entry[2])
         end
 
         local function stage_tree(root, preserve_mo2_meta)
@@ -97,6 +97,15 @@ task("release")
         stage_tree(distdir, false)
         cprint("${color.success}[release] Staged clean distribution tree -> %s", path.absolute(distdir))
 
+        os.vrunv("python", {
+            "packaging/stage_fomod.py", "stage",
+            "--dist", distdir,
+            "--fomod-src", "packaging/fomod",
+            "--out", fomoddir,
+            "--version", version
+        })
+        cprint("${color.success}[release] Staged verified FOMOD tree -> %s", path.absolute(fomoddir))
+
         local pdbsrc = reltarget:symbolfile()
         if os.isfile(pdbsrc) then
             local pdbdst = path.join(symboldir, "OSF Locomotion-" .. version .. ".pdb")
@@ -115,16 +124,32 @@ task("release")
         end
 
         if not option.get("no-zip") then
+            local olddir = os.cd(fomoddir)
+            local raw_fomod_files = os.files("**")
+            os.cd(olddir)
+            local fomod_files = {}
+            for _, rel in ipairs(raw_fomod_files) do
+                table.insert(fomod_files, (rel:gsub("\\", "/")))
+            end
+            table.sort(fomod_files)
+
             local zipfile = path.absolute(path.join(relroot, "OSF Locomotion-" .. version .. ".zip"))
             local pending = zipfile .. ".pending.zip"
             if os.isfile(pending) then os.rm(pending) end
-            archive.archive(pending, archive_files, { curdir = distdir })
+            archive.archive(pending, fomod_files, { curdir = fomoddir })
             if not os.isfile(pending) or os.filesize(pending) == 0 then
                 raise("Release archive was not created: %s", pending)
             end
+            os.vrunv("python", {
+                "packaging/stage_fomod.py", "verify",
+                "--stage", fomoddir,
+                "--dist", distdir,
+                "--version", version,
+                "--zip", pending
+            })
             if os.isfile(zipfile) then os.rm(zipfile) end
             os.mv(pending, zipfile)
-            cprint("${color.success}[release] Packaged archive -> %s", zipfile)
+            cprint("${color.success}[release] Packaged verified FOMOD archive -> %s", zipfile)
         end
     end)
 task_end()
