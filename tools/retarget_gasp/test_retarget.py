@@ -17,6 +17,9 @@ from retarget_starfield import (
     MMDB_VERSION,
     MMLP_MAGIC,
     MMLP_VERSION,
+    SfBone,
+    StarfieldRig,
+    _solve_two_bone_leg_ik,
     apply_mesh_space_upper_body_deltas,
     compute_fk,
     compute_mesh_space_lean_deltas,
@@ -65,6 +68,23 @@ class RetargetMathTests(unittest.TestCase):
         lv = math.sqrt(sum(x * x for x in v))
         for a, b in zip(out, v):
             self.assertAlmostEqual(a / lu, b / lv, places=5)
+
+    def test_knee_keeps_pointing_ahead_as_the_leg_passes_straight(self) -> None:
+        unit = (0.0, 0.0, 0.0, 1.0)
+        offsets = ((0.0, 0.0, 1.0), (0.0, 0.0, -0.45), (0.0, 0.0, -0.4))
+        bones = [SfBone(i, name, i - 1, unit, offset) for i, (name, offset) in enumerate(zip(("L_Thigh", "L_Calf", "L_Foot"), offsets))]
+        parents = [bone.parent for bone in bones]
+        rig = StarfieldRig(bones, {bone.name: bone.idx for bone in bones}, *compute_fk(parents, list(offsets), [unit] * 3))
+        for bend in (-3.0, -0.5, 0.0, 0.5, 3.0, 12.0):  # degrees, negative past straight
+            for sideways in (-1.5, 1.5):
+                half, side = math.radians(bend) / 2, math.radians(sideways) / 2
+                calf = (-math.sin(half), math.sin(side), 0.0)
+                local_rot = [unit, (*calf, math.sqrt(1 - calf[0] ** 2 - calf[1] ** 2)), unit]
+                _solve_two_bone_leg_ik(rig, parents, list(offsets), local_rot, [unit] * 3, 0, 1, 2, (0.0, 0.0, 0.2))
+                knee = compute_fk(parents, list(offsets), local_rot)[0][1]
+                with self.subTest(bend=bend, sideways=sideways):
+                    self.assertGreater(knee[1], 0.1)
+                    self.assertLess(abs(knee[0]), 0.35 * knee[1])
 
 
 @unittest.skipUnless(VAULT.is_dir() and SF_RIG.is_file(), "GASP VaultCache or Starfield rig not present")

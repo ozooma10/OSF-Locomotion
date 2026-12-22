@@ -416,7 +416,7 @@ def retarget_loop(
         c = local_pos[k][ix["COM"]]
         local_pos[k][ix["COM"]] = (c[0], c[1], c[2] - drop)
         for s, t in zip("LR", targets):
-            _solve_two_bone_leg_ik(parents, local_pos[k], local_rot[k], wrot,
+            _solve_two_bone_leg_ik(rig, parents, local_pos[k], local_rot[k], wrot,
                                    ix[f"{s}_Thigh"], ix[f"{s}_Calf"], ix[f"{s}_Foot"], t)
         if k:
             local_rot[k] = [_align(q, p) for q, p in zip(local_rot[k], local_rot[k - 1])]

@@ -306,7 +306,12 @@ def q_from_basis_align(sf_fwd: Vec3, sf_across: Vec3, ue_fwd: Vec3, ue_across: V
     return q_norm(((m[0][2] + m[2][0]) / s, (m[1][2] + m[2][1]) / s, 0.25 * s, (m[1][0] - m[0][1]) / s))
 
 
+# Knee offset from the hip-ankle line, in metres, below which its direction is not worth trusting.
+STRAIGHT_KNEE_M = 0.05
+
+
 def _solve_two_bone_leg_ik(
+    sf_rig: StarfieldRig,
     sf_parents: List[int],
     dst_lpos: List[Vec3],
     dst_lrot: List[Quat],
@@ -344,9 +349,16 @@ def _solve_two_bone_leg_ik(
     old_ha_n = v_norm(old_ha) if v_len(old_ha) > 1e-5 else dir_ht
     proj_k = v_dot(v1, old_ha_n)
     pole = (v1[0] - proj_k * old_ha_n[0], v1[1] - proj_k * old_ha_n[1], v1[2] - proj_k * old_ha_n[2])
-    if v_len(pole) < 1e-4:
-        # Nearly straight leg: default pole points forward (+Y) perpendicular to target axis.
-        pole = (0.0, 1.0, 0.0)
+    # A straight or overstretched source leg gives a direction that spins freely. A knee only bends towards
+    # the front of its own thigh, so lean on that as the leg straightens.
+    front = q_rot(q_mul(fk_thigh_wrot, q_conj(sf_rig.world_bind_rot[thigh_idx])), (0.0, 1.0, 0.0))
+    proj_f = v_dot(front, old_ha_n)
+    front = v_norm((front[0] - proj_f * old_ha_n[0], front[1] - proj_f * old_ha_n[1], front[2] - proj_f * old_ha_n[2]))
+    ahead = v_dot(pole, front)
+    if ahead < STRAIGHT_KNEE_M:
+        keep = max(0.0, ahead) / STRAIGHT_KNEE_M
+        push = STRAIGHT_KNEE_M - keep * ahead
+        pole = (keep * pole[0] + push * front[0], keep * pole[1] + push * front[1], keep * pole[2] + push * front[2])
     # Rotate FK pole smoothly into the new hip->target frame so knee stays in exact UEFN bend plane.
     q_ha_shift = q_from_vectors(old_ha_n, dir_ht)
     pole_rot = q_rot(q_ha_shift, pole)
@@ -820,8 +832,8 @@ def retarget_clip(
         l_target = (lfoot_rel[0] * leg_scale - stance_extra_half_x, lfoot_rel[1] * leg_scale, l_tgt_z)
         r_target = (rfoot_rel[0] * leg_scale + stance_extra_half_x, rfoot_rel[1] * leg_scale, r_tgt_z)
 
-        _solve_two_bone_leg_ik(sf_parents, dst_lpos, dst_lrot, dst_wrot, l_thigh_idx, l_calf_idx, l_foot_idx, l_target)
-        _solve_two_bone_leg_ik(sf_parents, dst_lpos, dst_lrot, dst_wrot, r_thigh_idx, r_calf_idx, r_foot_idx, r_target)
+        _solve_two_bone_leg_ik(sf_rig, sf_parents, dst_lpos, dst_lrot, dst_wrot, l_thigh_idx, l_calf_idx, l_foot_idx, l_target)
+        _solve_two_bone_leg_ik(sf_rig, sf_parents, dst_lpos, dst_lrot, dst_wrot, r_thigh_idx, r_calf_idx, r_foot_idx, r_target)
 
         # Chest-space tapered shoulder abduction clearance (preserves 100% of Idle sway & elbow/wrist anatomy).
         chest_idx = sf_rig.name_to_idx.get("C_Chest")

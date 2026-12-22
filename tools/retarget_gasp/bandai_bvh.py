@@ -531,8 +531,8 @@ def retarget_bandai_loop(
             rfoot_rel[1] * leg_scale,
             max(sf_ankle_z, sf_ankle_z + (rfoot_rel[2] - bvh_min_ankle_z) * leg_scale),
         )
-        _solve_two_bone_leg_ik(sf_parents, dst_lpos, dst_lrot, dst_wrot, l_thigh_idx, l_calf_idx, l_foot_idx, l_tgt)
-        _solve_two_bone_leg_ik(sf_parents, dst_lpos, dst_lrot, dst_wrot, r_thigh_idx, r_calf_idx, r_foot_idx, r_tgt)
+        _solve_two_bone_leg_ik(sf_rig, sf_parents, dst_lpos, dst_lrot, dst_wrot, l_thigh_idx, l_calf_idx, l_foot_idx, l_tgt)
+        _solve_two_bone_leg_ik(sf_rig, sf_parents, dst_lpos, dst_lrot, dst_wrot, r_thigh_idx, r_calf_idx, r_foot_idx, r_tgt)
 
         # Softly tuck Bandai's wider anime-style arm flare inward for Starfield's wider 30.7 cm shoulders
         # using shoulder adduction + subtle internal humerus twist (0.0 deg elbow varus!).
