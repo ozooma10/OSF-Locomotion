@@ -179,9 +179,12 @@ namespace OSF::Locomotion::Animation
 		// Walking steps stay low on purpose, and walk stops place the boots themselves.
 		const bool walking = query.walkMode || query.walkSupport >= 0;
 		const bool blending = state.blendStack.ActiveCount() > 1u || state.stackInertializer.IsActive();
-		if (blending && !walking && !in.combatMode && !in.lowerBodyOnly && !airStep.ownsPose && !slideStep.isExitingPose &&
+		// The body rarely faces where a recorded turn expects, so its support boot ends up out of
+		// reach during the push-off. Step off early instead of sliding back under the hips.
+		const bool turning = activeClip.isTurn || (activeClip.isStart && activeClip.turnDir != 0);
+		if ((blending || turning) && !walking && !in.combatMode && !in.lowerBodyOnly && !airStep.ownsPose && !slideStep.isExitingPose &&
 		    !query.slopeState && !in.isSneaking) {
-			cfg.swingClearance = kBlendedSwingClearanceM;
+			cfg.swingClearance = kMovingBootClearanceM;
 		}
 		if (!in.combatMode && !in.lowerBodyOnly && !airStep.isLandingPose && !slideStep.isExitingPose && !turningInPlace) {
 			ConfigureWalkStop(cfg, db, activeClip, query, state.localTimeSec);

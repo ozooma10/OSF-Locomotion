@@ -5157,17 +5157,20 @@ namespace
 	}
 
 	// Starts, stops, small steps and cuts all blend into each other here. No clip pair is special.
-	void TestBlendedSwingClearance(const ResolvedBank& bank)
+	void TestMovingBootClearance(const ResolvedBank& bank)
 	{
 		using namespace OSF::Locomotion::Math;
 		// Degrees are clockwise from the camera. A turn of zero just keeps going.
-		struct Trial { float direction; float turn; int approachMs; int gapMs; bool sprint; bool dropSprint; int windowMs = 700; };
+		struct Trial { float direction; float turn; int approachMs; int gapMs; bool sprint; bool dropSprint; };
 		constexpr Trial trials[] = {
-			// Reversing a sprint in its first half second. The window covers the braking swing. The
-			// support boot can still slip later, when the body pushes off.
-			{ 135, 180, 340, 80, true, true, 350 }, { 135, 180, 380, 24, true, true, 350 }, { 135, 180, 340, 48, true, true, 350 },
-			{ 135, 180, 300, 48, true, true, 350 }, { 315, 180, 300, 80, true, true, 350 }, { 315, 180, 340, 80, true, true, 350 },
-			{ 90, 180, 300, 48, true, false, 350 }, { 270, 180, 300, 48, true, false, 350 },
+			// Reversing a sprint in its first half second, through the braking swing and the push-off.
+			{ 135, 180, 340, 80, true, true }, { 135, 180, 380, 24, true, true }, { 135, 180, 340, 48, true, true },
+			{ 135, 180, 300, 48, true, true }, { 315, 180, 300, 80, true, true }, { 315, 180, 340, 80, true, true },
+			{ 90, 180, 300, 48, true, false }, { 270, 180, 300, 48, true, false },
+			// Minus 90 rather than 270, because rounding decides which way an exact half turn goes.
+			{ -90, 180, 300, 0, true, false }, { -90, 180, 340, 80, true, false },
+			// Reversing at full speed, where the support boot loses its pin just before it lifts.
+			{ 315, 180, 1260, 80, true, true }, { 315, 180, 1300, 24, true, true },
 			// Changing direction from a jog, then from a sprint.
 			{ 225, 180, 940, 0, false, false }, { 270, 180, 860, 0, false, false }, { 270, 135, 860, 0, false, false },
 			{ 0, 135, 1260, 0, false, false }, { 180, 90, 780, 0, true, false },
@@ -5191,11 +5194,11 @@ namespace
 					Check(false, "Early direction change returned an incomplete pose trace");
 					continue;
 				}
-				const float drift = LowToeDrift(frames, change, change + ticks(trial.windowMs), hz);
+				const float drift = LowToeDrift(frames, change, change + ticks(700), hz);
 				if (drift > 0.15f)
 					std::printf("Boot drag: %d Hz, %.0f deg then %.0f after %d ms, %d ms gap, sprint %d/%d, %.1f cm\n",
 						hz, trial.direction, trial.turn, trial.approachMs, trial.gapMs, trial.sprint, trial.dropSprint, 100.0f * drift);
-				Check(drift <= 0.15f, "A boot that travels during a blend clears the floor");
+				Check(drift <= 0.15f, "A boot that travels during a blend or a turn clears the floor");
 			}
 		}
 	}
@@ -5806,7 +5809,7 @@ namespace
 		TestSprintTurns(bank);
 		TestConsecutiveSprintReversals(bank);
 		TestSprintPivotClearance(bank);
-		TestBlendedSwingClearance(bank);
+		TestMovingBootClearance(bank);
 		TestWalkCutEntry(bank);
 		TestTurnPoseSelection();
 		TestReversalMomentum(bank);

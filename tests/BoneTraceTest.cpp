@@ -254,7 +254,7 @@ namespace
 			q.steerSprint = true;
 			FootLockController::Config cfg{};
 			cfg.minAnkleFloorZ = .095f;
-			if (active.weight < 1.f) cfg.swingClearance = kBlendedSwingClearanceM;
+			if (active.weight < 1.f || clip.isTurn) cfg.swingClearance = kMovingBootClearanceM;
 			if (clip.isTurn) ConfigurePivotFootLock(cfg, clip, q);
 			if (clip.isTurn180) {
 				cfg.minStrideScale = cfg.maxStrideScale = 1.f;

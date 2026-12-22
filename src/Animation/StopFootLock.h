@@ -76,8 +76,8 @@ namespace OSF::Locomotion::Animation
 		}
 	}
 
-	// Toe height for a boot that travels while clips blend.
-	inline constexpr float kBlendedSwingClearanceM = 0.07f;
+	// Toe height for a boot that travels while clips blend or the body turns.
+	inline constexpr float kMovingBootClearanceM = 0.07f;
 
 	// Keep the plant and the returning toe under control while a held sprint steers through a reversal.
 	inline void ConfigureSteeredPivot(FootLockController::Config& cfg, const Matching::MotionDatabase& db,

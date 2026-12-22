@@ -533,8 +533,8 @@ namespace OSF::Locomotion::Animation
 
 		// A carried plant and the first steps after it place both boots themselves.
 		const bool placed = m_restart.active || m_walk.support >= 0 || m_walk.elapsed > 0.0f;
-		ClearBlendedSwing(0, swingToeL, effWeightL, flat && !placed, targetFrame, targetL, shouldSolveL);
-		ClearBlendedSwing(1, swingToeR, effWeightR, flat && !placed, targetFrame, targetR, shouldSolveR);
+		ClearMovingBoot(0, swingToeL, effWeightL, flat && !placed, targetFrame, targetL, shouldSolveL);
+		ClearMovingBoot(1, swingToeR, effWeightR, flat && !placed, targetFrame, targetR, shouldSolveR);
 
 		// 4. Unified pelvis vertical height (drop + uphill lift).
 		const float footProxL = proxL;
@@ -953,9 +953,9 @@ namespace OSF::Locomotion::Animation
 		return st.toeBendRad * Math::kRadToDeg;
 	}
 
-	// Blending two strides can carry a boot along the floor where neither clip would. Measure how
+	// Blending two strides, or losing a pin, can carry a boot along the floor. Measure how
 	// fast the toe really travels and keep a moving one clear, whichever clips are involved.
-	void FootLockController::ClearBlendedSwing(
+	void FootLockController::ClearMovingBoot(
 		std::size_t            idx,
 		const RigMath::Vec3&   toeOffset,
 		float                  lockWeight,

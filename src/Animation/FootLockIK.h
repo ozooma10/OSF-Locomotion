@@ -195,7 +195,7 @@ namespace OSF::Locomotion::Animation
 			float            stopReturnDistance = 0.0f;
 			RigMath::Vec3    prevToeWorld{};
 			bool             hasPrevToe = false;
-			float            swingLift = 0.f;       // smoothed ankle raise that clears a blended swing
+			float            swingLift = 0.f;       // smoothed ankle raise that clears a moving boot
 			RigMath::Vec3    releaseLocalOffset{};  // actor-local offset frozen at unlock
 			RigMath::Vec3    releaseLocalVel{};     // C1 critically-damped release velocity
 		};
@@ -237,7 +237,7 @@ namespace OSF::Locomotion::Animation
 			const RigMath::Vec3&   toeOffset,
 			const FootTargetFrame& frame) noexcept;
 
-		void ClearBlendedSwing(
+		void ClearMovingBoot(
 			std::size_t            idx,
 			const RigMath::Vec3&   toeOffset,
 			float                  lockWeight,
