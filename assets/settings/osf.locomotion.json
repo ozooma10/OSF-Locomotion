@@ -8,11 +8,7 @@
     "Animations": {
       "locomotion.motionMatching": true
     },
-    "Advanced": {
-      "locomotion.motionMatching": true
-    },
     "Advanced - Movement": {
-      "locomotion.motionMatching": true,
       "locomotion.directional": true,
       "locomotion.showAdvanced": true
     },
@@ -34,7 +30,7 @@
         "key": "locomotion.feelPreset",
         "type": "enum",
         "label": "Movement style",
-        "hint": "Snappy gives you tight turns and short stops. Natural follows the stride and turn timing of the animations. Weighted builds speed gradually, turns wider and takes longer to stop.",
+        "hint": "Snappy gives you tight turns and short stops. Natural follows the stride and turn timing of the animations. Weighted builds speed gradually, turns wider and takes longer to stop. Needs 360 movement or Motion matching.",
         "default": "natural",
         "options": {
           "snappy": "Snappy",
@@ -43,17 +39,13 @@
         },
         "visibleWhen": {
           "locomotion.enabled": true
-        },
-        "enabledWhen": {
-          "locomotion.motionMatching": true
-        },
-        "disabledHint": "Requires Motion matching."
+        }
       },
       {
         "key": "locomotion.speedProfile",
         "type": "enum",
         "label": "Movement speed",
-        "hint": "Matched fits the animations. Fast Sprint uses vanilla sprint speed. Vanilla keeps Starfield's speeds. Custom unlocks sliders below.",
+        "hint": "Matched fits OSF's animations. Fast Sprint uses vanilla sprint speed. Vanilla keeps Starfield's speeds and fits its animations best. Custom unlocks sliders below.",
         "default": "fastSprint",
         "options": {
           "matched": "Matched",
@@ -65,10 +57,9 @@
           "locomotion.enabled": true
         },
         "enabledWhen": {
-          "locomotion.motionMatching": true,
           "locomotion.directional": true
         },
-        "disabledHint": "Requires 360 movement and Motion matching."
+        "disabledHint": "Requires 360 movement."
       },
       {
         "key": "locomotion.customWalkMps",
@@ -80,7 +71,6 @@
         "max": 1.90,
         "step": 0.01,
         "visibleWhen": {
-          "locomotion.motionMatching": true,
           "locomotion.directional": true,
           "locomotion.speedProfile": "custom"
         }
@@ -95,7 +85,6 @@
         "max": 5.40,
         "step": 0.01,
         "visibleWhen": {
-          "locomotion.motionMatching": true,
           "locomotion.directional": true,
           "locomotion.speedProfile": "custom"
         }
@@ -110,7 +99,6 @@
         "max": 10.00,
         "step": 0.01,
         "visibleWhen": {
-          "locomotion.motionMatching": true,
           "locomotion.directional": true,
           "locomotion.speedProfile": "custom"
         }
@@ -129,10 +117,9 @@
           "locomotion.enabled": true
         },
         "enabledWhen": {
-          "locomotion.motionMatching": true,
           "locomotion.directional": true
         },
-        "disabledHint": "Requires 360 movement and Motion matching."
+        "disabledHint": "Requires 360 movement."
       },
       {
         "key": "locomotion.directional",
@@ -162,7 +149,7 @@
         "key": "locomotion.motionMatching",
         "type": "bool",
         "label": "Motion matching",
-        "hint": "Use OSF's motion-matched animations. Turn off to keep vanilla animations.",
+        "hint": "Use OSF's motion-matched animations. Turn off for vanilla animations. 360 movement keeps its speeds and style.",
         "default": true,
         "visibleWhen": {
           "locomotion.enabled": true

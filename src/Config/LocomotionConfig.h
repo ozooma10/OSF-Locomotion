@@ -220,7 +220,7 @@ namespace OSF::Locomotion::Config
 		[[nodiscard]] bool CanDriveFirstPerson(bool gameplayReady) const noexcept
 		{
 			return gameplayReady && m_active && m_active->profile.enabled &&
-				m_active->profile.enableMotionMatching && m_active->profile.enableDirectional &&
+				m_active->profile.enableDirectional &&
 				m_active->profile.firstPersonMode == FirstPersonMode::kAdaptive;
 		}
 

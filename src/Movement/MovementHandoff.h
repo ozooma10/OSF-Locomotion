@@ -184,8 +184,9 @@ namespace OSF::Locomotion::Movement
 			const bool braking = m_steering.reversalBrake || m_steering.reversalPivot || (m_motion.braking && m_smoothing);
 			if (!m_settings.Select(latest, /*paused=*/false, braking)) return;
 			// Keep the last valid command and its prediction parameters paired until the next filter tick.
-			if (!m_motion.hasVelocity || !latest->profile.enabled || !latest->profile.enableMotionMatching ||
-				!m_smoothing || latest->profile.enableDirectional != m_tickSettings->profile.enableDirectional) {
+			if (!m_motion.hasVelocity || !latest->profile.enabled || !m_smoothing ||
+				latest->profile.enableMotionMatching != m_tickSettings->profile.enableMotionMatching ||
+				latest->profile.enableDirectional != m_tickSettings->profile.enableDirectional) {
 				ClearTickLocked();
 			}
 		}

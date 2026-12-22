@@ -118,7 +118,8 @@ namespace OSF::Locomotion::Animation
 		bool     leaseYieldAirborne = false;
 		bool     externalMoveYield = false;
 		bool     baseCommon = false;
-		BankMode targetBankMode = BankMode::kNone;
+		BankMode movementMode = BankMode::kNone;    // How the player travels, whoever animates the body.
+		BankMode targetBankMode = BankMode::kNone;  // The bank that owns the pose. None with motion matching off.
 		bool     combatMode = false;
 		bool     lowerBodyOnly = false;
 	};
@@ -126,7 +127,6 @@ namespace OSF::Locomotion::Animation
 	struct LocomotionGateDecision
 	{
 		bool               wantsActive = false;
-		bool               holsteredSmoothActive = false;
 		bool               combatSmoothActive = false;
 		bool               allow360Smooth = false;
 		bool               allowCombatSmooth = false;
@@ -153,7 +153,6 @@ namespace OSF::Locomotion::Animation
 
 		out.baseCommon =
 			in.driverEnabled &&
-			in.enableMotionMatching &&
 			(in.firstPersonPose || (in.isThirdPerson && !in.isFirstPerson)) &&
 			!in.isSittingOrSleeping && !in.isScannerOpen &&
 			!in.fullBodyActionHeld &&
@@ -166,7 +165,7 @@ namespace OSF::Locomotion::Animation
 		if (in.firstPersonPose) {
 			// The body always faces the view. The engine's upper body is frozen here, so drive all of it.
 			if (out.baseCommon && in.combatBankLoaded) {
-				out.targetBankMode = BankMode::kHolsteredStrafeFullBody;
+				out.movementMode = BankMode::kHolsteredStrafeFullBody;
 			}
 		} else if (out.baseCommon && in.weaponState != 0) {
 			const auto weaponPolicy = Movement::ResolveWeaponDrawnMotionPolicy(
@@ -176,9 +175,9 @@ namespace OSF::Locomotion::Animation
 				in.holsteredBankLoaded,
 				in.combatBankLoaded);
 			if (weaponPolicy == Movement::WeaponDrawnMotionPolicy::kLowered360LowerBody) {
-				out.targetBankMode = BankMode::kWeaponLowered360LowerBody;
+				out.movementMode = BankMode::kWeaponLowered360LowerBody;
 			} else if (weaponPolicy == Movement::WeaponDrawnMotionPolicy::kCombatStrafeLowerBody) {
-				out.targetBankMode = BankMode::kCombatLowerBody;
+				out.movementMode = BankMode::kCombatLowerBody;
 			}
 		} else if (out.baseCommon && in.weaponState == 0 && !in.drawKeyHeld) {
 			const bool forceHolsteredTargetStrafe = forceTargetStrafe && in.combatBankLoaded;
@@ -186,12 +185,13 @@ namespace OSF::Locomotion::Animation
 				in.directionalEnabled && !forceHolsteredTargetStrafe,
 				in.combatBankLoaded);
 			if (holsteredPolicy == Movement::HolsteredMotionPolicy::kFree360FullBody) {
-				out.targetBankMode = BankMode::kHolsteredFullBody;
+				out.movementMode = BankMode::kHolsteredFullBody;
 			} else if (holsteredPolicy == Movement::HolsteredMotionPolicy::kCameraStrafeFullBody) {
-				out.targetBankMode = BankMode::kHolsteredStrafeFullBody;
+				out.movementMode = BankMode::kHolsteredStrafeFullBody;
 			}
 		}
 
+		if (in.enableMotionMatching) out.targetBankMode = out.movementMode;
 		out.combatMode = IsStrafeBankMode(out.targetBankMode);
 		out.lowerBodyOnly = IsLowerBodyOnlyBankMode(out.targetBankMode);
 		return out;
@@ -256,12 +256,12 @@ namespace OSF::Locomotion::Animation
 			(bank.targetBankMode != BankMode::kNone) &&
 			!airStep.shouldYieldToVanilla;
 
-		out.holsteredSmoothActive =
-			out.wantsActive &&
-			(bank.targetBankMode == BankMode::kHolsteredFullBody ||
-			 bank.targetBankMode == BankMode::kWeaponLowered360LowerBody ||
-			 (bank.targetBankMode == BankMode::kHolsteredStrafeFullBody && in.directionalEnabled));
-		out.combatSmoothActive = out.wantsActive && !out.holsteredSmoothActive && bank.combatMode;
+		// 360 travel keeps its speeds and style over vanilla animations. Strafing stays native there.
+		const bool drives360 =
+			bank.movementMode == BankMode::kHolsteredFullBody ||
+			bank.movementMode == BankMode::kWeaponLowered360LowerBody ||
+			(bank.movementMode == BankMode::kHolsteredStrafeFullBody && in.directionalEnabled);
+		out.combatSmoothActive = out.wantsActive && !drives360 && bank.combatMode;
 
 		out.realNativeOverride =
 			airStep.isAirbornePose ||
@@ -310,8 +310,8 @@ namespace OSF::Locomotion::Animation
 		// lowered-360 <-> combat-strafe carries velocity with zero 1-frame gap.
 		const bool smoothGrounded = !in.firstPersonPose && !airStep.isAirbornePose && !bank.externalMoveYield;
 		out.allow360Smooth =
-			(out.holsteredSmoothActive ||
-			 (out.wantsActive && bank.targetBankMode == BankMode::kCombatLowerBody && in.holsteredBankLoaded)) &&
+			(drives360 || (bank.movementMode == BankMode::kCombatLowerBody && in.holsteredBankLoaded)) &&
+			!airStep.shouldYieldToVanilla &&
 			smoothGrounded;
 		out.allowCombatSmooth =
 			(out.combatSmoothActive ||
@@ -319,7 +319,7 @@ namespace OSF::Locomotion::Animation
 			smoothGrounded;
 
 		out.allowDirectionalStops =
-			!wallBlocked && out.allow360Smooth && !bank.combatMode &&
+			!wallBlocked && out.wantsActive && out.allow360Smooth && !bank.combatMode &&
 			!out.realNativeOverride && !out.blockLowered360Special &&
 			!out.allowPowerTargetAim && !airStep.ownsPose &&
 			hasDirectionalStops;

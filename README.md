@@ -37,7 +37,7 @@ Open **Mod Settings -> OSF Locomotion** to make changes in game. Menu values tak
 
 ### Movement speed and style
 
-**Movement speed** sets your pace with 360 movement and motion matching enabled. With **First-person movement** set to **Adaptive** (default), first person shares these walk, jog, sprint and custom targets with crisp first-person acceleration, strafing and braking, and carries speed cleanly across first/third-person switches. Set **First-person movement** to **Vanilla** to leave ordinary first-person movement to Starfield.
+**Movement speed** sets your pace with 360 movement enabled. With **First-person movement** set to **Adaptive** (default), first person shares these walk, jog, sprint and custom targets with crisp first-person acceleration, strafing and braking, and carries speed cleanly across first/third-person switches. Set **First-person movement** to **Vanilla** to leave ordinary first-person movement to Starfield.
 
 | Movement speed | Walk / jog / sprint (m/s) | When to use it |
 | --- | --- | --- |
@@ -74,7 +74,7 @@ During a stop, pivot or landing, speed and style changes take effect once the an
 | Wall bracing | `WallBracing` | `true` |
 
 - Turn off **360 movement** for camera-facing movement with the new animations.
-- Turn off **Motion matching** to keep 360° movement with vanilla animations. This hides **Animations** and **Advanced** but preserves your settings.
+- Turn off **Motion matching** for vanilla animations. 360° movement keeps your speeds, style and first-person movement. Combat footwork, jumps, wall bracing and body tuning turn off with the animations, and their settings are hidden but preserved. Starfield animates at its own pace, so feet can slide at other speeds. Choose the **Vanilla** movement speed for the closest fit.
 - With **Wall bracing** enabled, you raise both hands when you run into a wall with your weapon holstered.
 
 ### Custom speeds
@@ -93,7 +93,7 @@ Enable **Advanced → Show advanced tuning** in OSF Settings. Percentages defaul
 
 #### Movement
 
-These sliders adjust the selected style during grounded 360° movement with motion matching.
+These sliders adjust the selected style during grounded 360° movement.
 
 | Control | INI key under `[General]` | Range | Higher values |
 | --- | --- | --- | --- |

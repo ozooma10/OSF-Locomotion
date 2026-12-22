@@ -2866,6 +2866,48 @@ namespace
 				"External full-body lease yields locomotion, disables additive flight, and reports reason");
 		}
 
+		// Vanilla animations keep 360 travel, but Locomotion owns no pose, stop clip or strafe.
+		{
+			auto in = makeBase();
+			in.enableMotionMatching = false;
+			auto check = [&](const AirborneStepResult& air, bool smooth, const char* message) {
+				const auto bank = EvaluateBankGate(in);
+				const auto gate = EvaluateLocomotionGate(in, bank, air, false, true);
+				Check(bank.targetBankMode == BankMode::kNone && !EvaluateWallProbeAllowed(in, bank, false) &&
+				      !gate.wantsActive && !gate.allowDirectionalStops && !gate.allowCombatSmooth &&
+				      !gate.additiveFlightEligible && gate.allow360Smooth == smooth, message);
+			};
+			check(groundedAir, true, "Vanilla animations keep holstered 360 speeds and style");
+			in.weaponState = 3;
+			in.loweredWeapon360Active = true;
+			check(groundedAir, true, "Vanilla animations keep lowered-weapon 360 speeds and style");
+			in.weaponState = 0;
+			in.loweredWeapon360Active = false;
+
+			// A native jump must keep Starfield's travel through its landing.
+			AirborneController air;
+			JumpHandoff handoff;
+			AirborneInput airIn{};
+			airIn.jumpAnimations = false;
+			airIn.hasSyncJumpState = true;
+			airIn.syncJumpState = 1;
+			const auto jump = air.Update({}, airIn, -1, 0.0f, {}, &handoff);
+			Check(jump.yieldReason == AirborneYieldReason::kNativeJump, "Vanilla animations keep the native jump");
+			check(jump, false, "A native jump keeps Starfield's travel");
+
+			in.externalLeaseMask = kOSFLease_YieldMovement;
+			check(groundedAir, false, "A movement lease stops 360 travel over vanilla animations");
+			in.externalLeaseMask = 0;
+			in.isScannerOpen = true;
+			check(groundedAir, false, "The scanner stops 360 travel over vanilla animations");
+			in.isScannerOpen = false;
+			in.directionalEnabled = false;
+			check(groundedAir, false, "Camera-facing movement stays native over vanilla animations");
+			in.directionalEnabled = true;
+			in.driverEnabled = false;
+			check(groundedAir, false, "The master switch stops all movement changes");
+		}
+
 		// 6. Diagnostic yield reason priority (disabled, motionMatchingOff, cameraState, scanner, drawKey)
 		{
 			auto in = makeBase();

@@ -873,7 +873,7 @@ namespace OSF::Locomotion::Animation
 			airIn.walkMode = combatMode ? query.walkMode : walkMode;
 			airIn.sprintHeld = combatMode ? query.sprintHeld : effectiveSprint;
 			airIn.isSneaking = ctx.isSneaking;
-			airIn.jumpAnimations = feelCfg.jumpAnimations;
+			airIn.jumpAnimations = feelCfg.enableMotionMatching && feelCfg.jumpAnimations;
 			airIn.jumpPressed = ctx.input.IsHeld(Input::Action::kJump);
 			airIn.inReversal = combatMode ? query.strafeReversal : (inReversalPivot || query.inReversal);
 			airIn.enteringFromYield = (m_impl->mode != DriveMode::kActive);

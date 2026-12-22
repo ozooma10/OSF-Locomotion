@@ -81,17 +81,15 @@ namespace
 		const Json enabled{ { "locomotion.enabled", true } };
 		const Json matching{ { "locomotion.motionMatching", true } };
 		const Json directional{ { "locomotion.directional", true } };
-		const Json movement{ { "locomotion.motionMatching", true }, { "locomotion.directional", true } };
 		// A disabled Movement speed row can still hold Custom.
-		auto customSpeeds = movement;
+		auto customSpeeds = directional;
 		customSpeeds["locomotion.speedProfile"] = "custom";
-		auto advancedMovement = movement;
+		auto advancedMovement = directional;
 		advancedMovement["locomotion.showAdvanced"] = true;
 		auto advancedBody = matching;
 		advancedBody["locomotion.showAdvanced"] = true;
 		Check(schema.at("groupVisibleWhen") == Json{
 			{ "Animations", matching },
-			{ "Advanced", matching },
 			{ "Advanced - Movement", advancedMovement },
 			{ "Advanced - Body", advancedBody } },
 			"Conditional groups require their movement modes and Show advanced tuning");
@@ -119,10 +117,10 @@ namespace
 			}
 		};
 		checkRow("locomotion.enabled", "General");
-		checkRow("locomotion.feelPreset", "General", enabled, matching);
-		checkRow("locomotion.speedProfile", "General", enabled, movement);
+		checkRow("locomotion.feelPreset", "General", enabled);
+		checkRow("locomotion.speedProfile", "General", enabled, directional);
 		for (const auto& setting : kSpeedSettings) checkRow(setting.key, "General", customSpeeds);
-		checkRow("locomotion.firstPersonMovement", "General", enabled, movement);
+		checkRow("locomotion.firstPersonMovement", "General", enabled, directional);
 		checkRow("locomotion.directional", "General", enabled);
 		checkRow("locomotion.loweredWeapon360", "General", enabled, directional);
 		checkRow("locomotion.motionMatching", "General", enabled);
@@ -433,14 +431,14 @@ namespace
 		Check(movement.Select(rt.Latest(), false, false) && movement.CanDriveFirstPerson(true),
 			"Adaptive first-person mode re-enables immediately");
 		rt.Apply({ .motionMatching = false });
-		Check(movement.Select(rt.Latest(), false, false) && !movement.CanDriveFirstPerson(true),
-			"Adaptive first-person requires Motion matching");
+		Check(movement.Select(rt.Latest(), false, false) && movement.CanDriveFirstPerson(true),
+			"Adaptive first-person keeps working with vanilla animations");
 		rt.Apply({ .directional = false, .motionMatching = true });
 		Check(movement.Select(rt.Latest(), false, false) && !movement.CanDriveFirstPerson(true),
 			"Adaptive first-person requires 360 movement");
 		rt.Apply({ .directional = true });
 		Check(movement.Select(rt.Latest(), false, false) && movement.CanDriveFirstPerson(true),
-			"Restoring Motion matching and 360 movement restores Adaptive first-person");
+			"Restoring 360 movement restores Adaptive first-person");
 		const auto sample = movement.Active();
 		rt.Apply({ .preset = FeelPreset::kSnappy, .body = BodyPercentages{ .turnLean = 0 } });
 		Check(sample->profile.preset == FeelPreset::kNatural && movement.Active() == sample,

@@ -20,7 +20,7 @@ Add **First-person movement** under General in OSF Settings and `FirstPersonMove
 
 For example, **Matched** targets 1.69 / 3.83 / 5.98 m/s in either view on flat ground with a holstered weapon. **Vanilla speed** with **Adaptive** keeps Starfield's travel speeds and changes the response. **Vanilla first-person movement** leaves that response entirely with Starfield. Never rewrite existing user values. If Settings cannot distinguish an upgrade from a new install, keep Vanilla as its fallback and document how to opt in.
 
-Start with the same requirements as the current speed profiles (master switch, motion matching and 360° movement enabled). First person never enables free orbit or turns the player toward the movement vector. Preserve native look, aim, camera height, FOV, weapon and arm animations. A player can use Parkour in both views even with Vanilla first-person movement. Parkour owns its own opt-in.
+Start with the same requirements as the current speed profiles (master switch and 360° movement enabled). First person never enables free orbit or turns the player toward the movement vector. Preserve native look, aim, camera height, FOV, weapon and arm animations. A player can use Parkour in both views even with Vanilla first-person movement. Parkour owns its own opt-in.
 
 ## Establish a reliable gameplay update
 

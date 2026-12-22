@@ -27,11 +27,11 @@ namespace
 		}
 	}
 
-	Config::SettingsSnapshot MakeSettings(bool directional = true)
+	Config::SettingsSnapshot MakeSettings(bool directional = true, bool motionMatching = true)
 	{
 		auto settings = std::make_shared<Config::SettingsRevision>();
 		settings->profile.enabled = true;
-		settings->profile.enableMotionMatching = true;
+		settings->profile.enableMotionMatching = motionMatching;
 		settings->profile.enableDirectional = directional;
 		return settings;
 	}
@@ -137,6 +137,16 @@ namespace
 		frame = movement.Read(false, start);
 		Check(frame.settings == strafe && !frame.motion.hasVelocity && !movement.HasStopHeading(),
 			"Changing the movement mode drops the old command");
+
+		const auto vanilla = MakeSettings(true, /*motionMatching=*/false);
+		movement.PublishTick(kTick, Moving(3.0f), {}, true, start);
+		movement.SelectSettings(vanilla);
+		Check(!movement.Read(false, start).motion.hasVelocity, "Switching to vanilla animations drops the old command");
+		movement.PublishTick(kTick, Moving(3.0f), {}, true, start);
+		movement.SelectSettings(MakeSettings(true, /*motionMatching=*/false));
+		frame = movement.Read(false, start);
+		Check(frame.settings == vanilla && frame.motion.hasVelocity,
+			"Edits keep a live command over vanilla animations");
 	}
 
 	void TestMovementWorldReset()
