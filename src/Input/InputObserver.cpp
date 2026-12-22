@@ -85,7 +85,7 @@ namespace OSF::Locomotion::Input
 				if (key <= 0) return;
 				if (key == g_hotkeys.locomotion) fallback |= Config::SettingsBridge::kToggle;
 #if OSF_LOCOMOTION_DEV_TELEMETRY
-				if (key == g_hotkeys.recent && !blocked) saveRecent = true;
+				if (key == g_hotkeys.recent) saveRecent = true;
 				if (key == g_hotkeys.record) toggleRecord = true;
 				if (key == g_hotkeys.marker && Telemetry::Observer::IsRecording()) {
 					marker = ++g_markerId;
@@ -96,11 +96,20 @@ namespace OSF::Locomotion::Input
 				if (key == g_hotkeys.preset) fallback |= Config::SettingsBridge::kCycle;
 			}
 
+			[[nodiscard]] bool HasAny() const noexcept
+			{
+				if (fallback != 0u || marker != 0u) return true;
+#if OSF_LOCOMOTION_DEV_TELEMETRY
+				if (toggleRecord || saveRecent) return true;
+#endif
+				return false;
+			}
+
 			void Dispatch() const
 			{
 				Config::SettingsBridge::Dispatch(fallback, blocked, marker != 0);
 #if OSF_LOCOMOTION_DEV_TELEMETRY
-				if (saveRecent) Telemetry::Observer::SaveRecent();
+				if (saveRecent && !blocked) Telemetry::Observer::SaveRecent();
 				if (toggleRecord) {
 					Telemetry::Observer::ToggleRecording();
 				}
@@ -198,9 +207,7 @@ namespace OSF::Locomotion::Input
 				g_resetPending.store(false);
 			}
 			const bool menuOwns = MenuOwnsInput();
-			DWORD foreground{};
-			keys.blocked = menuOwns || !::GetWindowThreadProcessId(::GetForegroundWindow(), &foreground) ||
-				foreground != ::GetCurrentProcessId();
+			keys.blocked = menuOwns;
 			if (menuOwns) {
 				ClearHeld();
 				g_prevMenuOwned = true;
@@ -301,7 +308,7 @@ namespace OSF::Locomotion::Input
 				Config::SettingsBridge::Shutdown();
 				return Original()(self, queueHead);
 			}
-			const auto keys = ObserveInput(queueHead);
+			auto keys = ObserveInput(queueHead);
 			// Always forward the untouched queue before acting on hotkeys.
 			Original()(self, queueHead);
 			Telemetry::ProfilerHost::OnMainThreadFrame();
@@ -309,10 +316,18 @@ namespace OSF::Locomotion::Input
 			Telemetry::Observer::RefreshPlayerModelCache();
 			Movement::Directional::SyncMenuAndCameraState();
 
-			try {
-				keys.Dispatch();
-			} catch (const std::exception& error) {
-				REX::ERROR("[Input] Hotkey action failed: {}", error.what());
+			// Defer the Win32 GetForegroundWindow syscall until a hotkey or Settings shortcut is actually pending.
+			if (keys.HasAny() || Config::SettingsBridge::HasPendingWork()) {
+				if (!keys.blocked) {
+					DWORD foreground{};
+					keys.blocked = !::GetWindowThreadProcessId(::GetForegroundWindow(), &foreground) ||
+					               foreground != ::GetCurrentProcessId();
+				}
+				try {
+					keys.Dispatch();
+				} catch (const std::exception& error) {
+					REX::ERROR("[Input] Hotkey action failed: {}", error.what());
+				}
 			}
 		}
 

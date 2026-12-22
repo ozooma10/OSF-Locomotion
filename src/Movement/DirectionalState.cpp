@@ -86,6 +86,64 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 			kFpSlotCount
 		};
 
+		enum PostureVarSlot : std::size_t
+		{
+			kPostureIsSighted = 0,
+			kPostureSightedRequested,
+			kPostureIsReloading,
+			kPostureIsEquipping,
+			kPostureAttackState,
+			kPostureIsBlindFiring,
+			kPostureIsGunDown,
+			kPostureSyncGunDown,
+			kPostureSyncRelaxedReadyAlert,
+			kPostureSlotCount
+		};
+
+		Telemetry::GraphVarCache<kPostureSlotCount> g_postureVarCache{};
+
+		struct PostureResultCache
+		{
+			std::mutex                 lock;
+			const RE::PlayerCharacter* player = nullptr;
+			std::uint64_t              nowNs = 0;
+			std::uint8_t               weaponState = 0u;
+			bool                       nativeAiming = false;
+			WeaponPostureProbe         result{};
+		};
+		PostureResultCache g_postureCache{};
+
+		struct FirstPersonGraphShared
+		{
+			std::mutex                 lock;
+			const RE::PlayerCharacter* player = nullptr;
+			FirstPersonGraphSnapshot   snap{};
+			bool                       valid = false;
+		};
+		FirstPersonGraphShared g_fpGraphShared{};
+
+		struct HandScannerCache
+		{
+			std::atomic<std::uint64_t> lastProbeNs{ 0 };
+			std::atomic_bool           open{ false };
+		};
+		HandScannerCache g_scannerCache{};
+
+		struct SpeedMultCache
+		{
+			std::mutex                         lock;
+			std::atomic<const RE::PlayerCharacter*> fastPlayer{ nullptr };
+			std::atomic<std::uint64_t>         fastNextProbeNs{ 0 };
+			std::atomic<float>                 fastScale{ 1.0f };
+			std::atomic_bool                   fastValid{ false };
+		};
+		SpeedMultCache g_speedMultCache{};
+
+		constexpr std::uint32_t kAbsentSlowReprobePeriod = 64u;
+		constexpr std::uint64_t kTickMemoNs = 4'000'000ull;        // 4 ms: share across hooks in same frame
+		constexpr std::uint64_t kFpShareMaxAgeNs = 12'000'000ull;  // 12 ms: share 1P probe with BGSModelNode::Update
+		constexpr std::uint64_t kSpeedMultCacheNs = 50'000'000ull; // 50 ms: ~3 frames at 60 FPS
+
 		Telemetry::GraphVarCache<kFpSlotCount> g_fpVarCache{};
 		std::atomic_bool                       g_fpPrevSliding{ false };
 
@@ -162,43 +220,65 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 	WeaponPostureProbe ProbePlayerWeaponPosture(
 		const RE::PlayerCharacter* player,
 		std::uint8_t               weaponState,
-		bool                       nativeAiming) noexcept
+		bool                       nativeAiming,
+		std::uint64_t              nowNs) noexcept
 	{
 		WeaponPostureProbe out{};
 		if (!player || weaponState == 0u) {
 			return out;
+		}
+		const std::uint64_t sampleNs = (nowNs != 0ull) ? nowNs : Math::NowSteadyNs();
+		{
+			std::scoped_lock l{ g_postureCache.lock };
+			if (g_postureCache.player == player &&
+			    g_postureCache.weaponState == weaponState &&
+			    g_postureCache.nativeAiming == nativeAiming &&
+			    sampleNs >= g_postureCache.nowNs &&
+			    (sampleNs - g_postureCache.nowNs) < kTickMemoNs) {
+				return g_postureCache.result;
+			}
 		}
 		const auto* holder = static_cast<const RE::IAnimationGraphManagerHolder*>(player);
 		if (!holder) {
 			return out;
 		}
 		const auto& vars = PostureVarNames();
+		const std::uint32_t frame = g_postureVarCache.NextFrame();
+		const bool weaponChanged = g_postureVarCache.WeaponChanged(weaponState);
 		Animation::WeaponLoweredInput posture{};
 		posture.weaponState = weaponState;
 		std::int32_t iv = 0;
 		bool bv = false;
 		if (nativeAiming ||
-		    (holder->GetGraphVariableImplInt(vars.isSighted, iv) && iv != 0) ||
-		    (holder->GetGraphVariableImplInt(vars.sightedRequested, iv) && iv != 0)) {
+		    (g_postureVarCache.ReadInt(kPostureIsSighted, *holder, vars.isSighted, iv, frame, weaponChanged, kAbsentSlowReprobePeriod) && iv != 0) ||
+		    (g_postureVarCache.ReadInt(kPostureSightedRequested, *holder, vars.sightedRequested, iv, frame, weaponChanged, kAbsentSlowReprobePeriod) && iv != 0)) {
 			posture.isSighted = true;
 			out.combatGraphBusy = true;
 		}
-		if ((holder->GetGraphVariableImplBool(vars.isReloading, bv) && bv) ||
-		    (holder->GetGraphVariableImplBool(vars.isEquipping, bv) && bv) ||
-		    (holder->GetGraphVariableImplInt(vars.attackState, iv) && iv != 0) ||
-		    (holder->GetGraphVariableImplInt(vars.isBlindFiring, iv) && iv != 0)) {
+		if ((g_postureVarCache.ReadBool(kPostureIsReloading, *holder, vars.isReloading, bv, frame, weaponChanged, kAbsentSlowReprobePeriod) && bv) ||
+		    (g_postureVarCache.ReadBool(kPostureIsEquipping, *holder, vars.isEquipping, bv, frame, weaponChanged, kAbsentSlowReprobePeriod) && bv) ||
+		    (g_postureVarCache.ReadInt(kPostureAttackState, *holder, vars.attackState, iv, frame, weaponChanged, kAbsentSlowReprobePeriod) && iv != 0) ||
+		    (g_postureVarCache.ReadInt(kPostureIsBlindFiring, *holder, vars.isBlindFiring, iv, frame, weaponChanged, kAbsentSlowReprobePeriod) && iv != 0)) {
 			out.combatGraphBusy = true;
 		}
 		if (!out.combatGraphBusy) {
-			if ((holder->GetGraphVariableImplInt(vars.isGunDown, iv) && iv > 0) ||
-			    (holder->GetGraphVariableImplInt(vars.syncGunDown, iv) && iv > 0)) {
+			if ((g_postureVarCache.ReadInt(kPostureIsGunDown, *holder, vars.isGunDown, iv, frame, weaponChanged, kAbsentSlowReprobePeriod) && iv > 0) ||
+			    (g_postureVarCache.ReadInt(kPostureSyncGunDown, *holder, vars.syncGunDown, iv, frame, weaponChanged, kAbsentSlowReprobePeriod) && iv > 0)) {
 				posture.isGunDown = true;
 			}
-			if (holder->GetGraphVariableImplInt(vars.syncRelaxedReadyAlert, iv)) {
+			if (g_postureVarCache.ReadInt(kPostureSyncRelaxedReadyAlert, *holder, vars.syncRelaxedReadyAlert, iv, frame, weaponChanged, kAbsentSlowReprobePeriod)) {
 				posture.hasRelaxedReadyAlert = true;
 				posture.relaxedReadyAlert = iv;
 			}
 			out.isWeaponLowered = Animation::IsWeaponLoweredPosture(posture);
+		}
+		{
+			std::scoped_lock l{ g_postureCache.lock };
+			g_postureCache.player = player;
+			g_postureCache.nowNs = sampleNs;
+			g_postureCache.weaponState = weaponState;
+			g_postureCache.nativeAiming = nativeAiming;
+			g_postureCache.result = out;
 		}
 		return out;
 	}
@@ -234,10 +314,44 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 		}
 	}
 
+	void InvalidateFirstPersonGraphSnapshot() noexcept
+	{
+		std::scoped_lock l{ g_fpGraphShared.lock };
+		g_fpGraphShared.valid = false;
+		g_fpGraphShared.player = nullptr;
+	}
+
 	void ResetFirstPersonProbeCache() noexcept
 	{
 		g_fpVarCache.Reset();
+		g_postureVarCache.Reset();
 		g_fpPrevSliding.store(false, std::memory_order_relaxed);
+		g_scannerCache.lastProbeNs.store(0ull, std::memory_order_relaxed);
+		g_speedMultCache.fastValid.store(false, std::memory_order_release);
+		{
+			std::scoped_lock l{ g_postureCache.lock };
+			g_postureCache.player = nullptr;
+			g_postureCache.nowNs = 0;
+		}
+		InvalidateFirstPersonGraphSnapshot();
+	}
+
+	bool TryReadFreshFirstPersonGraph(
+		const RE::PlayerCharacter* player,
+		std::uint64_t              nowNs,
+		FirstPersonGraphSnapshot&  out) noexcept
+	{
+		if (!player) {
+			return false;
+		}
+		std::scoped_lock l{ g_fpGraphShared.lock };
+		if (!g_fpGraphShared.valid || g_fpGraphShared.player != player ||
+		    nowNs < g_fpGraphShared.snap.nowNs ||
+		    (nowNs - g_fpGraphShared.snap.nowNs) > kFpShareMaxAgeNs) {
+			return false;
+		}
+		out = g_fpGraphShared.snap;
+		return true;
 	}
 
 	bool ProbeFirstPersonSpecialStateBlocked(
@@ -262,6 +376,8 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 		bool isTouchingGround = true;
 		bool isInAir = false;
 		bool isLanding = false;
+		bool hasGravityScale = false;
+		float nativeGravityScale = 1.0f;
 		bool isMantling = false;
 		bool isZeroG = false;
 		bool isSwimming = false;
@@ -332,9 +448,15 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 					g_fpVarCache.SetCachedSyncGravity(iv);
 				}
 			}
+			if (g_fpVarCache.HasCachedGravity()) {
+				hasGravityScale = true;
+				nativeGravityScale = g_fpVarCache.CachedGravityScale();
+			}
 			if (g_fpVarCache.CachedSyncGravity() == 1 ||
-			    (g_fpVarCache.HasCachedGravity() && g_fpVarCache.CachedGravityScale() <= 0.02f)) {
+			    (hasGravityScale && nativeGravityScale <= 0.02f)) {
 				isZeroG = true;
+				nativeGravityScale = 0.0f;
+				hasGravityScale = true;
 			}
 
 			if (isSwimming || stateChanged || g_fpVarCache.CachedSyncSwim() != 0 || ((gvFrame & 7u) == 1u)) {
@@ -346,43 +468,79 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 				isSwimming = true;
 			}
 
-			if (g_fpVarCache.ReadBool(kFpIsMantling, *holder, vars.isMantling, bv, gvFrame, airTrigger || forceAll, 8u)) {
+			if (g_fpVarCache.ReadBool(kFpIsMantling, *holder, vars.isMantling, bv, gvFrame, airTrigger || forceAll, kAbsentSlowReprobePeriod)) {
 				isMantling = bv;
 			}
-			if (g_fpVarCache.ReadInt(kFpLadderClimbState, *holder, vars.ladderClimbState, iv, gvFrame, forceAll, 8u) && iv != 0) {
+			if (g_fpVarCache.ReadInt(kFpLadderClimbState, *holder, vars.ladderClimbState, iv, gvFrame, forceAll, kAbsentSlowReprobePeriod) && iv != 0) {
 				isClimbingLadder = true;
 			}
-			if (g_fpVarCache.ReadFlag(kFpIsInCover, *holder, vars.isInCover, gvFrame, forceAll, 8u) ||
-			    g_fpVarCache.ReadFlag(kFpIsEnteringCover, *holder, vars.isEnteringCover, gvFrame, forceAll, 16u) ||
-			    g_fpVarCache.ReadFlag(kFpIsExitingCover, *holder, vars.isExitingCover, gvFrame, forceAll, 16u)) {
+			if (g_fpVarCache.ReadFlag(kFpIsInCover, *holder, vars.isInCover, gvFrame, forceAll, kAbsentSlowReprobePeriod) ||
+			    g_fpVarCache.ReadFlag(kFpIsEnteringCover, *holder, vars.isEnteringCover, gvFrame, forceAll, kAbsentSlowReprobePeriod) ||
+			    g_fpVarCache.ReadFlag(kFpIsExitingCover, *holder, vars.isExitingCover, gvFrame, forceAll, kAbsentSlowReprobePeriod)) {
 				isInCover = true;
 			}
-			if (g_fpVarCache.ReadFlag(kFpIsSliding, *holder, vars.isSliding, gvFrame,
-			        State::IsSprinting(*player) || input.IsHeld(Input::Action::kSneak) || stateChanged || g_fpPrevSliding.load(std::memory_order_relaxed), 16u)) {
+			const bool slidePollNeeded =
+				State::IsSprinting(*player) ||
+				Runtime().sneaking.load(std::memory_order_relaxed) ||
+				input.IsHeld(Input::Action::kSneak) ||
+				stateChanged ||
+				g_fpPrevSliding.load(std::memory_order_relaxed);
+			if (slidePollNeeded &&
+			    g_fpVarCache.ReadFlag(kFpIsSliding, *holder, vars.isSliding, gvFrame, true, kAbsentSlowReprobePeriod)) {
 				gvIsSliding = true;
 			}
 			if (!isBleedingOut &&
-			    g_fpVarCache.ReadFlag(kFpIsBleedingOut, *holder, vars.isBleedingOut, gvFrame, stateChanged, 16u)) {
+			    g_fpVarCache.ReadFlag(kFpIsBleedingOut, *holder, vars.isBleedingOut, gvFrame, stateChanged, kAbsentSlowReprobePeriod)) {
 				isBleedingOut = true;
 			}
-			if (g_fpVarCache.ReadFlag(kFpIsStaggered, *holder, vars.isStaggered, gvFrame, stateChanged, 16u)) {
+			if (g_fpVarCache.ReadFlag(kFpIsStaggered, *holder, vars.isStaggered, gvFrame, stateChanged, kAbsentSlowReprobePeriod)) {
 				isStaggered = true;
 			}
-			if (g_fpVarCache.ReadFlag(kFpIsFurnitureExit, *holder, vars.isFurnitureExit, gvFrame, forceAll, 16u)) {
+			if (g_fpVarCache.ReadFlag(kFpIsFurnitureExit, *holder, vars.isFurnitureExit, gvFrame, forceAll, kAbsentSlowReprobePeriod)) {
 				isFurnitureExit = true;
 			}
-			if (g_fpVarCache.ReadFlag(kFpPairedLead, *holder, vars.pairedLead, gvFrame, forceAll, 16u)) {
+			if (g_fpVarCache.ReadFlag(kFpPairedLead, *holder, vars.pairedLead, gvFrame, forceAll, kAbsentSlowReprobePeriod)) {
 				isPairedAnim = true;
 			}
-			if (g_fpVarCache.ReadFlag(kFpAnimObjActive, *holder, vars.animObjActive, gvFrame, forceAll, 8u) ||
-			    g_fpVarCache.ReadFlag(kFpHasAnimObjVisible, *holder, vars.hasAnimObjVisible, gvFrame, forceAll, 16u)) {
+			if (g_fpVarCache.ReadFlag(kFpAnimObjActive, *holder, vars.animObjActive, gvFrame, forceAll, kAbsentSlowReprobePeriod) ||
+			    g_fpVarCache.ReadFlag(kFpHasAnimObjVisible, *holder, vars.hasAnimObjVisible, gvFrame, forceAll, kAbsentSlowReprobePeriod)) {
 				animObjActive = true;
 			}
 			if (cast == PowerCast::State::kIdle &&
-			    (g_fpVarCache.ReadFlag(kFpLeftHandCasting, *holder, vars.leftHandCasting, gvFrame, stateChanged, 16u) ||
-			     g_fpVarCache.ReadFlag(kFpRightHandCasting, *holder, vars.rightHandCasting, gvFrame, stateChanged, 16u))) {
+			    (g_fpVarCache.ReadFlag(kFpLeftHandCasting, *holder, vars.leftHandCasting, gvFrame, stateChanged, kAbsentSlowReprobePeriod) ||
+			     g_fpVarCache.ReadFlag(kFpRightHandCasting, *holder, vars.rightHandCasting, gvFrame, stateChanged, kAbsentSlowReprobePeriod))) {
 				gvIsCasting = true;
 			}
+		}
+
+		{
+			std::scoped_lock l{ g_fpGraphShared.lock };
+			g_fpGraphShared.player = player;
+			g_fpGraphShared.snap = {
+				.nowNs = nowNs,
+				.inJumpState = inJumpState,
+				.hasSyncJumpState = hasSyncJumpState,
+				.syncJumpState = syncJumpState,
+				.hasIsTouchingGround = hasIsTouchingGround,
+				.isTouchingGround = isTouchingGround,
+				.isInAir = isInAir,
+				.isLanding = isLanding,
+				.hasGravityScale = hasGravityScale,
+				.nativeGravityScale = nativeGravityScale,
+				.isMantling = isMantling,
+				.isZeroG = isZeroG,
+				.isSwimming = isSwimming,
+				.isClimbingLadder = isClimbingLadder,
+				.isInCover = isInCover,
+				.gvIsSliding = gvIsSliding,
+				.isBleedingOut = isBleedingOut,
+				.isStaggered = isStaggered,
+				.isFurnitureExit = isFurnitureExit,
+				.isPairedAnim = isPairedAnim,
+				.animObjActive = animObjActive,
+				.gvIsCasting = gvIsCasting,
+			};
+			g_fpGraphShared.valid = true;
 		}
 
 		const auto guarded = Audio::Footsteps::UpdateSlideAndCover(nowNs, gvIsSliding, isInCover,
@@ -408,25 +566,42 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 		return weaponState == 0 && !input.IsHeld(Input::Action::kDraw);
 	}
 
-	bool ProbeHandScannerOpenMainThread() noexcept
+	bool ProbeHandScannerOpenMainThread(std::uint64_t nowNs) noexcept
 	{
+		const std::uint64_t sampleNs = (nowNs != 0ull) ? nowNs : Math::NowSteadyNs();
+		const std::uint64_t lastNs = g_scannerCache.lastProbeNs.load(std::memory_order_acquire);
+		if (lastNs != 0ull && sampleNs >= lastNs && (sampleNs - lastNs) < kTickMemoNs) {
+			return g_scannerCache.open.load(std::memory_order_relaxed);
+		}
+		bool open = false;
 		if (auto* ui = RE::UI::GetSingleton()) {
 			static const auto* const monocleMenu = new RE::BSFixedString("MonocleMenu");
 			if (ui->IsMenuOpen(*monocleMenu)) {
-				return true;
+				open = true;
 			}
 		}
-		const auto* controls = RE::ControlMap::GetSingleton();
-		if (!controls) return false;
-		const auto active = controls->GetActiveInputContexts();
-		return active.size() <= 64u && std::ranges::contains(active, RE::UserEvents::INPUT_CONTEXT_ID::kMonocle,
-			&RE::ControlMap::ActiveInputContext::inputContextID);
+		if (!open) {
+			if (const auto* controls = RE::ControlMap::GetSingleton()) {
+				const auto active = controls->GetActiveInputContexts();
+				open = active.size() <= 64u && std::ranges::contains(active, RE::UserEvents::INPUT_CONTEXT_ID::kMonocle,
+					&RE::ControlMap::ActiveInputContext::inputContextID);
+			}
+		}
+		g_scannerCache.open.store(open, std::memory_order_relaxed);
+		g_scannerCache.lastProbeNs.store(sampleNs, std::memory_order_release);
+		return open;
 	}
 
-	float ReadPlayerSpeedMultScale(RE::PlayerCharacter* player) noexcept
+	float ReadPlayerSpeedMultScale(RE::PlayerCharacter* player, std::uint64_t nowNs) noexcept
 	{
 		if (!player) {
 			return 1.0f;
+		}
+		const std::uint64_t sampleNs = (nowNs != 0ull) ? nowNs : Math::NowSteadyNs();
+		if (g_speedMultCache.fastValid.load(std::memory_order_acquire) &&
+		    g_speedMultCache.fastPlayer.load(std::memory_order_relaxed) == player &&
+		    sampleNs < g_speedMultCache.fastNextProbeNs.load(std::memory_order_relaxed)) {
+			return g_speedMultCache.fastScale.load(std::memory_order_relaxed);
 		}
 		const auto* avs = RE::ActorValue::GetSingleton();
 		if (!avs || !avs->speedMult) {
@@ -435,7 +610,15 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 		auto& avOwner = static_cast<RE::ActorValueOwner&>(static_cast<RE::TESObjectREFR&>(*player));
 		const float cur = avOwner.GetActorValue(*avs->speedMult);
 		const float base = avOwner.GetBaseActorValue(*avs->speedMult);
-		return NormalizeSpeedMult(cur, base);
+		const float scale = NormalizeSpeedMult(cur, base);
+		{
+			std::scoped_lock l{ g_speedMultCache.lock };
+			g_speedMultCache.fastPlayer.store(player, std::memory_order_relaxed);
+			g_speedMultCache.fastScale.store(scale, std::memory_order_relaxed);
+			g_speedMultCache.fastNextProbeNs.store(sampleNs + kSpeedMultCacheNs, std::memory_order_relaxed);
+			g_speedMultCache.fastValid.store(true, std::memory_order_release);
+		}
+		return scale;
 	}
 
 	bool ShouldYieldFacing(

@@ -492,7 +492,8 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 					const bool sneaking = rt.sneaking.load(std::memory_order_relaxed);
 					const bool nativeSprinting = State::IsSprinting(*player);
 					const auto surface = bus.QuerySurfaceModifier().motion;
-					const float rawSpeedMultScale = ReadPlayerSpeedMultScale(player);
+					const auto nowNs = Math::NowSteadyNs();
+					const float rawSpeedMultScale = ReadPlayerSpeedMultScale(player, nowNs);
 					const auto settings = rt.movement.Settings();
 					const bool canDriveFP = rt.movement.CanDriveFirstPerson(State::InterOp::GameplayReady());
 					const bool enableLowered = settings && settings->profile.enableLoweredWeapon360;
@@ -529,7 +530,6 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 					const auto pendingExitVel = fpGateAllowed
 						? bus.ConsumePendingExitVelocity()
 						: API::ExitVelocitySnapshot{};
-					const auto nowNs = Math::NowSteadyNs();
 					const auto key = fpGateAllowed ? input.held.buttons.ReleaseId() : std::uint16_t{ 0 };
 					const bool confirmedNeutral = fpGateAllowed && key && vanillaOutSpeed == 0.0f &&
 					                              ConfirmKeyboardRelease(input.held.buttons);
@@ -659,8 +659,9 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 					(holsteredActive ? animation.smoothMoverAllowed : animation.combatSmoothAllowed) &&
 					!input.IsHeld(Input::Action::kJump);
 
+				const auto nowNs = Math::NowSteadyNs();
 				const auto surface = bus.QuerySurfaceModifier().motion;
-				const float rawSpeedMultScale = ReadPlayerSpeedMultScale(player);
+				const float rawSpeedMultScale = ReadPlayerSpeedMultScale(player, nowNs);
 				const bool driving = smoothAllowed && !osfMoveLocked && !extDrive.active && rawSpeedMultScale > 0.01f;
 				const auto key = driving ? input.held.buttons.ReleaseId() : std::uint16_t{ 0 };
 				const bool continuing = driving && rt.movement.Smoothing();
@@ -689,7 +690,6 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 					}
 					const float capX = player->data.location.x;
 					const float capY = player->data.location.y;
-					const auto nowNs = Math::NowSteadyNs();
 					std::optional<ViewVelocityCarry::Sample> viewCarrySample;
 					if (smoothAllowed && !rt.wasSmoothDriving) {
 						viewCarrySample = rt.viewCarry.Consume(nowNs, Perspective::kThirdPerson, capX, capY);

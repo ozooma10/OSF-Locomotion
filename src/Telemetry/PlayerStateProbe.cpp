@@ -3,6 +3,7 @@
 #include "Animation/CombatTurnGate.h"
 #include "Audio/FootstepAudioBridge.h"
 #include "Movement/DirectionalMath.h"
+#include "Movement/DirectionalState.h"
 #include "OSF/LocomotionAPI.h"
 #include "RE/P/ThirdPersonState.h"
 #include "State/ActorState.h"
@@ -199,7 +200,65 @@ namespace OSF::Locomotion::Telemetry
 
 		bool gvIsSliding = false;
 		bool gvIsCasting = false;
-		if (const auto* holder = static_cast<const RE::IAnimationGraphManagerHolder*>(player)) {
+		constexpr std::uint32_t kAbsentSlowReprobePeriod = 64u;
+		Movement::DirectionalDetail::FirstPersonGraphSnapshot fpSnap{};
+		const bool reusedFpGraph =
+			(s.camState == RE::CameraState::kFirstPerson) &&
+			Movement::DirectionalDetail::TryReadFreshFirstPersonGraph(player, nowNs, fpSnap);
+		if (reusedFpGraph) {
+			s.gvIsFirstPerson = 1;
+			s.inJumpState = fpSnap.inJumpState;
+			s.hasSyncJumpState = fpSnap.hasSyncJumpState;
+			s.syncJumpState = fpSnap.syncJumpState;
+			s.hasIsTouchingGround = fpSnap.hasIsTouchingGround;
+			s.isTouchingGround = fpSnap.isTouchingGround;
+			s.isInAir = fpSnap.isInAir;
+			s.isLandingGraph = fpSnap.isLanding;
+			s.hasGravityScale = fpSnap.hasGravityScale;
+			s.nativeGravityScale = fpSnap.nativeGravityScale;
+			s.isMantling = fpSnap.isMantling;
+			s.isZeroG = fpSnap.isZeroG;
+			s.isSwimming = fpSnap.isSwimming;
+			s.isClimbingLadder = fpSnap.isClimbingLadder;
+			s.isInCover = fpSnap.isInCover;
+			gvIsSliding = fpSnap.gvIsSliding;
+			s.isBleedingOut = fpSnap.isBleedingOut;
+			s.isStaggered = fpSnap.isStaggered;
+			s.isFurnitureExit = fpSnap.isFurnitureExit;
+			s.isPairedAnim = fpSnap.isPairedAnim;
+			s.animObjActive = fpSnap.animObjActive;
+			gvIsCasting = fpSnap.gvIsCasting;
+			if (const auto* holder = static_cast<const RE::IAnimationGraphManagerHolder*>(player)) {
+				if (s.weaponState != 0u || !hasCachedSneaking) {
+					OSF_PERF_SCOPE(PerfStage::kComposeGraphVarReads);
+					const auto& vars = VarNames();
+					const std::uint32_t gvFrame = g_graphVarCache.NextFrame();
+					const bool weaponChanged = g_graphVarCache.WeaponChanged(s.weaponState);
+					std::int32_t iv = 0;
+					float fv = 0.0f;
+					if (s.weaponState != 0u) {
+						if (g_graphVarCache.ReadFloat(kSlotSpeed, *holder, vars.speed, fv, gvFrame, weaponChanged, kAbsentSlowReprobePeriod) && std::isfinite(fv)) {
+							s.hasNativeSpeed = true;
+							s.nativeSpeed = fv;
+						}
+						if (g_graphVarCache.ReadInt(kSlotIsSighted, *holder, vars.isSighted, iv, gvFrame, weaponChanged, kAbsentSlowReprobePeriod) && iv != 0) {
+							gunPosture.isSighted = true;
+						}
+						if ((g_graphVarCache.ReadInt(kSlotIsGunDown, *holder, vars.isGunDown, iv, gvFrame, weaponChanged, kAbsentSlowReprobePeriod) && iv > 0) ||
+						    (g_graphVarCache.ReadInt(kSlotSyncGunDown, *holder, vars.syncGunDown, iv, gvFrame, weaponChanged, kAbsentSlowReprobePeriod) && iv > 0)) {
+							gunPosture.isGunDown = true;
+						}
+						if (g_graphVarCache.ReadInt(kSlotSyncRelaxedReadyAlert, *holder, vars.syncRelaxedReadyAlert, iv, gvFrame, weaponChanged, kAbsentSlowReprobePeriod)) {
+							gunPosture.hasRelaxedReadyAlert = true;
+							gunPosture.relaxedReadyAlert = iv;
+						}
+					}
+					if (!hasCachedSneaking) {
+						s.isSneaking = QueryGraphSneakingFallback(holder);
+					}
+				}
+			}
+		} else if (const auto* holder = static_cast<const RE::IAnimationGraphManagerHolder*>(player)) {
 			OSF_PERF_SCOPE(PerfStage::kComposeGraphVarReads);
 			const auto& vars = VarNames();
 			const std::uint32_t gvFrame = g_graphVarCache.NextFrame();
@@ -267,7 +326,7 @@ namespace OSF::Locomotion::Telemetry
 				}
 			}
 
-			if (g_graphVarCache.ReadBool(kSlotIsMantling, *holder, vars.isMantling, bv, gvFrame, airTrigger || forceAll, 8u)) {
+			if (g_graphVarCache.ReadBool(kSlotIsMantling, *holder, vars.isMantling, bv, gvFrame, airTrigger || forceAll, kAbsentSlowReprobePeriod)) {
 				s.isMantling = bv;
 			}
 
@@ -291,49 +350,52 @@ namespace OSF::Locomotion::Telemetry
 				s.isSwimming = true;
 			}
 
-			if (g_graphVarCache.ReadInt(kSlotLadderClimbState, *holder, vars.ladderClimbState, iv, gvFrame, forceAll, 8u) && iv != 0) {
+			if (g_graphVarCache.ReadInt(kSlotLadderClimbState, *holder, vars.ladderClimbState, iv, gvFrame, forceAll, kAbsentSlowReprobePeriod) && iv != 0) {
 				s.isClimbingLadder = true;
 			}
-			if (g_graphVarCache.ReadFlag(kSlotIsInCover, *holder, vars.isInCover, gvFrame, forceAll, 8u) ||
-			    g_graphVarCache.ReadFlag(kSlotIsEnteringCover, *holder, vars.isEnteringCover, gvFrame, forceAll, 16u) ||
-			    g_graphVarCache.ReadFlag(kSlotIsExitingCover, *holder, vars.isExitingCover, gvFrame, forceAll, 16u)) {
+			if (g_graphVarCache.ReadFlag(kSlotIsInCover, *holder, vars.isInCover, gvFrame, forceAll, kAbsentSlowReprobePeriod) ||
+			    g_graphVarCache.ReadFlag(kSlotIsEnteringCover, *holder, vars.isEnteringCover, gvFrame, forceAll, kAbsentSlowReprobePeriod) ||
+			    g_graphVarCache.ReadFlag(kSlotIsExitingCover, *holder, vars.isExitingCover, gvFrame, forceAll, kAbsentSlowReprobePeriod)) {
 				s.isInCover = true;
 			}
-			if (g_graphVarCache.ReadFlag(kSlotIsSliding, *holder, vars.isSliding, gvFrame,
-			        s.isSprinting || s.input.IsHeld(Input::Action::kSneak) || stateChanged || g_prevSliding.load(), 16u)) {
+			const bool slidePollNeeded =
+				s.isSprinting || s.isSneaking || s.input.IsHeld(Input::Action::kSneak) ||
+				stateChanged || g_prevSliding.load(std::memory_order_relaxed);
+			if (slidePollNeeded &&
+			    g_graphVarCache.ReadFlag(kSlotIsSliding, *holder, vars.isSliding, gvFrame, true, kAbsentSlowReprobePeriod)) {
 				gvIsSliding = true;
 			}
 			if (!s.isBleedingOut &&
-			    g_graphVarCache.ReadFlag(kSlotIsBleedingOut, *holder, vars.isBleedingOut, gvFrame, stateChanged, 16u)) {
+			    g_graphVarCache.ReadFlag(kSlotIsBleedingOut, *holder, vars.isBleedingOut, gvFrame, stateChanged, kAbsentSlowReprobePeriod)) {
 				s.isBleedingOut = true;
 			}
-			if (g_graphVarCache.ReadFlag(kSlotIsStaggered, *holder, vars.isStaggered, gvFrame, stateChanged, 16u)) {
+			if (g_graphVarCache.ReadFlag(kSlotIsStaggered, *holder, vars.isStaggered, gvFrame, stateChanged, kAbsentSlowReprobePeriod)) {
 				s.isStaggered = true;
 			}
-			if (g_graphVarCache.ReadFlag(kSlotIsFurnitureExit, *holder, vars.isFurnitureExit, gvFrame, forceAll, 16u)) {
+			if (g_graphVarCache.ReadFlag(kSlotIsFurnitureExit, *holder, vars.isFurnitureExit, gvFrame, forceAll, kAbsentSlowReprobePeriod)) {
 				s.isFurnitureExit = true;
 			}
-			if (g_graphVarCache.ReadFlag(kSlotPairedLead, *holder, vars.pairedLead, gvFrame, forceAll, 16u)) {
+			if (g_graphVarCache.ReadFlag(kSlotPairedLead, *holder, vars.pairedLead, gvFrame, forceAll, kAbsentSlowReprobePeriod)) {
 				s.isPairedAnim = true;
 			}
-			if (g_graphVarCache.ReadFlag(kSlotAnimObjActive, *holder, vars.animObjActive, gvFrame, forceAll, 8u) ||
-			    g_graphVarCache.ReadFlag(kSlotHasAnimObjVisible, *holder, vars.hasAnimObjVisible, gvFrame, forceAll, 16u)) {
+			if (g_graphVarCache.ReadFlag(kSlotAnimObjActive, *holder, vars.animObjActive, gvFrame, forceAll, kAbsentSlowReprobePeriod) ||
+			    g_graphVarCache.ReadFlag(kSlotHasAnimObjVisible, *holder, vars.hasAnimObjVisible, gvFrame, forceAll, kAbsentSlowReprobePeriod)) {
 				s.animObjActive = true;
 			}
 			if (cast == CastState::kIdle &&
-			    (g_graphVarCache.ReadFlag(kSlotLeftHandCasting, *holder, vars.leftHandCasting, gvFrame, stateChanged, 16u) ||
-			     g_graphVarCache.ReadFlag(kSlotRightHandCasting, *holder, vars.rightHandCasting, gvFrame, stateChanged, 16u))) {
+			    (g_graphVarCache.ReadFlag(kSlotLeftHandCasting, *holder, vars.leftHandCasting, gvFrame, stateChanged, kAbsentSlowReprobePeriod) ||
+			     g_graphVarCache.ReadFlag(kSlotRightHandCasting, *holder, vars.rightHandCasting, gvFrame, stateChanged, kAbsentSlowReprobePeriod))) {
 				gvIsCasting = true;
 			}
 			if (s.weaponState != 0u) {
-				if (g_graphVarCache.ReadInt(kSlotIsSighted, *holder, vars.isSighted, iv, gvFrame, weaponChanged) && iv != 0) {
+				if (g_graphVarCache.ReadInt(kSlotIsSighted, *holder, vars.isSighted, iv, gvFrame, weaponChanged, kAbsentSlowReprobePeriod) && iv != 0) {
 					gunPosture.isSighted = true;
 				}
-				if ((g_graphVarCache.ReadInt(kSlotIsGunDown, *holder, vars.isGunDown, iv, gvFrame, weaponChanged) && iv > 0) ||
-				    (g_graphVarCache.ReadInt(kSlotSyncGunDown, *holder, vars.syncGunDown, iv, gvFrame, weaponChanged) && iv > 0)) {
+				if ((g_graphVarCache.ReadInt(kSlotIsGunDown, *holder, vars.isGunDown, iv, gvFrame, weaponChanged, kAbsentSlowReprobePeriod) && iv > 0) ||
+				    (g_graphVarCache.ReadInt(kSlotSyncGunDown, *holder, vars.syncGunDown, iv, gvFrame, weaponChanged, kAbsentSlowReprobePeriod) && iv > 0)) {
 					gunPosture.isGunDown = true;
 				}
-				if (g_graphVarCache.ReadInt(kSlotSyncRelaxedReadyAlert, *holder, vars.syncRelaxedReadyAlert, iv, gvFrame, weaponChanged)) {
+				if (g_graphVarCache.ReadInt(kSlotSyncRelaxedReadyAlert, *holder, vars.syncRelaxedReadyAlert, iv, gvFrame, weaponChanged, kAbsentSlowReprobePeriod)) {
 					gunPosture.hasRelaxedReadyAlert = true;
 					gunPosture.relaxedReadyAlert = iv;
 				}
@@ -376,6 +438,7 @@ namespace OSF::Locomotion::Telemetry
 	{
 		g_graphVarCache.Reset();
 		g_prevSliding.store(false);
+		Movement::DirectionalDetail::InvalidateFirstPersonGraphSnapshot();
 	}
 
 #if OSF_LOCOMOTION_DEV_TELEMETRY

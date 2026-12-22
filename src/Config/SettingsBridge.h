@@ -22,5 +22,6 @@ namespace OSF::Locomotion::Config::SettingsBridge
 	void Refresh();
 	void Shutdown() noexcept;
 	void ResetInput() noexcept;
+	[[nodiscard]] bool HasPendingWork() noexcept;
 	void Dispatch(unsigned fallback, bool blocked, bool marker);
 }

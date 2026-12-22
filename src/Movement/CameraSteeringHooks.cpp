@@ -231,8 +231,9 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 			const auto osfDecision = EvaluateOsfPlayback(
 				osfQuery.flags, osfQuery.hasDetailedFlags, osfQuery.legacyPlaying);
 			const bool osfScene = osfDecision.playing;
+			const auto nowNs = Math::NowSteadyNs();
 			const bool holstered = player && IsPlayerHolstered(player, input);
-			const bool scannerOpen = ProbeHandScannerOpenMainThread();
+			const bool scannerOpen = ProbeHandScannerOpenMainThread(nowNs);
 
 			if (player && !out.paused && rt.extDrive3DActive.load(std::memory_order_acquire)) {
 				const auto liveDrive = API::CharacterBus::GetSingleton().QueryActiveMovementDrive();
@@ -251,12 +252,12 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 				out.weaponDrawn = (out.weaponState != 0u);
 			}
 
-			const auto nowNs = Math::NowSteadyNs();
 			const double nowSec = static_cast<double>(nowNs) * 1e-9;
-			const bool preIsAiming = (*reinterpret_cast<const std::uint8_t*>(bytes + kTpIsAimingOffset) != 0u) ||
-			                         ProbePlayerNativeAiming(player);
+			const bool preIsAiming = out.weaponDrawn &&
+			                         ((*reinterpret_cast<const std::uint8_t*>(bytes + kTpIsAimingOffset) != 0u) ||
+			                          ProbePlayerNativeAiming(player));
 			const auto weaponPosture = out.weaponDrawn
-				? ProbePlayerWeaponPosture(player, out.weaponState, preIsAiming)
+				? ProbePlayerWeaponPosture(player, out.weaponState, preIsAiming, nowNs)
 				: WeaponPostureProbe{};
 			const bool recentCombatInput =
 				input.lastCombatInputNs != 0ull &&
@@ -267,6 +268,9 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 
 			const auto animation = rt.animation.Read();
 			out.facingBlocked = ShouldYieldFacing(isSittingOrSleeping, scannerOpen, animation, osfDecision);
+			bool lowered360ActiveNow = false;
+			bool combatSmoothGateNow = false;
+			float preCamWorldYaw = 0.0f;
 			{
 				std::scoped_lock l{ rt.stateLock };
 				SelectSettingsLocked(out.paused);
@@ -299,35 +303,31 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 					.isSittingOrSleeping = isSittingOrSleeping,
 					.osfBlocksLocomotion = out.facingBlocked,
 				});
-			}
 
-			const auto gate = EvaluateDirectionalGate({
-				.enabled = out.enabledNow,
-				.inThirdPersonState = out.inThirdPersonNow,
-				.holstered = holstered,
-				.loweredWeapon360 = out.lowered360Out.active,
-				.paused = out.paused,
-				.facingBlocked = out.facingBlocked,
-			});
-			const bool wantsSettingOn = gate.wantsScreenSpaceSetting;
-			out.activeNow = gate.active;
-			const bool lowered360ActiveNow = out.activeNow && !holstered && out.lowered360Out.active;
+				const auto gate = EvaluateDirectionalGate({
+					.enabled = out.enabledNow,
+					.inThirdPersonState = out.inThirdPersonNow,
+					.holstered = holstered,
+					.loweredWeapon360 = out.lowered360Out.active,
+					.paused = out.paused,
+					.facingBlocked = out.facingBlocked,
+				});
+				const bool wantsSettingOn = gate.wantsScreenSpaceSetting;
+				out.activeNow = gate.active;
+				lowered360ActiveNow = out.activeNow && !holstered && out.lowered360Out.active;
 
-			if (!osfDecision.locksMovement && !osfScene) {
-				rt.osfMovementLocked.store(false, std::memory_order_relaxed);
-			}
+				if (!osfDecision.locksMovement && !osfScene) {
+					rt.osfMovementLocked.store(false, std::memory_order_relaxed);
+				}
 
-			const bool holsteredCameraStrafeEligible = !out.weaponDrawn && !out.enabledNow;
-			const bool strafeMovementEligible =
-				(out.weaponDrawn && out.combatLocomotionEnabled) || holsteredCameraStrafeEligible;
-			const bool combatSmoothGateNow =
-				!out.activeNow && out.masterEnabled && out.motionMatchingEnabled && strafeMovementEligible &&
-				out.inThirdPersonNow && !out.paused && !out.facingBlocked &&
-				animation.combatSmoothAllowed;
+				const bool holsteredCameraStrafeEligible = !out.weaponDrawn && !out.enabledNow;
+				const bool strafeMovementEligible =
+					(out.weaponDrawn && out.combatLocomotionEnabled) || holsteredCameraStrafeEligible;
+				combatSmoothGateNow =
+					!out.activeNow && out.masterEnabled && out.motionMatchingEnabled && strafeMovementEligible &&
+					out.inThirdPersonNow && !out.paused && !out.facingBlocked &&
+					animation.combatSmoothAllowed;
 
-			float preCamWorldYaw = 0.0f;
-			{
-				std::scoped_lock l{ rt.stateLock };
 				auto tpFreeRot = ReadThirdPersonFreeRot(third);
 				bool tpFreeRotModified = false;
 
@@ -409,12 +409,13 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 				const bool nativeFreeRot = tpVtbl && reinterpret_cast<IsFreeRotFn>(tpVtbl[kThirdPersonIsFreeRotSlot])(self);
 				const float postVanityBlend = *reinterpret_cast<const float*>(bytes + kTpVanityBlendOffset);
 				postFreeOrbit = nativeFreeRot || (freeRotEnabled != 0u) || (postVanityBlend >= 0.01f);
-				const bool postIsAiming = (*reinterpret_cast<const std::uint8_t*>(bytes + kTpIsAimingOffset) != 0u) ||
-				                          ProbePlayerNativeAiming(player);
-				aimCatchUpNow =
-					!pre.activeNow && pre.masterEnabled && pre.weaponDrawn && !pre.paused && !pre.facingBlocked && !postFreeOrbit &&
-					(postIsAiming || pre.weaponState == 2u || pre.lowered360Out.combatRaiseHeld || pre.lowered360Out.combatSnapAlignActive) &&
-					CanCorrectCombatAim(pre.enabledNow, pre.motionMatchingEnabled, pre.combatLocomotionEnabled);
+				if (!pre.activeNow && pre.masterEnabled && pre.weaponDrawn && !pre.paused && !pre.facingBlocked && !postFreeOrbit &&
+				    CanCorrectCombatAim(pre.enabledNow, pre.motionMatchingEnabled, pre.combatLocomotionEnabled)) {
+					const bool postIsAiming = (*reinterpret_cast<const std::uint8_t*>(bytes + kTpIsAimingOffset) != 0u) ||
+					                          ProbePlayerNativeAiming(player);
+					aimCatchUpNow = postIsAiming || pre.weaponState == 2u ||
+					                pre.lowered360Out.combatRaiseHeld || pre.lowered360Out.combatSnapAlignActive;
+				}
 			}
 			rt.combatAimCatchUpActive.store(aimCatchUpNow, std::memory_order_relaxed);
 

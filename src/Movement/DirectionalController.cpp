@@ -97,7 +97,8 @@ namespace OSF::Locomotion::Movement
 	void Directional::SyncMenuAndCameraState() noexcept
 	{
 		auto& rt = Runtime();
-		const bool scannerOpen = ProbeHandScannerOpenMainThread();
+		const auto nowNs = Math::NowSteadyNs();
+		const bool scannerOpen = ProbeHandScannerOpenMainThread(nowNs);
 
 		auto* cam = RE::PlayerCamera::GetSingleton();
 		const bool inThirdPerson = cam && cam->QCameraEquals(RE::CameraState::kThirdPerson);
@@ -170,7 +171,6 @@ namespace OSF::Locomotion::Movement
 			}
 
 			const auto input = Input::ReadSnapshot();
-			const auto nowNs = Math::NowSteadyNs();
 			const float lastDt = rt.lastFilterDt.load(std::memory_order_relaxed);
 			const bool specialBlocked = ProbeFirstPersonSpecialStateBlocked(player, input, nowNs, lastDt);
 			bool loweredAllowed = false;
@@ -190,7 +190,7 @@ namespace OSF::Locomotion::Movement
 						recentCombatInput ||
 						Audio::Footsteps::IsCombatRaiseEventActive();
 					if (!nativeAiming && !combatInputNow) {
-						const auto posture = ProbePlayerWeaponPosture(player, weaponState, false);
+						const auto posture = ProbePlayerWeaponPosture(player, weaponState, false, nowNs);
 						loweredAllowed = posture.isWeaponLowered && !posture.combatGraphBusy;
 					}
 				}
@@ -227,7 +227,6 @@ namespace OSF::Locomotion::Movement
 		const auto osfQuery = State::InterOp::QueryOSFPlaybackOn(player);
 		const auto osfDecision = EvaluateOsfPlayback(
 			osfQuery.flags, osfQuery.hasDetailedFlags, osfQuery.legacyPlaying);
-		const auto nowNs = Math::NowSteadyNs();
 		const double nowSec = static_cast<double>(nowNs) * 1e-9;
 		const bool recentCombatInput =
 			input.lastCombatInputNs != 0ull &&
@@ -238,7 +237,7 @@ namespace OSF::Locomotion::Movement
 		const bool preIsAiming =
 			(tpValid && (*reinterpret_cast<const std::uint8_t*>(reinterpret_cast<const std::byte*>(tpState) + kTpIsAimingOffset) != 0u)) ||
 			ProbePlayerNativeAiming(player);
-		const auto weaponPosture = ProbePlayerWeaponPosture(player, weaponState, preIsAiming);
+		const auto weaponPosture = ProbePlayerWeaponPosture(player, weaponState, preIsAiming, nowNs);
 
 		LoweredWeapon360Controller::Output out{};
 		bool snappedOut = false;

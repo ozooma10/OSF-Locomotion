@@ -39,28 +39,69 @@ namespace OSF::Locomotion::Telemetry
 
 		SpacesuitProbeCache g_spacesuitProbe;
 
+		constexpr std::uint64_t kPeriodicRefreshNs = 2'000'000'000ull;
+
+		constexpr std::uint32_t LetterMask(std::string_view text) noexcept
+		{
+			std::uint32_t mask = 0u;
+			for (char c : text) {
+				if (c >= 'a' && c <= 'z') {
+					mask |= 1u << static_cast<unsigned>(c - 'a');
+				}
+			}
+			return mask;
+		}
+
+		struct SpacesuitToken
+		{
+			std::string_view text;
+			std::uint32_t    mask;
+		};
+
+		constexpr SpacesuitToken kTokens[] = {
+			{ "spacesuit",       LetterMask("spacesuit") },
+			{ "space_suit",      LetterMask("space_suit") },
+			{ "starborn",        LetterMask("starborn") },
+			{ "boostpack",       LetterMask("boostpack") },
+			{ "jetpack",         LetterMask("jetpack") },
+			{ "backpack",        LetterMask("backpack") },
+			{ "exosuit",         LetterMask("exosuit") },
+			{ "mechsuit",        LetterMask("mechsuit") },
+			{ "pauldron",        LetterMask("pauldron") },
+			{ "suit_body",       LetterMask("suit_body") },
+			{ "suitbody",        LetterMask("suitbody") },
+			{ "mantis_body",     LetterMask("mantis_body") },
+			{ "mark1_body",      LetterMask("mark1_body") },
+			{ "pirateset",       LetterMask("pirateset") },
+			{ "ucmarine",        LetterMask("ucmarine") },
+			{ "ssminer",         LetterMask("ssminer") },
+			{ "monster_costume", LetterMask("monster_costume") },
+		};
+
 		bool NameIndicatesVisibleSpacesuit(std::string_view name) noexcept
 		{
-			if (name.empty()) {
+			// Shortest spacesuit token is 7 chars ("exosuit", "jetpack", "ssminer").
+			if (name.size() < 7u) {
 				return false;
 			}
 			char lower[128];
 			const std::size_t n = std::min(name.size(), sizeof(lower) - 1);
+			std::uint32_t presentMask = 0u;
 			for (std::size_t i = 0; i < n; ++i) {
-				const char c = name[i];
-				lower[i] = (c >= 'A' && c <= 'Z') ? static_cast<char>(c - 'A' + 'a') : c;
+				char c = name[i];
+				if (c >= 'A' && c <= 'Z') {
+					c = static_cast<char>(c - 'A' + 'a');
+				}
+				lower[i] = c;
+				if (c >= 'a' && c <= 'z') {
+					presentMask |= 1u << static_cast<unsigned>(c - 'a');
+				}
 			}
 			lower[n] = '\0';
 			const std::string_view sv(lower, n);
 
-			constexpr std::string_view kTokens[] = {
-				"spacesuit", "space_suit", "starborn", "boostpack",
-				"jetpack", "backpack", "exosuit", "mechsuit",
-				"pauldron", "suit_body", "suitbody", "mantis_body", "mark1_body",
-				"pirateset", "ucmarine", "ssminer", "monster_costume",
-			};
-			for (const auto tok : kTokens) {
-				if (sv.find(tok) != std::string_view::npos) {
+			for (const auto& tok : kTokens) {
+				if ((presentMask & tok.mask) == tok.mask && sv.find(tok.text) != std::string_view::npos) {
 					return true;
 				}
 			}
@@ -92,7 +133,7 @@ namespace OSF::Locomotion::Telemetry
 			g_spacesuitProbe.rootNode != rootNode ||
 			g_spacesuitProbe.modelNode != modelNode ||
 			g_spacesuitProbe.rootChildCount != rootChildren;
-		const bool periodicDue = (nowNs >= g_spacesuitProbe.lastProbeNs + 500'000'000ull);
+		const bool periodicDue = (nowNs >= g_spacesuitProbe.lastProbeNs + kPeriodicRefreshNs);
 		if (!structuralChange && !periodicDue) {
 			return g_spacesuitProbe.wearingSpacesuit;
 		}
@@ -164,7 +205,7 @@ namespace OSF::Locomotion::Telemetry
 		g_spacesuitProbe.fastModel.store(modelNode, std::memory_order_relaxed);
 		g_spacesuitProbe.fastRigNodes.store(rigNodes, std::memory_order_relaxed);
 		g_spacesuitProbe.fastRootChildren.store(rootChildren, std::memory_order_relaxed);
-		g_spacesuitProbe.fastNextProbeNs.store(nowNs + 500'000'000ull, std::memory_order_relaxed);
+		g_spacesuitProbe.fastNextProbeNs.store(nowNs + kPeriodicRefreshNs, std::memory_order_relaxed);
 		g_spacesuitProbe.fastWearing.store(detected, std::memory_order_relaxed);
 		g_spacesuitProbe.fastValid.store(true, std::memory_order_release);
 

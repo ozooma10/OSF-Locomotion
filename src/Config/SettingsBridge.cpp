@@ -161,6 +161,16 @@ namespace OSF::Locomotion::Config::SettingsBridge
 		}
 	}
 
+	bool HasPendingWork() noexcept
+	{
+		if (g_stopped.load(std::memory_order_relaxed)) {
+			return false;
+		}
+		return g_pressed.load(std::memory_order_relaxed) != 0u ||
+		       g_pendingToggle.load(std::memory_order_relaxed) != 0u ||
+		       g_pendingCycle.load(std::memory_order_relaxed) != 0u;
+	}
+
 	void Dispatch(unsigned fallback, bool blocked, bool marker)
 	{
 		if (g_stopped) return;
