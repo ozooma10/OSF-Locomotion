@@ -46,7 +46,7 @@
       <circle r="169" fill="none" stroke="#394047" stroke-width=".8"/>
       <g fill="#b5bfc9" font-size="11.5" font-weight="500">
         <text letter-spacing="5"><textPath href="#top" startOffset="50%">EST · MMXXVI</textPath></text>
-        <text letter-spacing="2.7"><textPath href="#bottom" startOffset="50%">MOTION MATCHING</textPath></text>
+        <text letter-spacing="2.7"><textPath href="#bottom" startOffset="50%">OPEN SCENE FRAMEWORK</textPath></text>
       </g>
       <g fill="#ffa183"><use href="#star" x="-185"/><use href="#star" x="185"/></g>
       <use href="#runner" transform="translate(9 -3) scale(.94)"/>
