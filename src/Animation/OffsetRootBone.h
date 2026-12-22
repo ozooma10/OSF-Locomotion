@@ -76,7 +76,6 @@ namespace OSF::Locomotion::Animation
 		{
 			m_prevCapsuleHeading = Math::Wrap2Pi(capsuleHeadingRad);
 			m_bodyYawRate = 0.0f;
-			m_cameraBraking = false;
 			m_hasPrevHeading = true;
 		}
 
@@ -178,7 +177,6 @@ namespace OSF::Locomotion::Animation
 		float m_visualYawOffsetCw = 0.0f;
 		float m_visualYawVelCw = 0.0f;
 		float m_bodyYawRate = 0.0f;
-		bool  m_cameraBraking = false;
 		float m_activeYawLimitRad = 0.0f;
 		float m_prevCapsuleHeading = 0.0f;
 		bool  m_hasPrevHeading = false;

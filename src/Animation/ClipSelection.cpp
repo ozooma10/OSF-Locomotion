@@ -1020,20 +1020,11 @@ namespace OSF::Locomotion::Animation
 			const float standTurnYawScale = ComputeStandTurnYawScale(pass, db, activeClip, query, self.localTimeSec);
 
 			auto& slots = self.blendStack.MutableSlots();
-			float primaryYawRateCcw = 0.0f;
-			for (std::size_t slotIdx = 0; slotIdx < BlendStack::kMaxSlots; ++slotIdx) {
-				if (slotsState.slotFeat[slotIdx].movement && slots[slotIdx].isPrimary) {
-					primaryYawRateCcw = slotsState.slotFeat[slotIdx].yawRateCcw;
-					break;
-				}
-			}
-
 			outRootYaw = {};
 			for (std::size_t slotIdx = 0; slotIdx < BlendStack::kMaxSlots; ++slotIdx) {
 				if (!slotsState.slotFeat[slotIdx].movement) continue;
 				const auto& sf = slotsState.slotFeat[slotIdx];
 				const auto& sc = *sf.movement;
-				const bool isFadingOut = !slots[slotIdx].isPrimary;
 
 				float slotTargetRate = 1.0f;
 				float slotSmoothHalfLife = 0.080f;
@@ -1052,18 +1043,8 @@ namespace OSF::Locomotion::Animation
 					: ((slots[slotIdx].isPrimary && activeClip.isStandTurn) ? standTurnYawScale : 1.0f);
 				out.effectiveRootSpeed += sf.rootSpeed * slots[slotIdx].playRate * w;
 
-				// Prevent fading opposite-direction clips from injecting opposing root yaw.
 				float slotYawCcw = sf.yawRateCcw * yawScale * slots[slotIdx].playRate;
 				if (sc.RefacingStop() || (sc.isStandTurn && !pass.combatMode)) slotYawCcw = 0.0f;
-				if (!pass.combatMode && isFadingOut && std::abs(slotYawCcw) > 0.10f) {
-					const bool opposesCapsule = (query.capsuleTurnDir != 0) &&
-					                            ((-slotYawCcw) * static_cast<float>(query.capsuleTurnDir) < 0.0f);
-					const bool opposesPrimary = (std::abs(primaryYawRateCcw) > 0.35f) &&
-					                            (slotYawCcw * primaryYawRateCcw < 0.0f);
-					if (opposesCapsule || opposesPrimary) {
-						slotYawCcw = 0.0f;
-					}
-				}
 				out.effectiveYawRateCcw += slotYawCcw * w;
 				outRootYaw.Add(sc, w, slotYawCcw,
 					slots[slotIdx].localTimeSec, remDesiredTurnCw,

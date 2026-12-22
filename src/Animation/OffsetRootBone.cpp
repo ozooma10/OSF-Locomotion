@@ -102,8 +102,6 @@ namespace OSF::Locomotion::Animation
 			const float lag = isIdleOrStopping ? 0.0f : std::clamp(curveLagFraction, 0.0f, 0.50f);
 			// While planting after a camera sweep, allow the capsule to
 			// finish steering under the body before the torso catches up.
-			if (cameraBrake && !m_cameraBraking) m_visualYawVelCw = 0.0f;
-			m_cameraBraking = cameraBrake;
 			const float absorb = cameraBrake ? 1.0f : std::lerp(lag, 1.0f, weight);
 			m_visualYawOffsetCw = Math::WrapPi(m_visualYawOffsetCw - weightedYawRateCcw * dt - dCapsuleCw * absorb);
 			const float release = isIdleOrStopping ? cfg.idleHalfLifeSec : cfg.interpolateHalfLifeSec;
