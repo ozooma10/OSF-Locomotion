@@ -12,7 +12,7 @@
 namespace OSF::Locomotion::Animation
 {
 	// Starfield's first-person camera barely moves, while a jog swings the chest about 40 degrees a few
-	// centimetres below it. The chest is held near upright and facing the view, and the neck near a fixed
+	// centimetres below it. The chest is held upright and nearly facing the view, and the neck near a fixed
 	// place under the eye. The legs keep their full motion.
 	class BodyPlacement
 	{
@@ -102,7 +102,8 @@ namespace OSF::Locomotion::Animation
 			return { right, RigMath::Cross(up, right), up };
 		}
 
-		// Undoes most of the chest's turn away from upright and facing the view.
+		// Undoes the chest's lean and most of its turn and roll. Lean differs between running forward and
+		// backward, so any kept share moves the chest in view on every start and reversal.
 		[[nodiscard]] static std::array<float, 4> CalmTurn(const Pose& pose, float yawRad) noexcept
 		{
 			const auto chest = ChestAxes(pose, yawRad);
@@ -114,9 +115,12 @@ namespace OSF::Locomotion::Animation
 				trace += RigMath::Dot(view[i], chest[i]);
 			}
 			const float angle = std::atan2(RigMath::Length(axis), trace - 1.0f);
+			const Vec3 lean = view[0] * RigMath::Dot(axis, view[0]);
+			const Vec3 undo = (axis - lean) * (1.0f - kSwingKept) + lean;
+			const float share = RigMath::Length(undo) / std::max(RigMath::Length(axis), 1e-6f);
 			std::array<float, 4> turn{};
-			const float raw[3]{ axis.x, axis.y, axis.z };
-			Math::QuatAxisAngle(raw, -(1.0f - kSwingKept) * angle, turn.data());
+			const float raw[3]{ undo.x, undo.y, undo.z };
+			Math::QuatAxisAngle(raw, -share * angle, turn.data());
 			return turn;
 		}
 

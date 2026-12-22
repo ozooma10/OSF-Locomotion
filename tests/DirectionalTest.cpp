@@ -2769,6 +2769,14 @@ namespace
 			Check(maxYaw < 6.0f * deg && maxRoll < 4.0f * deg && maxNeck < 0.03f, "A jog leaves the chest nearly still under the camera");
 			Check(maxFeet - minFeet < 0.03f, "The spine takes the bob instead of the feet");
 		}
+		for (const float lean : { 5.0f, 28.0f, 55.0f }) {
+			// Backing up, running and crouched travel.
+			BodyPlacement placement;
+			const auto pose = torso(1.2f, 20.0f * deg, 8.0f * deg, lean * deg, { 0.0f, 0.0f, 1.0f });
+			const auto angles = BodyPlacement::ChestAngles(apply(pose, placement.Place(pose, eye, 1.2f, false, dt)), 1.2f);
+			Check(std::abs(angles.z) < 4.0f * deg && std::abs(angles.x) < 10.0f * deg && std::abs(angles.y) < 6.0f * deg,
+				"The chest stays upright at any travel lean");
+		}
 		{
 			BodyPlacement placement;
 			const auto pose = torso(0.0f, 0.0f, 0.0f, 0.0f, { 0.0f, 0.0f, 1.02f });
