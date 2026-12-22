@@ -349,6 +349,13 @@ namespace OSF::Locomotion::Movement
 		return out;
 	}
 
+#if OSF_LOCOMOTION_DIAGNOSTIC
+	bool Directional::ReadDiagScreenSpaceSetting() noexcept
+	{
+		return ScreenSpaceSetting().GetBool();
+	}
+#endif
+
 	void Directional::OnWorldReset()
 	{
 		auto& rt = Runtime();

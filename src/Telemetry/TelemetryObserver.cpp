@@ -10,6 +10,7 @@
 #include "State/EngineBindings.h"
 #include "State/InterOp.h"
 #include "Telemetry/CaptureRecorder.h"
+#include "Telemetry/DiagLog.h"
 #include "Telemetry/PlayerStateProbe.h"
 #include "Telemetry/RigMath.h"
 #include "Telemetry/RuntimeProfiler.h"
@@ -295,8 +296,14 @@ namespace OSF::Locomotion::Telemetry
 			RE::BSFadeNode* rootNode = nullptr;
 			auto* playerModel = ResolvePlayerModelNode(player, &rootNode);
 			if (!player || !rootNode || playerModel != self) {
+#if OSF_LOCOMOTION_DIAGNOSTIC
+				DiagLog::Get().composeNonPlayerOrMiss.fetch_add(1u, std::memory_order_relaxed);
+#endif
 				return rejectNonPlayer();
 			}
+#if OSF_LOCOMOTION_DIAGNOSTIC
+			DiagLog::Get().composeCalls.fetch_add(1u, std::memory_order_relaxed);
+#endif
 #if OSF_LOCOMOTION_PROFILING
 			RuntimeProfiler::ScopedTimer playerHookScope(PerfStage::kHookModelNodePlayerTotal);
 #endif
@@ -337,6 +344,10 @@ namespace OSF::Locomotion::Telemetry
 			const auto nowNs = Math::NowSteadyNs();
 			OSFLocomotionBlackboardV1 replay{};
 			if (!bus.Core().BeginCompose(nowNs, isPaused, hasEngineFrameStamp, engineFrameStamp, replay)) {
+#if OSF_LOCOMOTION_DIAGNOSTIC
+				DiagLog::Get().composeReplay.fetch_add(1u, std::memory_order_relaxed);
+				if (isPaused) DiagLog::Get().composeReplayPaused.fetch_add(1u, std::memory_order_relaxed);
+#endif
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 				if (capturing && !isPaused) {
 					CaptureRecorder::NoteReplayFrame();
@@ -363,6 +374,9 @@ namespace OSF::Locomotion::Telemetry
 			}
 
 			const bool hasCachedSneaking = g_hasCachedPlayerSneaking.load(std::memory_order_acquire);
+#if OSF_LOCOMOTION_DIAGNOSTIC
+			DiagLog::Get().composeAccept.fetch_add(1u, std::memory_order_relaxed);
+#endif
 			const bool cachedSneaking = hasCachedSneaking ? g_cachedPlayerSneaking.load(std::memory_order_relaxed) : false;
 			const PlayerFrameSample sample = ProbePlayerFrame(player, rootNode, self, nowNs, hasCachedSneaking, cachedSneaking);
 			bus.Core().SetActionsBlocked(sample.osfBlocksLocomotion);
@@ -601,6 +615,12 @@ namespace OSF::Locomotion::Telemetry
 	void Observer::EnableHistory() noexcept { CaptureRecorder::EnableHistory(); }
 	void Observer::SaveRecent() noexcept { CaptureRecorder::SaveRecent(); }
 #endif
+#if OSF_LOCOMOTION_DIAGNOSTIC
+	bool Observer::HasCachedPlayerModel() noexcept
+	{
+		return g_cachedPlayerModelNode.load(std::memory_order_acquire) != nullptr;
+	}
+#endif
 
 	void Observer::RefreshPlayerModelCache() noexcept
 	{
@@ -628,8 +648,16 @@ namespace OSF::Locomotion::Telemetry
 				g_cachedPlayerOwnerHandle.store(ownerHandle, std::memory_order_relaxed);
 			}
 			g_cachedPlayerModelNode.store(model, std::memory_order_release);
-		} else if (!player) {
-			g_cachedPlayerModelNode.store(nullptr, std::memory_order_release);
+#if OSF_LOCOMOTION_DIAGNOSTIC
+			DiagLog::Get().refreshModelOk.fetch_add(1u, std::memory_order_relaxed);
+#endif
+		} else {
+#if OSF_LOCOMOTION_DIAGNOSTIC
+			DiagLog::Get().refreshModelNull.fetch_add(1u, std::memory_order_relaxed);
+#endif
+			if (!player) {
+				g_cachedPlayerModelNode.store(nullptr, std::memory_order_release);
+			}
 		}
 	}
 

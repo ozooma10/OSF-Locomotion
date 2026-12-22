@@ -1,5 +1,7 @@
 #pragma once
 
+#include "BuildConfig.h"
+
 namespace OSF::Locomotion::Telemetry::Observer
 {
 	[[nodiscard]] bool InstallHook();
@@ -14,6 +16,9 @@ namespace OSF::Locomotion::Telemetry::Observer
 	bool IsCapturing() noexcept;
 	void EnableHistory() noexcept;
 	void SaveRecent() noexcept;
+#endif
+#if OSF_LOCOMOTION_DIAGNOSTIC
+	[[nodiscard]] bool HasCachedPlayerModel() noexcept;
 #endif
 
 	// Updates/clears the lock-free cached player BGSModelNode* once per frame on the main thread

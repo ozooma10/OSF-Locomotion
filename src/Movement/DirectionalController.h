@@ -35,6 +35,9 @@ namespace OSF::Locomotion::Movement::Directional
 	// Lightweight main-thread hook from InputObserver: disarms third-person directional
 	// ownership immediately when leaving 3rd-person (where ThirdPersonState::Update stops ticking).
 	void SyncMenuAndCameraState() noexcept;
+#if OSF_LOCOMOTION_DIAGNOSTIC
+	[[nodiscard]] bool ReadDiagScreenSpaceSetting() noexcept;
+#endif
 
 	void OnWorldReset();
 }

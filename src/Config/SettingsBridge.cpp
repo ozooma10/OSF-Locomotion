@@ -3,6 +3,7 @@
 #include "Config/OSFSettings.h"
 #include "Config/SettingsInput.h"
 #include "State/InterOp.h"
+#include "Telemetry/DiagLog.h"
 
 #include <atomic>
 #include <mutex>
@@ -123,8 +124,14 @@ namespace OSF::Locomotion::Config::SettingsBridge
 			if (reported.emplace(name).second) REX::WARN("[Config] Keeping previous value for '{}'", name);
 		});
 		std::scoped_lock lock{ g_publication };
-		if (!g_stopped && request == g_request && !RuntimeConfig::GetSingleton().Apply(update)) {
-			REX::WARN("[Config] Rejected invalid movement settings");
+		if (!g_stopped && request == g_request) {
+			const bool applied = RuntimeConfig::GetSingleton().Apply(update);
+			if (!applied) {
+				REX::WARN("[Config] Rejected invalid movement settings");
+			}
+#if OSF_LOCOMOTION_DIAGNOSTIC
+			Telemetry::DiagLog::OnSettingsApplied(RuntimeConfig::GetSingleton().Snapshot(), applied);
+#endif
 		}
 	}
 

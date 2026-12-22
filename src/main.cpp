@@ -7,6 +7,7 @@
 #include "Math/LocomotionMath.h"
 #include "Movement/DirectionalController.h"
 #include "State/InterOp.h"
+#include "Telemetry/DiagLog.h"
 #include "Telemetry/ProfilerHost.h"
 #include "Telemetry/TelemetryObserver.h"
 
@@ -68,6 +69,9 @@ namespace
 
 	void OnWorldReset(const char* reason)
 	{
+#if OSF_LOCOMOTION_DIAGNOSTIC
+		Telemetry::DiagLog::OnWorldReset(reason);
+#endif
 		Telemetry::Observer::InvalidatePlayerModelCache();
 		Telemetry::ProfilerHost::OnWorldReset(reason);
 #if OSF_LOCOMOTION_DEV_TELEMETRY
@@ -167,11 +171,16 @@ SFSE_PLUGIN_LOAD(const SFSE::LoadInterface* sfse)
 
 	const char* buildFlavorTag = OSF::Locomotion::Build::kDevTelemetry
 		? " [DEV]"
-		: (OSF::Locomotion::Build::kProfiling ? " [PROFILING]" : "");
+		: (OSF::Locomotion::Build::kDiagnostic
+			? " [DIAG]"
+			: (OSF::Locomotion::Build::kProfiling ? " [PROFILING]" : ""));
 	REX::INFO("[Boot] {} v{}{} loading on Starfield {}",
 		SFSE::GetPluginName(), SFSE::GetPluginVersion().string(),
 		buildFlavorTag,
 		version);
+#if OSF_LOCOMOTION_DIAGNOSTIC
+	REX::INFO("[Boot] Diagnostic build active ({})", OSF::Locomotion::Build::kDiagnosticBuildMarker);
+#endif
 
 	// No callbacks or manual hooks have been installed if registration fails.
 	const auto* messaging = SFSE::GetMessagingInterface();
