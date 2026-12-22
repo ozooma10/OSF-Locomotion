@@ -3,9 +3,11 @@
 #include "API/CharacterBus.h"
 #include "Animation/CombatTurnGate.h"
 #include "Audio/FootstepAudioBridge.h"
+#include "Movement/PowerCast.h"
 #include "RE/P/ThirdPersonState.h"
 #include "State/ActorState.h"
 #include "State/EngineBindings.h"
+#include "Telemetry/GraphVarCache.h"
 
 #include <cmath>
 #include <ranges>
@@ -32,6 +34,65 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 		{
 			// Intentionally leaked so process teardown never frees BSFixedString into a destroyed pool.
 			static const auto* const instance = new LoweredPostureVars();
+			return *instance;
+		}
+
+		struct FirstPersonStateVars
+		{
+			RE::BSFixedString inJumpState{ "bInJumpState" };
+			RE::BSFixedString syncJumpState{ "iSyncJumpState" };
+			RE::BSFixedString isTouchingGround{ "bIsTouchingGround" };
+			RE::BSFixedString isInAir{ "bIsInAir" };
+			RE::BSFixedString isLanding{ "bIsLanding" };
+			RE::BSFixedString gravityScale{ "fGravityScale" };
+			RE::BSFixedString isMantling{ "bIsMantling" };
+			RE::BSFixedString syncGravity{ "iSyncGravity" };
+			RE::BSFixedString state{ "iState" };
+			RE::BSFixedString syncSwimState{ "iSyncSwimState" };
+			RE::BSFixedString ladderClimbState{ "iLadderClimbState" };
+			RE::BSFixedString isInCover{ "bIsInCover" };
+			RE::BSFixedString isEnteringCover{ "bIsEnteringCover" };
+			RE::BSFixedString isExitingCover{ "bIsExitingCover" };
+			RE::BSFixedString isSliding{ "bIsSliding" };
+			RE::BSFixedString isBleedingOut{ "bIsBleedingOut" };
+			RE::BSFixedString isStaggered{ "bIsStaggered" };
+			RE::BSFixedString isFurnitureExit{ "bIsFurnitureExit" };
+			RE::BSFixedString pairedLead{ "bPairedLead" };
+			RE::BSFixedString animObjActive{ "AnimObjActive" };
+			RE::BSFixedString hasAnimObjVisible{ "bHasAnimObjectVisible" };
+			RE::BSFixedString leftHandCasting{ "bLeftHandCasting" };
+			RE::BSFixedString rightHandCasting{ "bRightHandCasting" };
+		};
+
+		enum FirstPersonVarSlot : std::size_t
+		{
+			kFpInJumpState = 0,
+			kFpSyncJumpState,
+			kFpIsInAir,
+			kFpIsMantling,
+			kFpLadderClimbState,
+			kFpIsInCover,
+			kFpIsEnteringCover,
+			kFpIsExitingCover,
+			kFpIsSliding,
+			kFpIsBleedingOut,
+			kFpIsStaggered,
+			kFpIsFurnitureExit,
+			kFpPairedLead,
+			kFpAnimObjActive,
+			kFpHasAnimObjVisible,
+			kFpLeftHandCasting,
+			kFpRightHandCasting,
+			kFpSlotCount
+		};
+
+		Telemetry::GraphVarCache<kFpSlotCount> g_fpVarCache{};
+		std::atomic_bool                       g_fpPrevSliding{ false };
+
+		const FirstPersonStateVars& FirstPersonVarNames()
+		{
+			// Intentionally leaked so process teardown never frees BSFixedString into a destroyed pool.
+			static const auto* const instance = new FirstPersonStateVars();
 			return *instance;
 		}
 	}
@@ -148,6 +209,198 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 		return cam && cam->QCameraEquals(RE::CameraState::kThirdPerson);
 	}
 
+	bool IsInFirstPersonCameraNow() noexcept
+	{
+		const auto* cam = RE::PlayerCamera::GetSingleton();
+		return cam && cam->IsInFirstPerson();
+	}
+
+	bool IsPlayerOnGround(const RE::PlayerCharacter* player) noexcept
+	{
+		const auto* ctrl = static_cast<const std::byte*>(ReadPlayerCharController(player));
+		return ctrl && *reinterpret_cast<const std::uint32_t*>(ctrl + kCharCtrlStateOffset) == kCharStateOnGround;
+	}
+
+	float FirstPersonStyleScale(Config::FeelPreset preset) noexcept
+	{
+		switch (preset) {
+		case Config::FeelPreset::kSnappy:
+			return 1.10f;
+		case Config::FeelPreset::kSmooth:
+			return 0.88f;
+		case Config::FeelPreset::kNatural:
+		default:
+			return 1.00f;
+		}
+	}
+
+	void ResetFirstPersonProbeCache() noexcept
+	{
+		g_fpVarCache.Reset();
+		g_fpPrevSliding.store(false, std::memory_order_relaxed);
+	}
+
+	bool ProbeFirstPersonSpecialStateBlocked(
+		const RE::PlayerCharacter* player,
+		const Input::Snapshot&     input,
+		std::uint64_t              nowNs,
+		float                      lastDt) noexcept
+	{
+		if (!player) {
+			return true;
+		}
+		const auto cast = Audio::Footsteps::AdvancePowerCast(nowNs, lastDt);
+		const bool castBlocks =
+			(cast == PowerCast::State::kDash) ||
+			(cast == PowerCast::State::kCasting) ||
+			(cast == PowerCast::State::kAiming);
+
+		bool inJumpState = false;
+		bool hasSyncJumpState = false;
+		std::int32_t syncJumpState = 0;
+		bool hasIsTouchingGround = false;
+		bool isTouchingGround = true;
+		bool isInAir = false;
+		bool isLanding = false;
+		bool isMantling = false;
+		bool isZeroG = false;
+		bool isSwimming = false;
+		bool isClimbingLadder = false;
+		bool isInCover = false;
+		bool gvIsSliding = false;
+		bool isBleedingOut = false;
+		bool isStaggered = false;
+		bool isFurnitureExit = false;
+		bool isPairedAnim = false;
+		bool animObjActive = false;
+		bool gvIsCasting = false;
+
+		if (const auto* holder = static_cast<const RE::IAnimationGraphManagerHolder*>(player)) {
+			const auto& vars = FirstPersonVarNames();
+			const std::uint32_t gvFrame = g_fpVarCache.NextFrame();
+			const bool seated = State::IsSittingOrSleeping(*player);
+			const bool weaponChanged = g_fpVarCache.WeaponChanged(State::WeaponState(*player));
+			const bool actionTrigger = input.IsHeld(Input::Action::kActivate) || seated || weaponChanged;
+			const bool wasAirborne = g_fpVarCache.PrevAirborneOrLanding();
+			const bool airTrigger = input.IsHeld(Input::Action::kJump) || wasAirborne;
+
+			bool bv = false;
+			std::int32_t iv = 0;
+			float fv = 0.0f;
+
+			if (g_fpVarCache.ReadBool(kFpInJumpState, *holder, vars.inJumpState, bv, gvFrame, airTrigger)) {
+				inJumpState = bv;
+			}
+			if (g_fpVarCache.ReadInt(kFpSyncJumpState, *holder, vars.syncJumpState, iv, gvFrame, airTrigger)) {
+				hasSyncJumpState = true;
+				syncJumpState = iv;
+			}
+			if (holder->GetGraphVariableImplBool(vars.isTouchingGround, bv)) {
+				hasIsTouchingGround = true;
+				isTouchingGround = bv;
+			}
+			if (g_fpVarCache.ReadBool(kFpIsInAir, *holder, vars.isInAir, bv, gvFrame, airTrigger)) {
+				isInAir = bv;
+			}
+			const bool airborneOrTouchdownCheck =
+				inJumpState || isInAir || (hasSyncJumpState && syncJumpState != 0) ||
+				(hasIsTouchingGround && !isTouchingGround) || wasAirborne;
+			if (airborneOrTouchdownCheck && holder->GetGraphVariableImplBool(vars.isLanding, bv)) {
+				isLanding = bv;
+			}
+			g_fpVarCache.SetPrevAirborneOrLanding(
+				inJumpState || isInAir || isLanding ||
+				(hasSyncJumpState && syncJumpState != 0) ||
+				(hasIsTouchingGround && !isTouchingGround));
+
+			std::int32_t curStateVal = -1;
+			if (holder->GetGraphVariableImplInt(vars.state, iv)) {
+				curStateVal = iv;
+				if (iv == 6) isBleedingOut = true;
+				if (iv == 7) isZeroG = true;
+				if (iv == 8) isSwimming = true;
+			}
+			const bool stateChanged = g_fpVarCache.StateChanged(curStateVal);
+			const bool forceAll = stateChanged || actionTrigger;
+
+			const bool pollGravity = !g_fpVarCache.HasCachedGravity() || stateChanged || isZeroG || ((gvFrame & 15u) == 0u);
+			if (pollGravity && holder->GetGraphVariableImplFloat(vars.gravityScale, fv) && std::isfinite(fv)) {
+				g_fpVarCache.SetCachedGravityScale(fv);
+			}
+			if (isZeroG || stateChanged || g_fpVarCache.CachedSyncGravity() == 1 || ((gvFrame & 7u) == 0u)) {
+				if (holder->GetGraphVariableImplInt(vars.syncGravity, iv)) {
+					g_fpVarCache.SetCachedSyncGravity(iv);
+				}
+			}
+			if (g_fpVarCache.CachedSyncGravity() == 1 ||
+			    (g_fpVarCache.HasCachedGravity() && g_fpVarCache.CachedGravityScale() <= 0.02f)) {
+				isZeroG = true;
+			}
+
+			if (isSwimming || stateChanged || g_fpVarCache.CachedSyncSwim() != 0 || ((gvFrame & 7u) == 1u)) {
+				if (holder->GetGraphVariableImplInt(vars.syncSwimState, iv)) {
+					g_fpVarCache.SetCachedSyncSwim(iv);
+				}
+			}
+			if (g_fpVarCache.CachedSyncSwim() != 0) {
+				isSwimming = true;
+			}
+
+			if (g_fpVarCache.ReadBool(kFpIsMantling, *holder, vars.isMantling, bv, gvFrame, airTrigger || forceAll, 8u)) {
+				isMantling = bv;
+			}
+			if (g_fpVarCache.ReadInt(kFpLadderClimbState, *holder, vars.ladderClimbState, iv, gvFrame, forceAll, 8u) && iv != 0) {
+				isClimbingLadder = true;
+			}
+			if (g_fpVarCache.ReadFlag(kFpIsInCover, *holder, vars.isInCover, gvFrame, forceAll, 8u) ||
+			    g_fpVarCache.ReadFlag(kFpIsEnteringCover, *holder, vars.isEnteringCover, gvFrame, forceAll, 16u) ||
+			    g_fpVarCache.ReadFlag(kFpIsExitingCover, *holder, vars.isExitingCover, gvFrame, forceAll, 16u)) {
+				isInCover = true;
+			}
+			if (g_fpVarCache.ReadFlag(kFpIsSliding, *holder, vars.isSliding, gvFrame,
+			        State::IsSprinting(*player) || input.IsHeld(Input::Action::kSneak) || stateChanged || g_fpPrevSliding.load(std::memory_order_relaxed), 16u)) {
+				gvIsSliding = true;
+			}
+			if (!isBleedingOut &&
+			    g_fpVarCache.ReadFlag(kFpIsBleedingOut, *holder, vars.isBleedingOut, gvFrame, stateChanged, 16u)) {
+				isBleedingOut = true;
+			}
+			if (g_fpVarCache.ReadFlag(kFpIsStaggered, *holder, vars.isStaggered, gvFrame, stateChanged, 16u)) {
+				isStaggered = true;
+			}
+			if (g_fpVarCache.ReadFlag(kFpIsFurnitureExit, *holder, vars.isFurnitureExit, gvFrame, forceAll, 16u)) {
+				isFurnitureExit = true;
+			}
+			if (g_fpVarCache.ReadFlag(kFpPairedLead, *holder, vars.pairedLead, gvFrame, forceAll, 16u)) {
+				isPairedAnim = true;
+			}
+			if (g_fpVarCache.ReadFlag(kFpAnimObjActive, *holder, vars.animObjActive, gvFrame, forceAll, 8u) ||
+			    g_fpVarCache.ReadFlag(kFpHasAnimObjVisible, *holder, vars.hasAnimObjVisible, gvFrame, forceAll, 16u)) {
+				animObjActive = true;
+			}
+			if (cast == PowerCast::State::kIdle &&
+			    (g_fpVarCache.ReadFlag(kFpLeftHandCasting, *holder, vars.leftHandCasting, gvFrame, stateChanged, 16u) ||
+			     g_fpVarCache.ReadFlag(kFpRightHandCasting, *holder, vars.rightHandCasting, gvFrame, stateChanged, 16u))) {
+				gvIsCasting = true;
+			}
+		}
+
+		const auto guarded = Audio::Footsteps::UpdateSlideAndCover(nowNs, gvIsSliding, isInCover,
+			hasSyncJumpState && syncJumpState == 1);
+		g_fpPrevSliding.store(guarded.sliding, std::memory_order_relaxed);
+		if (hasSyncJumpState && syncJumpState == 0 && !isInAir && Audio::Footsteps::IsExternalGlideActive()) {
+			Audio::Footsteps::ClearExternalGlide();
+		}
+
+		return inJumpState ||
+		       (hasSyncJumpState && syncJumpState != 0) ||
+		       (hasIsTouchingGround && !isTouchingGround) ||
+		       isInAir || isLanding || isMantling || isZeroG || isSwimming ||
+		       isClimbingLadder || guarded.inCover || guarded.sliding ||
+		       isBleedingOut || isStaggered || isFurnitureExit || isPairedAnim ||
+		       animObjActive || castBlocks || gvIsCasting;
+	}
+
 	bool IsPlayerHolstered(const RE::PlayerCharacter* player, const Input::Snapshot& input) noexcept
 	{
 		if (!player) return false;
@@ -258,6 +511,10 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 		rt.active.store(false, std::memory_order_relaxed);
 		rt.combatSmoothActive.store(false, std::memory_order_relaxed);
 		rt.combatAimCatchUpActive.store(false, std::memory_order_relaxed);
+		// Re-enable vanilla footsteps immediately when leaving third person so first person
+		// never loses steps if the third-person model stops composing.
+		Audio::Footsteps::SetLocomotionActive(false);
+		rt.movement.ResetPose();
 		rt.movement.Update([&](SteeringState& steering, CameraState& camera) {
 			rt.movement.StopSmoothing();
 			steering = { .speedScale = steering.speedScale };
@@ -285,5 +542,26 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 		rt.was360ActiveIn3P = false;
 		rt.wasSmoothDriving = false;
 		rt.thirdPersonStateDirty.store(false, std::memory_order_release);
+	}
+
+	void DisarmFirstPersonOwnership(bool preserveCarry) noexcept
+	{
+		auto& rt = Runtime();
+		rt.firstPersonActive.store(false, std::memory_order_relaxed);
+		rt.fpAdaptiveReady.store(false, std::memory_order_relaxed);
+		rt.fpSpecialStateBlocked.store(false, std::memory_order_relaxed);
+		rt.fpWeaponLoweredAllowed.store(false, std::memory_order_relaxed);
+
+		std::scoped_lock l{ rt.stateLock };
+		rt.fpMover.Reset();
+		rt.fpGaitResolver.Reset();
+		rt.fpReleaseGuard = {};
+		rt.wasFirstPersonDriving = false;
+		rt.fpUninputNativeTicks = 0u;
+		if (!preserveCarry) {
+			rt.viewCarry.Clear();
+			rt.capsuleVel.Reset();
+		}
+		rt.firstPersonDirty.store(false, std::memory_order_release);
 	}
 }

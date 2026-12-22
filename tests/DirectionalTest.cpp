@@ -7,6 +7,7 @@
 #include "Matching/MotionMatcher.h"
 #include "Matching/TrajectoryPredictor.h"
 #include "Movement/DirectionalMath.h"
+#include "Movement/FirstPersonMover.h"
 #include "Movement/GroundPosition.h"
 #include "Movement/PowerCast.h"
 #include "Movement/SmoothMover.h"
@@ -2850,6 +2851,256 @@ namespace
 		Check(notices.Finish(current, true) == HudNotices::Batch(8, "current") && !notices.Ready(),
 			"A retired task cannot steal the next world's bounded batch");
 	}
+
+	void TestFirstPersonAdaptiveMovement()
+	{
+		using namespace OSF::Locomotion::Config;
+		constexpr float dt = 1.0f / 60.0f;
+
+		// 1. Steady travel parity with third-person profiles, styles, SpeedMult, and gamepad/keyboard.
+		for (const auto speedProf : { SpeedProfile::kMatched, SpeedProfile::kFastSprint, SpeedProfile::kVanilla }) {
+			for (const auto preset : { FeelPreset::kSnappy, FeelPreset::kNatural, FeelPreset::kSmooth }) {
+				const auto profile = FeelProfile::MakePreset(preset, speedProf);
+				const float styleScale = (preset == FeelPreset::kSnappy) ? 1.10f
+					: ((preset == FeelPreset::kSmooth) ? 0.88f : 1.00f);
+				const auto fpCfg = FirstPersonMover::Config::FromFeel(
+					styleScale, profile.mover.response, profile.mover.jogSpeedMps, {});
+
+				for (const bool pad : { false, true }) {
+					for (const float scale : { 0.5f, 1.0f, 1.35f, 2.25f }) {
+						for (int gaitIdx = 0; gaitIdx < 3; ++gaitIdx) {
+							const bool walk = (gaitIdx == 0);
+							const bool sprint = (gaitIdx == 2);
+							const float expectedTarget = (walk ? profile.mover.walkSpeedMps
+								: (sprint ? profile.mover.sprintSpeedMps : profile.mover.jogSpeedMps)) * scale;
+							GaitSpeedResolver resolver;
+							const auto gait = resolver.Resolve({
+								.inputMag = 1.0f,
+								.usingGamepadStick = pad,
+								.sprinting = sprint,
+								.vanillaOutSpeed = (walk ? 1.09f : (sprint ? 7.75f : 5.00f)) * scale,
+								.speedScale = scale,
+								.walkSpeedMps = profile.mover.walkSpeedMps,
+								.jogSpeedMps = profile.mover.jogSpeedMps,
+								.sprintSpeedMps = profile.mover.sprintSpeedMps,
+							});
+							FirstPersonMover mover;
+							for (int i = 0; i < 90; ++i) {
+								(void)mover.Step(0.0f, 1.0f, 0.4f, gait.targetSpeedMps,
+									gait.movementLocked, gait.effectiveSpeedScale, dt, fpCfg);
+							}
+							Check(Near(mover.Speed(), expectedTarget, 0.01f),
+								"Adaptive 1P matches 3P travel speed across profiles, styles, SpeedMult and input devices");
+						}
+					}
+				}
+			}
+		}
+
+		// 2. Crisp 1P launch, stop distance (strictly tighter than 3P Natural/Snappy), 90-deg cut, and 180-deg reversal.
+		{
+			const auto natMatched = FeelProfile::MakePreset(FeelPreset::kNatural, SpeedProfile::kMatched);
+			const auto fpCfg = FirstPersonMover::Config::FromFeel(1.0f, natMatched.mover.response, natMatched.mover.jogSpeedMps, {});
+
+			// Launch from rest to Matched Jog (3.83 m/s)
+			FirstPersonMover fp;
+			float launch90Sec = 0.0f;
+			for (int i = 0; i < 60; ++i) {
+				const auto out = fp.Step(0.0f, 1.0f, 0.0f, kJogSpeedMps, false, 1.0f, dt, fpCfg);
+				if (launch90Sec == 0.0f && out.speed >= 0.90f * kJogSpeedMps) {
+					launch90Sec = static_cast<float>(i + 1) * dt;
+				}
+			}
+			Check(launch90Sec > 0.0f && launch90Sec <= 0.16f, "Adaptive 1P jog launch reaches 90% promptly (<= 160 ms)");
+
+			// Stop from Matched Sprint (5.98 m/s): strictly shorter than 3P Natural (2.31 m) & Snappy (0.59 m), no reverse bounce.
+			fp.SyncFromActual(0.0f, 0.0f, 0.0f, kSprintSpeedMps);
+			float stopDistM = 0.0f;
+			float prevVy = kSprintSpeedMps;
+			for (int i = 0; i < 60; ++i) {
+				const auto out = fp.Step(0.0f, 0.0f, 0.0f, 0.0f, false, 1.0f, dt, fpCfg);
+				Check(out.velY >= -1e-5f && out.velY <= prevVy + 1e-5f,
+					"Adaptive 1P release brakes monotonically to zero without reversing");
+				stopDistM += out.speed * dt;
+				prevVy = out.velY;
+			}
+			Check(Near(fp.Speed(), 0.0f, 1e-4f), "Adaptive 1P settles cleanly to exact 0.0 m/s");
+			Check(stopDistM > 0.10f && stopDistM < 0.50f, "Adaptive 1P Matched sprint stop stays tight (< 0.50 m)");
+
+			// 180-deg reversal from Jog (W -> S): removes forward component through zero without 1-frame instant flip.
+			fp.SyncFromActual(0.0f, 0.0f, 0.0f, kJogSpeedMps);
+			const auto revFrame1 = fp.Step(0.0f, -1.0f, 0.0f, kJogSpeedMps, false, 1.0f, dt, fpCfg);
+			Check(revFrame1.reversing && revFrame1.velY > 0.0f && revFrame1.velY < kJogSpeedMps,
+				"Adaptive 1P 180-deg reversal brakes forward speed cleanly instead of instant full-speed flip");
+			float rev90Sec = 0.0f;
+			for (int i = 1; i < 60; ++i) {
+				const auto out = fp.Step(0.0f, -1.0f, 0.0f, kJogSpeedMps, false, 1.0f, dt, fpCfg);
+				if (rev90Sec == 0.0f && out.velY <= -0.90f * kJogSpeedMps) {
+					rev90Sec = static_cast<float>(i + 1) * dt;
+				}
+			}
+			Check(rev90Sec > 0.05f && rev90Sec <= 0.25f, "Adaptive 1P 180-deg reversal reaches 90% reverse speed promptly");
+
+			// 90-deg strafe cut (W -> D): stays within target speed and converges quickly.
+			fp.SyncFromActual(0.0f, 0.0f, 0.0f, kJogSpeedMps);
+			for (int i = 0; i < 15; ++i) {
+				const auto out = fp.Step(1.0f, 0.0f, 0.0f, kJogSpeedMps, false, 1.0f, dt, fpCfg);
+				Check(out.speed <= kJogSpeedMps + 1e-3f, "Adaptive 1P 90-deg cut never exceeds target speed");
+			}
+			Check(fp.VelX() > 0.95f * kJogSpeedMps && std::abs(fp.VelY()) < 0.15f,
+				"Adaptive 1P 90-deg strafe converges crisply onto lateral input");
+		}
+
+		// 3. Frame-rate invariance across 30/60/120/144 Hz and 200 ms hitch cap (clamped to 50 ms).
+		{
+			const FirstPersonMover::Config cfg{};
+			float dist60 = 0.0f;
+			for (const float hz : { 30.0f, 60.0f, 120.0f, 144.0f }) {
+				FirstPersonMover fp;
+				fp.SyncFromActual(0.0f, 0.0f, 0.0f, kJogSpeedMps);
+				const float stepDt = 1.0f / hz;
+				const int steps = static_cast<int>(std::lround(hz * 0.40f));
+				float dist = 0.0f;
+				for (int i = 0; i < steps; ++i) {
+					const auto out = fp.Step(0.0f, 0.0f, 0.0f, 0.0f, false, 1.0f, stepDt, cfg);
+					dist += out.speed * stepDt;
+				}
+				if (hz == 60.0f) dist60 = dist;
+				if (hz != 30.0f) {
+					Check(std::abs(dist - dist60) < 0.04f, "Adaptive 1P stop distance stays consistent across 60/120/144 Hz");
+				}
+				Check(Near(fp.Speed(), 0.0f, 1e-4f), "Adaptive 1P reaches zero at every refresh rate");
+			}
+
+			FirstPersonMover hitchFp;
+			const auto hitchOut = hitchFp.Step(0.0f, 1.0f, 0.0f, kSprintSpeedMps, false, 1.0f, 0.25f, cfg);
+			Check(hitchOut.speed <= cfg.accelMps2 * cfg.maxStepDtSec + 1e-3f,
+				"A 250 ms hitch is capped to maxStepDtSec without launching the player");
+		}
+
+		// 4. Surface scaling, movement lock, wall-collision rebase, and teleport guards.
+		{
+			OSF::Locomotion::SurfaceMotion icy{ .walk = 0.80f, .jog = 0.80f, .sprint = 0.80f, .accel = 0.50f, .turn = 0.50f, .brake = 0.40f };
+			const auto icyCfg = FirstPersonMover::Config::FromFeel(1.0f, {}, kJogSpeedMps, icy);
+			const auto dryCfg = FirstPersonMover::Config::FromFeel(1.0f, {}, kJogSpeedMps, {});
+			FirstPersonMover icyFp, dryFp;
+			icyFp.SyncFromActual(0.0f, 0.0f, 0.0f, 3.0f);
+			dryFp.SyncFromActual(0.0f, 0.0f, 0.0f, 3.0f);
+			float icyDist = 0.0f, dryDist = 0.0f;
+			for (int i = 0; i < 60; ++i) {
+				icyDist += icyFp.Step(0.0f, 0.0f, 0.0f, 0.0f, false, 1.0f, dt, icyCfg).speed * dt;
+				dryDist += dryFp.Step(0.0f, 0.0f, 0.0f, 0.0f, false, 1.0f, dt, dryCfg).speed * dt;
+			}
+			Check(icyDist > dryDist * 1.8f, "Icy surface modifier lengthens 1P braking distance");
+
+			FirstPersonMover lockFp;
+			lockFp.SyncFromActual(0.0f, 0.0f, 0.0f, 4.0f);
+			const auto locked = lockFp.Step(0.0f, 1.0f, 0.0f, 0.0f, /*movementLocked=*/true, 1.0f, dt, dryCfg);
+			Check(locked.speed == 0.0f && lockFp.Speed() == 0.0f, "Engine movement lock immediately zeroes 1P velocity");
+
+			FirstPersonMover wallFp;
+			wallFp.SyncFromActual(0.0f, 0.0f, 0.0f, kJogSpeedMps);
+			for (int i = 0; i < 20; ++i) {
+				wallFp.ObserveCapsulePosition(0.0f, 0.0f, dt);
+				(void)wallFp.Step(0.0f, 1.0f, 0.0f, kJogSpeedMps, false, 1.0f, dt, dryCfg);
+			}
+			Check(wallFp.Speed() < 2.2f, "Wall-collision observer bleeds phantom 1P velocity against solid walls");
+
+			wallFp.SyncFromActual(0.0f, 0.0f, 0.0f, 5.0f);
+			wallFp.ObserveCapsulePosition(0.0f, 10.0f, dt, /*preserveTeleportVelocity=*/false);
+			Check(Near(wallFp.Speed(), 0.0f, 1e-4f), "Unpreserved teleport zeroes 1P velocity");
+
+			wallFp.SyncFromActual(0.0f, 0.0f, 0.0f, 5.0f);
+			wallFp.ObserveCapsulePosition(0.0f, 10.0f, dt, /*preserveTeleportVelocity=*/true);
+			Check(Near(wallFp.Speed(), 5.0f, 1e-4f), "Preserved Blink teleport retains 1P velocity");
+		}
+
+		// 5. EvaluateFirstPersonGate predicates.
+		{
+			FirstPersonGateInput base{
+				.canDriveAdaptive = true,
+				.inFirstPerson = true,
+				.onGround = true,
+				.enableLoweredWeapon360 = true,
+			};
+			Check(EvaluateFirstPersonGate(base), "Holstered grounded 1P is eligible for Adaptive movement");
+			auto blocked = base; blocked.canDriveAdaptive = false;
+			Check(!EvaluateFirstPersonGate(blocked), "Vanilla or disabled config blocks Adaptive 1P");
+			blocked = base; blocked.inFirstPerson = false;
+			Check(!EvaluateFirstPersonGate(blocked), "Non-1P camera blocks Adaptive 1P");
+			blocked = base; blocked.paused = true;
+			Check(!EvaluateFirstPersonGate(blocked), "Paused game blocks Adaptive 1P");
+			blocked = base; blocked.onGround = false;
+			Check(!EvaluateFirstPersonGate(blocked), "Airborne state blocks Adaptive 1P");
+			blocked = base; blocked.jumpHeld = true;
+			Check(!EvaluateFirstPersonGate(blocked), "Jump input yields Adaptive 1P");
+			blocked = base; blocked.scannerOpen = true;
+			Check(!EvaluateFirstPersonGate(blocked), "Scanner open yields Adaptive 1P");
+			blocked = base; blocked.specialStateBlocked = true;
+			Check(!EvaluateFirstPersonGate(blocked), "Special state (slide/cover/mantle/Zero-G/swim/ladder) yields Adaptive 1P");
+			blocked = base; blocked.osfBlocksLocomotion = true;
+			Check(!EvaluateFirstPersonGate(blocked), "Blocking OSF scene yields Adaptive 1P");
+			blocked = base; blocked.externalDriveActive = true;
+			Check(!EvaluateFirstPersonGate(blocked), "Active external drive owns movement over Adaptive 1P");
+			blocked = base; blocked.weaponState = 3u; blocked.isWeaponLowered = false;
+			Check(!EvaluateFirstPersonGate(blocked), "Raised combat weapon yields Adaptive 1P to native");
+			blocked = base; blocked.weaponState = 3u; blocked.isWeaponLowered = true;
+			Check(EvaluateFirstPersonGate(blocked), "Lowered weapon allows Adaptive 1P when LoweredWeapon360 is enabled");
+			blocked.isAiming = true;
+			Check(!EvaluateFirstPersonGate(blocked), "ADS aiming immediately yields Adaptive 1P");
+			blocked.isAiming = false; blocked.combatBusy = true;
+			Check(!EvaluateFirstPersonGate(blocked), "Active combat input immediately yields Adaptive 1P");
+			blocked.combatBusy = false; blocked.enableLoweredWeapon360 = false;
+			Check(!EvaluateFirstPersonGate(blocked), "Disabling LoweredWeapon360 keeps drawn weapon native in 1P");
+		}
+
+		// 6. 1P <-> 3P ViewVelocityCarry handoff and CapsuleVelocityTracker.
+		{
+			ViewVelocityCarry carry;
+			constexpr std::uint64_t t0 = 10'000'000'000ull;
+			carry.Record(t0, Perspective::kThirdPerson, 1.5f, 5.8f, 10.0f, 20.0f, true);
+			Check(!carry.Consume(t0 + 16'000'000ull, Perspective::kThirdPerson, 10.1f, 20.1f).has_value(),
+				"Same-view query never consumes handoff carry");
+			const auto to1P = carry.Consume(t0 + 50'000'000ull, Perspective::kFirstPerson, 10.2f, 20.3f);
+			Check(to1P && Near(to1P->velX, 1.5f) && Near(to1P->velY, 5.8f) && to1P->analogJogLatched,
+				"3P -> 1P handoff transfers world velocity and analog jog latch");
+			Check(!carry.Consume(t0 + 66'000'000ull, Perspective::kFirstPerson, 10.2f, 20.3f).has_value(),
+				"Handoff carry is consumed at most once");
+
+			carry.Record(t0, Perspective::kFirstPerson, 0.0f, 7.75f, 0.0f, 0.0f, true);
+			Check(!carry.Consume(t0 + 400'000'000ull, Perspective::kThirdPerson, 0.0f, 0.5f).has_value(),
+				"Expired carry (> 350 ms) is rejected");
+
+			carry.Record(t0, Perspective::kFirstPerson, 0.0f, 7.75f, 0.0f, 0.0f, true);
+			Check(!carry.Consume(t0 + 16'000'000ull, Perspective::kThirdPerson, 0.0f, 5.0f).has_value(),
+				"Teleport discontinuity (> 3 m) rejects carry");
+
+			// Continuity check: steady sprint 1P -> 3P preserves speed within 3% on frame 1.
+			const auto natFast = FeelProfile::MakePreset(FeelPreset::kNatural, SpeedProfile::kFastSprint);
+			FirstPersonMover fp;
+			const auto fpCfg = FirstPersonMover::Config::FromFeel(1.0f, natFast.mover.response, natFast.mover.jogSpeedMps, {});
+			for (int i = 0; i < 60; ++i) {
+				(void)fp.Step(0.0f, 1.0f, 0.0f, kVanillaSprintSpeedMps, false, 1.0f, dt, fpCfg);
+			}
+			carry.Record(t0, Perspective::kFirstPerson, fp.VelX(), fp.VelY(), 0.0f, 0.0f, true);
+			const auto to3P = carry.Consume(t0 + 16'000'000ull, Perspective::kThirdPerson, 0.0f, 0.13f);
+			Check(to3P.has_value(), "1P -> 3P carry succeeds on steady sprint switch");
+			SmoothMover tp;
+			tp.SyncFromActual(0.0f, 0.13f, to3P->velX, to3P->velY);
+			const auto tpFirst = tp.Step(0.0f, 1.0f, true, false, 0.0f, 0.0f, dt, natFast.mover, false, {}, 1.0f, kVanillaSprintSpeedMps);
+			Check(std::abs(tpFirst.speed - fp.Speed()) / fp.Speed() < 0.03f,
+				"1P -> 3P steady sprint switch preserves speed within 3%");
+
+			CapsuleVelocityTracker tracker;
+			for (int i = 0; i < 20; ++i) {
+				tracker.Observe(0.0f, static_cast<float>(i) * 4.0f * dt, dt);
+			}
+			Check(tracker.HasSample() && Near(tracker.VelY(), 4.0f, 0.05f),
+				"CapsuleVelocityTracker measures live world velocity independently of 3P model compose");
+			tracker.Observe(0.0f, 50.0f, dt, /*preserveTeleport=*/false);
+			Check(Near(tracker.Speed(), 0.0f, 1e-4f), "CapsuleVelocityTracker clears velocity on teleport");
+		}
+	}
 }
 
 int main()
@@ -2896,6 +3147,7 @@ int main()
 	TestThirdPersonScreenSpaceFreeRotExitFromFirstPerson();
 	TestCombatStationaryAimHeadingCatchUp();
 	TestWeaponLoweredFree360Exploration();
+	TestFirstPersonAdaptiveMovement();
 	if (g_failures == 0) {
 		std::printf("osf-locomotion-directional-test: PASS\n");
 	}

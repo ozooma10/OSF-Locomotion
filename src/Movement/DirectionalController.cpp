@@ -1,5 +1,6 @@
 #include "Movement/DirectionalController.h"
 
+#include "API/CharacterBus.h"
 #include "Audio/FootstepAudioBridge.h"
 #include "Input/InputObserver.h"
 #include "Math/LocomotionMath.h"
@@ -100,6 +101,9 @@ namespace OSF::Locomotion::Movement
 
 		auto* cam = RE::PlayerCamera::GetSingleton();
 		const bool inThirdPerson = cam && cam->QCameraEquals(RE::CameraState::kThirdPerson);
+		const bool inFirstPerson = cam && cam->IsInFirstPerson();
+		const bool inPCTransition = cam && cam->QCameraEquals(RE::CameraState::kPCTransition);
+		const bool paused = (RE::Main::GetSingleton() && RE::Main::GetSingleton()->isGameMenuPaused);
 		bool lowered360 = false;
 		rt.movement.Update([&](SteeringState&, CameraState& camera) {
 			camera.scannerOpen = scannerOpen;
@@ -116,7 +120,91 @@ namespace OSF::Locomotion::Movement
 				void* tpState = cam ? cam->cameraStates[RE::CameraState::kThirdPerson] : nullptr;
 				DisarmThirdPersonOwnership(tpState);
 			}
+
+			bool canDriveFP = false;
+			bool loweredFeatureEnabled = false;
+			{
+				std::scoped_lock l{ rt.stateLock };
+				SelectSettingsLocked(paused);
+				const auto settings = rt.movement.Settings();
+				canDriveFP = rt.movement.CanDriveFirstPerson(State::InterOp::GameplayReady());
+				loweredFeatureEnabled = canDriveFP && settings && settings->profile.enableLoweredWeapon360;
+			}
+
+			auto* player = RE::PlayerCharacter::GetSingleton();
+			auto& bus = API::CharacterBus::GetSingleton();
+			if (player && !paused && rt.extDrive3DActive.load(std::memory_order_acquire)) {
+				const auto liveDrive = bus.QueryActiveMovementDrive();
+				const bool wants3DNow = liveDrive.active &&
+					((liveDrive.flags & (kOSFMoveDrive_OverrideZ | kOSFMoveDrive_AdditiveZ)) != 0u);
+				if (!wants3DNow && rt.extDrive3DActive.exchange(false, std::memory_order_acq_rel)) {
+					rt.extDriveLeftGround.store(false, std::memory_order_relaxed);
+					ClearPlayerCharCtrl3DVelFlag(player);
+				}
+			}
+			const auto leaseMask = bus.ActiveLeaseMask();
+			const bool extSuppressSteps =
+				((leaseMask & kOSFLease_SuppressVanillaFootsteps) != 0u) ||
+				(((leaseMask & kOSFLease_YieldFullBodyPose) != 0u) && bus.QueryActiveMovementDrive().active);
+			Audio::Footsteps::SetExternalStepSuppression(extSuppressSteps);
+
+			const auto needsFpDisarm = [&]() noexcept {
+				return rt.firstPersonDirty.load(std::memory_order_acquire) ||
+				       rt.firstPersonActive.load(std::memory_order_relaxed) ||
+				       rt.fpAdaptiveReady.load(std::memory_order_relaxed);
+			};
+
+			if (paused || !inFirstPerson || !canDriveFP) {
+				const bool preserveCarry = !paused && inPCTransition && canDriveFP;
+				if (paused) {
+					Audio::Footsteps::PauseSlideAndCover();
+				}
+				if (needsFpDisarm()) {
+					DisarmFirstPersonOwnership(preserveCarry);
+				} else if (!preserveCarry) {
+					std::scoped_lock l{ rt.stateLock };
+					rt.viewCarry.Clear();
+					rt.capsuleVel.Reset();
+				}
+				return;
+			}
+
+			const auto input = Input::ReadSnapshot();
+			const auto nowNs = Math::NowSteadyNs();
+			const float lastDt = rt.lastFilterDt.load(std::memory_order_relaxed);
+			const bool specialBlocked = ProbeFirstPersonSpecialStateBlocked(player, input, nowNs, lastDt);
+			bool loweredAllowed = false;
+			if (player && loweredFeatureEnabled && !specialBlocked) {
+				const std::uint8_t weaponState = State::WeaponState(*player);
+				if (weaponState != 0u) {
+					const bool nativeAiming = ProbePlayerNativeAiming(player);
+					const bool recentCombatInput =
+						input.lastCombatInputNs != 0ull &&
+						nowNs >= input.lastCombatInputNs &&
+						(nowNs - input.lastCombatInputNs) <= 150'000'000ull;
+					const bool combatInputNow =
+						input.IsHeld(Input::Action::kSecondaryAttack) ||
+						input.IsHeld(Input::Action::kPrimaryAttack) ||
+						input.IsHeld(Input::Action::kMelee) ||
+						input.IsHeld(Input::Action::kAltAttack) ||
+						recentCombatInput ||
+						Audio::Footsteps::IsCombatRaiseEventActive();
+					if (!nativeAiming && !combatInputNow) {
+						const auto posture = ProbePlayerWeaponPosture(player, weaponState, false);
+						loweredAllowed = posture.isWeaponLowered && !posture.combatGraphBusy;
+					}
+				}
+			}
+			rt.fpSpecialStateBlocked.store(specialBlocked, std::memory_order_relaxed);
+			rt.fpWeaponLoweredAllowed.store(loweredAllowed, std::memory_order_relaxed);
+			rt.fpAdaptiveReady.store(true, std::memory_order_release);
 			return;
+		}
+
+		if (rt.firstPersonDirty.load(std::memory_order_acquire) ||
+		    rt.firstPersonActive.load(std::memory_order_relaxed) ||
+		    rt.fpAdaptiveReady.load(std::memory_order_relaxed)) {
+			DisarmFirstPersonOwnership(/*preserveCarry=*/!paused);
 		}
 
 		// UI::PerformInputProcessing runs before PlayerCamera::Update; release free orbit
@@ -136,7 +224,6 @@ namespace OSF::Locomotion::Movement
 		}
 
 		const auto input = Input::ReadSnapshot();
-		const bool paused = (RE::Main::GetSingleton() && RE::Main::GetSingleton()->isGameMenuPaused);
 		const auto osfQuery = State::InterOp::QueryOSFPlaybackOn(player);
 		const auto osfDecision = EvaluateOsfPlayback(
 			osfQuery.flags, osfQuery.hasDetailedFlags, osfQuery.legacyPlaying);
@@ -272,13 +359,26 @@ namespace OSF::Locomotion::Movement
 		rt.math.Reset();
 		rt.gaitResolver.Reset();
 		rt.smoothMover.Reset();
+		rt.fpGaitResolver.Reset();
+		rt.fpReleaseGuard = {};
+		rt.fpMover.Reset();
+		rt.capsuleVel.Reset();
+		rt.viewCarry.Clear();
+		ResetFirstPersonProbeCache();
 		rt.pendingGroundSync.store(0, std::memory_order_release);
 		rt.groundController = 0;
 		rt.groundPosition.Reset();
 		rt.lowered360Ctrl.Reset();
 		rt.was360ActiveIn3P = false;
 		rt.wasSmoothDriving = false;
+		rt.wasFirstPersonDriving = false;
+		rt.fpUninputNativeTicks = 0u;
 		rt.thirdPersonStateDirty.store(false, std::memory_order_release);
+		rt.firstPersonActive.store(false, std::memory_order_relaxed);
+		rt.firstPersonDirty.store(false, std::memory_order_release);
+		rt.fpAdaptiveReady.store(false, std::memory_order_release);
+		rt.fpSpecialStateBlocked.store(false, std::memory_order_relaxed);
+		rt.fpWeaponLoweredAllowed.store(false, std::memory_order_relaxed);
 		rt.active.store(false, std::memory_order_relaxed);
 		rt.combatSmoothActive.store(false, std::memory_order_relaxed);
 		rt.combatAimCatchUpActive.store(false, std::memory_order_relaxed);

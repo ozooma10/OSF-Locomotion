@@ -9,6 +9,7 @@
 #include "Movement/AnimationHandoff.h"
 #include "Movement/DirectionalController.h"
 #include "Movement/DirectionalMath.h"
+#include "Movement/FirstPersonMover.h"
 #include "Movement/GroundPosition.h"
 #include "Movement/MovementHandoff.h"
 #include "Movement/SmoothMover.h"
@@ -136,6 +137,11 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 		std::atomic_bool             combatSmoothActive{ false };
 		std::atomic_bool             combatAimCatchUpActive{ false };
 		std::atomic_bool             thirdPersonStateDirty{ false };
+		std::atomic_bool             firstPersonActive{ false };
+		std::atomic_bool             firstPersonDirty{ false };
+		std::atomic_bool             fpAdaptiveReady{ false };
+		std::atomic_bool             fpSpecialStateBlocked{ false };
+		std::atomic_bool             fpWeaponLoweredAllowed{ false };
 		std::atomic_bool             osfMovementLocked{ false };
 		std::atomic_bool             sneaking{ false };
 		std::atomic_bool             groundMovementLocked{ false };
@@ -151,10 +157,17 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 		GaitSpeedResolver            gaitResolver{};
 		KeyboardReleaseGuard         releaseGuard{};
 		SmoothMover                  smoothMover{};
+		GaitSpeedResolver            fpGaitResolver{};
+		KeyboardReleaseGuard         fpReleaseGuard{};
+		FirstPersonMover             fpMover{};
+		CapsuleVelocityTracker       capsuleVel{};
+		ViewVelocityCarry            viewCarry{};
 		LoweredWeapon360Controller   lowered360Ctrl{};
 		bool                         wasScreenSpaceApplied = false;
 		bool                         was360ActiveIn3P = false;
 		bool                         wasSmoothDriving = false;
+		bool                         wasFirstPersonDriving = false;
+		std::uint8_t                 fpUninputNativeTicks = 0u;
 	};
 
 	[[nodiscard]] DirectionalRuntime& Runtime() noexcept;
@@ -172,8 +185,17 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 		bool                       nativeAiming) noexcept;
 
 	[[nodiscard]] bool IsInThirdPersonCameraNow() noexcept;
+	[[nodiscard]] bool IsInFirstPersonCameraNow() noexcept;
+	[[nodiscard]] bool IsPlayerOnGround(const RE::PlayerCharacter* player) noexcept;
 	[[nodiscard]] bool IsPlayerHolstered(const RE::PlayerCharacter* player, const Input::Snapshot& input) noexcept;
 	[[nodiscard]] bool ProbeHandScannerOpenMainThread() noexcept;
+	[[nodiscard]] bool ProbeFirstPersonSpecialStateBlocked(
+		const RE::PlayerCharacter* player,
+		const Input::Snapshot&     input,
+		std::uint64_t              nowNs,
+		float                      lastDt) noexcept;
+	void ResetFirstPersonProbeCache() noexcept;
+	[[nodiscard]] float FirstPersonStyleScale(Config::FeelPreset preset) noexcept;
 	[[nodiscard]] float ReadPlayerSpeedMultScale(RE::PlayerCharacter* player) noexcept;
 	[[nodiscard]] bool ShouldYieldFacing(
 		bool                       seated,
@@ -189,6 +211,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 
 	void ClearPlayerCharCtrl3DVelFlag(RE::PlayerCharacter* player) noexcept;
 	void DisarmThirdPersonOwnership(void* tpState) noexcept;
+	void DisarmFirstPersonOwnership(bool preserveCarry) noexcept;
 
 	// Hook collection & installation entrypoints implemented by the three hook units.
 	void CollectCameraSteeringHooks(std::vector<REL::IHook*>& out);

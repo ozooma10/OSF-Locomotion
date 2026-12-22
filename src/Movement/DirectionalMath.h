@@ -509,6 +509,7 @@ namespace OSF::Locomotion::Movement
 			return out;
 		}
 
+		void SeedAnalogJogLatched(bool latched) noexcept { m_analogJogLatched = latched; }
 		[[nodiscard]] bool IsAnalogJogLatched() const noexcept { return m_analogJogLatched; }
 
 	private:

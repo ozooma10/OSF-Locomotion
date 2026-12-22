@@ -48,6 +48,29 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 			}
 		};
 
+		[[nodiscard]] bool TryApplyFirstPersonDelta(
+			const RE::PlayerCharacter* player,
+			float                      dt,
+			float*                     dPos,
+			const float*               dRot) noexcept
+		{
+			auto& rt = Runtime();
+			if (!player || !rt.firstPersonActive.load(std::memory_order_relaxed) || !IsInFirstPersonCameraNow()) {
+				return false;
+			}
+			const auto input = Input::ReadSnapshot();
+			if (input.IsHeld(Input::Action::kJump) ||
+			    rt.osfMovementLocked.load(std::memory_order_relaxed) ||
+			    IsExternalMovementYielded()) {
+				return false;
+			}
+			const float actorHeading = Wrap2Pi(player->data.angle.z + dRot[2]);
+			const float cmdVx = rt.cmdVelX.load(std::memory_order_relaxed);
+			const float cmdVy = rt.cmdVelY.load(std::memory_order_relaxed);
+			SmoothMover::WorldDeltaToActorLocal(cmdVx * dt, cmdVy * dt, actorHeading, dPos[0], dPos[1]);
+			return true;
+		}
+
 		struct ArbiterSetDelta
 		{
 			static auto& Original()
@@ -123,6 +146,12 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 								}
 							}
 						}
+					}
+				} else if (move.active && dPos && dRot) {
+					const float dt = std::clamp(rt.lastFilterDt.load(std::memory_order_relaxed), 0.002f, 0.05f);
+					if (TryApplyFirstPersonDelta(RE::PlayerCharacter::GetSingleton(), dt, dPos, dRot)) {
+						move.appliedDelta = true;
+						move.smoothGround = false;
 					}
 				}
 				Original()(arbiter, dPos, dRot);
@@ -239,6 +268,13 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 											cmdVx * dt, cmdVy * dt, actorHeading, dPos[0], dPos[1]);
 									}
 								}
+							}
+						} else if (!move.appliedDelta) {
+							const auto* player = RE::PlayerCharacter::GetSingleton();
+							if (player && actor == static_cast<const void*>(player) &&
+							    TryApplyFirstPersonDelta(player, ResolveCommitDt(deltaTime), dPos, dRot)) {
+								move.smoothGround = false;
+								appliedSmoothThisCall = true;
 							}
 						}
 					}
@@ -389,8 +425,12 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 				const bool combatSmoothActive = !holsteredActive && rt.combatSmoothActive.load(std::memory_order_relaxed);
 				const bool aimCatchUpActive = !holsteredActive && rt.combatAimCatchUpActive.load(std::memory_order_relaxed);
 				const bool inThirdPerson = IsInThirdPersonCameraNow();
+				const bool inFirstPerson = !inThirdPerson && IsInFirstPersonCameraNow();
+				const bool fpAdaptiveReady = inFirstPerson && rt.fpAdaptiveReady.load(std::memory_order_acquire);
 
-				if (!extDrive.active && ((!holsteredActive && !combatSmoothActive && !aimCatchUpActive) || !inThirdPerson)) {
+				if (!extDrive.active && !fpAdaptiveReady &&
+				    ((!holsteredActive && !combatSmoothActive && !aimCatchUpActive) || !inThirdPerson)) {
+					rt.firstPersonActive.store(false, std::memory_order_relaxed);
 					rt.lastFilterDt.store(deltaTime, std::memory_order_relaxed);
 					return;
 				}
@@ -430,14 +470,170 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 					{
 						std::scoped_lock l{ rt.stateLock };
 						rt.smoothMover.SyncFromActual(player->data.location.x, player->data.location.y, seedVx, seedVy);
+						rt.fpMover.SyncFromActual(player->data.location.x, player->data.location.y, seedVx, seedVy);
+						rt.viewCarry.Clear();
 						rt.wasSmoothDriving = false;
+						rt.wasFirstPersonDriving = false;
+						rt.fpUninputNativeTicks = 0u;
 					}
+					rt.firstPersonActive.store(false, std::memory_order_relaxed);
 					rt.cmdVelX.store(seedVx, std::memory_order_relaxed);
 					rt.cmdVelY.store(seedVy, std::memory_order_relaxed);
 					rt.movement.PublishExternalDriveTick(deltaTime);
 					return;
 				}
+
+				if (fpAdaptiveReady) {
+					const float capX = player->data.location.x;
+					const float capY = player->data.location.y;
+					const bool paused = (RE::Main::GetSingleton() && RE::Main::GetSingleton()->isGameMenuPaused);
+					const std::uint8_t weaponState = State::WeaponState(*player);
+					const bool weaponDrawnNow = weaponState != 0u;
+					const bool sneaking = rt.sneaking.load(std::memory_order_relaxed);
+					const bool nativeSprinting = State::IsSprinting(*player);
+					const auto surface = bus.QuerySurfaceModifier().motion;
+					const float rawSpeedMultScale = ReadPlayerSpeedMultScale(player);
+					const auto settings = rt.movement.Settings();
+					const bool canDriveFP = rt.movement.CanDriveFirstPerson(State::InterOp::GameplayReady());
+					const bool enableLowered = settings && settings->profile.enableLoweredWeapon360;
+					const bool isAiming = weaponDrawnNow &&
+					                      (ProbePlayerNativeAiming(player) || input.IsHeld(Input::Action::kSecondaryAttack));
+					const bool combatBusy = weaponDrawnNow &&
+					                        (input.IsHeld(Input::Action::kPrimaryAttack) ||
+					                         input.IsHeld(Input::Action::kMelee) ||
+					                         input.IsHeld(Input::Action::kAltAttack));
+
+					const bool fpGateAllowed = EvaluateFirstPersonGate({
+						.canDriveAdaptive = canDriveFP,
+						.inFirstPerson = true,
+						.paused = paused,
+						.externalDriveActive = false,
+						.externalMovementYielded = IsExternalMovementYielded(),
+						.osfBlocksLocomotion = osfDecision.blocksLocomotion,
+						.osfMovementLocked = osfMoveLocked,
+						.jumpHeld = input.IsHeld(Input::Action::kJump),
+						.onGround = IsPlayerOnGround(player),
+						.seated = State::IsSittingOrSleeping(*player),
+						.paralyzed = player->IsParalyzed(),
+						.scannerOpen = camera.scannerOpen,
+						.specialStateBlocked = rt.fpSpecialStateBlocked.load(std::memory_order_relaxed),
+						.weaponState = weaponState,
+						.drawHeld = input.IsHeld(Input::Action::kDraw),
+						.enableLoweredWeapon360 = enableLowered,
+						.isWeaponLowered = rt.fpWeaponLoweredAllowed.load(std::memory_order_relaxed),
+						.isAiming = isAiming,
+						.combatBusy = combatBusy,
+					}) && (rawSpeedMultScale > 0.01f);
+
+					const auto teleportCarry = bus.QueryTeleportCarry(fpGateAllowed);
+					const auto pendingExitVel = fpGateAllowed
+						? bus.ConsumePendingExitVelocity()
+						: API::ExitVelocitySnapshot{};
+					const auto nowNs = Math::NowSteadyNs();
+					const auto key = fpGateAllowed ? input.held.buttons.ReleaseId() : std::uint16_t{ 0 };
+					const bool confirmedNeutral = fpGateAllowed && key && vanillaOutSpeed == 0.0f &&
+					                              ConfirmKeyboardRelease(input.held.buttons);
+
+					std::scoped_lock l{ rt.stateLock };
+					rt.capsuleVel.Observe(capX, capY, deltaTime, teleportCarry.active);
+					const auto activeSettings = rt.movement.Settings();
+					if (!fpGateAllowed || !activeSettings) {
+						rt.fpMover.SyncFromActual(capX, capY, rt.capsuleVel.VelX(), rt.capsuleVel.VelY());
+						rt.wasFirstPersonDriving = false;
+						rt.fpUninputNativeTicks = 0u;
+						rt.firstPersonActive.store(false, std::memory_order_relaxed);
+						rt.movement.PublishYieldedTick(deltaTime);
+						return;
+					}
+
+					const auto& feel = activeSettings->profile;
+					const bool earlyRelease = rt.fpReleaseGuard.Update(key, vanillaOutSpeed,
+						rt.wasFirstPersonDriving && rt.fpMover.Speed() > 0.0f, confirmedNeutral);
+					if (earlyRelease) {
+						input.moveX = input.moveY = 0.0f;
+					}
+					const float effectiveInputMag = earlyRelease ? 0.0f : inputMag;
+
+					// Yield cleanly to Starfield auto-move or scripted player walks when no live
+					// movement key/stick is held while the engine is still requesting speed.
+					if (!HasActiveMoveInput(effectiveInputMag) && vanillaOutSpeed > 0.05f) {
+						if (!rt.wasFirstPersonDriving || ++rt.fpUninputNativeTicks >= 3u) {
+							rt.fpMover.SyncFromActual(capX, capY, rt.capsuleVel.VelX(), rt.capsuleVel.VelY());
+							rt.wasFirstPersonDriving = false;
+							rt.firstPersonActive.store(false, std::memory_order_relaxed);
+							rt.movement.PublishYieldedTick(deltaTime);
+							return;
+						}
+					} else {
+						rt.fpUninputNativeTicks = 0u;
+					}
+
+					if (!rt.wasFirstPersonDriving) {
+						if (const auto carry = rt.viewCarry.Consume(nowNs, Perspective::kFirstPerson, capX, capY)) {
+							rt.fpMover.SyncFromActual(capX, capY, carry->velX, carry->velY);
+							rt.fpGaitResolver.SeedAnalogJogLatched(carry->analogJogLatched);
+						} else {
+							rt.fpMover.SyncFromActual(capX, capY, rt.capsuleVel.VelX(), rt.capsuleVel.VelY());
+						}
+					} else {
+						rt.fpMover.ObserveCapsulePosition(capX, capY, deltaTime, teleportCarry.active);
+					}
+					if (pendingExitVel.hasVelocity) {
+						rt.fpMover.SeedVelocity(pendingExitVel.velX, pendingExitVel.velY);
+					}
+					if (teleportCarry.hasVelocity) {
+						rt.fpMover.SeedVelocity(teleportCarry.velX, teleportCarry.velY);
+					}
+
+					// First person faces the view direction, so sprinting is strictly forward-gated
+					// by Starfield's live sprint state rather than raw Shift+S input.
+					const auto gaitOut = rt.fpGaitResolver.Resolve({
+						.inputMag = effectiveInputMag,
+						.usingGamepadStick = input.usingGamepadStick,
+						.sprinting = nativeSprinting && (input.moveY > 0.10f),
+						.sneaking = sneaking,
+						.holstered = !weaponDrawnNow,
+						.vanillaOutSpeed = vanillaOutSpeed,
+						.speedScale = rawSpeedMultScale,
+						.surface = surface,
+						.walkSpeedMps = feel.mover.walkSpeedMps,
+						.crouchSpeedMps = feel.mover.crouchSpeedMps,
+						.crouchWalkSpeedMps = feel.mover.crouchWalkSpeedMps,
+						.jogSpeedMps = feel.mover.jogSpeedMps,
+						.sprintSpeedMps = feel.mover.sprintSpeedMps,
+					});
+
+					const auto fpCfg = FirstPersonMover::Config::FromFeel(
+						FirstPersonStyleScale(feel.preset),
+						feel.mover.response,
+						feel.mover.jogSpeedMps,
+						surface);
+					const auto fpOut = rt.fpMover.Step(
+						input.moveX, input.moveY,
+						actorHeading,
+						gaitOut.targetSpeedMps,
+						gaitOut.movementLocked,
+						gaitOut.effectiveSpeedScale,
+						deltaTime,
+						fpCfg);
+
+					const bool activeCmd = !gaitOut.movementLocked &&
+					                       (HasActiveMoveInput(effectiveInputMag) || fpOut.speed > 0.0f) &&
+					                       std::isfinite(fpOut.velX) && std::isfinite(fpOut.velY);
+					rt.wasFirstPersonDriving = activeCmd;
+					rt.firstPersonDirty.store(true, std::memory_order_release);
+					rt.cmdVelX.store(fpOut.velX, std::memory_order_relaxed);
+					rt.cmdVelY.store(fpOut.velY, std::memory_order_relaxed);
+					rt.firstPersonActive.store(activeCmd, std::memory_order_relaxed);
+					if (activeCmd) {
+						rt.viewCarry.Record(nowNs, Perspective::kFirstPerson,
+							fpOut.velX, fpOut.velY, capX, capY, rt.fpGaitResolver.IsAnalogJogLatched());
+					}
+					rt.movement.PublishYieldedTick(deltaTime);
+					return;
+				}
 				if ((!holsteredActive && !combatSmoothActive && !aimCatchUpActive) || !inThirdPerson) {
+					rt.firstPersonActive.store(false, std::memory_order_relaxed);
 					rt.movement.PublishYieldedTick(deltaTime);
 					return;
 				}
@@ -491,6 +687,17 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 					if (earlyRelease) {
 						input.moveX = input.moveY = 0.0f;
 					}
+					const float capX = player->data.location.x;
+					const float capY = player->data.location.y;
+					const auto nowNs = Math::NowSteadyNs();
+					std::optional<ViewVelocityCarry::Sample> viewCarrySample;
+					if (smoothAllowed && !rt.wasSmoothDriving) {
+						viewCarrySample = rt.viewCarry.Consume(nowNs, Perspective::kThirdPerson, capX, capY);
+						if (viewCarrySample) {
+							rt.gaitResolver.SeedAnalogJogLatched(viewCarrySample->analogJogLatched);
+						}
+					}
+
 					gaitOut = rt.gaitResolver.Resolve({
 						.inputMag = earlyRelease ? 0.0f : inputMag,
 						.usingGamepadStick = input.usingGamepadStick,
@@ -507,14 +714,15 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 						.sprintSpeedMps = feel.mover.sprintSpeedMps,
 					});
 
-					const float capX = player->data.location.x;
-					const float capY = player->data.location.y;
-
 					if (smoothAllowed) {
 						const auto teleportCarry = bus.QueryTeleportCarry(true);
 						const auto pendingExitVel = bus.ConsumePendingExitVelocity();
 						if (!rt.wasSmoothDriving) {
-							rt.smoothMover.SyncFromActual(capX, capY, measuredVx, measuredVy);
+							if (viewCarrySample) {
+								rt.smoothMover.SyncFromActual(capX, capY, viewCarrySample->velX, viewCarrySample->velY);
+							} else {
+								rt.smoothMover.SyncFromActual(capX, capY, measuredVx, measuredVy);
+							}
 						} else {
 							rt.smoothMover.ObserveCapsulePosition(capX, capY, deltaTime, teleportCarry.active);
 						}
@@ -587,6 +795,8 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 					}
 
 					if (smoothAllowed && std::isfinite(smoothOut.velX) && std::isfinite(smoothOut.velY)) {
+						rt.viewCarry.Record(nowNs, Perspective::kThirdPerson,
+							smoothOut.velX, smoothOut.velY, capX, capY, rt.gaitResolver.IsAnalogJogLatched());
 						sample.hasVelocity = true;
 						sample.braking = earlyRelease || (inputMag <= 0.08f && smoothOut.speed > 0.08f);
 						sample.velX = smoothOut.velX;
