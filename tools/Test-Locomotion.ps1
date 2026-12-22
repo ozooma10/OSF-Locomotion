@@ -25,7 +25,7 @@
 [CmdletBinding()]
 param(
     [switch]$Interactive,
-    [ValidateSet('Vanilla','Natural','Responsive','Snappy','Weighted')]
+    [ValidateSet('Vanilla','Natural','Snappy','Weighted')]
     [string]$MeasureFeel,
     [ValidateSet('Lateral','Recovery','Gym','Parkour','Neon','Settings','MenuResume')]
     [string]$ReviewRoute,
@@ -61,8 +61,6 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-# Older automation still supplies the previous name.
-if ($MeasureFeel -eq 'Responsive') { $MeasureFeel = 'Natural' }
 if ($Powers -and (!$Packed -or $Workbench -or $Stress -or $Combat -or $Wall -or $SprintCurves -or $WithAnimation -or $MeasureFeel -or $FeelArchive)) {
     throw 'Use -Powers with the standalone packed release.'
 }
@@ -524,9 +522,7 @@ try {
         $ini = Join-Path $target 'OSF Locomotion.ini'
         $presetText = [IO.File]::ReadAllText($ini)
         if ($MeasureFeel) {
-            # Archived plugins may only recognize the old INI spelling.
-            $iniStyle = if ($FeelArchive -and $MeasureFeel -eq 'Natural') { 'Responsive' } else { $MeasureFeel }
-            $presetText = $presetText -replace '(?m)^Preset\s*=\s*\w+', "Preset = $iniStyle"
+            $presetText = $presetText -replace '(?m)^Preset\s*=\s*\w+', "Preset = $MeasureFeel"
         }
         if ($SpeedProfile) {
             $selectedProfile = @('Matched','FastSprint','Vanilla','Custom') -eq $SpeedProfile | Select-Object -First 1
@@ -720,7 +716,7 @@ try {
         Get-Content -LiteralPath $log | Where-Object { $_ -match '\[Config\].*-> Preset=' } |
             Set-Content -LiteralPath $banner -Encoding utf8
         $selected = & python (Join-Path $profileDir 'speed_profile.py') (Join-Path $script:Run.path 'OSF Locomotion.ini') $banner Natural
-        if ($LASTEXITCODE -ne 0 -or -not $selected -or $selected -eq 'Legacy' -or ($SpeedProfile -and $selected -ne $SpeedProfile)) {
+        if ($LASTEXITCODE -ne 0 -or -not $selected -or ($SpeedProfile -and $selected -ne $SpeedProfile)) {
             throw '[blocked] Unexpected workbench preset, speed profile or movement settings.'
         }
         $script:Run.speedProfile = $selected

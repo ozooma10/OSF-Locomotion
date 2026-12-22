@@ -41,7 +41,7 @@ namespace OSF::Locomotion::Animation
 	namespace
 	{
 		inline constexpr char          kOzzCacheMagic[4] = { 'O', 'Z', 'Z', 'C' };
-		inline constexpr std::uint32_t kOzzCacheVersion = 5u;
+		inline constexpr std::uint32_t kOzzCacheVersion = 1u;
 
 		struct OzzCacheHeader
 		{

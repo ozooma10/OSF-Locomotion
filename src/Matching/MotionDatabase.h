@@ -1,6 +1,6 @@
 #pragma once
 
-// Engine-free binary v1/v2/v3 Motion-Matching Database (.mmdb) reader.
+// Engine-free binary v1 Motion-Matching Database (.mmdb) reader.
 // Matches OSF Locomotion/tools/retarget_gasp/retarget_starfield.py byte-for-byte.
 
 #include <algorithm>
@@ -17,11 +17,7 @@
 namespace OSF::Locomotion::Matching
 {
 	inline constexpr char          kMmdbMagic[4] = { 'M', 'M', 'D', 'B' };
-	inline constexpr std::uint32_t kMmdbVersionV1 = 1;
-	inline constexpr std::uint32_t kMmdbVersionV2 = 2;
-	inline constexpr std::uint32_t kMmdbVersion = 3;
-	inline constexpr std::uint32_t kMmdbFrameStrideV1 = 140;
-	inline constexpr std::uint32_t kMmdbFrameStrideV2 = 148;
+	inline constexpr std::uint32_t kMmdbVersion = 1;
 	inline constexpr std::uint32_t kMmdbTrajSamples = 5;  // (-0.2, +0.2, +0.4, +0.6, +1.0)s
 
 	struct MmdbHeader
@@ -66,7 +62,7 @@ namespace OSF::Locomotion::Matching
 		float rootYawRate = 0.0f;
 		float contactL = 0.0f;
 		float contactR = 0.0f;
-		// UE 5.8 authored per-frame curves (mmdb v2/v3; default 1.0 / 0.0 when loading legacy v1):
+		// UE 5.8 authored per-frame curves:
 		float enableWarping = 1.0f;
 		float disableAdditiveLeans = 0.0f;
 	};
@@ -832,17 +828,11 @@ namespace OSF::Locomotion::Matching
 				outError = "truncated mmdb header";
 				return false;
 			}
-			const bool isV1 = (hdr.version == kMmdbVersionV1);
-			const bool isV2 = (hdr.version == kMmdbVersionV2);
-			const bool isV3 = (hdr.version == kMmdbVersion);
-			if (std::memcmp(hdr.magic, kMmdbMagic, 4) != 0 || (!isV1 && !isV2 && !isV3)) {
+			if (std::memcmp(hdr.magic, kMmdbMagic, 4) != 0 || hdr.version != kMmdbVersion) {
 				outError = "invalid mmdb magic or version";
 				return false;
 			}
-			const std::uint32_t expectedStride = isV3
-				? static_cast<std::uint32_t>(sizeof(MmdbFrame))
-				: (isV2 ? kMmdbFrameStrideV2 : kMmdbFrameStrideV1);
-			if (hdr.frameStrideBytes != expectedStride) {
+			if (hdr.frameStrideBytes != sizeof(MmdbFrame)) {
 				outError = "unexpected mmdb frame stride";
 				return false;
 			}
@@ -866,56 +856,10 @@ namespace OSF::Locomotion::Matching
 			}
 
 			frames.resize(hdr.totalFrameCount);
-			if (isV3) {
-				if (!in.read(reinterpret_cast<char*>(frames.data()),
-						static_cast<std::streamsize>(frames.size() * sizeof(MmdbFrame)))) {
-					outError = "truncated mmdb v3 frame table";
-					return false;
-				}
-			} else {
-				struct MmdbFrameLegacy
-				{
-					float lFootLocal[3]{};
-					float rFootLocal[3]{};
-					float lFootVel[3]{};
-					float rFootVel[3]{};
-					float hipsVel[3]{};
-					float trajPosXY[4][2]{};
-					float trajDirXY[4][2]{};
-					float rootSpeedXY = 0.0f;
-					float rootYawRate = 0.0f;
-					float contactL = 0.0f;
-					float contactR = 0.0f;
-					float enableWarping = 1.0f;
-					float disableAdditiveLeans = 0.0f;
-				};
-				static_assert(sizeof(MmdbFrameLegacy) == kMmdbFrameStrideV2);
-				for (std::uint32_t f = 0; f < hdr.totalFrameCount; ++f) {
-					MmdbFrameLegacy leg{};
-					if (!in.read(reinterpret_cast<char*>(&leg), expectedStride)) {
-						outError = "truncated legacy mmdb frame table";
-						return false;
-					}
-					auto& dst = frames[f];
-					std::memcpy(dst.lFootLocal, leg.lFootLocal, sizeof(leg.lFootLocal));
-					std::memcpy(dst.rFootLocal, leg.rFootLocal, sizeof(leg.rFootLocal));
-					std::memcpy(dst.lFootVel, leg.lFootVel, sizeof(leg.lFootVel));
-					std::memcpy(dst.rFootVel, leg.rFootVel, sizeof(leg.rFootVel));
-					std::memcpy(dst.hipsVel, leg.hipsVel, sizeof(leg.hipsVel));
-					std::memcpy(dst.trajPosXY, leg.trajPosXY, sizeof(leg.trajPosXY));
-					std::memcpy(dst.trajDirXY, leg.trajDirXY, sizeof(leg.trajDirXY));
-					// Extrapolate +1.0s sample from (+0.4s -> +0.6s) when loading legacy v1/v2 databases.
-					dst.trajPosXY[4][0] = leg.trajPosXY[3][0] + 2.0f * (leg.trajPosXY[3][0] - leg.trajPosXY[2][0]);
-					dst.trajPosXY[4][1] = leg.trajPosXY[3][1] + 2.0f * (leg.trajPosXY[3][1] - leg.trajPosXY[2][1]);
-					dst.trajDirXY[4][0] = leg.trajDirXY[3][0];
-					dst.trajDirXY[4][1] = leg.trajDirXY[3][1];
-					dst.rootSpeedXY = leg.rootSpeedXY;
-					dst.rootYawRate = leg.rootYawRate;
-					dst.contactL = leg.contactL;
-					dst.contactR = leg.contactR;
-					dst.enableWarping = isV2 ? leg.enableWarping : 1.0f;
-					dst.disableAdditiveLeans = isV2 ? leg.disableAdditiveLeans : 0.0f;
-				}
+			if (!in.read(reinterpret_cast<char*>(frames.data()),
+					static_cast<std::streamsize>(frames.size() * sizeof(MmdbFrame)))) {
+				outError = "truncated mmdb frame table";
+				return false;
 			}
 
 			clips.reserve(hdr.clipCount);

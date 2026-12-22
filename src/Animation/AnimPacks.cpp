@@ -4,7 +4,6 @@
 #include <bit>
 #include <charconv>
 #include <map>
-#include <numeric>
 #include <set>
 
 namespace OSF::Locomotion::Animation
@@ -35,7 +34,7 @@ namespace OSF::Locomotion::Animation
 			const auto& c = set.rule.when;
 			return (c.spacesuit != ConditionTest::Ignore) + (c.lowGravity != ConditionTest::Ignore) +
 				(c.weaponDrawn != ConditionTest::Ignore) + (c.equippedWeapon[0] != 0) +
-				!set.surface.View().empty();
+				!set.rule.surface.View().empty();
 		}
 
 		bool DecodeConditions(AnimSet& set)
@@ -46,7 +45,6 @@ namespace OSF::Locomotion::Animation
 				c.equippedWeapon[sizeof(c.equippedWeapon) - 1]) return false;
 			const std::string_view key(c.equippedWeapon);
 			if (key.empty() || key == "any" || key == "none") return true;
-			// The type: namespace cannot be mistaken for a plugin key by v2 readers.
 			if (key.starts_with("type:")) {
 				for (std::size_t i = 1; i < kWeaponTypes.size(); ++i) {
 					if (key.substr(5) == kWeaponTypes[i]) {
@@ -75,7 +73,7 @@ namespace OSF::Locomotion::Animation
 			const auto& c = set.rule.when;
 			if (!matches(c.spacesuit, state.spacesuit) || !matches(c.lowGravity, state.lowGravity) ||
 				!matches(c.weaponDrawn, state.weaponDrawn) ||
-				(!set.surface.View().empty() && set.surface.View() != state.surface)) return false;
+				(!set.rule.surface.View().empty() && set.rule.surface.View() != state.surface)) return false;
 			if (!c.equippedWeapon[0]) return true;
 			if (state.weapon == kUnknownWeapon) return false;
 			if (set.weaponType != WeaponType::Unknown) return state.weapon != 0 && set.weaponType == state.weaponType;
@@ -83,8 +81,6 @@ namespace OSF::Locomotion::Animation
 			return (std::string_view(c.equippedWeapon) == "any") == (state.weapon != 0);
 		}
 
-		// Normalize v1 and v2 to one set. v3 and later store an explicit index
-		// list, allowing different sets to target the same slot.
 		bool ReadSets(const AddonHeader& header, std::span<const std::byte>& data, std::vector<AnimSet>& sets)
 		{
 			auto read = [&](auto& value) {
@@ -93,14 +89,6 @@ namespace OSF::Locomotion::Animation
 				data = data.subspan(sizeof(value));
 				return true;
 			};
-			if (header.version < 3) {
-				auto& set = sets.emplace_back();
-				set.rule = { header.audience, header.priority, {}, header.count };
-				set.indices.resize(header.count);
-				std::iota(set.indices.begin(), set.indices.end(), 0u);
-				return header.version == 1 ||
-					(read(set.rule.when) && Specificity(set) && DecodeConditions(set));
-			}
 
 			std::uint32_t count = 0;
 			if (!read(count) || !count || count > kMaxAddonSets) return false;
@@ -108,12 +96,10 @@ namespace OSF::Locomotion::Animation
 			for (auto& set : sets) {
 				auto& rule = set.rule;
 				if (!read(rule)) return false;
-				if (header.version == 5) {
-					std::array<char, 64> name{};
-					if (!read(name) || name.back()) return false;
-					if (name[0] && !set.surface.Assign(name.data())) return false;
-					if (set.surface.bytes != name) return false;  // canonical, zero-padded
-				}
+				if (rule.surface.bytes.back()) return false;
+				SurfaceKey canonical{};
+				if (rule.surface.bytes[0] && !canonical.Assign(rule.surface.bytes.data())) return false;
+				if (canonical.bytes != rule.surface.bytes) return false;  // canonical, zero-padded
 				if (rule.audience > Audience::Female || !DecodeConditions(set) ||
 					!rule.count || rule.count > header.count ||
 					rule.count > std::size(kHolstered) + std::size(kCombat)) return false;
@@ -187,16 +173,12 @@ namespace OSF::Locomotion::Animation
 			return false;
 		}
 		std::memcpy(&header, file.Data(), sizeof(header));
-		if (!std::memcmp(header.magic, "OSFA", 4) && header.version == 4) {
-			error = "experimental OSFA v4 retired, rebuild using a named surface selector";
-			return false;
-		}
 		const auto* hashStart = file.Data() + sizeof(header.checksum);
-		if (std::memcmp(header.magic, "OSFA", 4) || header.version < 1 || header.version > 5 || header.audience > Audience::Female ||
-		    !header.count || header.count > (header.version >= 3 ? kMaxAddonClips : std::size(kHolstered) + std::size(kCombat)) ||
+		if (std::memcmp(header.magic, "OSFA", 4) || header.version != 1 ||
+		    !header.count || header.count > kMaxAddonClips ||
 		    !header.frames || header.frames > 1'000'000 || header.id[63] || !ValidId(header.id) ||
 		    header.checksum != FastHash64(hashStart, file.Size() - sizeof(header.checksum))) {
-			error = "invalid OSFA header, ID, audience or checksum";
+			error = "invalid OSFA header, ID or checksum";
 			return false;
 		}
 		const auto tableSize = header.count * sizeof(AddonClip);
@@ -351,7 +333,7 @@ namespace OSF::Locomotion::Animation
 					weapons.insert(kOtherWeapon);
 				}
 				if (Specificity(set)) weapons.insert(kUnknownWeapon);
-				if (!set.surface.View().empty()) surfaces.insert(set.surface.View());
+				if (!set.rule.surface.View().empty()) surfaces.insert(set.rule.surface.View());
 				candidates.push_back({ &pack, &set });
 			}
 			if (candidates.size() != before) report.loaded.push_back(pack.id);

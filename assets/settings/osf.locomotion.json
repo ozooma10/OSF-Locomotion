@@ -35,11 +35,11 @@
         "type": "enum",
         "label": "Movement style",
         "hint": "Snappy gives you tight turns and short stops. Natural follows the stride and turn timing of the animations. Weighted builds speed gradually, turns wider and takes longer to stop.",
-        "default": "responsive",
+        "default": "natural",
         "options": {
           "snappy": "Snappy",
-          "responsive": "Natural",
-          "smooth": "Weighted"
+          "natural": "Natural",
+          "weighted": "Weighted"
         },
         "visibleWhen": {
           "locomotion.enabled": true

@@ -20,19 +20,18 @@ class WorkbenchTest(unittest.TestCase):
         from pathlib import Path
         with tempfile.TemporaryDirectory() as directory:
             folder = Path(directory)
-            self.assertEqual(workbench_profile(folder, False), ('Legacy', 5.98))
             with self.assertRaises(Missing):
-                workbench_profile(folder, True)
+                workbench_profile(folder)
             ini = folder / 'OSF Locomotion.ini'
             ini.write_text('[General]\nPreset = Natural\nSpeedProfile = FastSprint\n')
             with self.assertRaises(Missing):
-                workbench_profile(folder, False)
+                workbench_profile(folder)
             (folder / 'speed-profile.log').write_text(
                 '[Config] Loaded -> Preset=Natural Speed=Fast Sprint (1.69/3.83/7.75m/s) | MM=ON Directional360=ON')
-            self.assertEqual(workbench_profile(folder, True), ('FastSprint', 7.75))
+            self.assertEqual(workbench_profile(folder), ('FastSprint', 7.75))
             ini.write_text('[General]\nPreset = Natural\nSpeedProfile = Matched\n')
             with self.assertRaises(ValueError):
-                workbench_profile(folder, True)
+                workbench_profile(folder)
 
     def test_pack_clip_names_are_bounded_to_the_first_section(self):
         import struct
@@ -40,7 +39,7 @@ class WorkbenchTest(unittest.TestCase):
         from pathlib import Path
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory)/'Locomotion.ozzpack'
-            db = struct.pack('<4sII12x64s80x', b'MMDB', 3, 1, b'Idle')
+            db = struct.pack('<4sII12x64s80x', b'MMDB', 1, 1, b'Idle')
             header = struct.pack('<Q4sI6I', 0, b'OSFL', 1, len(db), 1, 1, 1, 1, 1)
             path.write_bytes(header + db + bytes(5))
             self.assertEqual(clip_names(path), ['Idle'])
@@ -96,11 +95,11 @@ class WorkbenchTest(unittest.TestCase):
 
     def test_controller_gap_and_zero_input_are_independent(self):
         prev, first = sample(0), sample(1, speed=0)
-        prev.update(cmd_vel_x=2.4, cmd_vel_y=3.2, ctrl_qpc=3, world_step_dt=1/60,
-                    world_remainder_s=.01, log_x=.024, log_y=.032)
-        first.update(frame=1, movement_locked=1, filter_qpc=4, commit_qpc=5, ctrl_qpc=6,
+        prev.update(ctrl_interpolated=1, cmd_vel_x=2.4, cmd_vel_y=3.2, ctrl_qpc=3, world_step_dt=.02,
+                    world_remainder_s=.01, log_x=-.024, log_y=-.032)
+        first.update(frame=1, movement_locked=1, filter_qpc=4, commit_qpc=5, ctrl_qpc=6, ctrl_interpolated=1,
                      ctrl_input_x=0, ctrl_input_y=0, ctrl_desired_x=0, ctrl_desired_y=0,
-                     actor_before_x=.024, actor_before_y=.032, ctrl_before_x=0, ctrl_before_y=0,
+                     actor_before_x=-.024, actor_before_y=-.032, ctrl_before_x=0, ctrl_before_y=0,
                      ctrl_after_x=0, ctrl_after_y=0, log_x=0, log_y=0, cap_y=0)
         rows = [prev, first]
         state, detail = controller_lock(rows)

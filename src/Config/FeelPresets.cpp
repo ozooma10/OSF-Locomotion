@@ -97,7 +97,7 @@ namespace OSF::Locomotion::Config
 	void FeelProfile::ApplySpeedProfile() noexcept
 	{
 		const bool custom = speedProfile == SpeedProfile::kCustom;
-		walkSpeedMps = custom ? customSpeeds.walk : walkSpeedOverrideMps.value_or(SpeedProfileWalkMps(speedProfile));
+		walkSpeedMps = custom ? customSpeeds.walk : SpeedProfileWalkMps(speedProfile);
 		mover.walkSpeedMps = walkSpeedMps;
 		mover.jogSpeedMps = custom ? customSpeeds.jog : SpeedProfileJogMps(speedProfile);
 		mover.sprintSpeedMps = custom ? customSpeeds.sprint : SpeedProfileSprintMps(speedProfile);
@@ -107,7 +107,6 @@ namespace OSF::Locomotion::Config
 			const float scale = std::min(1.0f, mover.jogSpeedMps / Movement::kJogSpeedMps);
 			mover.stopLinearDecelMps2 = mover.stopMinDecelMps2 = std::lerp(10.4f, 14.5f, jog) * scale;
 		} else if (speedScaling.scaleStraightLaunchAccel && mover.straightLaunch) {
-			// An INI walk override retains the named profile's original launch.
 			// Outside the measured range use the nearest launch tuning.
 			const float walk = custom ? std::clamp((Movement::kWalkSpeedMps - customSpeeds.walk) /
 				(Movement::kWalkSpeedMps - Movement::kVanillaWalkSpeedMps), 0.0f, 1.0f) : jog;

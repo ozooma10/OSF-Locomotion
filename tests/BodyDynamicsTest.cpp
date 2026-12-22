@@ -454,7 +454,7 @@ namespace
 		EXPECT(airOut.blendAlpha < 0.01f);
 		EXPECT(!airOut.IsNonZero());
 
-		// 3. INI [Tuning] parsing for SlopePostureScale / PelvisDynamicsScale (and graceful ignore of removed legacy keys).
+		// 3. INI [Tuning] parsing for SlopePostureScale / PelvisDynamicsScale (ignoring unknown keys).
 		Config::FeelProfile prof{};
 		const std::string iniText = R"(
 [General]

@@ -50,16 +50,6 @@ namespace OSF::Locomotion::Config
 			else return false;
 			return true;
 		}
-
-		bool ReadWalkSpeed(const std::string& value, std::optional<float>& out) noexcept
-		{
-			// An explicit zero selects automatic speed even if [General] sets a speed.
-			float speed{};
-			if (value == "auto" || value == "default") out = 0.0f;
-			else if (ParseFloat(value, speed)) out = speed <= 0.0f ? 0.0f : std::clamp(speed, 1.00f, 2.60f);
-			else return false;
-			return true;
-		}
 	}
 
 	Preferences ParsePreferences(const std::string& text, IniIssues& issues)
@@ -67,7 +57,6 @@ namespace OSF::Locomotion::Config
 		Preferences prefs{};
 		auto& options = prefs.options;
 		auto& tuning = prefs.tuning;
-		std::optional<float> tuningWalkSpeed;
 		std::istringstream input(text);
 		std::string section;
 		std::string line;
@@ -88,31 +77,31 @@ namespace OSF::Locomotion::Config
 				if (key == "enabled") {
 					if (!ReadBool(value, options.enabled)) issues.general = true;
 				} else if (key == "preset") {
-					if (value == "snappy" || value == "crisp" || value == "arcade" || value == "2") {
+					if (value == "snappy") {
 						options.preset = FeelPreset::kSnappy;
-					} else if (value == "natural" || value == "responsive" || value == "balanced" || value == "1") {
+					} else if (value == "natural") {
 						options.preset = FeelPreset::kNatural;
-					} else if (value == "weighted" || value == "smooth" || value == "ue5" || value == "0") {
-						options.preset = FeelPreset::kSmooth;
+					} else if (value == "weighted") {
+						options.preset = FeelPreset::kWeighted;
 					} else {
 						issues.general = true;
 					}
-				} else if (key == "speedprofile" || key == "movementspeed") {
+				} else if (key == "speedprofile") {
 					if (value == "custom") {
 						options.speedProfile = SpeedProfile::kCustom;
-					} else if (value == "vanilla" || value == "2") {
+					} else if (value == "vanilla") {
 						options.speedProfile = SpeedProfile::kVanilla;
-					} else if (value == "fastsprint" || value == "fast sprint" || value == "fast_sprint" || value == "1") {
+					} else if (value == "fastsprint" || value == "fast sprint") {
 						options.speedProfile = SpeedProfile::kFastSprint;
-					} else if (value == "matched" || value == "mocap" || value == "gasp" || value == "0") {
+					} else if (value == "matched") {
 						options.speedProfile = SpeedProfile::kMatched;
 					} else {
 						issues.general = true;
 					}
 				} else if (key == "firstpersonmovement") {
-					if (value == "adaptive" || value == "1") {
+					if (value == "adaptive") {
 						options.firstPersonMode = FirstPersonMode::kAdaptive;
-					} else if (value == "vanilla" || value == "0") {
+					} else if (value == "vanilla") {
 						options.firstPersonMode = FirstPersonMode::kVanilla;
 					} else {
 						issues.general = true;
@@ -125,8 +114,6 @@ namespace OSF::Locomotion::Config
 					if (!ReadBool(value, options.enableLoweredWeapon360)) issues.general = true;
 				} else if (key == "combatlocomotion") {
 					if (!ReadBool(value, options.enableCombatLocomotion)) issues.general = true;
-				} else if (key == "walkspeedmps") {
-					if (!ReadWalkSpeed(value, options.walkSpeedOverrideMps)) issues.general = true;
 				} else if (key == "armcarriagedeg") {
 					float degrees{};
 					if (ParseFloat(value, degrees)) options.armCarriageDeg = std::clamp(degrees, -6.0f, 6.0f);
@@ -166,10 +153,6 @@ namespace OSF::Locomotion::Config
 			}
 
 			if (section != "tuning") continue;
-			if (key == "walkspeedmps") {
-				if (!ReadWalkSpeed(value, tuningWalkSpeed)) issues.tuning = true;
-				continue;
-			}
 			auto read = [&](std::optional<float>& target, float low, float high, float factor = 1.0f) {
 				float f{};
 				if (ParseFloat(value, f)) target = std::clamp(f * factor, low, high);
@@ -197,10 +180,6 @@ namespace OSF::Locomotion::Config
 				read(tuning.pelvisDynamicsScale, 0.0f, 2.0f);
 			}
 		}
-
-		// [Tuning] wins in either section order. Zero selects the named profile.
-		if (tuningWalkSpeed) options.walkSpeedOverrideMps = tuningWalkSpeed;
-		if (options.walkSpeedOverrideMps == 0.0f) options.walkSpeedOverrideMps.reset();
 		return prefs;
 	}
 

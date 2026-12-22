@@ -1,11 +1,14 @@
 {
-  "version": 2,
   "id": "demo_pistol_walk",
-  "when": {
-    "weaponType": "pistol",
-    "weaponDrawn": true
-  },
-  "overrides": {
-    "combat.walk.forward": "M_Relaxed_Walk_Loop_F"
-  }
+  "sets": [
+    {
+      "when": {
+        "weaponType": "pistol",
+        "weaponDrawn": true
+      },
+      "overrides": {
+        "combat.walk.forward": "M_Relaxed_Walk_Loop_F"
+      }
+    }
+  ]
 }

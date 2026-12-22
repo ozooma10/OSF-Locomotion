@@ -600,7 +600,7 @@ int main(int argc, char** argv)
 	traces.summary << "banks " << banks.holstered.db.clips.size() << ' ' << banks.holstered.db.frames.size() << ' '
 	               << banks.combat.db.clips.size() << ' ' << banks.combat.db.frames.size() << '\n';
 	const std::pair<FeelPreset, const char*> presets[] = {
-		{ FeelPreset::kNatural, "natural" }, { FeelPreset::kSmooth, "weighted" }, { FeelPreset::kSnappy, "snappy" }
+		{ FeelPreset::kNatural, "natural" }, { FeelPreset::kWeighted, "weighted" }, { FeelPreset::kSnappy, "snappy" }
 	};
 	for (const auto& scenario : Scenarios()) {
 		for (const auto& [preset, name] : presets) Run(banks, scenario, preset, name, dump, traces);

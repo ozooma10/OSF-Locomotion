@@ -133,7 +133,8 @@ class ReviewTest(unittest.TestCase):
                    feel=dict(preset="Natural", course="Gym", modules=modules))
         self.assertEqual(check_run(run)[0], "gym")
         old = dict(run, scenario="LocomotionReviewGymResponsive", feel=dict(run["feel"], preset="Responsive"))
-        self.assertEqual(check_run(old)[0], "gym")
+        with self.assertRaisesRegex(ValueError, "unknown route"):
+            check_run(old)
         modules["OSF Locomotion.dll"] = "other"
         with self.assertRaisesRegex(ValueError, "wrong release"):
             check_run(run)

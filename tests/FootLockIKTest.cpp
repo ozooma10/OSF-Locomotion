@@ -212,7 +212,7 @@ namespace
 				const double values[]{ setting.min, 100, setting.max };
 				prefs.body.*setting.field = static_cast<float>(values[levels[j]]);
 			}
-			for (auto style : { FeelPreset::kNatural, FeelPreset::kSnappy, FeelPreset::kSmooth }) {
+			for (auto style : { FeelPreset::kNatural, FeelPreset::kSnappy, FeelPreset::kWeighted }) {
 				prefs.options.preset = style;
 				for (auto speed : { SpeedProfile::kMatched, SpeedProfile::kFastSprint, SpeedProfile::kVanilla }) {
 					prefs.options.speedProfile = speed;

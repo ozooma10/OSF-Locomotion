@@ -1786,32 +1786,6 @@ namespace
 			}
 		}
 		Check(combatLanded, "Combat standing jump completes touchdown cleanly");
-
-		// Verify defensive ComputeEntryFrame guard against a legacy synthetic [0, 16) landing window.
-		MotionDatabase legacyDb = combatDb;
-		for (auto& c : legacyDb.clips) {
-			if (c.jumpKind == JumpClipKind::kLandLight) {
-				c.hasBakedEntryWindow = true;
-				c.entryStartFrame = 0u;
-				c.entryEndFrame = 16u;
-			}
-		}
-		AirborneController legCtrl;
-		legCtrl.Configure(legacyDb);
-		AirborneInput legSeed = seed;
-		legSeed.nowSec = 0.0; legSeed.capsuleZ = 1.5f; legSeed.syncJumpState = 2; legSeed.inJumpState = true;
-		(void)legCtrl.Update(legacyDb, legSeed, -1, 0.0f);
-		for (int i = 1; i <= 15; ++i) {
-			AirborneInput fIn = legSeed;
-			fIn.nowSec = i * dt; fIn.capsuleZ = std::max(0.0f, 1.5f - i * 0.12f);
-			fIn.syncJumpState = (fIn.capsuleZ <= 0.0f) ? 0 : 2;
-			const auto st = legCtrl.Update(legacyDb, fIn, -1, 0.0f);
-			if (st.justTouchedDown) {
-				Check(st.entryTimeSec >= 0.45f,
-					"Defensive AirborneController guard skips frame 0 on legacy [0, 16) landing windows");
-				break;
-			}
-		}
 	}
 
 	void TestDirectionalJumps(const MotionDatabase& database)

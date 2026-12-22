@@ -17,9 +17,9 @@ namespace OSF::Locomotion::Config
 {
 	enum class FeelPreset : std::uint8_t
 	{
-		kSmooth = 0,  // Weighted
-		kNatural = 1, // Natural (default)
-		kSnappy = 2,  // Snappy
+		kWeighted = 0, // Weighted
+		kNatural = 1,  // Natural (default)
+		kSnappy = 2,   // Snappy
 	};
 
 	enum class SpeedProfile : std::uint8_t
@@ -67,7 +67,6 @@ namespace OSF::Locomotion::Config
 		bool                    jumpAnimations = true;
 		bool                    wallBracing = true;
 		CustomSpeeds            customSpeeds{};
-		std::optional<float>    walkSpeedOverrideMps{};  // unset = auto-driven by speedProfile
 		float                   armCarriageDeg = 0.0f;    // signed user arm spread (-6..+6 deg)
 		static constexpr std::int32_t kDefaultLocomotionToggleVk = Build::kDevTelemetry ? 0x75 : 0; // F6 in dev, unbound in release
 		static constexpr std::int32_t kDefaultRecordToggleVk     = Build::kDevTelemetry ? 0x76 : 0; // F7 in dev, disabled in release
@@ -180,9 +179,9 @@ namespace OSF::Locomotion::Config
 	[[nodiscard]] constexpr FeelPreset NextPreset(FeelPreset preset) noexcept
 	{
 		switch (preset) {
-		case FeelPreset::kSmooth: return FeelPreset::kNatural;
+		case FeelPreset::kWeighted: return FeelPreset::kNatural;
 		case FeelPreset::kNatural: return FeelPreset::kSnappy;
-		default: return FeelPreset::kSmooth;
+		default: return FeelPreset::kWeighted;
 		}
 	}
 }

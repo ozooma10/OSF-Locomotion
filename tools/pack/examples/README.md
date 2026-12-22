@@ -36,7 +36,7 @@ Install [the resulting pack](../../../README.md#optional-animation-packs) and re
 
 ## Adapt the example
 
-- Pick a unique `id` of 1–63 ASCII letters, digits, underscores or hyphens. The tool lowercases IDs. `base` is reserved. Omit `version`.
+- Pick a unique `id` of 1–63 ASCII letters, digits, underscores or hyphens. The tool lowercases IDs. `base` is reserved. `"version": 1` is optional and can be omitted.
 - Map each destination slot to a source clip in `overrides`. Run `& $tool --slots` to see built-in clips and loop flags. The slot and clip must agree on whether they loop.
 - Pick one database containing all your **source clips**. Here the neutral clips come from `combat.mmdb` even though they replace holstered movements.
 - Add one entry per set. Omit `when` for a shared set. A slot can appear once per set. Rebuild after editing the JSON.
@@ -58,7 +58,7 @@ For a shared set, map slots to clips under `default`. For one condition, use the
 
 | Field | Values and behavior |
 | --- | --- |
-| `sex` | `"male"`, `"female"` or `"universal"`. In an unversioned manifest, put it in `when` or directly on the set, once. |
+| `sex` | `"male"`, `"female"` or `"universal"`. Put it on the pack as a default, on a set, or inside `when` (once per set). |
 | `spacesuit` | `true` if visible, `false` if hidden or absent. Respects the game's hide-suit setting. |
 | `lowGravity` | `true` above 0.02 G and below 0.8 G, `false` at 0.8 G or higher. Unknown gravity and zero-G match neither. |
 | `weaponDrawn` | `true` includes lowered weapons and transitions while the native weapon state is nonzero. Use `false` for holstered. |
@@ -95,11 +95,6 @@ The category follows the equipped primary weapon even when holstered. Add `"weap
 | `melee` | `WeaponTypeMelee1H`, `WeaponTypeMelee2H` |
 
 Modded weapons work with these keywords. Instance changes, folder-only keywords and display names have no effect. Multiple keywords in one category agree. Missing or conflicting categories still allow exact record matches, `"any"` and ordinary fallback.
-
-## Existing versioned manifests
-
-- A single `default`, `male` or `female` uses v1, another single shortcut uses v2, and multiple shortcuts or a nonempty `sets` array use v3. Named surfaces require v5. Older loaders skip unsupported versions.
-- Keep lowercase IDs and the original layout for explicit [v1](female-walk.json), [v2](low-g-suit.json) and [v3](weapon-sets.json) manifests. In v3, sets inherit pack defaults. Put `sex` on the pack or set.
 
 ## Limits
 

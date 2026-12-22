@@ -215,7 +215,7 @@ namespace
 		Check(db.frames.size() > 14000, "MotionDatabase contains >14000 indexed frames");
 		if (!loadedDb) return;
 
-		// Verify .mmdb v2 baked UE 5.8 per-frame enable_warping & disable_additiveleans curves:
+		// Verify .mmdb v1 baked UE 5.8 per-frame enable_warping & disable_additiveleans curves:
 		{
 			bool sawRunLoop = false, sawRefaceStart = false, sawRunTurn90 = false;
 			for (const auto& c : db.clips) {
@@ -223,23 +223,23 @@ namespace
 					sawRunLoop = true;
 					Check(db.frames[c.startFrameIndex].enableWarping > 0.95f &&
 					      db.frames[c.startFrameIndex].disableAdditiveLeans < 0.05f,
-						"mmdb v2 Run_Loop_F enables warping and keeps additive leans enabled");
+						"mmdb v1 Run_Loop_F enables warping and keeps additive leans enabled");
 				} else if (c.name == "M_Relaxed_Run_Reface_Start_090_L_Lfoot") {
 					sawRefaceStart = true;
 					Check(db.frames[c.startFrameIndex + 3u].enableWarping < 0.05f &&
 					      db.frames[c.startFrameIndex + 25u].enableWarping > 0.95f,
-						"mmdb v2 Run_Reface_Start_090 masks warping during curved launch (f=3) and enables after (f=25)");
+						"mmdb v1 Run_Reface_Start_090 masks warping during curved launch (f=3) and enables after (f=25)");
 				} else if (c.name == "M_Relaxed_Run_Turn_L_090_Lfoot") {
 					sawRunTurn90 = true;
 					Check(db.frames[c.startFrameIndex + 10u].enableWarping < 0.05f &&
 					      db.frames[c.startFrameIndex + c.frameCount - 5u].enableWarping > 0.95f,
-						"mmdb v2 Run_Turn_L_090 masks warping during authored turn and enables on straight exit");
+						"mmdb v1 Run_Turn_L_090 masks warping during authored turn and enables on straight exit");
 					Check(db.frames[c.startFrameIndex + 10u].disableAdditiveLeans > 0.95f &&
 					      db.frames[c.startFrameIndex + c.frameCount - 5u].disableAdditiveLeans < 0.05f,
-						"mmdb v2 Run_Turn_L_090 disables additive leans during authored turn and restores on exit");
+						"mmdb v1 Run_Turn_L_090 disables additive leans during authored turn and restores on exit");
 				}
 			}
-			Check(sawRunLoop && sawRefaceStart && sawRunTurn90, "Verified mmdb v2 curves on Run_Loop, Reface_Start_090, and Run_Turn_090");
+			Check(sawRunLoop && sawRefaceStart && sawRunTurn90, "Verified mmdb v1 curves on Run_Loop, Reface_Start_090, and Run_Turn_090");
 		}
 
 		std::vector<std::string> relPaths;
@@ -2624,8 +2624,8 @@ namespace
 				"Hoisted early-out MotionMatcher::Search matches brute-force ScoreFrame exactly");
 		}
 
-		// 3b. Verify mmdb v3 baked UE 5.8 PoseSearchExcludeFromDatabase + BlockTransition entry windows
-		//     and +1.0s trajectory horizon across the full 114-clip database.
+		// 3b. Verify mmdb v1 baked UE 5.8 PoseSearchExcludeFromDatabase + BlockTransition entry windows
+		//     and +1.0s trajectory horizon across the full database.
 		{
 			int bakedCount = 0;
 			bool checkedReface = false, checkedTurn90 = false, checkedCrouchStop = false, checkedRunLoop = false;
@@ -2635,28 +2635,28 @@ namespace
 				MotionMatcher::EntryFrameWindow(c, false, w, s, e);
 				if (c.name == "M_Relaxed_Run_Reface_Start_090_L_Lfoot") {
 					Check(c.hasBakedEntryWindow && s == 0u && e == 5u,
-						"mmdb v3 bakes exact [0, 5) UE 5.8 entry window for Run_Reface_Start_090_L_Lfoot");
+						"mmdb v1 bakes exact [0, 5) UE 5.8 entry window for Run_Reface_Start_090_L_Lfoot");
 					checkedReface = true;
 				} else if (c.name == "M_Relaxed_Run_Turn_L_090_Lfoot") {
 					Check(c.hasBakedEntryWindow && s == 20u && e == 28u,
-						"mmdb v3 bakes exact [20, 28) UE 5.8 entry window for Run_Turn_L_090_Lfoot");
+						"mmdb v1 bakes exact [20, 28) UE 5.8 entry window for Run_Turn_L_090_Lfoot");
 					checkedTurn90 = true;
 				} else if (c.name == "M_Relaxed_Crouch_Stop_F_Lfoot") {
 					Check(c.hasBakedEntryWindow && s == 50u && e == 63u,
-						"mmdb v3 bakes exact [50, 63) UE 5.8 entry window for Crouch_Stop_F_Lfoot");
+						"mmdb v1 bakes exact [50, 63) UE 5.8 entry window for Crouch_Stop_F_Lfoot");
 					checkedCrouchStop = true;
 				} else if (c.name == "M_Relaxed_Run_Loop_F") {
 					Check(c.hasBakedEntryWindow && s == 0u && e == 25u,
-						"mmdb v3 bakes exact [0, 25) single-stride UE 5.8 entry window for Run_Loop_F");
+						"mmdb v1 bakes exact [0, 25) single-stride UE 5.8 entry window for Run_Loop_F");
 					const auto& f0 = db.frames[c.startFrameIndex];
 					Check(f0.trajPosXY[4][1] > f0.trajPosXY[3][1] + 1.2f,
-						"mmdb v3 stores +1.0s trajectory horizon extending past +0.6s");
+						"mmdb v1 stores +1.0s trajectory horizon extending past +0.6s");
 					checkedRunLoop = true;
 				}
 			}
 			const float d06 = std::hypot(qCombined.trajPosXY[3][0], qCombined.trajPosXY[3][1]);
 			const float d10 = std::hypot(qCombined.trajPosXY[4][0], qCombined.trajPosXY[4][1]);
-			std::printf("  mmdb v3 baked entry windows: %d/%zu clips | +1.0s dist=%.2fm (vs +0.6s %.2fm)\n",
+			std::printf("  mmdb v1 baked entry windows: %d/%zu clips | +1.0s dist=%.2fm (vs +0.6s %.2fm)\n",
 				bakedCount, db.clips.size(), d10, d06);
 			Check(bakedCount >= 100 && checkedReface && checkedTurn90 && checkedCrouchStop && checkedRunLoop,
 				"All UE 5.8 PoseSearch entry windows and +1.0s trajectory horizon verified");
@@ -3442,7 +3442,7 @@ namespace
 		if (runLoopIdx >= 0) {
 			const auto snapCfg = OSF::Locomotion::Config::FeelProfile::MakePreset(OSF::Locomotion::Config::FeelPreset::kSnappy);
 			const auto respCfg = OSF::Locomotion::Config::FeelProfile::MakePreset(OSF::Locomotion::Config::FeelPreset::kNatural);
-			const auto smoothCfg = OSF::Locomotion::Config::FeelProfile::MakePreset(OSF::Locomotion::Config::FeelPreset::kSmooth);
+			const auto smoothCfg = OSF::Locomotion::Config::FeelProfile::MakePreset(OSF::Locomotion::Config::FeelPreset::kWeighted);
 			Check(snapCfg.trajectory.crispStops && respCfg.trajectory.crispStops && !smoothCfg.trajectory.crispStops,
 				"Snappy & Natural enable crispStops while Smooth preserves weighted UE5 GASP stops");
 
@@ -4621,10 +4621,10 @@ namespace
 			};
 			verifyPrediction("Snappy Jog 4.25", FeelPreset::kSnappy, 4.25f, 1.0f);
 			verifyPrediction("Natural Jog 4.25", FeelPreset::kNatural, 4.25f, 1.0f);
-			verifyPrediction("Smooth Jog 4.25", FeelPreset::kSmooth, 4.25f, 1.0f);
+			verifyPrediction("Smooth Jog 4.25", FeelPreset::kWeighted, 4.25f, 1.0f);
 			verifyPrediction("Snappy Spr 6.35", FeelPreset::kSnappy, 6.35f, 1.0f);
 			verifyPrediction("Natural Spr 6.35", FeelPreset::kNatural, 6.35f, 1.0f);
-			verifyPrediction("Smooth Spr 6.35", FeelPreset::kSmooth, 6.35f, 1.0f);
+			verifyPrediction("Smooth Spr 6.35", FeelPreset::kWeighted, 6.35f, 1.0f);
 			verifyPrediction("Amp 1.35x Jog 5.74", FeelPreset::kNatural, 5.74f, 1.35f);
 			verifyPrediction("Partial Start 2.20", FeelPreset::kNatural, 2.20f, 1.0f);
 		}
@@ -4720,10 +4720,10 @@ namespace
 
 			runStopSim("Snappy Jog",       FeelPreset::kSnappy,     false, 1.00f, 35);
 			runStopSim("Natural Jog",   FeelPreset::kNatural, false, 1.00f, 45);
-			runStopSim("Smooth Jog",       FeelPreset::kSmooth,     false, 1.00f, 55);
+			runStopSim("Smooth Jog",       FeelPreset::kWeighted,     false, 1.00f, 55);
 			runStopSim("Snappy Spr",       FeelPreset::kSnappy,     true,  1.00f, 45);
 			runStopSim("Natural Spr",   FeelPreset::kNatural, true,  1.00f, 55);
-			runStopSim("Smooth Spr",       FeelPreset::kSmooth,     true,  1.00f, 65);
+			runStopSim("Smooth Spr",       FeelPreset::kWeighted,     true,  1.00f, 65);
 			runStopSim("Amp 1.35x Jog",    FeelPreset::kNatural, false, 1.35f, 45);
 			runStopSim("Partial Start",    FeelPreset::kNatural, false, 1.00f, 14);
 		}
@@ -5775,7 +5775,7 @@ namespace
 			trace->precision(std::numeric_limits<float>::max_digits10);
 			*trace << "style,speed,hz,route,side,frame,heading,body,turn,knee_width,thigh_gap,lx,ly,lz,rx,ry,rz,ltz,rtz,pelvis,shoulders\n";
 		}
-		for (auto style : { FeelPreset::kNatural, FeelPreset::kSnappy, FeelPreset::kSmooth }) {
+		for (auto style : { FeelPreset::kNatural, FeelPreset::kSnappy, FeelPreset::kWeighted }) {
 			if (!trace && style != FeelPreset::kNatural) continue;
 			for (auto speed : { SpeedProfile::kMatched, SpeedProfile::kFastSprint, SpeedProfile::kVanilla }) {
 				const auto feel = FeelProfile::MakePreset(style, speed);
@@ -6212,7 +6212,7 @@ namespace
 					if (enteredIdleAfterStop) {
 						worstStopToIdleFootSpd = std::max({ worstStopToIdleFootSpd, vL, vR });
 					}
-					const bool stopPlant = !enteredIdleAfterStop && actClip.isStop && out.speed <= 0.08f && !walkMode && preset != FeelPreset::kSmooth;
+					const bool stopPlant = !enteredIdleAfterStop && actClip.isStop && out.speed <= 0.08f && !walkMode && preset != FeelPreset::kWeighted;
 					if (stopPlant) {
 						// Follow the authored support foot even if IK mistakenly unlocks it.
 						const auto& plant = db.frames[actClip.startFrameIndex + actClip.stopZeroSpeedFrame];
@@ -6303,7 +6303,7 @@ namespace
 					"Reface follows the signed turn to within two degrees before idle");
 				if (steerTicks == 1) Check(std::abs(capX) < 0.001f, "Stop rotation does not turn the path of travel");
 				Check(heldSamples > 0 && worstHeldStep < 0.01f, "Pivot has a locked plant with under 1 cm step drift");
-			} else if (!walkMode && preset != FeelPreset::kSmooth) {
+			} else if (!walkMode && preset != FeelPreset::kWeighted) {
 				if (preset == FeelPreset::kNatural) {
 					Check(Contains(stopClipName, "Run_Stop_F") && recoveryM < 0.38f,
 						"Natural keeps the running plant and limits the recovery step");
@@ -6409,7 +6409,7 @@ namespace
 						runFullStop(label.c_str(), profile.preset, walk, hz, false, hz, 0, 0,
 							profile.speedProfile, &profile);
 			};
-			for (auto style : { FeelPreset::kNatural, FeelPreset::kSnappy, FeelPreset::kSmooth }) {
+			for (auto style : { FeelPreset::kNatural, FeelPreset::kSnappy, FeelPreset::kWeighted }) {
 				prefs.options.preset = style;
 				for (auto speed : { SpeedProfile::kMatched, SpeedProfile::kFastSprint, SpeedProfile::kVanilla }) {
 					prefs.options.speedProfile = speed;
@@ -6483,7 +6483,7 @@ namespace
 			// Weight transfer is the only new control that enters the leg solve.
 			// Keep the existing stop limits at every selectable setting.
 			for (const auto speed : { SpeedProfile::kMatched, SpeedProfile::kFastSprint, SpeedProfile::kVanilla }) {
-				for (const auto preset : { FeelPreset::kNatural, FeelPreset::kSnappy, FeelPreset::kSmooth }) {
+				for (const auto preset : { FeelPreset::kNatural, FeelPreset::kSnappy, FeelPreset::kWeighted }) {
 					Preferences prefs{};
 					prefs.options.preset = preset;
 					prefs.options.speedProfile = speed;
@@ -6518,7 +6518,7 @@ namespace
 						runFullStop(label, profile.preset, walk, hz, false, hz, 0.0f, 0, profile.speedProfile, &profile);
 			};
 			for (const auto speed : { SpeedProfile::kMatched, SpeedProfile::kFastSprint, SpeedProfile::kVanilla }) {
-				for (const auto preset : { FeelPreset::kNatural, FeelPreset::kSnappy, FeelPreset::kSmooth }) {
+				for (const auto preset : { FeelPreset::kNatural, FeelPreset::kSnappy, FeelPreset::kWeighted }) {
 					const auto ini = std::string("[General]\nPreset=") + FeelProfile::PresetName(preset) +
 						"\nSpeedProfile=" + FeelProfile::SpeedProfileName(speed) + "\n";
 					FeelProfile profile{};
@@ -6528,7 +6528,7 @@ namespace
 				}
 			}
 			FeelProfile tuned{};
-			Check(ParseIniText("[General]\nPreset=Balanced\nWalkSpeedMps=1.55\nPresetToggleKey=0x79\n"
+			Check(ParseIniText("[General]\nPreset=Natural\nSpeedProfile=Custom\nCustomWalkMps=1.55\nPresetToggleKey=0x79\n"
 				"LocomotionToggleKey=0x76\n[Tuning]\nAccelRate=6.4\nBlendDurationScale=0.95\n"
 				"PelvisDynamicsScale=0.75\nSlopePostureScale=0.60\n", tuned) &&
 				tuned.presetToggleVk == 0x79 && tuned.locomotionToggleVk == 0x76 && Near(tuned.walkSpeedMps, 1.55f),
@@ -6576,7 +6576,7 @@ namespace
 		runFullStop("Resp Jog ph3",  FeelPreset::kNatural, false, 66);
 		runFullStop("Resp Walk",     FeelPreset::kNatural, true,  45);
 		runFullStop("Snappy Jog",    FeelPreset::kSnappy,     false, 45);
-		runFullStop("Weighted Jog",  FeelPreset::kSmooth,     false, 55);
+		runFullStop("Weighted Jog",  FeelPreset::kWeighted,     false, 55);
 		// Verify Vanilla and Fast Sprint speed profiles stay equally planted and smooth.
 		runFullStop("Vanilla RespJ", FeelPreset::kNatural, false, 45, true, 60, 0.0f, 0, SpeedProfile::kVanilla);
 		runFullStop("Vanilla RespW", FeelPreset::kNatural, true,  45, true, 60, 0.0f, 0, SpeedProfile::kVanilla);
@@ -6585,7 +6585,7 @@ namespace
 		auto noDip = FeelProfile::MakePreset(FeelPreset::kSnappy, SpeedProfile::kVanilla);
 		noDip.pelvisDynamicsScale = 0;
 		runFullStop("Snappy no dip", FeelPreset::kSnappy, false, 51, false, 51, 0, 0, SpeedProfile::kVanilla, &noDip);
-		runFullStop("Vanilla WgtJ",  FeelPreset::kSmooth,     false, 55, true, 60, 0.0f, 0, SpeedProfile::kVanilla);
+		runFullStop("Vanilla WgtJ",  FeelPreset::kWeighted,     false, 55, true, 60, 0.0f, 0, SpeedProfile::kVanilla);
 		runFullStop("FastSpr RespJ", FeelPreset::kNatural, false, 45, true, 60, 0.0f, 0, SpeedProfile::kFastSprint);
 		runFullStop("FastSpr SnapJ", FeelPreset::kSnappy,     false, 45, true, 60, 0.0f, 0, SpeedProfile::kFastSprint);
 		for (int hz : { 30, 60, 120, 144 }) {
@@ -6616,7 +6616,7 @@ namespace
 			resumedStops[0], resumedStops[1], 100 * interruptedSlip, 100 * interruptedStance);
 		// Repeat the approach and interruption sweeps for the other styles
 		// at each distinct walking speed. Fast Sprint shares Matched's walk.
-		for (const auto preset : { FeelPreset::kSnappy, FeelPreset::kSmooth }) {
+		for (const auto preset : { FeelPreset::kSnappy, FeelPreset::kWeighted }) {
 			for (const auto speed : { SpeedProfile::kMatched, SpeedProfile::kVanilla }) {
 				worstWalkBrake = worstWalkSettle = interruptedSlip = interruptedStance = 0.0f;
 				for (int side : { 0, 1 }) walkPlants[side] = latePlants[side] = resumedStops[side] = 0;
@@ -6631,7 +6631,7 @@ namespace
 					const auto walk = [&](int frames, int resume = 0, int tap = 0) {
 						runFullStop(name.c_str(), preset, true, frames, false, hz, 0.0f, resume, speed, nullptr, tap);
 					};
-					if (preset == FeelPreset::kSmooth) {
+					if (preset == FeelPreset::kWeighted) {
 						for (const int tap : { 59, 64, 69 }) walk(hz, 0, tap);
 					}
 					for (int phase = 0; phase < 28; ++phase) {
@@ -6656,12 +6656,12 @@ namespace
 					runFullStop("Reface", FeelPreset::kNatural, walk, hz, false, hz, camera);
 					runFullStop("Reface", FeelPreset::kNatural, walk, hz + hz / 4, false, hz, camera);
 					runFullStop("Snappy turn", FeelPreset::kSnappy, walk, hz, false, hz, camera);
-					runFullStop("Weighted turn", FeelPreset::kSmooth, walk, hz, false, hz, camera);
+					runFullStop("Weighted turn", FeelPreset::kWeighted, walk, hz, false, hz, camera);
 				}
 			}
 		}
 		// Hold the turn for 33 ms so the stop interrupts it while it is partly visible.
-		for (auto preset : { FeelPreset::kNatural, FeelPreset::kSnappy, FeelPreset::kSmooth }) {
+		for (auto preset : { FeelPreset::kNatural, FeelPreset::kSnappy, FeelPreset::kWeighted }) {
 			for (int hz : { 30, 60, 120, 144 }) {
 				for (bool walk : { false, true }) {
 					for (float camera : { -3.12f, 3.12f }) {

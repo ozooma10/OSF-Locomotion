@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 import numpy as np
-from speed_profile import read_profile, style_name
+from speed_profile import read_profile
 
 MODES = ("Vanilla", "Snappy", "Natural", "Weighted")
 ACTIONS = ("return", "align", "jog", "reverse", "right", "reset")
@@ -177,9 +177,8 @@ def read_capture(folder, first=5):
             "incomplete capture or cleanup")
     fixture = read_json(folder / "fixture.json")
     session = read_json(folder / "session.json")
-    recorded = run["feel"]["preset"]
-    mode = style_name(recorded)
-    require(mode in MODES and run["scenario"] == "LocomotionFeel" + recorded, "wrong scenario")
+    mode = run["feel"]["preset"]
+    require(mode in MODES and run["scenario"] == "LocomotionFeel" + mode, "wrong scenario")
     modules = (folder / "modules.txt").read_text(encoding="utf-8-sig").lower().splitlines()
     require(("osf locomotion.dll" in modules) == (mode != "Vanilla"), "wrong loaded DLLs")
     require("osffeelprobe.dll" in modules and "dymc.dll" not in modules, "recorder or Stride mismatch")

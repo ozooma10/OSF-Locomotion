@@ -51,7 +51,7 @@ namespace
 		}
 	}
 
-	void TestBasicPercentilesHistogramAndJsonV2()
+	void TestBasicPercentilesHistogramAndJsonV1()
 	{
 		auto& prof = RuntimeProfiler::GetSingleton();
 		prof.RecordBootMs(BootStage::kHolsteredMmdb, 12.5);
@@ -98,14 +98,14 @@ namespace
 		Check(logStr.find("[PerfAudit]") != std::string::npos, "Log summary contains [PerfAudit]");
 		Check(logStr.find("self/fr=") != std::string::npos, "Log summary includes self/fr column");
 
-		const auto tmpPath = std::filesystem::temp_directory_path() / "osf_loco_runtime_prof_v2_test.json";
-		Check(RuntimeProfiler::WriteJson(snap, tmpPath), "WriteJson v2 succeeds");
+		const auto tmpPath = std::filesystem::temp_directory_path() / "osf_loco_runtime_prof_v1_test.json";
+		Check(RuntimeProfiler::WriteJson(snap, tmpPath), "WriteJson v1 succeeds");
 		{
 			std::ifstream in(tmpPath);
 			std::ostringstream ss;
 			ss << in.rdbuf();
 			const std::string content = ss.str();
-			Check(content.find("\"schema_version\": 2") != std::string::npos, "JSON schema_version == 2");
+			Check(content.find("\"schema_version\": 1") != std::string::npos, "JSON schema_version == 1");
 			Check(content.find("\"ingame_runtime_profile\"") != std::string::npos, "JSON contains kind");
 			Check(content.find("\"self_mean_per_frame_us\"") != std::string::npos, "JSON contains exclusive self time");
 			Check(content.find("\"self_allocs_per_frame\"") != std::string::npos, "JSON contains allocation fields");
@@ -308,7 +308,7 @@ namespace
 int main()
 {
 	TestProfilerCommands();
-	TestBasicPercentilesHistogramAndJsonV2();
+	TestBasicPercentilesHistogramAndJsonV1();
 	TestInclusiveExclusiveSelfTimeAndAllocations();
 	TestConcurrentLockFreeTraceRecording();
 	TestGraphVarCacheTypeAndBackoff();
