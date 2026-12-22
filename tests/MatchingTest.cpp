@@ -5171,6 +5171,8 @@ namespace
 			// Changing direction from a jog, then from a sprint.
 			{ 225, 180, 940, 0, false, false }, { 270, 180, 860, 0, false, false }, { 270, 135, 860, 0, false, false },
 			{ 0, 135, 1260, 0, false, false }, { 180, 90, 780, 0, true, false },
+			// Turning again while still turning, which leaves the body sideways to a straight start.
+			{ 180, 135, 300, 0, true, false },
 			// Setting off sideways or diagonally and carrying on.
 			{ 90, 0, 300, 0, true, false }, { 135, 0, 300, 0, true, false }, { 315, 0, 300, 0, true, false }
 		};
