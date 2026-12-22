@@ -834,7 +834,7 @@ namespace OSF::Locomotion::Matching
 		void UpdateHistoryStrafe(
 			const StrafeHistoryInput& in,
 			QueryFeatures&            ioQuery,
-			const Config&             cfg = {}) noexcept
+			const Config&             cfg) noexcept
 		{
 			const float visualHeadingRad = Math::Wrap2Pi(in.headingRad + in.offsetRootYawCw);
 			const float frameDt = RecordSampleAndVelocity(in, visualHeadingRad, cfg.velWindowSec).frameDt;
@@ -884,10 +884,11 @@ namespace OSF::Locomotion::Matching
 			// Detect ADS / Walk vs Hipfire Run vs Forward Sprint.
 			// Starfield's live `Speed` graph var drops immediately to ~1.5-2.2 m/s on ADS / heavy walk,
 			// scaled proportionally when a slower conditional pack is active.
-			const float jogRatio = std::clamp(cfg.jogClipSpeedMps / 3.83f, 0.35f, 1.50f);
-			const float walkRatio = std::clamp(cfg.walkClipSpeedMps / 1.69f, 0.35f, 1.50f);
+			// Compare with the combat clips' own forward speeds: they run and walk faster than the holstered set.
+			const float jogRatio = std::clamp(cfg.jogClipSpeedMps / StrafeClipSpeedForDir(false, false, false, 1.0f), 0.35f, 1.50f);
+			const float walkRatio = std::clamp(cfg.walkClipSpeedMps / StrafeClipSpeedForDir(false, false, true, 1.0f), 0.35f, 1.50f);
 			const float crouchRatio = std::clamp(cfg.crouchClipSpeedMps / 1.69f, 0.35f, 1.50f);
-			const float sprintRatio = std::clamp(cfg.sprintClipSpeedMps / 5.98f, 0.35f, 1.50f);
+			const float sprintRatio = std::clamp(cfg.sprintClipSpeedMps / StrafeClipSpeedForDir(false, true, false, 1.0f), 0.35f, 1.50f);
 			const bool effSprint = !in.isCrouching && in.sprintHeld && isMoving && (moveLocalY > 0.25f);
 			const bool nativeSlow = in.hasNativeSpeed && (in.nativeSpeedMps > 0.10f) && (in.nativeSpeedMps <= 2.45f * jogRatio);
 			const bool walkOrAds = !in.isCrouching && !effSprint &&
@@ -1170,7 +1171,7 @@ namespace OSF::Locomotion::Matching
 		void UpdateAndPredictStrafe(
 			const StrafeHistoryInput& in,
 			QueryFeatures&            ioQuery,
-			const Config&             cfg = {}) noexcept
+			const Config&             cfg) noexcept
 		{
 			UpdateHistoryStrafe(in, ioQuery, cfg);
 			PredictFutureStrafe(ioQuery);
