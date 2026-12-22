@@ -1,0 +1,99 @@
+#pragma once
+
+#include "Matching/TrajectoryPredictor.h"
+#include "Telemetry/RigMath.h"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <span>
+
+namespace OSF::Locomotion::Telemetry::MovementView
+{
+	using RigMath::Vec3;
+
+	[[nodiscard]] inline Vec3 WorldVector(float right, float forward, float heading) noexcept
+	{
+		const float c = std::cos(heading);
+		const float s = std::sin(heading);
+		return { right * c + forward * s, forward * c - right * s, 0.0f };
+	}
+
+	struct Point
+	{
+		Vec3 offset;
+		Vec3 facing;
+	};
+	using Path = std::array<Point, Matching::kMmdbTrajSamples - 1>;
+
+	// Both the query and authored clip store local displacements at the
+	// same four future times. Index zero is history, drawn from live poses.
+	[[nodiscard]] inline Path WorldPath(const auto& features, Matching::TrajectoryPredictor::QuerySpace space) noexcept
+	{
+		Path path{};
+		if (!std::isfinite(space.mocapScale) || space.mocapScale <= 0.0f) return path;
+		for (std::size_t i = 1; i < Matching::kMmdbTrajSamples; ++i) {
+			const auto& pos = features.trajPosXY[i];
+			const auto& dir = features.trajDirXY[i];
+			path[i - 1] = {
+				WorldVector(pos[0], pos[1], space.headingRad) * (1.0f / space.mocapScale),
+				WorldVector(dir[0], dir[1], space.headingRad)
+			};
+		}
+		return path;
+	}
+
+	// Searches are throttled. Reuse the current predictor on a copy even
+	// between searches, without advancing the mover or changing selection.
+	[[nodiscard]] inline Path Predict(const Matching::TrajectoryPredictor& predictor, Matching::QueryFeatures query) noexcept
+	{
+		if (query.strafeMode) predictor.PredictFutureStrafe(query);
+		else predictor.PredictFuture(query);
+		return WorldPath(query, predictor.SpaceFor(query));
+	}
+
+	struct Sample
+	{
+		double time = 0;
+		Vec3 position;
+		Vec3 velocity;
+	};
+
+	class Trail
+	{
+	public:
+		void Push(Sample sample) noexcept
+		{
+			if (!sample.position.IsFinite() || !sample.velocity.IsFinite() || !std::isfinite(sample.time)) {
+				m_count = 0;
+				return;
+			}
+			if (m_count && (sample.time < m_latest.time || sample.time - m_latest.time > 0.25 ||
+				RigMath::Length(sample.position - m_latest.position) > 2.5f)) m_count = 0;
+
+			m_latest = sample;
+			while (m_count && sample.time - m_points[m_count - 1].time > 2.0) --m_count;
+			if (m_count && sample.time - m_points[0].time < 1.0 / 30) return;
+			m_count = std::min(m_points.size(), m_count + 1);
+			std::move_backward(m_points.begin(), m_points.begin() + m_count - 1, m_points.begin() + m_count);
+			m_points[0] = sample;
+		}
+
+		[[nodiscard]] std::span<const Sample> Points() const noexcept { return { m_points.data(), m_count }; }
+
+		[[nodiscard]] Vec3 Acceleration() const noexcept
+		{
+			for (const auto& point : Points()) {
+				const double dt = m_latest.time - point.time;
+				if (dt >= 0.08) return (m_latest.velocity - point.velocity) * static_cast<float>(1.0 / dt);
+			}
+			return {};
+		}
+
+	private:
+		Sample m_latest{};
+		std::array<Sample, 61> m_points{};
+		std::size_t m_count = 0;
+	};
+}

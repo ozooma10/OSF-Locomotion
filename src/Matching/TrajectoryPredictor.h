@@ -1253,6 +1253,20 @@ namespace OSF::Locomotion::Matching
 		[[nodiscard]] float SmoothedVelY() const noexcept { return m_velY; }
 		[[nodiscard]] float SmoothedSpeedXY() const noexcept { return m_speedXY; }
 
+		// The query is relative to the pre-selection pose, in the bank's gait
+		// space. Neither the final visual heading nor SpeedMult can undo it.
+		struct QuerySpace
+		{
+			float headingRad;
+			float mocapScale;
+		};
+
+		[[nodiscard]] QuerySpace SpaceFor(const QueryFeatures& query) const noexcept
+		{
+			if (query.strafeMode) return { m_pendingStrafeRollout.headingRad, m_pendingStrafeRollout.mocapScale };
+			return { m_pendingRollout.headingRad, m_pendingRollout.mocapScale };
+		}
+
 	private:
 		struct SampleStep
 		{
