@@ -338,7 +338,6 @@ namespace OSF::Locomotion::Matching
 			bool          sprintBrake = false;
 			std::uint32_t curFrameU = 0u;
 			bool          currentIsActiveStop = false;
-			bool          currentIsTransition = false;
 			bool          currentIsLockedTurn180 = false;
 			std::int8_t   curActiveTurn90Dir = 0;
 			std::uint8_t  curLoopGait = 0u;
@@ -443,23 +442,6 @@ namespace OSF::Locomotion::Matching
 			if (!forceImmediateSwitch) {
 				float bonus = w.continuationBonus;
 				float margin = w.continuationMargin;
-				// Strong pivot commitment strictly for 180-deg reversals across their 0 m/s plant apex & exit strides.
-				if (clip.IsTurn180() && query.desiredSpeedXY > 0.5f) {
-					std::uint32_t lockStart = 0u, lockEnd = 0u;
-					MotionMatcher::Turn180LockWindow(clip, query, lockStart, lockEnd);
-					if (clampedF >= lockStart && clampedF <= lockEnd) {
-						bonus = 0.45f;
-						margin = 3.50f;
-					}
-				}
-				// Stop / Micro-Step commitment through trailing-foot settle before crossfading to Idle.
-				const bool commitStopOrMicro =
-					(clip.isStop && (query.actualSpeedXY > 0.12f || clampedF < MotionMatcher::StopExitFrame(clip, query))) ||
-					(clip.isMicroStep && MotionMatcher::IsMicroStepStillCommitted(clip, query, clampedF, /*strafeMode=*/false));
-				if (commitStopOrMicro && query.desiredSpeedXY < 0.15f) {
-					bonus = 0.50f;
-					margin = 3.00f;
-				}
 				// Gait Transition commitment through push-off before handing off to target Loop_F.
 				if (clip.isTransition && query.desiredSpeedXY > 0.5f) {
 					bonus = 0.55f;
@@ -501,7 +483,6 @@ namespace OSF::Locomotion::Matching
 				curClipPtr && query.desiredSpeedXY < 0.15f &&
 				((curClipPtr->isStop && (query.actualSpeedXY > 0.12f || g.curFrameU < MotionMatcher::StopExitFrame(*curClipPtr, query))) ||
 				 (curClipPtr->isMicroStep && MotionMatcher::IsMicroStepStillCommitted(*curClipPtr, query, g.curFrameU, /*strafeMode=*/false)));
-			g.currentIsTransition = curClipPtr && curClipPtr->isTransition;
 
 			// Once committed into a 180-deg reversal apex (Walk/Run/Sprint_Turn_180), finish the turn
 			// cleanly without mid-pivot swapping to another Turn_180 variant or aborting at 0 m/s.
@@ -634,9 +615,6 @@ namespace OSF::Locomotion::Matching
 			// Never let a standstill Start/Reface_Start clip hijack an active Cruise Loop.
 			if (g.curLoopGait != 0u && !forceImmediateSwitch && !query.inReversal &&
 			    clip.isStart && currentGlobal != UINT32_MAX) {
-				return false;
-			}
-			if (g.currentIsTransition && !forceImmediateSwitch && clip.isTransition && !isCurrent) {
 				return false;
 			}
 
