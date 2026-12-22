@@ -83,18 +83,21 @@ namespace OSF::Locomotion::Animation
 			self.combatTurnGate.SyncHeading(ctx.headingRad);
 		}
 
+		template <class ResolveWorldFn>
 		void UpdateWallResponseProbe(
 			Impl&                      self,
 			FrameContext&              ctx,
 			const Config::FeelProfile& feelCfg,
 			float                      clampedDt,
-			bool                       allowWall) noexcept
+			bool                       allowWall,
+			ResolveWorldFn&&           resolvePhysWorld) noexcept
 		{
+			OSF_PERF_SCOPE(Telemetry::PerfStage::kDriverWallProbe);
 			const auto& pos = ctx.capsulePos;
 			self.wall.Update(allowWall, ctx.nowSec, clampedDt, pos.x, pos.y, pos.z, ctx.cameraYawRad,
 				ctx.input.moveX, ctx.input.moveY, ctx.movement.motion.velX, ctx.movement.motion.velY,
 				[&](float ux, float uy, float reach, float height) noexcept -> WallHit {
-					void* world = StarfieldTerrainProbe::ResolvePhysicsWorld(ctx.player);
+					void* world = resolvePhysWorld();
 					if (!world) return {};
 					const RigMath::Vec3 start{ pos.x, pos.y, pos.z + height };
 					const RigMath::Vec3 end{ pos.x + ux * reach, pos.y + uy * reach, start.z };
@@ -261,16 +264,13 @@ namespace OSF::Locomotion::Animation
 
 	bool LocomotionDriver::Impl::ProbeAirborneGroundDistance(
 		const FrameContext& ctx,
+		void*               physWorld,
 		float&              outDistM,
 		float&              outPenetrationM) const noexcept
 	{
 		outDistM = 0.0f;
 		outPenetrationM = 0.0f;
-		if (!ctx.player) {
-			return false;
-		}
-		void* physWorld = StarfieldTerrainProbe::ResolvePhysicsWorld(ctx.player);
-		if (!physWorld) {
+		if (!ctx.player || !physWorld) {
 			return false;
 		}
 		const TerrainProbeHit hit = StarfieldTerrainProbe::CastFootRay(
@@ -717,10 +717,20 @@ namespace OSF::Locomotion::Animation
 				}
 			}
 
+			void* cachedPhysWorld = nullptr;
+			bool physWorldResolved = false;
+			auto resolvePhysWorld = [&]() noexcept -> void* {
+				if (!physWorldResolved) {
+					cachedPhysWorld = StarfieldTerrainProbe::ResolvePhysicsWorld(ctx.player);
+					physWorldResolved = true;
+				}
+				return cachedPhysWorld;
+			};
+
 			auto& activeBank = m_impl->ActiveBank();
 			const bool allowWall = EvaluateWallProbeAllowed(
 				gateIn, bankGate, activeBank.airborne.IsAirborneOrLanding());
-			UpdateWallResponseProbe(*m_impl, ctx, feelCfg, clampedDt, allowWall);
+			UpdateWallResponseProbe(*m_impl, ctx, feelCfg, clampedDt, allowWall, resolvePhysWorld);
 
 			const bool blocked = m_impl->wall.Blocked();
 			const float matchMoveMag = blocked ? Math::FastHypot(ctx.input.moveX, ctx.input.moveY) : rawMoveMag;
@@ -871,7 +881,7 @@ namespace OSF::Locomotion::Animation
 				OSF_PERF_SCOPE(Telemetry::PerfStage::kDriverAirborneGroundRay);
 				float probeDistM = 0.0f;
 				float probePenM = 0.0f;
-				if (m_impl->ProbeAirborneGroundDistance(ctx, probeDistM, probePenM)) {
+				if (m_impl->ProbeAirborneGroundDistance(ctx, resolvePhysWorld(), probeDistM, probePenM)) {
 					airIn.hasGroundDistance = true;
 					airIn.groundDistanceM = probeDistM;
 					airIn.groundPenetrationM = probePenM;
@@ -917,6 +927,8 @@ namespace OSF::Locomotion::Animation
 					.ctx = ctx,
 					.feelCfg = feelCfg,
 					.airStep = airStep,
+					.physWorld = cachedPhysWorld,
+					.hasPhysWorld = physWorldResolved,
 					.deltaTime = clampedDt,
 					.moveMag = matchMoveMag,
 					.preVisualHeading = preVisualHeading,

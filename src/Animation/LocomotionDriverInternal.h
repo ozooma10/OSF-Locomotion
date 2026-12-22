@@ -78,6 +78,11 @@ namespace OSF::Locomotion::Animation
 		std::vector<std::uint16_t>   upperOnlyOzzIndices;
 
 		// Bindings store indices. Each compose pass reads the current local pose buffer.
+		[[nodiscard]] bool MatchesRigGeometry(const RE::BGSModelNode* model) const noexcept
+		{
+			return modelNode == model && rig == model->rig && rigBoneCount == model->rigBoneCount && !bones.empty();
+		}
+
 		[[nodiscard]] bool MatchesSkeleton(const RE::BGSModelNode* model) const noexcept
 		{
 			return modelNode == model && rig == model->rig && nodesData == model->nodes.data() &&
@@ -85,9 +90,30 @@ namespace OSF::Locomotion::Animation
 			       model->nodes[hipsNodeIndex].rigIndex == hipsRig;
 		}
 
+		// Preserve vector heap capacity across rebinds so transient rig rebuilds never allocate.
 		void Invalidate() noexcept
 		{
-			*this = {};
+			modelNode = nullptr;
+			rig = nullptr;
+			nodesData = nullptr;
+			nodeCount = 0;
+			hipsNodeIndex = UINT32_MAX;
+			rigBoneCount = 0;
+			lFootRig = UINT16_MAX;
+			rFootRig = UINT16_MAX;
+			hipsRig = UINT16_MAX;
+			comRig = UINT16_MAX;
+			waistRig = UINT16_MAX;
+			spine0Rig = UINT16_MAX;
+			spine1Rig = UINT16_MAX;
+			spine2Rig = UINT16_MAX;
+			chestRig = UINT16_MAX;
+			lowerWaistEnd = 0;
+			bodyUpperEnd = 0;
+			bones.clear();
+			drivenOzzIndices.clear();
+			lowerAndWaistOzzIndices.clear();
+			upperOnlyOzzIndices.clear();
 		}
 	};
 
@@ -225,6 +251,8 @@ namespace OSF::Locomotion::Animation
 			const FrameContext&        ctx;
 			const Config::FeelProfile& feelCfg;
 			const AirborneStepResult&  airStep;
+			void*                      physWorld = nullptr;
+			bool                       hasPhysWorld = false;
 			float                      deltaTime = 0.0f;
 			float                      moveMag = 0.0f;
 			float                      preVisualHeading = 0.0f;
@@ -280,6 +308,7 @@ namespace OSF::Locomotion::Animation
 			float               authSimDt = 0.0f) noexcept;
 		[[nodiscard]] bool ProbeAirborneGroundDistance(
 			const FrameContext& ctx,
+			void*               physWorld,
 			float&              outDistM,
 			float&              outPenetrationM) const noexcept;
 		std::int8_t UpdateSlopeGrade(const FrameContext& ctx, float deltaTime, bool suppressSlope) noexcept;

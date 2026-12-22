@@ -86,6 +86,7 @@ namespace OSF::Locomotion::Telemetry
 
 		// LocomotionDriver::PreComposeUpdate internal sub-stages
 		kDriverEnsureBound,
+		kDriverWallProbe,
 		kDriverTrajectoryHistory,
 		kDriverAirborneGroundRay,
 		kDriverAirborneUpdate,
@@ -146,6 +147,7 @@ namespace OSF::Locomotion::Telemetry
 		{ "Compose_TelemetryCapture",        "dev_overhead" },
 
 		{ "Driver_EnsureBound",              "driver" },
+		{ "Driver_WallProbe",                "driver_ray" },
 		{ "Driver_TrajectoryHistory",        "driver" },
 		{ "Driver_AirborneGroundRay",        "driver_ray" },
 		{ "Driver_AirborneUpdate",           "driver" },

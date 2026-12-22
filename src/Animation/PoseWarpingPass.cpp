@@ -40,8 +40,14 @@ namespace OSF::Locomotion::Animation
 			const PosePassInput& pass) noexcept
 		{
 			const float* const localBuf = pass.localBuf;
-			for (const auto& b : self.binding.bones) {
-				if (!b.writeTranslation && b.ozzIndex < self.displayedPose.size()) {
+			const std::size_t syncCount =
+				(pass.lowerBodyOnly && self.heightScaleComputed && !self.upperBodyRelease.IsReleasing())
+					? self.binding.lowerWaistEnd
+					: self.binding.bones.size();
+			const std::size_t poseSize = self.displayedPose.size();
+			for (std::size_t i = 0u; i < syncCount; ++i) {
+				const auto& b = self.binding.bones[i];
+				if (!b.writeTranslation && b.ozzIndex < poseSize) {
 					const float* slot = localBuf + static_cast<std::size_t>(b.rigIndex) * 16;
 					auto& dst = self.displayedPose[b.ozzIndex];
 					dst.pos[0] = slot[12];
@@ -370,7 +376,9 @@ namespace OSF::Locomotion::Animation
 			}
 
 			OSF_PERF_SCOPE(Telemetry::PerfStage::kDriverTerrainFootRays);
-			void* physWorld = StarfieldTerrainProbe::ResolvePhysicsWorld(ctx.player);
+			void* physWorld = pass.hasPhysWorld
+				? pass.physWorld
+				: StarfieldTerrainProbe::ResolvePhysicsWorld(ctx.player);
 			if (!physWorld) {
 				return terrain;
 			}

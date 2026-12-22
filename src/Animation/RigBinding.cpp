@@ -127,16 +127,22 @@ namespace OSF::Locomotion::Animation
 		if (sameSkeleton && binding.nodeCount == nodeCount) {
 			return !binding.bones.empty();
 		}
-		if (sameSkeleton && !binding.bones.empty()) {
-			// Trailing VFX nodes attached/detached without reallocating rig buffers: verify all bound slots stay intact.
+		if (binding.MatchesRigGeometry(model) &&
+		    binding.hipsNodeIndex < nodeCount &&
+		    model->nodes[binding.hipsNodeIndex].rigIndex == binding.hipsRig) {
+			// Transient dust/muzzle/VFX node attachments can grow or reallocate model->nodes
+			// without changing the underlying rig indices. Verify bound slots in-place to avoid
+			// full node-table scans, heap reallocations, and sampleCache invalidation.
 			bool allIntact = true;
+			const auto* const nodesPtr = model->nodes.data();
 			for (const auto& b : binding.bones) {
-				if (b.nodeIndex >= nodeCount || model->nodes[b.nodeIndex].rigIndex != b.rigIndex) {
+				if (b.nodeIndex >= nodeCount || nodesPtr[b.nodeIndex].rigIndex != b.rigIndex) {
 					allIntact = false;
 					break;
 				}
 			}
 			if (allIntact) {
+				binding.nodesData = nodesData;
 				binding.nodeCount = nodeCount;
 				return true;
 			}
@@ -162,6 +168,13 @@ namespace OSF::Locomotion::Animation
 		const std::size_t prevBoneCount = binding.bones.size();
 #endif
 		binding.Invalidate();
+		constexpr std::size_t kExpectedDriven = std::size(kDrivenLocomotionBones);
+		if (binding.bones.capacity() < kExpectedDriven) {
+			binding.bones.reserve(kExpectedDriven);
+			binding.drivenOzzIndices.reserve(kExpectedDriven);
+			binding.lowerAndWaistOzzIndices.reserve(24u);
+			binding.upperOnlyOzzIndices.reserve(kExpectedDriven);
+		}
 		sampleCache.Clear();
 		binding.modelNode = model;
 		binding.rig = rig;
@@ -426,10 +439,14 @@ namespace OSF::Locomotion::Animation
 			const auto& b = bonesPtr[i];
 			const auto& src = posePtr[b.ozzIndex];
 			float* slot = localBuf + static_cast<std::size_t>(b.rigIndex) * 16u;
-			RigMath::QuatToMatrix3x3(src.rot, slot);
-			slot[3] = 0.0f;
-			slot[7] = 0.0f;
-			slot[11] = 0.0f;
+			// Build the 3x4 rotation rows in local stack storage once and write both rig->local
+			// and NiAVObject::local without reading back from rig->local (avoids store-forwarding stalls).
+			alignas(16) float mat[12];
+			RigMath::QuatToMatrix3x3(src.rot, mat);
+			mat[3] = 0.0f;
+			mat[7] = 0.0f;
+			mat[11] = 0.0f;
+			std::memcpy(slot, mat, sizeof(mat));
 			if (b.writeTranslation) {
 				slot[12] = src.pos[0];
 				slot[13] = src.pos[1];
@@ -441,11 +458,11 @@ namespace OSF::Locomotion::Animation
 			if (b.nodeIndex < nodeCount) {
 				if (auto* node = nodesPtr[b.nodeIndex].node) {
 					float* nodeLocal = reinterpret_cast<float*>(&node->local);
-					std::memcpy(nodeLocal, slot, 12 * sizeof(float));
+					std::memcpy(nodeLocal, mat, sizeof(mat));
 					if (b.writeTranslation) {
-						nodeLocal[12] = slot[12];
-						nodeLocal[13] = slot[13];
-						nodeLocal[14] = slot[14];
+						nodeLocal[12] = src.pos[0];
+						nodeLocal[13] = src.pos[1];
+						nodeLocal[14] = src.pos[2];
 					}
 				}
 			}
