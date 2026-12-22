@@ -472,6 +472,38 @@ namespace
 				"Holding Shift while strafing pure left cleanly falls back to Run_Loop_LL/LR");
 		}
 
+		// First-person body: starting, reversing and stopping go straight between loops.
+		{
+			pred.Reset();
+			QueryFeatures q{};
+			constexpr float dt = 1.0f / 60.0f;
+			const auto idle = std::ranges::find(db.clips, "M_Neutral_Stand_Idle_Loop", &ClipEntry::name);
+			Check(idle != db.clips.end(), "Strafe bank has a standing idle");
+			auto  current = static_cast<std::int32_t>(idle - db.clips.begin());
+			float y = 0.0f;
+			float speed = 0.0f;
+			bool  ranForward = false, ranBack = false, loops = true;
+			std::string settled;
+			for (int i = 0; i < 180; ++i) {
+				const float move = i < 60 ? 1.0f : (i < 120 ? -1.0f : 0.0f);
+				speed += std::clamp(move * 3.8f - speed, -12.0f * dt, 12.0f * dt);
+				y += speed * dt;
+				pred.UpdateAndPredictStrafe({ .timeSec = i * dt, .capY = y, .moveY = move, .hasNativeSpeed = true,
+					.nativeSpeedMps = 3.8f }, q, WithCombatSpeeds());
+				q.loopsOnly = true;
+				const auto match = MotionMatcher::SearchStrafe(db, q, current, 0, true);
+				current = match.clipIndex;
+				const auto& clip = db.clips[match.clipIndex];
+				loops = loops && clip.isLoop;
+				ranForward = ranForward || (i < 15 && clip.name == "M_Neutral_Run_Loop_F");
+				ranBack = ranBack || (i >= 60 && i < 90 && clip.name == "M_Neutral_Run_Loop_B");
+				if (i == 135) settled = clip.name;
+			}
+			Check(loops, "First-person body never leaves the loops");
+			Check(ranForward && ranBack, "First-person body reaches the run loop from rest and through a reversal");
+			Check(settled == "M_Neutral_Stand_Idle_Loop", "First-person body returns to idle without a stop clip");
+		}
+
 		// 5. Test Strafe Pivots (A -> D and W -> S) + mid-pivot cancellation on double flip!
 		{
 			// Build left velocity (-X at 3.5 m/s), then slam D (+X).

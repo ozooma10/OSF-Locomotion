@@ -83,6 +83,7 @@ namespace OSF::Locomotion::Matching
 		// Weapon-drawn / combat 8-way camera-facing strafe mode fields:
 		bool  strafeMode = false;
 		bool  strafeReversal = false;  // abrupt >120 deg strafe direction flip (A->D, W->S, diag->opp)
+		bool  loopsOnly = false;       // calm first-person legs: no starts, stops, cuts or gait changes
 		bool  strafeCut90 = false;     // sharp ~70..120 deg 90-deg strafe cut (W->A/D, A/D->W/S -> Box_*)
 		float headingYawRateCw = 0.0f;   // smoothed actor heading angular velocity (CW rad/s: +right, -left)
 		float camYawRateCw = 0.0f;       // smoothed camera yaw angular velocity (CW rad/s: +right, -left)

@@ -386,6 +386,8 @@ namespace OSF::Locomotion::Animation
 				blendDur = 0.05f;
 			} else if (pass.airStep.justFinishedLanding) {
 				blendDur = (nextClip.gait == Matching::ClipGait::kIdle) ? 0.28f : 0.24f;
+			} else if (query.loopsOnly && !nextClip.isStandTurn) {
+				blendDur = 0.30f;  // No start or stop clip bridges the change of pose.
 			} else if (wasIdleBreak && pass.moveMag <= 0.08f && nextClip.gait == Matching::ClipGait::kIdle) {
 				blendDur = 0.45f;
 			} else if (wasStanceTrans && pass.moveMag <= 0.08f && nextClip.gait == Matching::ClipGait::kIdle) {
@@ -631,7 +633,7 @@ namespace OSF::Locomotion::Animation
 			SwitchReason&                                    outSwitched) noexcept
 		{
 			const bool combatMode = pass.combatMode;
-			if (sig.stanceChanged && !sig.hasMoveIntent && query.actualSpeedXY < 0.35f) {
+			if (sig.stanceChanged && !query.loopsOnly && !sig.hasMoveIntent && query.actualSpeedXY < 0.35f) {
 				const std::int32_t transIdx = pass.isSneaking ? bank.standToCrouchClip : bank.crouchToStandClip;
 				if (const auto* clip = db.FindPlayableClip(transIdx)) {
 					SwitchClip(self, pass.nowSec, *clip, { .clipIndex = transIdx, .blendSec = 0.14f },
@@ -1331,7 +1333,7 @@ namespace OSF::Locomotion::Animation
 		const SelectionSignals sig = EvaluateSelectionSignals(self, pass, db, curLocalFrame, nearClipEnd, query, futurePredicted);
 
 		// Always tick ground selectors so airborne phases decay selector state cleanly.
-		const bool grounded = bank.hasGroundSelectors && !sig.entering && !pass.airStep.ownsPose && !pass.airStep.justFinishedLanding &&
+		const bool grounded = bank.hasGroundSelectors && !query.loopsOnly && !sig.entering && !pass.airStep.ownsPose && !pass.airStep.justFinishedLanding &&
 			!pass.wallBlocked && !sig.stanceChanged && !query.slopeState && !sig.effectiveReversal &&
 			!sig.curCommittedTurn180 && !sig.curIsStanceTrans && !sig.curIsStandTurn && sig.hasMoveIntent;
 		float right = 0.0f, forward = 0.0f, moveX = 0.0f, moveY = 0.0f;
