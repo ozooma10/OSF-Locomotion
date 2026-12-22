@@ -433,13 +433,16 @@ namespace OSF::Locomotion::Matching
 		if (clip.isCrouch != q.isCrouching) {
 			return false;
 		}
+		if (q.loopsOnly && !clip.isLoop && !clip.isStandTurn) {
+			return false;
+		}
 
 		const ClipKind kind = clip.Kind();
 		switch (kind) {
 		case ClipKind::kStandTurn:
 			return AllowStrafeStandTurn(clip, q, ctx, isCurrentClip, curFrame);
 		case ClipKind::kIdle:
-			return !(ctx.activelyMoving || (!isCurrentClip && q.actualSpeedXY >= 0.35f));
+			return !(ctx.activelyMoving || (!isCurrentClip && !q.loopsOnly && q.actualSpeedXY >= 0.35f));
 		case ClipKind::kGaitTransition:
 			return AllowStrafeGaitTransition(clip, q, ctx, isCurrentClip, curFrame);
 		case ClipKind::kMicroStep:
@@ -469,7 +472,8 @@ namespace OSF::Locomotion::Matching
 		case ClipKind::kStart:
 			return AllowStrafeStart(q, ctx, isCurrentClip, curFrame);
 		case ClipKind::kLoop:
-			if (clip.isLoop) {
+			// Starts normally cover the slow part.
+			if (clip.isLoop && !q.loopsOnly) {
 				const bool slowGait = q.isCrouching || ctx.wantsWalk;
 				const float minLoopSpd = isCurrentClip
 					? (slowGait ? 0.35f : (ctx.wantsSprint ? 1.35f : 0.85f))

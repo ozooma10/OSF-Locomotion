@@ -92,7 +92,19 @@ Registering a pose layer determines when your code runs. To ask Locomotion to le
 
 Locomotion combines flags with bitwise OR. Releasing a lease clears a flag only when no other claim uses it. `GetActiveLeaseMask` reports the combined flags. Keep your own handle to track your claim. Plugins that write the same bones still need to coordinate.
 
-**Conflicts with exclusive actions.** All five flags above belong to `OSF_ACTION_CONFLICTING_LEASES`. Any of them or an independent drive blocks an exclusive action at every priority. An active action also blocks independent drives and conflicting lease changes. To control pose and movement together, pass the drive to `AcquireAction`.
+**Conflicts with exclusive actions.** All five of these flags belong to `OSF_ACTION_CONFLICTING_LEASES`. Any of them or an independent drive blocks an exclusive action at every priority. An active action also blocks independent drives and conflicting lease changes. To control pose and movement together, pass the drive to `AcquireAction`.
+
+### First-person body
+
+Starfield keeps updating the third-person player model in first person, but hides it and leaves it unanimated. Your pose and compose callbacks still run there. `kOSFLease_FirstPersonPose` asks Locomotion to animate that model so your plugin can show it.
+
+- **What you get.** The full body follows movement, crouching, jumping and turning with calm looping clips, armed or not. Starfield keeps movement, footsteps, the camera and its own first-person arms.
+- **What you do.** Show the model, hide the parts that would block the view and fit it under the camera. Locomotion does none of this.
+- **When to show it.** Only while the blackboard has both `kOSFBB_FirstPerson` and `locomotionActive`. The pose stops for sitting, the scanner, scenes, full-body actions and other states that Locomotion leaves alone. It also stays off when motion matching is off and on versions without this flag.
+
+The flag does nothing in third person and never blocks an exclusive action, so you can hold one lease with no timeout and `kOSFLeaseOpt_PersistAcrossLoads`.
+
+Without this flag, first person has no Locomotion pose. If your callback should only affect third person, check `kOSFBB_FirstPerson`. Another plugin may be showing the body.
 
 ## Handles and timeouts
 
@@ -190,11 +202,15 @@ The third-person player model starts with Starfield's base pose. The three pose 
 
 Resolve the joint with `FindBoneRigIndex` on the current model. A missing bone returns −1. Check the index against the current bone count and resolve it again after a model swap. `GetBoneParentIndex` and `GetBoneName` help verify the chain.
 
-Each transform occupies 16 floats starting at `16 * index`. Rotation occupies offsets 0–11 and translation occupies 12–14. Preserve scale at 15. Write only your joints in `rigLocalTransforms` or pre-compose `locals`. Replacing the whole buffer can erase another layer's work.
+Each transform occupies 16 floats starting at `16 * index`. Rotation occupies offsets 0–11 and translation occupies 12–14. Preserve scale at 15 unless you [hide a joint](#hide-a-joint). Write only your joints in `rigLocalTransforms` or pre-compose `locals`. Replacing the whole buffer can erase another layer's work.
 
 - **Pose layer.** Check `hasActorRootWorld` before reading `actorRootWorld`.
 - **Pre-compose.** The `root` and `parents` pointers can be null.
-- **Post-compose.** Both buffers are read-only. Skip missing `world` data. If the rig or local buffer changes during composition, both views are null and `boneCount` is zero.
+- **Post-compose.** Both buffers are read-only, except to undo your own pre-compose edits. Skip missing `world` data. If the rig or local buffer changes during composition, both views are null and `boneCount` is zero.
+
+### Hide a joint
+
+In pre-compose, set scale to a small nonzero value such as `0.0001`. This shrinks the joint and everything attached to it. Zero would break inverse transforms. Save the old value and put it back in post-compose, so the edit cannot build up when Starfield updates the model again. Skip the restore when `locals` is null because the buffer was replaced.
 
 ## Repeated updates
 

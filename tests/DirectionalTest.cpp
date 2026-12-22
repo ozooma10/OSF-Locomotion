@@ -2690,6 +2690,32 @@ namespace
 			Check(!tracker.IsHeld(Action::kSecondaryAttack), "Releasing SecondaryAttack clears held state cleanly");
 		}
 	}
+	void TestFirstPersonPose()
+	{
+		using namespace OSF::Locomotion::Animation;
+		LocomotionGateInput in{};
+		in.driverEnabled = in.enableMotionMatching = in.enableCombatLocomotion = in.directionalEnabled = true;
+		in.holsteredBankLoaded = in.combatBankLoaded = in.hasPlayer = true;
+		in.isFirstPerson = true;
+		Check(EvaluateBankGate(in).targetBankMode == BankMode::kNone, "First person stays native without the pose lease");
+
+		in.firstPersonPose = true;
+		for (const std::uint8_t weapon : { std::uint8_t{ 0 }, std::uint8_t{ 3 } }) {
+			in.weaponState = weapon;
+			const auto bank = EvaluateBankGate(in);
+			const auto gate = EvaluateLocomotionGate(in, bank, {}, false, true);
+			Check(gate.wantsActive && bank.targetBankMode == BankMode::kHolsteredStrafeFullBody && !bank.lowerBodyOnly,
+				"The first-person pose drives the full strafe pose, armed or not");
+			Check(!gate.allow360Smooth && !gate.allowCombatSmooth && !gate.allowDirectionalStops,
+				"The first-person pose never authorizes third-person movement");
+		}
+		in.externalLeaseMask = kOSFLease_FirstPersonPose | kOSFLease_YieldFullBodyPose;
+		Check(EvaluateBankGate(in).targetBankMode == BankMode::kNone, "A full-body action takes over the first-person pose");
+		in.externalLeaseMask = kOSFLease_FirstPersonPose;
+		in.isScannerOpen = true;
+		Check(EvaluateBankGate(in).targetBankMode == BankMode::kNone, "The scanner ends the first-person pose");
+	}
+
 	void TestLocomotionGate()
 	{
 		using namespace OSF::Locomotion::Animation;
@@ -3100,6 +3126,7 @@ namespace
 int main()
 {
 	TestWrapParity();
+	TestFirstPersonPose();
 	TestLocomotionGate();
 	TestHudNotices();
 	for (unsigned mask = 0; mask < 32; ++mask) {

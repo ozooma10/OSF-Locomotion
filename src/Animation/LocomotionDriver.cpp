@@ -594,6 +594,9 @@ namespace OSF::Locomotion::Animation
 	DriverStatus LocomotionDriver::PreComposeUpdate(RE::BGSModelNode* modelNode, const FrameContext& rawCtx)
 	{
 		auto ctx = rawCtx;  // WallResponse may project intent along a wall while leaving input untouched.
+		const bool firstPersonPose = ctx.cameraState == RE::CameraState::kFirstPerson &&
+			(ctx.externalLeaseMask & kOSFLease_FirstPersonPose) != 0u;
+		if (firstPersonPose) ctx.cameraPitchRad = 0.0f;  // Looking down would bend the torso into the camera.
 		DriverStatus status{};
 		Audio::FootstepKind pendingFootstep = Audio::FootstepKind::kNone;
 		{
@@ -654,6 +657,7 @@ namespace OSF::Locomotion::Animation
 				.hasAuthVelocity = authMotion.hasVelocity,
 				.isThirdPerson = (ctx.cameraState == RE::CameraState::kThirdPerson),
 				.isFirstPerson = ctx.isFirstPerson,
+				.firstPersonPose = firstPersonPose,
 				.weaponState = ctx.weaponState,
 				.drawKeyHeld = ctx.input.IsHeld(Input::Action::kDraw),
 				.isSittingOrSleeping = ctx.isSittingOrSleeping,
@@ -899,6 +903,7 @@ namespace OSF::Locomotion::Animation
 			const std::int8_t rawSlopeState = m_impl->UpdateSlopeGrade(
 				ctx, clampedDt, airStep.isAirbornePose || airStep.isLandingPose);
 			query.slopeState = combatMode ? 0 : rawSlopeState;
+			query.loopsOnly = firstPersonPose;
 
 			const LocomotionGateDecision gate = EvaluateLocomotionGate(
 				gateIn, bankGate, airStep, blocked, activeDb.hasDirectionalStops);
@@ -943,8 +948,14 @@ namespace OSF::Locomotion::Animation
 				SampledFrame sampled{};
 				sampledClip = m_impl->SelectClip(pass, query, sampled);
 				if (sampledClip) {
-					feedback.rootMotion = sampled.rootMotion;
 					pendingFootstep = m_impl->ApplyPoseWarpingAndIK(pass, query, *sampledClip, sampled);
+					if (firstPersonPose) {
+						// Starfield still owns first-person travel and footsteps.
+						pendingFootstep = Audio::FootstepKind::kNone;
+						Audio::Footsteps::SetLocomotionActive(false);
+					} else {
+						feedback.rootMotion = sampled.rootMotion;
+					}
 
 					status.active = true;
 					const auto* primary = m_impl->blendStack.PrimarySlot();

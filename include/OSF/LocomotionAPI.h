@@ -61,6 +61,12 @@ enum OSFLocomotionLeaseFlags : uint32_t
 
 	// Suppress PlayerCharacter::TryStartMantle while the caller handles traversal.
 	kOSFLease_TakeOverVanillaMantle    = 1u << 7,
+
+	// Animate the third-person player model in first person, armed or not. Starfield keeps
+	// movement, footsteps, camera and its first-person arms, and leaves the model hidden.
+	// Show it only while kOSFBB_FirstPerson and locomotionActive are both set.
+	// No effect in third person. Does not conflict with exclusive actions.
+	kOSFLease_FirstPersonPose          = 1u << 8,
 };
 
 // Optional lease lifecycle flags.
@@ -291,7 +297,8 @@ typedef void(__cdecl* OSFPoseLayerCallbackV1)(const OSFPoseLayerContextV1* a_ctx
 
 // Composition of the third-person player model, including vanilla playback.
 // Both views share an ID per model update. A frame can contain several updates.
-// Buffers hold boneCount transforms of 16 floats each. Preserve scale at slot 15.
+// Buffers hold boneCount transforms of 16 floats each. Preserve scale at slot 15, except
+// to hide your own joints. Use a small nonzero scale and restore it in post-compose.
 // All pointers are borrowed for this call. Recheck bone indices after a model change.
 typedef struct OSFPreComposeV1
 {
@@ -312,7 +319,7 @@ typedef struct OSFPostComposeV1
 	uint64_t     composeId;
 	const void*  player;
 	const void*  modelNode;
-	const float* locals;
+	const float* locals;        // Read-only, except to restore what your pre-compose changed
 	const float* world;         // Null if unavailable
 	uint64_t     result;        // Native model update result
 } OSFPostComposeV1;

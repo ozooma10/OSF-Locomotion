@@ -61,6 +61,22 @@ namespace
 		EXPECT(!OSF_IsLocomotionAPIv1(&api));
 	}
 
+	void TestFirstPersonPoseLease()
+	{
+		API::CharacterBusCore bus;
+		const auto now = MsToNs(100);
+		static_assert((OSF_ACTION_CONFLICTING_LEASES & kOSFLease_FirstPersonPose) == 0u);
+		const auto body = bus.AcquireLease(kOSFLease_FirstPersonPose, 0, kOSFLeaseOpt_PersistAcrossLoads, now);
+		const auto owner = bus.RegisterActionOwner([](const OSFActionInterruptedV1*, void*) {}, nullptr);
+		const OSFActionRequestV1 request{ sizeof(request), kOSFActionPriority_Traversal, 150, 0, 0.1f, 0.2f };
+		const auto action = bus.AcquireAction(owner, &request, nullptr, now);
+		EXPECT(body && action);
+		EXPECT(bus.ActiveLeaseMask(now) == (kOSFLease_FirstPersonPose | kOSFLease_YieldFullBodyPose));
+		bus.OnWorldReset();
+		EXPECT(bus.ActiveLeaseMask(now + MsToNs(60'000)) == kOSFLease_FirstPersonPose);
+		EXPECT(bus.ReleaseLease(body) && bus.ActiveLeaseMask(now) == 0u);
+	}
+
 	void TestExclusiveActions()
 	{
 		API::CharacterBusCore bus;
@@ -1352,6 +1368,7 @@ int main()
 {
 	TestLeaseLifecycleAndWorldReset();
 	TestBusVersion();
+	TestFirstPersonPoseLease();
 	TestExclusiveActions();
 	TestActionCallbackLifetime();
 	TestConcurrentActions();
