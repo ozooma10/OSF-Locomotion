@@ -19,7 +19,8 @@ namespace OSF::Locomotion::Animation
 	public:
 		using Vec3 = RigMath::Vec3;
 
-		static constexpr float kSwingKept = 0.25f;
+		static constexpr float kTurnKept = 0.25f;
+		static constexpr float kSwayKept = 0.10f;  // A centimetre is about 30 pixels at this distance.
 		static constexpr float kNeckBehindEyeM = 0.26f;
 		static constexpr float kNeckBelowEyeM = 0.23f;
 		// Slower than a stride, so the body follows the resting neck and the spine takes the sway.
@@ -58,7 +59,7 @@ namespace OSF::Locomotion::Animation
 			m_rest = m_ready ? m_rest + (neck - m_rest) * Blend(deltaTime, kRestSec) : neck;
 
 			const Vec3 place = ToView(eye, yawRad) - Vec3{ 0.0f, kNeckBehindEyeM, kNeckBelowEyeM };
-			const Vec3 total = place + (neck - m_rest) * kSwingKept - neck;
+			const Vec3 total = place + (neck - m_rest) * kSwayKept - neck;
 			const Vec3 resting = place - m_rest;
 
 			Vec3 spine = LimitXY(total - resting, kMaxSpineShiftM);
@@ -103,7 +104,7 @@ namespace OSF::Locomotion::Animation
 		}
 
 		// Undoes the chest's lean and most of its turn and roll. Lean differs between running forward and
-		// backward, so any kept share moves the chest in view on every start and reversal.
+		// backward, so a kept share would move the chest in view on every start and reversal.
 		[[nodiscard]] static std::array<float, 4> CalmTurn(const Pose& pose, float yawRad) noexcept
 		{
 			const auto chest = ChestAxes(pose, yawRad);
@@ -116,7 +117,7 @@ namespace OSF::Locomotion::Animation
 			}
 			const float angle = std::atan2(RigMath::Length(axis), trace - 1.0f);
 			const Vec3 lean = view[0] * RigMath::Dot(axis, view[0]);
-			const Vec3 undo = (axis - lean) * (1.0f - kSwingKept) + lean;
+			const Vec3 undo = (axis - lean) * (1.0f - kTurnKept) + lean;
 			const float share = RigMath::Length(undo) / std::max(RigMath::Length(axis), 1e-6f);
 			std::array<float, 4> turn{};
 			const float raw[3]{ undo.x, undo.y, undo.z };

@@ -2766,8 +2766,20 @@ namespace
 				minFeet = std::min(minFeet, edit.body.z);
 				maxFeet = std::max(maxFeet, edit.body.z);
 			}
-			Check(maxYaw < 6.0f * deg && maxRoll < 4.0f * deg && maxNeck < 0.03f, "A jog leaves the chest nearly still under the camera");
+			Check(maxYaw < 6.0f * deg && maxRoll < 4.0f * deg && maxNeck < 0.015f, "A jog leaves the chest nearly still under the camera");
 			Check(maxFeet - minFeet < 0.03f, "The spine takes the bob instead of the feet");
+		}
+		{
+			// Starting to run throws the neck 12 cm back and 5 cm down in a tenth of a second.
+			BodyPlacement placement;
+			float maxNeck = 0.0f;
+			for (int i = 0; i < 60; ++i) {
+				const float start = std::clamp((static_cast<float>(i) - 20.0f) / 6.0f, 0.0f, 1.0f);
+				const auto pose = torso(0.0f, 0.0f, 0.0f, 0.0f, { 0.0f, -0.12f * start, 1.0f - 0.05f * start });
+				const auto drawn = apply(pose, placement.Place(pose, eye, 0.0f, false, dt));
+				maxNeck = std::max(maxNeck, std::hypot(drawn.neck.y - eye.y + BodyPlacement::kNeckBehindEyeM, drawn.neck.z - eye.z + BodyPlacement::kNeckBelowEyeM));
+			}
+			Check(maxNeck < 0.015f, "Starting to move keeps the chest in place");
 		}
 		for (const float lean : { 5.0f, 28.0f, 55.0f }) {
 			// Backing up, running and crouched travel.
