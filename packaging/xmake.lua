@@ -57,7 +57,7 @@ task("release")
 
         -- The female clips are retargeted from the GASP source, never from a leftover build.
         local femaledir = path.absolute(path.join(relroot, "female"))
-        os.vrunv("python", {"tools/retarget_gasp/build_female_pack.py", "--out", femaledir, "--pack-exe", packtool})
+        os.vrunv("python", {"tools/retarget_gasp/build_female_pack.py", "--styled", "--out", femaledir, "--pack-exe", packtool})
         local femalepack = path.join(femaledir, "OSF_Locomotion_Female.ozzpack")
 
         local manifest = {

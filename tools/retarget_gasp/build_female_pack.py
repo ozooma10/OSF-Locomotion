@@ -1,18 +1,14 @@
 """Build female animation add-on packs (.ozzpack) for OSF Locomotion.
 
-Builds the female pack from Epic's GASP 5.8 vault. Pass --gait to build OSF_Locomotion_Female_Gait.ozzpack
-instead. It gives the same slots the gait of the installed game's own female animations (female_gait.py).
-Pass --bandai to also build an experimental variant with Bandai Namco Research Motion Dataset 2
-(CC BY-NC 4.0) BVH overrides:
+Builds OSF_Locomotion_Female.ozzpack from Epic's GASP 5.8 vault. It covers all 566 holstered and combat slots.
+Every clip takes its gait from the installed game's own female animations (female_gait.py).
 
-  1. OSF_Locomotion_Female.ozzpack
-     Full 566-slot (Holstered + Combat) female-retargeted GASP set with Bandai-calibrated
-     Q-angle knee-pole alignment, narrower idle/walk stance, subtle pelvic obliquity,
-     upright thoracic posture, and natural feminine arm carriage.
+Pass --styled to build the earlier female_style.py pack under the same name. It uses no Starfield animations:
+Q-angle knee-pole alignment, narrower idle/walk stance, subtle pelvic obliquity, upright thoracic posture
+and natural feminine arm carriage.
 
-  2. OSF_Locomotion_Female_BandaiLoops.ozzpack (with --bandai)
-     Same 566-slot female-retargeted base with direct Bandai Namco Dataset-2 `feminine` BVH
-     mocap overriding `walk.forward` and `run.forward` for side-by-side in-game A/B testing.
+Add --bandai to also build OSF_Locomotion_Female_BandaiLoops.ozzpack, an experimental version of the styled pack.
+Bandai Namco Research Motion Dataset 2 (CC BY-NC 4.0) `feminine` BVH mocap replaces `walk.forward` and `run.forward`.
 """
 from __future__ import annotations
 
@@ -84,7 +80,7 @@ def _build_pack_with_exe(
 PACK_PRIORITY = -100
 
 
-def _clip_key(spec: BaseClip, gait: bool = False) -> Tuple[str, bool, bool]:
+def _clip_key(spec: BaseClip, gait: bool) -> Tuple[str, bool, bool]:
     """Both sets share some clips. The last item marks those that the holstered set plays in a version of its own."""
     differs = "avoid_idle_move_" in spec.source or (gait and "_Neutral_Crouch_Idle_" in spec.source)
     return spec.source, spec.loop, differs and not spec.slot.startswith("combat.")
@@ -128,8 +124,8 @@ def main() -> int:
     ap.add_argument("--out", type=Path, default=DEFAULT_OUT)
     ap.add_argument("--bandai-dir", type=Path, default=DEFAULT_BANDAI)
     ap.add_argument("--holstered-only", action="store_true", help="Only include the 252 holstered slots")
-    ap.add_argument("--gait", action="store_true", help="Build the variant with the game's own female gait")
-    ap.add_argument("--bandai", action="store_true", help="Also build the experimental Bandai-loop variant")
+    ap.add_argument("--styled", action="store_true", help="Build the earlier styled pack, without the game's animations")
+    ap.add_argument("--bandai", action="store_true", help="Also build the experimental Bandai-loop variant of --styled")
     ap.add_argument("--jobs", type=int, default=min(8, os.cpu_count() or 1), help="Parallel retargeting processes")
     ap.add_argument("--pack-exe", type=Path, default=None, help="Path to osf-locomotion-pack.exe")
     args = ap.parse_args()
@@ -141,11 +137,11 @@ def main() -> int:
     if not args.rig.is_file():
         print(f"ERROR: missing Starfield rig {args.rig}", file=sys.stderr)
         return 1
-    if args.gait and not GAME_ANIMATIONS.is_file():
+    if args.bandai and not args.styled:
+        ap.error("--bandai needs --styled")
+    if not args.styled and not GAME_ANIMATIONS.is_file():
         print(f"ERROR: missing {GAME_ANIMATIONS}; set OSF_STARFIELD_DATA to the game's Data folder", file=sys.stderr)
         return 1
-    if args.gait and args.bandai:
-        ap.error("--gait and --bandai are separate variants")
 
     pack_exe = args.pack_exe or _find_pack_exe()
     if pack_exe is None or not pack_exe.is_file():
@@ -156,9 +152,7 @@ def main() -> int:
     sf_rig = load_starfield_rig(args.rig)
     print(f"Loaded UEFN skeleton ({len(uefn_sk.bones)} bones) and Starfield rig ({len(sf_rig.bones)} bones)")
 
-    pack_name, pack_id = ("OSF_Locomotion_Female_Gait", "osf_locomotion_female_gait") if args.gait else (
-        "OSF_Locomotion_Female", "osf_locomotion_female")
-    work_dir = args.out / ("work_gait" if args.gait else "work")
+    work_dir = args.out / "work"
     clips_dir = work_dir / "clips"
     clips_dir.mkdir(parents=True, exist_ok=True)
 
@@ -170,7 +164,7 @@ def main() -> int:
     neutral_to_relaxed = compute_mesh_space_lean_deltas(
         *(_base_loop(f"Idle/M_{style}_Stand_Idle_Loop.uasset") for style in ("Relaxed", "Neutral")), sf_rig)
     gait = None
-    if args.gait:
+    if not args.styled:
         with Ba2Archive(GAME_ANIMATIONS) as archive:
             gait = FemaleGait(sf_rig, archive, _base_loop)
 
@@ -183,7 +177,7 @@ def main() -> int:
 
     unique: Dict[Tuple[str, bool, bool], BaseClip] = {}
     for spec in slot_specs:
-        unique.setdefault(_clip_key(spec, args.gait), spec)
+        unique.setdefault(_clip_key(spec, gait is not None), spec)
     with ProcessPoolExecutor(args.jobs, initializer=_init_worker,
                              initargs=(args.vault, args.rig, work_dir, neutral_to_relaxed, gait)) as pool:
         for key, fem in zip(unique, pool.map(_build_clip, unique.values(), chunksize=4)):
@@ -191,7 +185,7 @@ def main() -> int:
                 built_by_key[key] = fem
                 built_list.append((fem, f"clips/{fem.name}.glb"))
     for spec in slot_specs:
-        if (fem := built_by_key.get(_clip_key(spec, args.gait))) is not None:
+        if (fem := built_by_key.get(_clip_key(spec, gait is not None))) is not None:
             overrides[spec.slot] = fem.name
 
     print(f"Retargeted {len(built_list)} unique female GASP clips covering {len(overrides)} slots")
@@ -202,10 +196,10 @@ def main() -> int:
 
     manifest_gasp = work_dir / "female_gasp.manifest.json"
     manifest_gasp.write_text(
-        json.dumps({"id": pack_id, "priority": PACK_PRIORITY, "female": overrides}, indent=2),
+        json.dumps({"id": "osf_locomotion_female", "priority": PACK_PRIORITY, "female": overrides}, indent=2),
         encoding="utf-8",
     )
-    out_gasp_pack = args.out / f"{pack_name}.ozzpack"
+    out_gasp_pack = args.out / "OSF_Locomotion_Female.ozzpack"
     _build_pack_with_exe(pack_exe, manifest_gasp, mmdb_gasp, out_gasp_pack)
 
     if not args.bandai:
