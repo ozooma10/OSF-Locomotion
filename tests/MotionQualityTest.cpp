@@ -805,6 +805,7 @@ namespace
 			byName.at("r_thigh"), byName.at("r_calf"), byName.at("r_foot"),
 		};
 
+		int cancelledBlends = 0;
 		auto runZigzag = [&](int fps, int startMs, int holdMs, const Preferences* settings = nullptr) {
 			const int failuresBefore = g_failures;
 			const auto feel = settings ? settings->Resolve() : FeelProfile::MakePreset(FeelPreset::kNatural);
@@ -844,7 +845,7 @@ namespace
 			float maxHipLegFrameJumpDeg = 0.0f;
 			float peakVolatility = 0.0f;
 			float endVolatility = 1.0f;
-			int deadBlendTriggers = 0;
+			const int cancelledBefore = cancelledBlends;
 			bool anyNonFinite = false;
 
 			// Use integer boundaries so rounding never changes a keypress by one frame.
@@ -916,7 +917,7 @@ namespace
 							dec = bs.PrepareInterruption(db, curClip, false, feel.blendScale);
 						}
 						if (dec.useDeadBlend) {
-							++deadBlendTriggers;
+							++cancelledBlends;
 							bs.ReplaceWithSingleClip(curClip, nextT, nextC.isLoop, nextC.DurationSec(), initialRate);
 							Inertializer::DeadBlendConfig dcfg{};
 							dcfg.extrapHalfLifeSec = dec.extrapHalfLifeSec;
@@ -1041,8 +1042,8 @@ namespace
 				hasPrevDisp = true;
 			}
 
-			if (settings || (startMs == 400 && holdMs == 140)) {
-				Check(deadBlendTriggers > 0, "Reference zigzag exercises interruption blending");
+			if (!settings && startMs == 400 && holdMs == 140) {
+				Check(cancelledBlends > cancelledBefore, "Reference zigzag exercises interruption blending");
 			}
 			Check(!anyNonFinite, "Closed-loop rapid zigzag produces zero NaN/Inf across all joints");
 			Check(peakVolatility >= 0.70f && endVolatility < 0.05f,
@@ -1076,7 +1077,8 @@ namespace
 
 		// Keep the original zigzag unchanged. In a suit, include strike impulses
 		// and vary both lean axes and camera tracking during early and steady cuts.
-		// These two starts exercise interruptions in all nine style/speed pairs.
+		// Between them, these two starts cancel a blend in all nine style/speed pairs at every
+		// frame rate. A turn that has already finished blending in is not a cancellation.
 		const BodyPercentages low{ .weightTransfer = 0, .turnLean = 0, .accelLean = 0, .cameraLook = 0 };
 		const BodyPercentages high{ .weightTransfer = BodyPercentages::kMaxWeightTransfer, .turnLean = 125, .accelLean = 125 };
 		Preferences prefs{};
@@ -1087,6 +1089,7 @@ namespace
 				for (const auto& body : { BodyPercentages{}, low, high }) {
 					prefs.body = body;
 					for (int hz : { 30, 60, 120, 144 }) {
+						const int cancelledBefore = cancelledBlends;
 						for (int start : { 240, 800 }) {
 							const auto failures = g_failures;
 							runZigzag(hz, start, 140, &prefs);
@@ -1094,6 +1097,7 @@ namespace
 								std::fprintf(stderr, "  %s %s, weight %.0f%%\n", FeelProfile::PresetName(style),
 									FeelProfile::SpeedProfileName(speed), body.weightTransfer);
 						}
+						Check(cancelledBlends > cancelledBefore, "Zigzags in every style exercise interruption blending");
 					}
 				}
 			}

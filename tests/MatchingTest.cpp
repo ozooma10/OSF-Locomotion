@@ -5215,7 +5215,23 @@ namespace
 		constexpr Trial trials[] = {
 			{ -170, 2 }, { -95, 2 }, { 95, 2 }, { 170, 2 },
 			{ -170, 0.42f }, { -95, 0.23f }, { 95, 0.41f }, { 170, 0.28f },
-			{ -95, 0.61f }, { 95, 0.43f }
+			{ -95, 0.61f }, { 95, 0.43f },
+			// Late releases leave the turn part way through its last blend.
+			{ -95, 0.58f }, { -95, 0.64f }, { -95, 0.76f }, { 95, 0.64f },
+			{ -130, 0.37f }, { 130, 0.37f }, { -130, 0.40f }, { 130, 0.40f }
+		};
+		// How sharply part of the body changes its turning speed, between two spans of 1/30 s so
+		// every frame rate is judged alike. Steady running reaches about 75 rad/s2.
+		const auto snap = [](const std::vector<ReplayFacing>& facing, int i, int hz, float ReplayFacing::* yaw) {
+			const auto at = [&](float frame) {
+				const int whole = static_cast<int>(frame);
+				const float from = facing[whole].*yaw;
+				return frame > whole ? from + (frame - whole) * WrapPi(facing[whole + 1].*yaw - from) : from;
+			};
+			const float now = static_cast<float>(i), span = hz / 30.0f;
+			const float step = WrapPi(at(now) - at(now - span));
+			const float prior = WrapPi(at(now - span) - at(now - 2 * span));
+			return std::abs(WrapPi(step - prior)) * 30.0f * 30.0f;
 		};
 		for (int hz : { 30, 60, 75, 120, 144 }) {
 			const float dt = 1.0f / hz;
@@ -5237,8 +5253,9 @@ namespace
 				bool sawTurn = false;
 				for (int i = start; i <= start + hz; ++i) {
 					const float step = WrapPi(facing[i].visual - facing[i - 1].visual);
-					const float prior = WrapPi(facing[i - 1].visual - facing[i - 2].visual);
-					peak = std::max(peak, std::abs(step - prior) / (dt * dt));
+					// The centre of mass is not visible, and clips turn it against the hips and chest.
+					peak = std::max({ peak, snap(facing, i, hz, &ReplayFacing::pelvis),
+						snap(facing, i, hz, &ReplayFacing::shoulders) });
 					sawTurn |= facing[i].turn;
 					const float t = (i - start) * dt;
 					if (t >= 0.16f && t <= 0.34f) {
@@ -5250,7 +5267,8 @@ namespace
 				const float error = std::abs(WrapPi(facing.back().visual - angle * kDegToRad)) * kRadToDeg;
 				Check(facing[start - 1].loop && sawTurn, "Sprint sweep enters a planted turn from a steady loop");
 				Check(slowest > 1.5f && minCap > 1.5f, "Sprint capsule and body keep turning through the braking stride");
-				Check(peak < 61.0f, "Sprint pose does not snap on turn entry or push-off");
+				if (peak >= 160.0f) std::printf("Sprint snap: %d Hz %.0f deg sprint %.2f, %.0f rad/s2\n", hz, angle, sprintUntil, peak);
+				Check(peak < 160.0f, "Hips and shoulders do not snap on turn entry, push-off or sprint release");
 				if (progress <= 0.30f * std::abs(angle) || error >= 5.0f)
 					std::printf("Sprint sweep: %d Hz %.0f deg sprint %.2f progress %.2f error %.2f\n", hz, angle, sprintUntil, progress, error);
 				Check(progress > 0.30f * std::abs(angle) && error < 5.0f, "Sprint steering reaches the target without excessive lag");

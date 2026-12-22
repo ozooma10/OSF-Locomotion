@@ -290,13 +290,18 @@ namespace OSF::Locomotion::Animation
 
 				// Even a barely visible interrupted slot can grow on a later frame.
 				// Freeze that envelope without restarting a blend for a tiny residual.
-				// Do the same for a start that is already handing over to its loop. Cancelling it
-				// would also drop the loop, whose weight tells a turn how far to lift the braking boot.
-				const bool startHandingOver = reface && next.isTurn;
-				if (!slot.isPrimary && (weight < 0.02f || startHandingOver)) {
+				// Do the same for a start or turn that is already handing over to the next stride.
+				// Cancelling a start would also drop its loop, whose weight tells a turn how far to
+				// lift the braking boot.
+				const bool finishedTurn = cur.isTurn && !opposite && next.isLoop;
+				const bool handingOver = (reface && next.isTurn) || finishedTurn;
+				if (!slot.isPrimary && (weight < 0.02f || handingOver)) {
 					slot.freezeBlendIn = true;
 					continue;
 				}
+				// A turn that fills the pose is leaving, not being cancelled. The short cancel time
+				// would squeeze the rest of its body rotation into a few frames.
+				if (finishedTurn && TurnWeight(db, cur.turnDir) >= 0.92f) continue;
 				if (!slot.isPrimary || weight < 0.92f || ActiveCount() >= 2u || (action && opposite)) {
 					trigger = true;
 					canceledW = std::max(canceledW, weight);
@@ -326,6 +331,19 @@ namespace OSF::Locomotion::Animation
 					s.freezeBlendIn = true;
 				}
 			}
+		}
+
+		// How much of the displayed pose comes from turns, or only from those in one direction.
+		[[nodiscard]] float TurnWeight(const Matching::MotionDatabase& db, int turnDir = 0) const noexcept
+		{
+			float weight = 0.0f;
+			for (const auto& slot : m_slots) {
+				const auto* clip = slot.active ? db.FindPlayableClip(slot.clipIndex) : nullptr;
+				if (clip && clip->isTurn && (turnDir == 0 || clip->turnDir == turnDir)) {
+					weight += std::min(slot.weight, slot.upperWeight);
+				}
+			}
+			return weight;
 		}
 
 		[[nodiscard]] float LastEvictedWeight() const noexcept { return m_lastEvictedWeight; }

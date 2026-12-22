@@ -413,7 +413,8 @@ namespace OSF::Locomotion::Animation
 			SwitchReason                   reason,
 			bool                           directEntry,
 			bool                           hasTransfer,
-			bool                           leavingDirected) noexcept
+			bool                           leavingDirected,
+			bool                           leavingTurn) noexcept
 		{
 			const bool combatMode = pass.combatMode;
 			float blendDur = combatMode ? 0.20f : 0.27f;
@@ -446,7 +447,8 @@ namespace OSF::Locomotion::Animation
 				blendDur = 0.14f;
 			} else if (nextClip.isTransition || nextClip.isStart) {
 				blendDur = 0.16f;
-			} else if (ForcesSwitch(reason)) {
+			} else if (ForcesSwitch(reason) && !(leavingTurn && reason == SwitchReason::kGaitChanged)) {
+				// Leaving a turn keeps the usual time. The hips can still have 60 degrees to go.
 				blendDur = combatMode ? 0.16f : 0.20f;
 			}
 			if (!sig.entering && !wasIdleBreak) {
@@ -487,7 +489,8 @@ namespace OSF::Locomotion::Animation
 
 			const float blendDur = ComputeGroundedBlendDuration(
 				pass, sig, query, nextClip, wasIdleBreak, wasStanceTrans,
-				reason, directEntry, hasTransfer, leavingDirected);
+				reason, directEntry, hasTransfer, leavingDirected,
+				!pass.combatMode && self.blendStack.TurnWeight(db) > 0.5f);
 			const bool matchedTurn = query.matchPivotTiming && nextClip.isTurn && !directEntry;
 
 			const auto& entryMf = db.frames[nextClip.startFrameIndex + match.localFrame];
@@ -1164,7 +1167,7 @@ namespace OSF::Locomotion::Animation
 					offRootCfg,
 					isIdleOrStopping,
 					curveLagFrac,
-					query.steerSprint || (self.stopRotation.plan.fromTurn && self.stopRotation.Active()) || self.stackInertializer.IsActive(),
+					query.cameraSteering || (self.stopRotation.plan.fromTurn && self.stopRotation.Active()) || self.stackInertializer.IsActive(),
 					!out.hasMoveInput && (query.stopFacing.cameraBrake || self.stopRotation.plan.cameraBrake));
 			}
 			out.postVisualHeading = self.offsetRoot.VisualWorldHeading(pass.headingRad);
