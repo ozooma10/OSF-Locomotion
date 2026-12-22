@@ -15,6 +15,7 @@
 
 #include <bit>
 #include <cmath>
+#include <limits>
 #include <cstdint>
 #include <cstdio>
 
@@ -3113,8 +3114,24 @@ namespace
 			Check(Near(wallFp.Speed(), 5.0f, 1e-4f), "Preserved Blink teleport retains 1P velocity");
 		}
 
+		// Controller velocity is displacement over the engine's step, so it must match the command at any step.
+		{
+			for (const float engineDt : { 1.0e-4f, 2.0e-4f, 1.0e-3f, 1.0f / 144.0f, 1.0f / 60.0f, 0.1f }) {
+				const auto step = ResolveMoveStep(engineDt);
+				Check(step && Near(kVanillaSprintSpeedMps * *step / engineDt, kVanillaSprintSpeedMps, 1e-3f),
+					"Commanded speed survives the engine's step without amplification");
+			}
+			const auto hitch = ResolveMoveStep(0.5f);
+			Check(hitch && *hitch <= 0.1f, "A hitch never travels more than 100 ms of command");
+			Check(!ResolveMoveStep(0.0f) && !ResolveMoveStep(-0.01f) &&
+				!ResolveMoveStep(std::numeric_limits<float>::quiet_NaN()),
+				"A move with no usable step stays native");
+		}
+
 		// 5. EvaluateFirstPersonGate predicates.
 		{
+			FirstPersonGateInput seated{ .canDriveAdaptive = true, .inFirstPerson = true, .onGround = true, .seated = true };
+			Check(!EvaluateFirstPersonGate(seated), "Furniture yields Adaptive 1P");
 			FirstPersonGateInput base{
 				.canDriveAdaptive = true,
 				.inFirstPerson = true,

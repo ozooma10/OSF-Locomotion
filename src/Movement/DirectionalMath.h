@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <optional>
 
 namespace OSF::Locomotion::Movement
 {
@@ -56,6 +57,14 @@ namespace OSF::Locomotion::Movement
 	[[nodiscard]] inline bool HasActiveMoveInput(float inputMag) noexcept
 	{
 		return std::isfinite(inputMag) && (inputMag > kMoveInputDeadzone);
+	}
+
+	// The engine divides a move's displacement by its own step to get controller velocity. Scale
+	// commands by that same step, or a short step launches the player. Empty leaves the move native.
+	[[nodiscard]] inline std::optional<float> ResolveMoveStep(float engineDt) noexcept
+	{
+		if (!std::isfinite(engineDt) || engineDt <= 0.0f) return std::nullopt;
+		return std::min(engineDt, 0.1f);
 	}
 
 	// Both gaits treat a denied move the same way, including just above the stick deadzone.

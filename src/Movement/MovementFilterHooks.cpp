@@ -41,7 +41,13 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 				const auto previous = move;
 				{
 					OSF_PERF_SCOPE(Telemetry::PerfStage::kHookDirApplyMovement);
-					move = { .active = true };
+					const auto step = ResolveMoveStep(*reinterpret_cast<const float*>(
+						static_cast<const std::byte*>(motionData) + kMotionDataDeltaTimeOffset));
+					move = {
+						.active = step.has_value(),
+						.seated = State::IsSittingOrSleeping(*player),
+						.dt = step.value_or(0.0f),
+					};
 				}
 				const REX::TScopeExit restore{ [&move, previous]() noexcept { move = previous; } };
 				return Original()(sink, motionData);
@@ -91,7 +97,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 						if (extDrive.active &&
 						    ((extDrive.flags & (kOSFMoveDrive_OverrideXY | kOSFMoveDrive_OverrideZ | kOSFMoveDrive_AdditiveZ)) != 0u)) {
 							move.appliedDelta = true;
-							const float dt = std::clamp(rt.lastFilterDt.load(std::memory_order_relaxed), 0.002f, 0.05f);
+							const float dt = move.dt;
 							const float actorHeading = Wrap2Pi(player->data.angle.z + dRot[2]);
 							if ((extDrive.flags & kOSFMoveDrive_OverrideXY) != 0u) {
 								SmoothMover::WorldDeltaToActorLocal(
@@ -110,10 +116,10 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 
 				const bool holsteredActive = rt.active.load(std::memory_order_relaxed);
 				const bool combatSmoothActive = !holsteredActive && rt.combatSmoothActive.load(std::memory_order_relaxed);
-				if (move.active && dPos && dRot && (holsteredActive || combatSmoothActive) &&
+				if (move.active && !move.seated && dPos && dRot && (holsteredActive || combatSmoothActive) &&
 				    IsInThirdPersonCameraNow()) {
 					move.appliedDelta = true;
-					const float dt = std::clamp(rt.lastFilterDt.load(std::memory_order_relaxed), 0.002f, 0.05f);
+					const float dt = move.dt;
 					const auto input = Input::ReadSnapshot();
 					const auto animation = rt.animation.Read();
 					auto* player = RE::PlayerCharacter::GetSingleton();
@@ -147,9 +153,8 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 							}
 						}
 					}
-				} else if (move.active && dPos && dRot) {
-					const float dt = std::clamp(rt.lastFilterDt.load(std::memory_order_relaxed), 0.002f, 0.05f);
-					if (TryApplyFirstPersonDelta(RE::PlayerCharacter::GetSingleton(), dt, dPos, dRot)) {
+				} else if (move.active && !move.seated && dPos && dRot) {
+					if (TryApplyFirstPersonDelta(RE::PlayerCharacter::GetSingleton(), move.dt, dPos, dRot)) {
 						move.appliedDelta = true;
 						move.smoothGround = false;
 					}
@@ -157,13 +162,6 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 				Original()(arbiter, dPos, dRot);
 			}
 		};
-
-		float ResolveCommitDt(float deltaTime) noexcept
-		{
-			return (std::isfinite(deltaTime) && deltaTime > 0.001f && deltaTime < 0.1f)
-				? deltaTime
-				: std::clamp(Runtime().lastFilterDt.load(std::memory_order_relaxed), 0.002f, 0.05f);
-		}
 
 		// Touchdown can commit motion directly without passing through the delta arbiter.
 		struct CommitMovementDelta
@@ -189,7 +187,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 							    ((extDrive.flags & (kOSFMoveDrive_OverrideXY | kOSFMoveDrive_OverrideZ |
 							                        kOSFMoveDrive_AdditiveZ | kOSFMoveDrive_TargetHeading |
 							                        kOSFMoveDrive_YawRate)) != 0u)) {
-								const float dt = ResolveCommitDt(deltaTime);
+								const float dt = move.dt;
 								float driveAngVelZ = 0.0f;
 								if (ComputeExternalDriveAngVelZ(
 										extDrive.flags,
@@ -232,7 +230,8 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 						: std::nullopt;
 					const bool checkStop = !aiming && canTurn && rt.movement.HasStopHeading();
 					bool appliedSmoothThisCall = false;
-					if (!handledExternalDrive && (!move.appliedDelta || checkStop || aimYaw)) {
+					const bool ownsTravel = !handledExternalDrive && !move.seated;
+					if (ownsTravel && (!move.appliedDelta || checkStop || aimYaw)) {
 						const bool holsteredActive = rt.active.load(std::memory_order_relaxed);
 						const bool combatSmoothActive = !holsteredActive && rt.combatSmoothActive.load(std::memory_order_relaxed);
 						if ((holsteredActive || combatSmoothActive) && IsInThirdPersonCameraNow()) {
@@ -246,7 +245,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 									(holsteredActive ? animation.smoothMoverAllowed : animation.combatSmoothAllowed) &&
 									rt.movement.Smoothing();
 								if (!specialInput && useSmooth) {
-									const float dt = ResolveCommitDt(deltaTime);
+									const float dt = move.dt;
 									if (aimYaw && holsteredActive && State::WeaponState(*player) == 0u) {
 										const auto turn = ComputeTargetCastAimYawVel(*aimYaw, player->data.angle.z, dt) * dt;
 										CommitHeadingDelta(turn, dRot[2], move.appliedDelta, dPos[0], dPos[1]);
@@ -272,7 +271,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 						} else if (!move.appliedDelta) {
 							const auto* player = RE::PlayerCharacter::GetSingleton();
 							if (player && actor == static_cast<const void*>(player) &&
-							    TryApplyFirstPersonDelta(player, ResolveCommitDt(deltaTime), dPos, dRot)) {
+							    TryApplyFirstPersonDelta(player, move.dt, dPos, dRot)) {
 								move.smoothGround = false;
 								appliedSmoothThisCall = true;
 							}
@@ -280,7 +279,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 					}
 
 					// Scale native movement (including first person) by active surface modifiers when bypassing SmoothMover.
-					if (!handledExternalDrive && !move.appliedDelta && !appliedSmoothThisCall &&
+					if (ownsTravel && !move.appliedDelta && !appliedSmoothThisCall &&
 					    !rt.osfMovementLocked.load(std::memory_order_relaxed) && !IsExternalMovementYielded()) {
 						const auto surface = API::CharacterBus::GetSingleton().QuerySurfaceModifier();
 						if (surface.active) {
@@ -288,7 +287,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 							if (player && actor == static_cast<const void*>(player)) {
 								const auto input = Input::ReadSnapshot();
 								if (!input.IsHeld(Input::Action::kJump)) {
-									const float dt = ResolveCommitDt(deltaTime);
+									const float dt = move.dt;
 									const float stepXY = std::hypot(dPos[0], dPos[1]);
 									if (stepXY > 1e-6f && dt > 1e-4f) {
 										const float mult = NativeSurfaceScale(surface.motion, stepXY / dt);

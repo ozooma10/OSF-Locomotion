@@ -56,6 +56,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 	inline constexpr REL::ID        kGraphVarsUpdateId{ 102724 };
 	inline constexpr REL::ID        kApplyMovementId{ 82091 };
 	inline constexpr std::ptrdiff_t kApplyMoveShouldTurnReturn = 0x4AA;
+	inline constexpr std::ptrdiff_t kMotionDataDeltaTimeOffset = 0x80;   // 0x1412b03a1
 
 	inline constexpr REL::ID        kActorCharMoveId{ 1016717 };
 	inline constexpr REL::ID        kCommitMoveHelperId{ 57401 };
@@ -93,11 +94,14 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 	inline constexpr REL::ID        kActorSyncId{ 125886 };
 	inline constexpr std::ptrdiff_t kActorSyncReturn = 0xCF;
 
+	// One PlayerCharacter::ApplyMovement call on this thread.
 	struct PlayerMove
 	{
-		bool active = false;
-		bool appliedDelta = false;
-		bool smoothGround = false;
+		bool  active = false;
+		bool  seated = false;  // Furniture owns travel. Only an external drive may replace the native delta.
+		float dt = 0.0f;       // The engine's own step for this move.
+		bool  appliedDelta = false;
+		bool  smoothGround = false;
 	};
 
 	[[nodiscard]] inline PlayerMove& CurrentPlayerMove() noexcept

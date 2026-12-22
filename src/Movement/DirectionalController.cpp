@@ -155,8 +155,11 @@ namespace OSF::Locomotion::Movement
 				       rt.fpAdaptiveReady.load(std::memory_order_relaxed);
 			};
 
-			if (paused || !inFirstPerson || !canDriveFP) {
-				const bool preserveCarry = !paused && inPCTransition && canDriveFP;
+			// The filter may not tick in furniture, so end the command here. Resetting the
+			// velocity history also stops the snap to the seat from reading as speed on exit.
+			const bool seated = player && State::IsSittingOrSleeping(*player);
+			if (paused || !inFirstPerson || !canDriveFP || seated) {
+				const bool preserveCarry = !paused && !seated && inPCTransition && canDriveFP;
 				if (paused) {
 					Audio::Footsteps::PauseSlideAndCover();
 				}
