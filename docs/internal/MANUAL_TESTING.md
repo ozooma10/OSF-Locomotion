@@ -31,7 +31,9 @@ For a report, include the plugin log and a short clip showing the transition. Th
 
 Use the [standard development build](DEVELOPMENT.md#generate-the-motion-libraries) with both rebuilt motion libraries. Run `xmake` with Starfield closed. Check the plugin log for 252 holstered and 314 combat clips. The development DLL reads loose banks and ignores any older base `Locomotion.ozzpack` beside them. The release uses the matching packed banks.
 
-F11 saves the previous three seconds of movement and bone poses, including the wall and footstep columns. F7 starts and stops a longer recording. Both shortcuts are development features.
+F11 saves the previous three seconds of movement and bone poses, including the wall and footstep columns. F4 starts and stops a longer recording. Both shortcuts are development features.
+
+With a female player, F7 switches between the female animations (female packs and arm tuning) and the universal set. The choice lasts until the game closes. Put a female `.ozzpack` in `SFSE/Plugins/OSF/Locomotion/Packs` first, otherwise only the arm tuning changes.
 
 For the first pass use third person, holstered, on flat ground. Try sprinting into a wall on either stride and leaving immediately. Reverse A ↔ D while sprinting, steer into a sustained curve, then jump laterally and change direction before landing. Test short walk and run changes separately with a weapon drawn.
 
@@ -39,9 +41,9 @@ For a diagonal sprint crossover, keep the camera steady and hold W+A until sprin
 
 For held sprint, stay in third person with the camera still. Hold sprint throughout. Reverse W to S and S to W after 1.23 s in the first direction. Try A to D and D to A after 0.92 s and 1.23 s. Include a 48 ms neutral gap on the shorter approach. Keep the second direction down for at least 1.25 s. Check the planted boot while the body turns and the next step as speed returns. A short stop selection during a neutral gap must yield when the opposite direction arrives.
 
-For a recorded comparison, align the videos to the first opposite input in the F7 trace using the capture timestamps. Inspect at quarter speed. Between 250 and 800 ms after input, measure final world-space toe and ankle displacement over 30–50 ms. Require the toe to stay within 25 mm of the floor and the ankle within 125 mm for the whole interval. Report a separate check up to 170 mm at the ankle for heel rise. A missing window gives no score.
+For a recorded comparison, align the videos to the first opposite input in the F4 trace using the capture timestamps. Inspect at quarter speed. Between 250 and 800 ms after input, measure final world-space toe and ankle displacement over 30–50 ms. Require the toe to stay within 25 mm of the floor and the ankle within 125 mm for the whole interval. Report a separate check up to 170 mm at the ankle for heel rise. A missing window gives no score.
 
-For a wall retest, tap F7, run straight into a tall flat wall and keep W down for three seconds after contact. Back away, repeat at about 15° to either side, then glance along the wall at 30–45°. Tap F7 to finish. Record game audio separately if steps continue while both feet are still.
+For a wall retest, tap F4, run straight into a tall flat wall and keep W down for three seconds after contact. Back away, repeat at about 15° to either side, then glance along the wall at 30–45°. Tap F4 to finish. Record game audio separately if steps continue while both feet are still.
 
 Use `wall_blocked` and `ws_plant` to distinguish contact from planted feet. Check `ws_weight` for the hand brace. Compare consecutive rows of the cumulative player counters. `steps_emitted` counts Locomotion dispatches, `steps_suppressed` counts muted native steps, `steps_forwarded` counts native steps allowed through and `steps_bus` counts grounded steps from OSF Locomotion API clients. Suppression can keep increasing while the player is stationary. F7 does not record the final audio mix.
 

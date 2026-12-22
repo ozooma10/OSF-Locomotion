@@ -566,6 +566,16 @@ namespace OSF::Locomotion::Animation
 		m_impl->handback.Reset();
 	}
 
+#if OSF_LOCOMOTION_DEV_TELEMETRY
+	bool LocomotionDriver::ToggleFemaleAnimations() noexcept
+	{
+		// Only the input callback toggles. The compose pass reads the result.
+		const bool enabled = !m_impl->femaleAnimations.load();
+		m_impl->femaleAnimations.store(enabled);
+		return enabled;
+	}
+#endif
+
 	void LocomotionDriver::CaptureExternalHandbackPose(RE::BGSModelNode* modelNode, double nowSec, float deltaTime) noexcept
 	{
 		std::scoped_lock l{ m_impl->lock };
@@ -712,6 +722,11 @@ namespace OSF::Locomotion::Animation
 					else m_impl->playerAudience = Audience::Universal;
 				}
 			}
+#if OSF_LOCOMOTION_DEV_TELEMETRY
+			if (m_impl->playerAudience == Audience::Female && !m_impl->femaleAnimations.load()) {
+				m_impl->playerAudience = Audience::Universal;
+			}
+#endif
 
 			const auto surface = API::CharacterBus::GetSingleton().QuerySurfaceModifier();
 			const bool packChanged = targetBankMode != BankMode::kNone && m_impl->selectByState &&

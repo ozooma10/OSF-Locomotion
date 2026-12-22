@@ -479,7 +479,7 @@ namespace OSF::Locomotion::Telemetry::CaptureRecorder
 	void ToggleRecording()
 	{
 		if (g_recording.load(std::memory_order_relaxed)) {
-			StopAndFlush("F7-toggle");
+			StopAndFlush("hotkey");
 			return;
 		}
 		{
@@ -500,7 +500,7 @@ namespace OSF::Locomotion::Telemetry::CaptureRecorder
 		REX::INFO("[Telemetry] Recording + RuntimePerfProfiler STARTED (Stride={}, OSFAnimation={})",
 			State::InterOp::IsStridePresent() ? "yes" : "no",
 			State::InterOp::IsOSFAnimationPresent() ? "yes" : "no");
-		State::InterOp::ShowHudNotice("OSF Locomotion: Recording + PerfAudit started (F7 stop, F8 marker)");
+		State::InterOp::ShowHudNotice("OSF Locomotion: Recording + PerfAudit started (F4 stop, F8 marker)");
 	}
 
 	void StopAndFlush(const char* reason)

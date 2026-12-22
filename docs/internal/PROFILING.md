@@ -43,7 +43,7 @@ The history uses elapsed time and holds at most 1,024 player frames. Loading a s
 
 ### Record a longer sequence
 
-With the default development INI, press **F7** to start and stop. **F8** adds a marker while recording and cycles presets otherwise. **F6** toggles locomotion. Look for `locomotion_*.csv`, `bones_*.bin` and `perf_*.json` in the same folder. F11 saves a separate snapshot without interrupting the recording. Performance profiles are only collected for the longer recording.
+With the default development INI, press **F4** to start and stop. **F8** adds a marker while recording and cycles presets otherwise. **F6** toggles locomotion. Look for `locomotion_*.csv`, `bones_*.bin` and `perf_*.json` in the same folder. F11 saves a separate snapshot without interrupting the recording. Performance profiles are only collected for the longer recording.
 
 ### Trace a slow section
 

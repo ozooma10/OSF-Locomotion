@@ -12,7 +12,7 @@ function Wait-WorkbenchCaptureFocus {
         }
         Start-Sleep -Milliseconds 400
     } while ($timer.Elapsed.TotalSeconds -lt 30)
-    throw '[blocked] Lost foreground gameplay before the final F7 capture.'
+    throw '[blocked] Lost foreground gameplay before the final F4 capture.'
 }
 
 # Called only by Test-Locomotion.ps1 after the fixture and native handshake.
@@ -48,7 +48,7 @@ function Invoke-LocomotionWorkbench {
     $dir = Join-Path $script:GameDocuments 'SFSE\Logs\OSF Locomotion'
     $seen = @(Get-ChildItem -LiteralPath $dir -Filter 'locomotion_*.csv' -File -ErrorAction SilentlyContinue | ForEach-Object Name)
     $started = [DateTime]::UtcNow
-    Send-Key 118 80
+    Send-Key 115 80
     Start-Sleep -Milliseconds 400
     $scenarios = 'Reversals','Jump','Curves','Stick','Lock','LockOff'
     if ($Stress) {
@@ -161,7 +161,7 @@ function Invoke-LocomotionWorkbench {
             }
             { $_ -in 'Lock','LockOff' } {
                 # SpeedMult is changed only on the disposable fixture. Both effects
-                # must be observable in F7, regardless of the command receipts.
+                # must be observable in the capture, regardless of the command receipts.
                 $walk = $driver.LockWalk()
                 try {
                     Start-Sleep -Milliseconds 950
@@ -177,7 +177,7 @@ function Invoke-LocomotionWorkbench {
         Start-Sleep -Milliseconds 650
     }
     Wait-WorkbenchCaptureFocus
-    Send-Key 118 80
+    Send-Key 115 80
     $csv = Wait-Observed 'new workbench CSV and profiler dump' {
         $files = @(Get-ChildItem -LiteralPath $dir -Filter 'locomotion_*.csv' -File |
             Where-Object { $_.Name -notin $seen -and $_.LastWriteTimeUtc -ge $started -and $_.Length -gt 0 })

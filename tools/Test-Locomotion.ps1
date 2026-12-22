@@ -816,8 +816,8 @@ try {
     $csvDir = Join-Path $script:GameDocuments 'SFSE\Logs\OSF Locomotion'
     $recordStartUtc = [DateTime]::UtcNow
 
-    Write-Host '[LocomotionTest] Starting telemetry recording (F7)...'
-    Send-Key 118 80  # VK_F7 start
+    Write-Host '[LocomotionTest] Starting telemetry recording (F4)...'
+    Send-Key 115 80  # VK_F4 start
     Start-Sleep -Milliseconds 350
 
     # Marker 1: Standing 360-degree mouse orbit
@@ -874,8 +874,8 @@ try {
     Send-MouseOrbit -StepDx 65 -Steps 8 -IntervalMs 35
     Start-Sleep -Milliseconds 300
 
-    Write-Host '[LocomotionTest] Stopping telemetry recording (F7)...'
-    Send-Key 118 80  # VK_F7 stop + flush
+    Write-Host '[LocomotionTest] Stopping telemetry recording (F4)...'
+    Send-Key 115 80  # VK_F4 stop + flush
     Start-Sleep -Milliseconds 700
 
     # Locate the flushed CSV.
@@ -892,7 +892,7 @@ try {
     }
 
     if (-not $capturedCsv) {
-        throw '[blocked] Telemetry CSV was not written after F7 stop.'
+        throw '[blocked] Telemetry CSV was not written after F4 stop.'
     }
 
     $script:Run.telemetryScore = Get-LocomotionTelemetryScore $capturedCsv

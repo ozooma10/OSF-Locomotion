@@ -126,6 +126,8 @@ namespace OSF::Locomotion::Config
 					if (!ReadKey(value, options.markerVk)) issues.general = true;
 				} else if (key == "telemetryrecentkey") {
 					if (!ReadKey(value, options.recentVk)) issues.general = true;
+				} else if (key == "femaleanimationskey") {
+					if (!ReadKey(value, options.femaleAnimationsVk)) issues.general = true;
 				} else if (key == "presettogglekey") {
 					if (!ReadKey(value, options.presetToggleVk)) issues.general = true;
 				} else if (key == "jumpanimations") {

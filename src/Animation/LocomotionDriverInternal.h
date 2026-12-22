@@ -172,6 +172,9 @@ namespace OSF::Locomotion::Animation
 		AnimPacks                          packs;
 		bool                               selectByState = false;
 		Audience                           playerAudience = Audience::Universal;
+#if OSF_LOCOMOTION_DEV_TELEMETRY
+		std::atomic_bool                   femaleAnimations{ true };
+#endif
 		const PackEquipment::TypeKeywords* weaponTypes = nullptr;
 		BankMode                           releaseBankMode = BankMode::kNone;
 		bool                               lastStampedUpperBody = true;

@@ -159,6 +159,12 @@ namespace OSF::Locomotion::Animation
 		// dead-blends smoothly from that exact pose & foot phase back into GASP locomotion.
 		void CaptureExternalHandbackPose(RE::BGSModelNode* modelNode, double nowSec, float deltaTime) noexcept;
 
+#if OSF_LOCOMOTION_DEV_TELEMETRY
+		// Compares female packs and arm tuning with the universal set for the rest of the session.
+		// Safe from any thread. Returns the new state and blends on the next composed frame.
+		bool ToggleFemaleAnimations() noexcept;
+#endif
+
 		struct Impl;
 
 	private:

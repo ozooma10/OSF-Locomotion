@@ -3,7 +3,7 @@
 // Engine-free per-frame bone transform recorder for dev/workbench pose-snap diagnosis.
 // Records 24 key anatomical bones across 4 pipeline stages (PostBlend, PostWarp, PostIK,
 // FinalWorld) plus timing, root-offset, stride-warp, and foot-lock diagnostics into a
-// compact binary stream (.bin) saved on F7 stop or from the F11 history.
+// compact binary stream (.bin) saved on F4 stop or from the F11 history.
 // Compiled only into OSF_LOCOMOTION_DEV_TELEMETRY builds and offline unit tests.
 
 #include "Math/LocomotionMath.h"

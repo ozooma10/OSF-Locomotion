@@ -1,7 +1,7 @@
 #pragma once
 
 // Compile-time build flavor switches set by xmake.lua:
-//   OSF_LOCOMOTION_DEV_TELEMETRY = 1 -> Day-to-day debug/dev build (CSV capture, F6/F7/F8 defaults,
+//   OSF_LOCOMOTION_DEV_TELEMETRY = 1 -> Day-to-day debug/dev build (CSV capture, F4/F6/F8 defaults,
 //                                       [PoseDiag]/[Outfit]/transition diagnostics, PDB deployed to MO2).
 //   OSF_LOCOMOTION_DEV_TELEMETRY = 0 -> Clean production or pure-profiling build (zero CSV capture,
 //                                       dev hotkeys unbound by default, quiet production logging).

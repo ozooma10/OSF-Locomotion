@@ -609,7 +609,7 @@ namespace
 			"Shipped release INI defaults to Fast Sprint speed profile");
 		Check(shipped.locomotionToggleVk == 0 &&
 		      shipped.recordToggleVk == 0 &&
-		      shipped.markerVk == 0 && shipped.recentVk == 0 &&
+		      shipped.markerVk == 0 && shipped.recentVk == 0 && shipped.femaleAnimationsVk == 0 &&
 		      shipped.presetToggleVk == 0,
 			"Shipped release INI leaves dev/telemetry and toggle hotkeys unbound by default");
 		Check(shipped.enableMotionMatching &&
@@ -621,7 +621,7 @@ namespace
 		      Near(shipped.armCarriageDeg, 0.0f, 1e-3f),
 			"Shipped INI enables decoupled locomotion defaults with neutral arm carriage and Fast Sprint speeds");
 
-		// 1b. Dev INI (assets/dev/OSF Locomotion.ini) keeps F6/F7/F8/F11 bound for day-to-day live debugging & telemetry.
+		// 1b. Dev INI (assets/dev/OSF Locomotion.ini) keeps F4/F6/F7/F8/F11 bound for day-to-day live debugging & telemetry.
 		FeelProfile devIni{};
 		Check(LoadFromFile("assets/dev/OSF Locomotion.ini", devIni), "Loads dev INI assets/dev/OSF Locomotion.ini");
 		Check(devIni.speedProfile == SpeedProfile::kFastSprint &&
@@ -630,10 +630,10 @@ namespace
 			"Development and release builds use the same speed profile and walking pace");
 		Check(devIni.preset == FeelPreset::kNatural &&
 		      devIni.locomotionToggleVk == 0x75 &&
-		      devIni.recordToggleVk == 0x76 &&
+		      devIni.recordToggleVk == 0x73 && devIni.femaleAnimationsVk == 0x76 &&
 		      devIni.markerVk == 0x77 && devIni.recentVk == 0x7A &&
 		      devIni.presetToggleVk == 0x77,
-			"Dev INI binds F6 (toggle), F7 (record), F8 (marker / preset toggle) and F11 (recent history)");
+			"Dev INI binds F4 (record), F6 (toggle), F7 (female animations), F8 (marker / preset toggle) and F11 (recent history)");
 		const auto smoothPresetCheck = FeelProfile::MakePreset(FeelPreset::kWeighted);
 		Check(smoothPresetCheck.mover.yawSmoothHalfLifeSec > 0.04f && Near(smoothPresetCheck.blendScale, 1.15f),
 			"Weighted keeps slower steering with a 15 percent longer blend");

@@ -69,13 +69,14 @@ namespace OSF::Locomotion::Config
 		CustomSpeeds            customSpeeds{};
 		float                   armCarriageDeg = 0.0f;    // signed user arm spread (-6..+6 deg)
 		static constexpr std::int32_t kDefaultLocomotionToggleVk = Build::kDevTelemetry ? 0x75 : 0; // F6 in dev, unbound in release
-		static constexpr std::int32_t kDefaultRecordToggleVk     = Build::kDevTelemetry ? 0x76 : 0; // F7 in dev, disabled in release
+		static constexpr std::int32_t kDefaultRecordToggleVk     = Build::kDevTelemetry ? 0x73 : 0; // F4 in dev, disabled in release
 		static constexpr std::int32_t kDefaultMarkerVk           = Build::kDevTelemetry ? 0x77 : 0; // F8 in dev, disabled in release
 		static constexpr std::int32_t kDefaultPresetToggleVk     = Build::kDevTelemetry ? 0x77 : 0; // F8 in dev, unbound in release
 		std::int32_t            locomotionToggleVk = kDefaultLocomotionToggleVk;
 		std::int32_t            recordToggleVk = kDefaultRecordToggleVk;
 		std::int32_t            markerVk = kDefaultMarkerVk;
 		std::int32_t            recentVk = 0; // Only buffer when enabled by the development INI.
+		std::int32_t            femaleAnimationsVk = 0; // Development comparison key, bound by the development INI.
 		std::int32_t            presetToggleVk = kDefaultPresetToggleVk;
 
 		bool operator==(const UserOptions&) const = default;
