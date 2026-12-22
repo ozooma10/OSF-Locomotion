@@ -2907,6 +2907,36 @@ namespace
 			      gateSlide.interactionFacingBlocked && std::string_view(gateSlide.yieldReason) == "combatSlide",
 				"Native combat slide yields cleanly to Starfield");
 
+			// Zero-G returns the camera and heading to Starfield, holstered or lowered, and 360 resumes on landing.
+			for (const std::uint8_t weaponState : { std::uint8_t{ 0 }, std::uint8_t{ 3 } }) {
+				auto floatIn = makeBase();
+				floatIn.weaponState = weaponState;
+				floatIn.loweredWeapon360Active = weaponState != 0;
+				const auto cameraGate = [&](const LocomotionGateDecision& gate) {
+					return EvaluateDirectionalGate({
+						.enabled = true,
+						.inThirdPersonState = true,
+						.holstered = weaponState == 0,
+						.loweredWeapon360 = weaponState != 0,
+						.facingBlocked = FacingHandoff{ .interaction = gate.interactionFacingBlocked }.Blocked(),
+					});
+				};
+				floatIn.isZeroG = true;
+				AirborneStepResult floatAir{};
+				floatAir.shouldYieldToVanilla = true;
+				floatAir.yieldReason = AirborneYieldReason::kZeroG;
+				const auto gateFloat = EvaluateLocomotionGate(floatIn, EvaluateBankGate(floatIn), floatAir, false, true);
+				const auto cameraFloat = cameraGate(gateFloat);
+				Check(gateFloat.realNativeOverride && gateFloat.blockLowered360Special &&
+				      !cameraFloat.active && !cameraFloat.wantsScreenSpaceSetting,
+					"Zero-G hands the camera and heading back to Starfield");
+
+				floatIn.isZeroG = false;
+				const auto cameraLanded = cameraGate(
+					EvaluateLocomotionGate(floatIn, EvaluateBankGate(floatIn), groundedAir, false, true));
+				Check(cameraLanded.active && cameraLanded.wantsScreenSpaceSetting, "360 resumes when gravity returns");
+			}
+
 			// Full-body external lease disables additive flight and reports externalFullBodyLease
 			in.externalLeaseMask = kOSFLease_YieldFullBodyPose;
 			const auto bankLease = EvaluateBankGate(in);

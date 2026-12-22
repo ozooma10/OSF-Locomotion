@@ -301,10 +301,11 @@ namespace OSF::Locomotion::Animation
 			isBoostOrGlide || in.isFurnitureExit || in.isPairedAnim ||
 			in.isStaggered || in.isBleedingOut || in.fullBodyActionHeld;
 
+		// Floating turns the body and camera together, so 360 has to hand back the camera as well as the pose.
 		out.interactionFacingBlocked =
 			in.fullBodyActionHeld || bank.stationaryAnimObj ||
 			(bank.stationaryPowerCast && !out.allowPowerTargetAim) ||
-			in.isInCover || in.isSliding || in.isMantling || in.isClimbingLadder;
+			in.isInCover || in.isSliding || in.isMantling || in.isClimbingLadder || in.isZeroG;
 
 		// Pre-authorize the paired weapon-drawn SmoothMover mode while grounded so
 		// lowered-360 <-> combat-strafe carries velocity with zero 1-frame gap.
