@@ -28,5 +28,13 @@ target("OSF Locomotion Release")
     add_defines("OSF_LOCOMOTION_DEV_TELEMETRY=0", "OSF_LOCOMOTION_PROFILING=0")
 target_end()
 
+-- Packed diagnostic DLL for end-user troubleshooting (same Locomotion.ozzpack as Release,
+-- no dev hotkeys or profiler, bounded [Diag] heartbeats in OSF Locomotion.log).
+target("OSF Locomotion Debug")
+    add_locomotion_plugin("debug-diag")
+    use_packed_assets()
+    add_defines("OSF_LOCOMOTION_DEV_TELEMETRY=0", "OSF_LOCOMOTION_PROFILING=0", "OSF_LOCOMOTION_DIAGNOSTIC=1")
+target_end()
+
 includes("tools/pack", "packaging")
 includes("tools/profiling", "tools/workbench", "tests", "bench")

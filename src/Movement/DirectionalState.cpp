@@ -7,6 +7,7 @@
 #include "RE/P/ThirdPersonState.h"
 #include "State/ActorState.h"
 #include "State/EngineBindings.h"
+#include "Telemetry/DiagLog.h"
 #include "Telemetry/GraphVarCache.h"
 
 #include <cmath>
@@ -577,20 +578,26 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 		if (lastNs != 0ull && sampleNs >= lastNs && (sampleNs - lastNs) < kTickMemoNs) {
 			return g_scannerCache.open.load(std::memory_order_relaxed);
 		}
-		bool open = false;
+		bool menuOpen = false;
 		if (auto* ui = RE::UI::GetSingleton()) {
 			static const auto* const monocleMenu = new RE::BSFixedString("MonocleMenu");
 			if (ui->IsMenuOpen(*monocleMenu)) {
-				open = true;
+				menuOpen = true;
 			}
 		}
-		if (!open) {
+		bool ctxOpen = false;
+		if (!menuOpen) {
 			if (const auto* controls = RE::ControlMap::GetSingleton()) {
 				const auto active = controls->GetActiveInputContexts();
-				open = active.size() <= 64u && std::ranges::contains(active, RE::UserEvents::INPUT_CONTEXT_ID::kMonocle,
+				ctxOpen = active.size() <= 64u && std::ranges::contains(active, RE::UserEvents::INPUT_CONTEXT_ID::kMonocle,
 					&RE::ControlMap::ActiveInputContext::inputContextID);
 			}
 		}
+		const bool open = menuOpen || ctxOpen;
+#if OSF_LOCOMOTION_DIAGNOSTIC
+		Telemetry::DiagLog::Get().lastScannerMenu.store(menuOpen, std::memory_order_relaxed);
+		Telemetry::DiagLog::Get().lastScannerCtx.store(ctxOpen, std::memory_order_relaxed);
+#endif
 		g_scannerCache.open.store(open, std::memory_order_relaxed);
 		g_scannerCache.lastProbeNs.store(sampleNs, std::memory_order_release);
 		return open;
