@@ -29,7 +29,7 @@ namespace
 		"[Tuning]\nArmCarriageDeg=1.5\nSlopePostureScale=0\nPelvisDynamicsScale=1.4\n"
 		"TurnSmoothHalfLifeSec=.03\nJogTurnRateDegS=423\nSprintTurnRateDegS=309\n"
 		"LateralFriction=8.8\nAccelRate=6.4\nBlendDurationScale=.95\nLeanHalfLifeSec=.110\n"
-		"[General]\nWalkSpeedMps=1.55\nArmCarriageDeg=-2\nPresetToggleKey=0x79\n"
+		"[General]\nArmCarriageDeg=-2\nPresetToggleKey=0x79\n"
 		"LocomotionToggleKey=0x76\nTelemetryRecordKey=121\nTelemetryMarkerKey=0x77\n"
 		"DirectionalMovement=off\nCombatLocomotion=off\nLoweredWeapon360=off\nMotionMatching=off\n";
 
@@ -49,7 +49,7 @@ namespace
 				m.straightLaunch ? m.straightLaunch->jogAccel : -1.f });
 		};
 		Check(motion(p.mover) == motion(p.trajectory.mover), "Predictor tracks the resolved mover");
-		return Json::array({ p.preset, p.speedProfile, p.firstPersonMode, p.walkSpeedMps, p.walkSpeedOverrideMps.value_or(-1.f),
+		return Json::array({ p.preset, p.speedProfile, p.firstPersonMode, p.walkSpeedMps,
 			p.enableDirectional, p.enableCombatLocomotion, p.enableLoweredWeapon360, p.enableMotionMatching,
 			p.locomotionToggleVk, p.presetToggleVk, p.recordToggleVk, p.markerVk, p.armCarriageDeg,
 			p.stopDebounceSec, p.trajectory.startTapDebounceSec, p.mover.stopMinDecelMps2,
@@ -193,7 +193,7 @@ namespace
 		expected.enableMotionMatching = shipped.enableMotionMatching;
 		expected.enableCombatLocomotion = shipped.enableCombatLocomotion;
 		expected.armCarriageDeg = shipped.armCarriageDeg;
-		Check(Fields(cached) == Fields(expected), "Schema reset preserves unshared tuning, walk override and keys");
+		Check(Fields(cached) == Fields(expected), "Schema reset preserves unshared tuning and keys");
 		refresh();
 		Check(!rt.SnapshotIfChanged(version, cached), "Identical refresh is a no-op");
 		refresh("locomotion.showAdvanced");
@@ -249,10 +249,10 @@ namespace
 		const auto custom = rt.Snapshot();
 		Check(!rejected && !custom.jumpAnimations && !custom.wallBracing && custom.walkSpeedMps == 1.385f &&
 			custom.mover.jogSpeedMps == 4.5f && custom.trajectory.mover.sprintSpeedMps == 7.25f &&
-			custom.mover.response.stopDistance == .975f, "Custom speeds take precedence over the legacy walk override");
+			custom.mover.response.stopDistance == .975f, "Custom speeds apply walk, jog, sprint and stop scale");
 		values["locomotion.speedProfile"] = "matched";
 		refresh();
-		Check(rt.Snapshot().walkSpeedMps == expected.walkSpeedMps, "Named speed restores the INI override");
+		Check(rt.Snapshot().walkSpeedMps == expected.walkSpeedMps, "Named speed restores Matched walk speed");
 		values["locomotion.speedProfile"] = "custom";
 		values["locomotion.customJogMps"] = kSpeedSettings[1].max + 0.00000001;
 		values["locomotion.customWalkMps"] = 1.09;
@@ -264,7 +264,7 @@ namespace
 			"Invalid numbers cannot activate a partial gait or movement group");
 		values = defaults;
 		FeelProfile iniProfile{};
-		ParseIniText("SpeedProfile=Custom\nWalkSpeedMps=2.1\nCustomWalkMps=1.385\nCustomJogMps=4.5\n"
+		ParseIniText("SpeedProfile=Custom\nCustomWalkMps=1.385\nCustomJogMps=4.5\n"
 			"CustomSprintMps=7.25\nJumpAnimations=off\nWallBracing=off\nStopDistancePct=97.5\n", iniProfile);
 		Check(iniProfile.customSpeeds == custom.customSpeeds && iniProfile.walkSpeedMps == 1.385f &&
 			!iniProfile.jumpAnimations && !iniProfile.wallBracing && iniProfile.trajectory.mover.response.stopDistance == .975f,
@@ -316,8 +316,10 @@ namespace
 		rt.LoadIniText(kTuned);
 		refresh();
 		const auto& styles = entries.at("locomotion.feelPreset");
-		Check(styles.at("default") == "responsive" && styles.at("options").size() == 3 &&
-			styles.at("options").at("responsive") == "Natural", "Natural retains the saved default ID and three menu choices");
+		Check(styles.at("default") == "natural" && styles.at("options").size() == 3 &&
+			styles.at("options").at("natural") == "Natural" &&
+			styles.at("options").at("weighted") == "Weighted",
+			"Movement style uses canonical IDs and defaults to Natural");
 		const auto& speeds = entries.at("locomotion.speedProfile");
 		Check(speeds.at("default") == "fastSprint" && speeds.at("options").size() == 4 &&
 			speeds.at("options").at("fastSprint") == "Fast Sprint", "Movement speed defaults to Fast Sprint with four menu choices");
@@ -363,7 +365,7 @@ namespace
 		Check(rejected == 3 && rt.Snapshot().armCarriageDeg == 1.5f, "Failed startup read keeps INI tuning");
 		values = defaults;
 		refresh();
-		Check(Fields(rt.Snapshot()) == Fields(expected), "Full reset restores defaults with legacy tuning");
+		Check(Fields(rt.Snapshot()) == Fields(expected), "Full reset restores defaults with INI tuning");
 		rt.LoadIniText("");
 		Check(Fields(rt.Snapshot()) == Fields(shipped), "Missing INI uses release defaults");
 		refresh();
@@ -382,8 +384,8 @@ namespace
 		Check(!ResolveActions(0, 0, 0, false, false), "No shortcut repeats without another edge");
 
 		auto& rt = RuntimeConfig::GetSingleton();
-		rt.LoadIniText("[General]\nEnabled=false\nPreset=Weighted\nWalkSpeedMps=1.56\n");
-		auto saved = Json{ { "locomotion.enabled", false }, { "locomotion.feelPreset", "smooth" } };
+		rt.LoadIniText("[General]\nEnabled=false\nPreset=Weighted\n[Tuning]\nAccelRate=6.4\n");
+		auto saved = Json{ { "locomotion.enabled", false }, { "locomotion.feelPreset", "weighted" } };
 		bool fail = false;
 		const auto read = [&]<class T>(const char* key, T& value) {
 			if (!saved.contains(key)) return false;
@@ -402,14 +404,14 @@ namespace
 		Check(!SaveShortcut(kToggle, read, write) && !SaveShortcut(kCycle, read, write) &&
 			reload() && rt.Current(off), "A failed save never publishes optimistic preferences");
 		fail = false;
-		for (const auto* expected : { "responsive", "snappy", "smooth" }) {
+		for (const auto* expected : { "natural", "snappy", "weighted" }) {
 			Check(SaveShortcut(kCycle, read, write) && saved["locomotion.feelPreset"] == expected,
 				"Rapid cycles use the persisted ID before notification");
 		}
 		Check(SaveShortcut(kToggle, read, write) && reload() && rt.Snapshot().enabled &&
-			rt.Snapshot().walkSpeedMps == 1.56f, "Readback enables without discarding tuning");
+			rt.Snapshot().mover.accelRate == 6.4f, "Readback enables without discarding tuning");
 		rt.LoadIniText("Enabled=false\nPreset=Snappy");
-		Check(reload() && rt.Snapshot().enabled && rt.Snapshot().preset == FeelPreset::kSmooth, "Restart reads saved state");
+		Check(reload() && rt.Snapshot().enabled && rt.Snapshot().preset == FeelPreset::kWeighted, "Restart reads saved state");
 		saved.erase("locomotion.enabled");
 		Check(!SaveShortcut(kToggle, read, write) && !saved.contains("locomotion.enabled"), "Missing key prevents writes");
 	}
@@ -444,7 +446,7 @@ namespace
 		Check(sample->profile.preset == FeelPreset::kNatural && movement.Active() == sample,
 			"Edit between movement and compose leaves the complete sample unchanged");
 		movement.EndCompose(sample, true);
-		rt.Apply({ .preset = FeelPreset::kSmooth, .speedProfile = SpeedProfile::kVanilla,
+		rt.Apply({ .preset = FeelPreset::kWeighted, .speedProfile = SpeedProfile::kVanilla,
 			.body = BodyPercentages{ .turnLean = 125, .cameraLook = 0 } });
 		Check(!movement.Select(rt.Latest(), false, false), "Active stop, pivot or landing keeps its profile");
 		movement.EndCompose(sample, false);
@@ -455,7 +457,7 @@ namespace
 		const auto next = movement.Active();
 		Check(sample->profile.leanAndLook.turnLeanScale == 1 && next->profile.leanAndLook.turnLeanScale == 1.10f * 1.25f &&
 			next->profile.leanAndLook.cameraLookScale == 0, "Only the final body edit reaches the resumed pose");
-		Check(next->profile.preset == FeelPreset::kSmooth && next->profile.mover.jogSpeedMps == 5 &&
+		Check(next->profile.preset == FeelPreset::kWeighted && next->profile.mover.jogSpeedMps == 5 &&
 			next->profile.trajectory.mover.jogSpeedMps == 5 && sample->profile.trajectory.mover.jogSpeedMps == 3.83f,
 			"Pose-first and filter-first reads keep the corresponding prediction");
 		movement.EndCompose(sample, true);
@@ -477,10 +479,10 @@ namespace
 	{
 		using OSF::Locomotion::Movement::SmoothMover;
 		Preferences prefs{};
-		for (auto style : { FeelPreset::kNatural, FeelPreset::kSmooth, FeelPreset::kSnappy }) {
+		for (auto style : { FeelPreset::kNatural, FeelPreset::kWeighted, FeelPreset::kSnappy }) {
 			prefs.options.preset = style;
 			prefs.options.speedProfile = SpeedProfile::kCustom;
-			const float lean = style == FeelPreset::kSmooth ? 1.10f : style == FeelPreset::kSnappy ? 0.85f : 1.0f;
+			const float lean = style == FeelPreset::kWeighted ? 1.10f : style == FeelPreset::kSnappy ? 0.85f : 1.0f;
 			prefs.body = { .turnLean = 125, .accelLean = 75 };
 			const auto pose = prefs.Resolve().leanAndLook;
 			Check(pose.turnLeanScale == lean * 1.25f && pose.accelLeanScale == lean * .75f,
@@ -561,16 +563,16 @@ namespace
 	void Edits()
 	{
 		auto& rt = RuntimeConfig::GetSingleton();
-		const auto ini = std::string(kTuned) + "[General]\nPreset=Arcade\nMovementSpeed=fast_sprint\n";
+		const auto ini = std::string(kTuned) + "[General]\nPreset=Snappy\nSpeedProfile=FastSprint\n";
 		rt.LoadIniText(ini);
 		const auto start = Fields(rt.Snapshot());
 		Check(rt.Snapshot().preset == FeelPreset::kSnappy && rt.Snapshot().speedProfile == SpeedProfile::kFastSprint,
-			"Legacy aliases work");
+			"Canonical INI style and speed profile parse");
 		for (int i = 0; i < 32; ++i) {
 			rt.Apply({ .speedProfile = SpeedProfile::kVanilla });
 			rt.Apply({ .preset = FeelPreset::kNatural });
 			const auto one = Fields(rt.Snapshot());
-			rt.Apply({ .preset = FeelPreset::kSmooth, .speedProfile = SpeedProfile::kMatched });
+			rt.Apply({ .preset = FeelPreset::kWeighted, .speedProfile = SpeedProfile::kMatched });
 			rt.Apply({ .preset = FeelPreset::kNatural });
 			rt.Apply({ .speedProfile = SpeedProfile::kVanilla });
 			Check(Fields(rt.Snapshot()) == one, "Speed and style edits commute");
@@ -596,12 +598,12 @@ namespace
 			!rt.Apply({ .body = BodyPercentages{ 105.1f, 100 } }) && !rt.Apply({ .body = BodyPercentages{ 0, -1 } }) &&
 			Fields(rt.Snapshot()) == half && rt.Snapshot().pelvisDynamicsScale == 1, "Invalid group keeps the last complete set");
 		IniIssues issues{};
-		const auto parsed = ParsePreferences("Preset=unknown\nSpeedProfile=unknown\nFirstPersonMovement=unknown\nWalkSpeedMps=nan\nPresetToggleKey=999\n"
+		const auto parsed = ParsePreferences("Preset=Responsive\nSpeedProfile=Mocap\nFirstPersonMovement=1\nPresetToggleKey=999\n"
 			"[Tuning]\nAccelRate=8\nAccelRate=inf\nUnsupported=invalid\n", issues).Resolve();
 		Check(issues.general && issues.tuning && parsed.preset == FeelPreset::kNatural &&
 			parsed.speedProfile == SpeedProfile::kFastSprint &&
 			parsed.firstPersonMode == FirstPersonMode::kAdaptive &&
-			!parsed.walkSpeedOverrideMps && parsed.mover.accelRate == 8, "Invalid INI groups fall back once to valid inputs");
+			parsed.mover.accelRate == 8, "Invalid and removed INI values fall back once to valid inputs");
 		IniIssues fpIssues{};
 		const auto fpVanilla = ParsePreferences("FirstPersonMovement=Vanilla\n", fpIssues).Resolve();
 		Check(!fpIssues.general && fpVanilla.firstPersonMode == FirstPersonMode::kVanilla,
@@ -615,7 +617,7 @@ namespace
 	{
 		const auto snappy = FeelProfile::MakePreset(FeelPreset::kSnappy);
 		const auto natural = FeelProfile::MakePreset(FeelPreset::kNatural);
-		const auto weighted = FeelProfile::MakePreset(FeelPreset::kSmooth);
+		const auto weighted = FeelProfile::MakePreset(FeelPreset::kWeighted);
 
 		// 1. CurveLag policy values and ramp behavior across presets.
 		Check(snappy.curveLag.baseLag == 0.10f && natural.curveLag.baseLag == 0.28f && weighted.curveLag.baseLag == 0.28f,
@@ -676,7 +678,7 @@ namespace
 			"BasePreset initializes SpeedScalingPolicy cleanly across presets");
 		const auto snapVan = FeelProfile::MakePreset(FeelPreset::kSnappy, SpeedProfile::kVanilla);
 		const auto natVan = FeelProfile::MakePreset(FeelPreset::kNatural, SpeedProfile::kVanilla);
-		const auto wgtVan = FeelProfile::MakePreset(FeelPreset::kSmooth, SpeedProfile::kVanilla);
+		const auto wgtVan = FeelProfile::MakePreset(FeelPreset::kWeighted, SpeedProfile::kVanilla);
 		Check(snapVan.mover.stopLinearDecelMps2 > snappy.mover.stopLinearDecelMps2 &&
 		      natVan.mover.straightLaunch->jogAccel > natural.mover.straightLaunch->jogAccel &&
 		      wgtVan.mover.stopLinearDecelMps2 == weighted.mover.stopLinearDecelMps2,

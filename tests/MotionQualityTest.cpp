@@ -490,7 +490,7 @@ namespace
 			return arcWins;
 		};
 
-		const FeelPreset presets[3]{ FeelPreset::kNatural, FeelPreset::kSmooth, FeelPreset::kSnappy };
+		const FeelPreset presets[3]{ FeelPreset::kNatural, FeelPreset::kWeighted, FeelPreset::kSnappy };
 		const int fpsList[3]{ 30, 60, 120 };
 
 		// (a) Sudden 45-deg and 90-deg keyboard cuts: verify < 2 deg heading error at +200ms with live state
@@ -1082,7 +1082,7 @@ namespace
 		const BodyPercentages low{ .weightTransfer = 0, .turnLean = 0, .accelLean = 0, .cameraLook = 0 };
 		const BodyPercentages high{ .weightTransfer = BodyPercentages::kMaxWeightTransfer, .turnLean = 125, .accelLean = 125 };
 		Preferences prefs{};
-		for (auto style : { FeelPreset::kNatural, FeelPreset::kSnappy, FeelPreset::kSmooth }) {
+		for (auto style : { FeelPreset::kNatural, FeelPreset::kSnappy, FeelPreset::kWeighted }) {
 			prefs.options.preset = style;
 			for (auto speed : { SpeedProfile::kMatched, SpeedProfile::kFastSprint, SpeedProfile::kVanilla }) {
 				prefs.options.speedProfile = speed;
@@ -1127,7 +1127,7 @@ namespace
 		// Exercise the shipped libraries and the procedural fallback. The gentle ramp
 		// stays below the gain caps, so each independent response must be monotone.
 		for (bool captured : { false, true }) {
-			for (auto style : { FeelPreset::kNatural, FeelPreset::kSnappy, FeelPreset::kSmooth }) {
+			for (auto style : { FeelPreset::kNatural, FeelPreset::kSnappy, FeelPreset::kWeighted }) {
 				for (auto speed : { SpeedProfile::kMatched, SpeedProfile::kFastSprint, SpeedProfile::kVanilla }) {
 					Preferences prefs{};
 					prefs.options.preset = style;

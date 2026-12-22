@@ -21,9 +21,8 @@ namespace OSF::Locomotion::Config
 			if (!read(kSpeed, value)) reject(kSpeed);
 			else if (value == "custom") update.speedProfile = SpeedProfile::kCustom;
 			else if (value == "vanilla") update.speedProfile = SpeedProfile::kVanilla;
-			else if (value == "fastSprint" || value == "fastsprint" || value == "fast_sprint")
-				update.speedProfile = SpeedProfile::kFastSprint;
-			else if (value == "matched" || value == "mocap") update.speedProfile = SpeedProfile::kMatched;
+			else if (value == "fastSprint") update.speedProfile = SpeedProfile::kFastSprint;
+			else if (value == "matched") update.speedProfile = SpeedProfile::kMatched;
 			else reject(kSpeed);
 		}
 
@@ -41,8 +40,8 @@ namespace OSF::Locomotion::Config
 			std::string value;
 			if (!read(kStyle, value)) reject(kStyle);
 			else if (value == "snappy") update.preset = FeelPreset::kSnappy;
-			else if (value == "responsive" || value == "natural") update.preset = FeelPreset::kNatural;
-			else if (value == "smooth" || value == "weighted") update.preset = FeelPreset::kSmooth;
+			else if (value == "natural") update.preset = FeelPreset::kNatural;
+			else if (value == "weighted") update.preset = FeelPreset::kWeighted;
 			else reject(kStyle);
 		}
 
@@ -100,10 +99,9 @@ namespace OSF::Locomotion::Config
 		const auto current = ReadSettings(kStyle, read, [](const char*) {});
 		if (!current.preset) return false;
 		switch (NextPreset(*current.preset)) {
-		// Keep the stored option ID stable across the rename to Natural.
-		case FeelPreset::kNatural: return write(kStyle, "responsive");
+		case FeelPreset::kNatural: return write(kStyle, "natural");
 		case FeelPreset::kSnappy: return write(kStyle, "snappy");
-		default: return write(kStyle, "smooth");
+		default: return write(kStyle, "weighted");
 		}
 	}
 }

@@ -1,7 +1,6 @@
 #pragma once
 
 // The INI supplies a preset and optional [Tuning] overrides.
-// Keep kSmooth as the stored name for the Weighted preset.
 
 #include "Animation/BodyDynamics.h"
 #include "Animation/LeanAndLook.h"
@@ -141,7 +140,7 @@ namespace OSF::Locomotion::Config
 		[[nodiscard]] static const char* PresetName(FeelPreset preset) noexcept
 		{
 			switch (preset) {
-			case FeelPreset::kSmooth:
+			case FeelPreset::kWeighted:
 				return "Weighted";
 			case FeelPreset::kSnappy:
 				return "Snappy";
@@ -351,7 +350,6 @@ namespace OSF::Locomotion::Config
 			if (prefs == m_preferences) return true;
 			const auto profile = prefs.Resolve();
 			const auto& m = profile.mover;
-			// Custom and the legacy walk override have separate bounds at input.
 			if (!(m.walkSpeedMps > 0.0f &&
 				m.walkSpeedMps < m.jogSpeedMps && m.jogSpeedMps < m.sprintSpeedMps &&
 				std::isfinite(m.sprintSpeedMps))) return false;

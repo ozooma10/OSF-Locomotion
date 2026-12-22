@@ -306,7 +306,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 		switch (preset) {
 		case Config::FeelPreset::kSnappy:
 			return 1.10f;
-		case Config::FeelPreset::kSmooth:
+		case Config::FeelPreset::kWeighted:
 			return 0.88f;
 		case Config::FeelPreset::kNatural:
 		default:

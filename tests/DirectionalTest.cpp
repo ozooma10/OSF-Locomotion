@@ -193,7 +193,7 @@ namespace
 	void TestTravelSpeeds()
 	{
 		using namespace OSF::Locomotion::Config;
-		for (const auto preset : { FeelPreset::kSnappy, FeelPreset::kNatural, FeelPreset::kSmooth }) {
+		for (const auto preset : { FeelPreset::kSnappy, FeelPreset::kNatural, FeelPreset::kWeighted }) {
 			const auto profile = FeelProfile::MakePreset(preset);
 			Check(profile.trajectory.mover.walkSpeedMps == kWalkSpeedMps &&
 			      profile.trajectory.mover.jogSpeedMps == kJogSpeedMps &&
@@ -605,9 +605,8 @@ namespace
 		FeelProfile shipped{};
 		Check(LoadFromFile("assets/OSF Locomotion.ini", shipped), "Loads shipped release assets/OSF Locomotion.ini");
 		Check(shipped.preset == FeelPreset::kNatural, "Shipped release INI defaults to Natural preset");
-		Check(shipped.speedProfile == SpeedProfile::kFastSprint &&
-		      !shipped.walkSpeedOverrideMps.has_value(),
-			"Shipped release INI defaults to Fast Sprint speed profile with auto-driven walk speed");
+		Check(shipped.speedProfile == SpeedProfile::kFastSprint,
+			"Shipped release INI defaults to Fast Sprint speed profile");
 		Check(shipped.locomotionToggleVk == 0 &&
 		      shipped.recordToggleVk == 0 &&
 		      shipped.markerVk == 0 && shipped.recentVk == 0 &&
@@ -626,17 +625,16 @@ namespace
 		FeelProfile devIni{};
 		Check(LoadFromFile("assets/dev/OSF Locomotion.ini", devIni), "Loads dev INI assets/dev/OSF Locomotion.ini");
 		Check(devIni.speedProfile == SpeedProfile::kFastSprint &&
-		      !devIni.walkSpeedOverrideMps.has_value() &&
 		      Near(devIni.mover.walkSpeedMps, kWalkSpeedMps, 1e-3f) &&
 		      Near(devIni.mover.sprintSpeedMps, kVanillaSprintSpeedMps, 1e-3f),
-			"Development and release builds use the same speed profile and auto-driven walking pace");
+			"Development and release builds use the same speed profile and walking pace");
 		Check(devIni.preset == FeelPreset::kNatural &&
 		      devIni.locomotionToggleVk == 0x75 &&
 		      devIni.recordToggleVk == 0x76 &&
 		      devIni.markerVk == 0x77 && devIni.recentVk == 0x7A &&
 		      devIni.presetToggleVk == 0x77,
 			"Dev INI binds F6 (toggle), F7 (record), F8 (marker / preset toggle) and F11 (recent history)");
-		const auto smoothPresetCheck = FeelProfile::MakePreset(FeelPreset::kSmooth);
+		const auto smoothPresetCheck = FeelProfile::MakePreset(FeelPreset::kWeighted);
 		Check(smoothPresetCheck.mover.yawSmoothHalfLifeSec > 0.04f && Near(smoothPresetCheck.blendScale, 1.15f),
 			"Weighted keeps slower steering with a 15 percent longer blend");
 
@@ -645,7 +643,8 @@ namespace
 		const char* sampleIni =
 			"[General]\n"
 			"Preset = Natural ; default style\n"
-			"WalkSpeedMps = 1.70\n"
+			"SpeedProfile = Custom\n"
+			"CustomWalkMps = 1.70\n"
 			"PresetToggleKey = 0x79 # F10\n"
 			"[Tuning]\n"
 			"TurnSmoothHalfLifeSec = 0.030\n"
@@ -654,8 +653,8 @@ namespace
 		Check(ParseIniText(sampleIni, custom), "Parses custom INI text cleanly");
 		Check(custom.preset == FeelPreset::kNatural, "Parses Preset = Natural");
 		Check(Near(custom.mover.walkSpeedMps, 1.70f) && Near(custom.trajectory.mover.walkSpeedMps, 1.70f) &&
-		      Near(custom.mover.jogSpeedMps, kJogSpeedMps) && Near(custom.mover.sprintSpeedMps, kVanillaSprintSpeedMps),
-			"An older INI preserves its walk override without changing jog or sprint");
+		      Near(custom.mover.jogSpeedMps, kJogSpeedMps) && Near(custom.mover.sprintSpeedMps, kSprintSpeedMps),
+			"Custom speed profile applies CustomWalkMps with Matched defaults for unspecified gaits");
 		Check(custom.presetToggleVk == 0x79, "Parses hex PresetToggleKey");
 		Check(std::abs(custom.mover.yawSmoothHalfLifeSec - 0.030f) < 1e-4f, "Applies TurnSmoothHalfLifeSec override");
 		Check(std::abs(custom.mover.jogTurnRateRadS - 300.0f * kPi / 180.0f) < 1e-3f, "Applies JogTurnRateDegS override");
@@ -664,7 +663,7 @@ namespace
 		// 3. Smooth preset C1 angular inertia: 90-deg keyboard step ramps smoothly instead of 1-frame snap,
 		//    and arrives cleanly at +90 deg with zero overshoot!
 		constexpr float dt = 1.0f / 60.0f;
-		const auto smoothProf = FeelProfile::MakePreset(FeelPreset::kSmooth);
+		const auto smoothProf = FeelProfile::MakePreset(FeelPreset::kWeighted);
 		const auto respProf = FeelProfile::MakePreset(FeelPreset::kNatural);
 		SmoothMover smSmooth, smResp;
 		smSmooth.SyncFromActual(0.0f, 0.0f, 0.0f, 4.25f);
@@ -755,10 +754,10 @@ namespace
 			"INI [Tuning] overrides propagate into FeelProfile::trajectory");
 
 		auto& rt = RuntimeConfig::GetSingleton();
-		rt.Apply({ .preset = FeelPreset::kSmooth });
+		rt.Apply({ .preset = FeelPreset::kWeighted });
 		std::uint32_t ver = 0;
 		FeelProfile cached{};
-		Check(rt.SnapshotIfChanged(ver, cached) && cached.preset == FeelPreset::kSmooth,
+		Check(rt.SnapshotIfChanged(ver, cached) && cached.preset == FeelPreset::kWeighted,
 			"RuntimeConfig::SnapshotIfChanged populates initial cache");
 		Check(!rt.SnapshotIfChanged(ver, cached),
 			"RuntimeConfig::SnapshotIfChanged returns false on unchanged steady frames");
@@ -769,13 +768,12 @@ namespace
 		Check(rt.SnapshotIfChanged(ver, cached) && cached.preset == FeelPreset::kSnappy,
 			"RuntimeConfig::TogglePreset cycles Natural -> Snappy");
 		(void)rt.TogglePreset();
-		Check(rt.SnapshotIfChanged(ver, cached) && cached.preset == FeelPreset::kSmooth,
+		Check(rt.SnapshotIfChanged(ver, cached) && cached.preset == FeelPreset::kWeighted,
 			"RuntimeConfig::TogglePreset cycles Snappy -> Weighted");
 
-		// 5a2. SpeedProfile parsing (Matched / FastSprint / Vanilla), auto-driven WalkSpeedMps,
-		//      explicit WalkSpeedMps override, and live RuntimeConfig composition with Feel presets.
+		// 5a2. SpeedProfile parsing (Matched / FastSprint / Vanilla) and live RuntimeConfig composition with Feel presets.
 		{
-			FeelProfile fastIni{}, vanIni{}, autoIni{}, ovrIni{};
+			FeelProfile fastIni{}, vanIni{};
 			Check(ParseIniText("[General]\nSpeedProfile = FastSprint\n", fastIni) &&
 			      fastIni.speedProfile == SpeedProfile::kFastSprint &&
 			      Near(fastIni.mover.walkSpeedMps, kWalkSpeedMps) &&
@@ -790,15 +788,6 @@ namespace
 			      Near(vanIni.mover.sprintSpeedMps, kVanillaSprintSpeedMps) &&
 			      Near(vanIni.mover.stopLinearDecelMps2, 14.5f),
 				"SpeedProfile = Vanilla restores vanilla endpoints and scales Snappy stop decel");
-			Check(ParseIniText("[General]\nSpeedProfile = Vanilla\nWalkSpeedMps = 0\n", autoIni) &&
-			      !autoIni.walkSpeedOverrideMps.has_value() &&
-			      Near(autoIni.mover.walkSpeedMps, kVanillaWalkSpeedMps),
-				"WalkSpeedMps = 0 leaves walk speed auto-driven by SpeedProfile");
-			Check(ParseIniText("[General]\nSpeedProfile = Vanilla\nWalkSpeedMps = 1.85\n", ovrIni) &&
-			      ovrIni.walkSpeedOverrideMps.has_value() &&
-			      Near(ovrIni.mover.walkSpeedMps, 1.85f) &&
-			      Near(ovrIni.mover.jogSpeedMps, kVanillaJogSpeedMps),
-				"Explicit WalkSpeedMps overrides only walk speed while preserving SpeedProfile jog/sprint");
 
 			rt.LoadIniText("[General]\nPreset = Snappy\nSpeedProfile = Matched\n");
 			Check(rt.SnapshotIfChanged(ver, cached) &&
@@ -839,16 +828,22 @@ namespace
 			FeelProfile snappyIni{}, weightedIni{};
 			Check(ParseIniText("[General]\nPreset = Snappy\n", snappyIni) && snappyIni.preset == FeelPreset::kSnappy,
 				"ParseIniText parses Preset = Snappy");
-			Check(ParseIniText("[General]\nPreset = Weighted\n", weightedIni) && weightedIni.preset == FeelPreset::kSmooth,
-				"ParseIniText parses Preset = Weighted as kSmooth");
-			for (const auto* name : { "Natural", "Responsive", "Balanced", "1" }) {
-				FeelProfile oldIni{};
-				Check(ParseIniText(std::string("[General]\nPreset = Weighted\nPreset = ") + name, oldIni) &&
-					oldIni.preset == FeelPreset::kNatural, "Natural and legacy INI names select the same preset");
+			Check(ParseIniText("[General]\nPreset = Weighted\n", weightedIni) && weightedIni.preset == FeelPreset::kWeighted,
+				"ParseIniText parses Preset = Weighted as kWeighted");
+			{
+				FeelProfile natIni{};
+				Check(ParseIniText("[General]\nPreset = Weighted\nPreset = Natural\n", natIni) &&
+					natIni.preset == FeelPreset::kNatural, "ParseIniText parses Preset = Natural");
+			}
+			for (const auto* removed : { "Responsive", "Balanced", "Smooth", "Arcade", "1" }) {
+				IniIssues issues{};
+				const auto rejected = ParsePreferences(std::string("[General]\nPreset = Weighted\nPreset = ") + removed, issues).Resolve();
+				Check(issues.general && rejected.preset == FeelPreset::kWeighted,
+					"Removed preset names are rejected without changing prior valid selection");
 			}
 			Check(std::string_view(FeelProfile::PresetName(FeelPreset::kSnappy)) == "Snappy" &&
 			      std::string_view(FeelProfile::PresetName(FeelPreset::kNatural)) == "Natural" &&
-			      std::string_view(FeelProfile::PresetName(FeelPreset::kSmooth)) == "Weighted",
+			      std::string_view(FeelProfile::PresetName(FeelPreset::kWeighted)) == "Weighted",
 				"FeelProfile::PresetName maps all three tiers to Snappy / Natural / Weighted");
 
 			const auto snapProf = FeelProfile::MakePreset(FeelPreset::kSnappy);
@@ -916,12 +911,11 @@ namespace
 				"Snappy turns into 90-deg cuts markedly faster than Natural with zero heading overshoot");
 		}
 
-		// 6. DirectionalMovement & LoweredWeapon360 INI parsing & preservation across preset toggles
-		//    (legacy ContextualGaze key in existing user INIs is ignored cleanly).
+		// 6. DirectionalMovement & LoweredWeapon360 INI parsing & preservation across preset toggles.
 		FeelProfile dirCustom{};
 		Check(ParseIniText(
-			"[General]\nPreset = Smooth\nDirectionalMovement = false\nLoweredWeapon360 = false\nContextualGaze = false\n",
-			dirCustom), "ParseIniText accepts DirectionalMovement and LoweredWeapon360 and ignores legacy ContextualGaze");
+			"[General]\nPreset = Weighted\nDirectionalMovement = false\nLoweredWeapon360 = false\nUnknownKey = false\n",
+			dirCustom), "ParseIniText accepts DirectionalMovement and LoweredWeapon360 and ignores unknown keys");
 		Check(!dirCustom.enableDirectional,
 			"INI DirectionalMovement=false parses cleanly");
 		Check(!dirCustom.enableLoweredWeapon360,
@@ -940,20 +934,20 @@ namespace
 		rt.Apply({ .loweredWeapon360 = true });
 		Check(rt.SnapshotIfChanged(ver, cached) && cached.enableDirectional && cached.enableLoweredWeapon360,
 			"RuntimeConfig::SnapshotIfChanged observes live 360 movement and LoweredWeapon360 switches");
-		rt.Apply({ .preset = FeelPreset::kSmooth });
+		rt.Apply({ .preset = FeelPreset::kWeighted });
 
 		// 7. Compositional configuration: explicit INI [Tuning] overrides must survive OSF Settings
 		//    boot preset selection and live preset cycling while non-overridden fields follow the active preset.
 		{
-			rt.LoadIniText(" [TuNiNg] \r\nWalkSpeedMps=Auto ; explicit reset\nAccelRate=6.4\n"
-				"[General]\nWalkSpeedMps=1.8\nLocomotionToggleKey=0X79\nTelemetryRecordKey=120\n"
+			rt.LoadIniText(" [TuNiNg] \r\nAccelRate=6.4\n"
+				"[General]\nLocomotionToggleKey=0X79\nTelemetryRecordKey=120\n"
 				"TelemetryMarkerKey=0x77\nTelemetryRecentKey=0x7B\nPresetToggleKey=0x76\nPresetToggleKey=256\n"
 				"MotionMatching=OFF\nMotionMatching=invalid\n[Tuning]\nAccelRate=nan\nAccelRate=1e999\n");
 			rt.Apply({ .preset = FeelPreset::kSnappy });
 			rt.Apply({ .speedProfile = SpeedProfile::kVanilla });
 			const auto configured = rt.Snapshot();
-			Check(!configured.walkSpeedOverrideMps && Near(configured.mover.accelRate, 6.4f) &&
-			      !configured.enableMotionMatching, "Tuning wins in either section order and bad duplicates are ignored");
+			Check(Near(configured.mover.accelRate, 6.4f) &&
+			      !configured.enableMotionMatching, "Tuning overrides survive preset changes and bad duplicates are ignored");
 			Check(configured.locomotionToggleVk == 0x79 && configured.recordToggleVk == 120 &&
 			      configured.markerVk == 0x77 && configured.recentVk == 0x7B && configured.presetToggleVk == 0x76,
 				"All custom keys survive preset and speed changes");
@@ -992,10 +986,10 @@ namespace
 			// Switching preset to Weighted changes non-overridden preset fields (e.g. stopDragRate) while
 			// preserving explicit INI [Tuning] overrides and live OSF Settings slider edits.
 			rt.Apply({ .armCarriageDeg = 3.5f });
-			rt.Apply({ .preset = FeelPreset::kSmooth });
+			rt.Apply({ .preset = FeelPreset::kWeighted });
 			snap = rt.Snapshot();
-			const auto baseSmooth = FeelProfile::MakePreset(FeelPreset::kSmooth);
-			Check(snap.preset == FeelPreset::kSmooth &&
+			const auto baseSmooth = FeelProfile::MakePreset(FeelPreset::kWeighted);
+			Check(snap.preset == FeelPreset::kWeighted &&
 			      std::abs(snap.mover.stopDragRate - baseSmooth.mover.stopDragRate) < 1e-4f &&
 			      std::abs(snap.mover.jogTurnRateRadS - 400.0f * (kPi / 180.0f)) < 1e-4f &&
 			      std::abs(snap.blendScale - 0.85f) < 1e-4f &&
@@ -1025,7 +1019,7 @@ namespace
 	{
 		using namespace OSF::Locomotion::Config;
 		constexpr float dt = 1.0f / 60.0f;
-		const auto smoothCfg = FeelProfile::MakePreset(FeelPreset::kSmooth).mover;
+		const auto smoothCfg = FeelProfile::MakePreset(FeelPreset::kWeighted).mover;
 
 		// 1. Standing landing absorption (RootMotionMode::kLandHold):
 		//    Landing from a mid-air momentum neutralization at 0.85 m/s while STILL holding S
@@ -1131,7 +1125,7 @@ namespace
 		auto original = cfg;
 		original.jogCurve.reset();
 		Check(!FeelProfile::MakePreset(FeelPreset::kSnappy).mover.jogCurve &&
-		      !FeelProfile::MakePreset(FeelPreset::kSmooth).mover.jogCurve,
+		      !FeelProfile::MakePreset(FeelPreset::kWeighted).mover.jogCurve,
 			"Only Natural switches steering on jogging curves");
 
 		constexpr float dt = 1.0f / 120.0f;
@@ -1274,7 +1268,7 @@ namespace
 		using namespace OSF::Locomotion::Matching;
 		constexpr float dt = 1.0f / 60.0f;
 
-		const auto smoothCfg = FeelProfile::MakePreset(FeelPreset::kSmooth).mover;
+		const auto smoothCfg = FeelProfile::MakePreset(FeelPreset::kWeighted).mover;
 		const auto respCfg = FeelProfile::MakePreset(FeelPreset::kNatural).mover;
 
 		// 1. Both profiles ramp up acceleration on the initial frame.
@@ -1325,7 +1319,7 @@ namespace
 	{
 		using namespace OSF::Locomotion::Config;
 		constexpr float dt = 1.0f / 120;
-		for (const auto preset : { FeelPreset::kSmooth, FeelPreset::kNatural, FeelPreset::kSnappy }) {
+		for (const auto preset : { FeelPreset::kWeighted, FeelPreset::kNatural, FeelPreset::kSnappy }) {
 			const auto cfg = FeelProfile::MakePreset(preset).mover;
 			const auto factors = SmoothMover::StepExpFactors::Make(dt, cfg);
 			for (float scale : { 1.35f, 1.5f, 2.25f }) {
@@ -1473,7 +1467,7 @@ namespace
 					};
 					const auto fast = measure(FeelPreset::kSnappy);
 					const auto source = measure(FeelPreset::kNatural);
-					const auto heavy = measure(FeelPreset::kSmooth);
+					const auto heavy = measure(FeelPreset::kWeighted);
 					const auto ordered = [&](float Metrics::*field) {
 						return fast.*field < source.*field && source.*field < heavy.*field;
 					};
@@ -1557,7 +1551,7 @@ namespace
 		constexpr float dt = 1.0f / 60.0f;
 
 		const auto respProf = FeelProfile::MakePreset(FeelPreset::kNatural);
-		const auto smoothProf = FeelProfile::MakePreset(FeelPreset::kSmooth);
+		const auto smoothProf = FeelProfile::MakePreset(FeelPreset::kWeighted);
 
 		// Check spring vs root-motion vs weighted braking from mocap jog speed.
 		// Explicit root motion still owns its own stop.
@@ -2859,10 +2853,10 @@ namespace
 
 		// 1. Steady travel parity with third-person profiles, styles, SpeedMult, and gamepad/keyboard.
 		for (const auto speedProf : { SpeedProfile::kMatched, SpeedProfile::kFastSprint, SpeedProfile::kVanilla }) {
-			for (const auto preset : { FeelPreset::kSnappy, FeelPreset::kNatural, FeelPreset::kSmooth }) {
+			for (const auto preset : { FeelPreset::kSnappy, FeelPreset::kNatural, FeelPreset::kWeighted }) {
 				const auto profile = FeelProfile::MakePreset(preset, speedProf);
 				const float styleScale = (preset == FeelPreset::kSnappy) ? 1.10f
-					: ((preset == FeelPreset::kSmooth) ? 0.88f : 1.00f);
+					: ((preset == FeelPreset::kWeighted) ? 0.88f : 1.00f);
 				const auto fpCfg = FirstPersonMover::Config::FromFeel(
 					styleScale, profile.mover.response, profile.mover.jogSpeedMps, {});
 
@@ -3133,7 +3127,7 @@ int main()
 	TestSmoothMoverSCurveAccelAndAuthoritativeVelocity();
 	TestBoostedSprintTurns();
 	TestSpringBrake(OSF::Locomotion::Config::FeelPreset::kNatural, 1.0f);
-	TestSpringBrake(OSF::Locomotion::Config::FeelPreset::kSmooth, 1.25f);
+	TestSpringBrake(OSF::Locomotion::Config::FeelPreset::kWeighted, 1.25f);
 	TestStyleSeparation();
 	TestNaturalStrideTiming();
 	TestNaturalTightStopsDynamicSpeedAndGamepadWalk();
