@@ -28,8 +28,8 @@ namespace OSF::Locomotion::Animation
 	public:
 		static constexpr float kNeckBehindEyeM = 0.20f;
 		static constexpr float kNeckBelowEyeM = 0.19f;
-		static constexpr float kMaxOffsetM = 0.60f;
-		static constexpr float kNeckSmoothingSec = 0.15f;
+		static constexpr float kMaxOffsetM = 0.95f;  // A sprint start leaves the camera 0.5 m behind the root.
+		static constexpr float kNeckSmoothingSec = 0.06f;
 		static constexpr float kNeckHeightSmoothingSec = 0.03f;
 		// Start clips dip the neck by up to 0.45 m. The feet should stay near the floor, so on the
 		// ground the spine takes most of the lift. The chest hides the stretched waist.
