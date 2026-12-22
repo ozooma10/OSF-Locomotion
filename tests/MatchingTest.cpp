@@ -5202,7 +5202,7 @@ namespace
 		}
 	}
 
-	// Low steps drag the same way when they blend. Turn a walk or a crouch around, then let go.
+	// Low steps drag the same way when they blend. Turn a walk or a crouch, then let go.
 	void TestLowStepClearance(const ResolvedBank& bank)
 	{
 		using namespace OSF::Locomotion::Math;
@@ -5210,6 +5210,8 @@ namespace
 		constexpr Trial trials[] = {
 			{ false, 225, 135, 380 }, { false, 135, 180, 540 }, { false, 180, 180, 780 }, { false, 90, 135, 460 },
 			{ false, 270, 90, 620 }, { false, 315, 180, 1100 },
+			// Letting go of a straight walk with the braking boot still planted behind the body.
+			{ false, 0, 0, 640 }, { false, 0, 0, 660 }, { false, 0, 0, 1160 },
 			{ true, 0, 180, 460 }, { true, 270, 180, 540 }, { true, 90, 135, 1020 }, { true, 180, 135, 1420 },
 			{ true, 45, 90, 1340 }, { true, 90, 90, 380 }
 		};
