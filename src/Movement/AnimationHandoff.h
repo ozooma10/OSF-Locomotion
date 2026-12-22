@@ -21,7 +21,6 @@ namespace OSF::Locomotion::Movement
 		bool            powerTargetAimActive = false;
 		bool            loweredWeapon360Blocked = false;
 		bool            interactionFacingBlocked = false;
-		bool            slideHeadingLock = false;
 		float           capsuleVelX = 0.0f;  // Smoothed capsule world velocity (m/s).
 		float           capsuleVelY = 0.0f;
 		RootMotionDrive rootMotion{};        // Live clip speed, apex and yaw for turns and stops.
@@ -72,7 +71,6 @@ namespace OSF::Locomotion::Movement
 		{
 			std::scoped_lock lock{ m_lock };
 			m_feedback.powerTargetAimActive = false;
-			m_feedback.slideHeadingLock = false;
 			m_feedback.rootMotion = {};
 		}
 

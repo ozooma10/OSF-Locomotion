@@ -23,7 +23,6 @@ namespace OSF::Locomotion::Animation
 			return {
 				.feelCfg = pass.feelCfg,
 				.airStep = pass.airStep,
-				.slideStep = pass.slideStep,
 				.capsulePos = pass.ctx.capsulePos,
 				.headingRad = pass.ctx.headingRad,
 				.deltaTime = pass.deltaTime,
@@ -99,12 +98,11 @@ namespace OSF::Locomotion::Animation
 		{
 			const auto& ctx = pass.ctx;
 			const auto& airStep = pass.airStep;
-			const auto& slideStep = pass.slideStep;
 
 			// Clamp world pelvis yaw including authored hip lag so 135/180 turns cannot over-twist the spine.
 			outOffsetRootCw = sampled.offsetRootCw;
 			if (pass.combatMode && !pass.combatSnapAlign && !sampled.entering && !sampled.combatFreeOrbit &&
-			    !airStep.ownsPose && !slideStep.ownsPose && !sampled.hasMoveInput && query.actualSpeedXY < 0.30f &&
+			    !airStep.ownsPose && !sampled.hasMoveInput && query.actualSpeedXY < 0.30f &&
 			    !activeClip.isStop && !activeClip.isMicroStep && self.ActiveBank().hasIdleHipsRef &&
 			    self.waistBridge.com >= 0 && self.waistBridge.hips >= 0 &&
 			    static_cast<std::size_t>(self.waistBridge.com) < self.displayedPose.size() &&
@@ -125,7 +123,6 @@ namespace OSF::Locomotion::Animation
 			outPostVisualHeading = self.offsetRoot.VisualWorldHeading(ctx.headingRad);
 
 			if (self.comOzzIndex < self.displayedPose.size()) {
-				SlideController::ApplySlopePitchToPose(self.displayedPose, self.comOzzIndex, slideStep.slopePitchRad);
 				self.offsetRoot.ApplyToPose(self.displayedPose, static_cast<int>(self.comOzzIndex));
 			}
 
@@ -166,9 +163,9 @@ namespace OSF::Locomotion::Animation
 			}
 			float leanWeight = std::clamp(1.0f - sampled.disableAdditiveLeans, 0.0f, 1.0f);
 			leanWeight *= 1.0f - self.wall.Brace();
-			if (pass.airStep.isAirbornePose || pass.slideStep.isSlidingPose) {
+			if (pass.airStep.isAirbornePose) {
 				leanWeight = 0.0f;
-			} else if (pass.airStep.isLandingPose || pass.slideStep.isExitingPose) {
+			} else if (pass.airStep.isLandingPose) {
 				leanWeight *= 0.35f;
 			} else if (activeClip.isStop || activeClip.isMicroStep ||
 			           (!sampled.hasMoveInput && query.desiredSpeedXY < 0.15f)) {
@@ -183,7 +180,7 @@ namespace OSF::Locomotion::Animation
 			const float postDesiredWorldYaw = sampled.hasMoveInput ? sampled.desiredWorldYaw : postVisualHeading;
 			const float aoWeight = leaseYieldHeadNeck
 				? 0.0f
-				: (pass.slideStep.isSlidingPose ? 0.35f : (pass.airStep.isAirbornePose ? 0.45f : 1.0f));
+				: (pass.airStep.isAirbornePose ? 0.45f : 1.0f);
 
 			OSF_PERF_SCOPE(Telemetry::PerfStage::kDriverAdditiveLeanAndLook);
 			const bool lookTargetAllowed =
@@ -263,7 +260,6 @@ namespace OSF::Locomotion::Animation
 			const auto& ctx = pass.ctx;
 			const auto& feelCfg = pass.feelCfg;
 			const auto& airStep = pass.airStep;
-			const auto& slideStep = pass.slideStep;
 			const bool yieldHeadNeck = (ctx.externalLeaseMask & kOSFLease_YieldHeadNeck) != 0u;
 
 			outGbd = {};
@@ -276,7 +272,7 @@ namespace OSF::Locomotion::Animation
 
 				GroundedBodyDynamicsInput gbdIn{};
 				gbdIn.dt = pass.deltaTime;
-				gbdIn.groundedActive = !pass.lowerBodyOnly && !externalUpperYield && !airStep.isAirbornePose && !slideStep.isSlidingPose;
+				gbdIn.groundedActive = !pass.lowerBodyOnly && !externalUpperYield && !airStep.isAirbornePose;
 				gbdIn.airbornePose = airStep.isAirbornePose;
 				gbdIn.isLandingPose = airStep.isLandingPose;
 				gbdIn.speedXY = query.actualSpeedXY;
@@ -296,7 +292,7 @@ namespace OSF::Locomotion::Animation
 				gbdIn.groundNormalWorld[2] = self.lastGroundNormalWorld.z;
 
 				outGbd = self.groundedDynamics.Update(gbdIn, feelCfg.bodyDynamics);
-				if (gbdIn.groundedActive && !airStep.ownsPose && !slideStep.ownsPose && self.wall.Brace() > 0.0f) {
+				if (gbdIn.groundedActive && !airStep.ownsPose && self.wall.Brace() > 0.0f) {
 					self.wall.ApplyPosture(postVisualHeading, outGbd.postureFwdPitchRad, outGbd.crossSlopeRollRad);
 					outGbd.blendAlpha = std::max(outGbd.blendAlpha, self.wall.Brace());
 				}
@@ -322,7 +318,7 @@ namespace OSF::Locomotion::Animation
 				armCfg.userAbductDeg = feelCfg.armCarriageDeg;
 				armCfg.suitClearanceScale = feelCfg.suitClearanceScale;
 				self.armClearance.UpdateAndApply(self.displayedPose, self.armClearanceChain, ctx.isWearingSpacesuit, pass.deltaTime, armCfg, query.actualSpeedXY);
-				if (!airStep.ownsPose && !slideStep.ownsPose) {
+				if (!airStep.ownsPose) {
 					self.wall.ApplyArms(self.displayedPose, self.armClearanceChain, ctx.headingRad, ctx.isWearingSpacesuit);
 				}
 			}
@@ -539,10 +535,9 @@ namespace OSF::Locomotion::Animation
 		{
 			const auto& ctx = pass.ctx;
 			const auto& airStep = pass.airStep;
-			const auto& slideStep = pass.slideStep;
 
 			FootLockController::DebugState ikDbg{};
-			if (airStep.isAirbornePose || slideStep.isSlidingPose) {
+			if (airStep.isAirbornePose) {
 				self.brake.Reset();
 				self.footLock.ApplyAirborneRelease(self.displayedPose, self.leftLegChain, self.rightLegChain, ctx.preRoot, pass.deltaTime);
 				return ikDbg;
@@ -559,7 +554,7 @@ namespace OSF::Locomotion::Animation
 			ikCfg.travelSlopeRad = self.slopeEstimator.SmoothedSlopeRad();
 
 			// Match Starfield's live crouched COM height in lower-body combat crouch to avoid vertical bob.
-			const float wantCombatCrouchLift = (pass.lowerBodyOnly && ctx.isSneaking && !slideStep.ownsPose) ? 1.0f : 0.0f;
+			const float wantCombatCrouchLift = (pass.lowerBodyOnly && ctx.isSneaking) ? 1.0f : 0.0f;
 			if (sampled.entering) {
 				self.combatCrouchLiftAlpha = wantCombatCrouchLift;
 			} else {
@@ -616,7 +611,7 @@ namespace OSF::Locomotion::Animation
 			bool&                                         outExternalHeadNeckYield) noexcept
 		{
 			const auto& ctx = pass.ctx;
-			if (pass.airStep.isAirbornePose || pass.slideStep.isSlidingPose || !ctx.hasPreRoot || pass.lowerBodyOnly) {
+			if (pass.airStep.isAirbornePose || !ctx.hasPreRoot || pass.lowerBodyOnly) {
 				self.handbackFeet.Begin(0.0f);
 			} else {
 				self.handbackFeet.Apply(self.displayedPose, self.leftLegChain, self.rightLegChain, ctx.preRoot, pass.deltaTime);
@@ -664,7 +659,7 @@ namespace OSF::Locomotion::Animation
 			}
 
 			const bool canBrace = outStampUpperBody && !pass.lowerBodyOnly && !pass.combatMode &&
-				!pass.airStep.ownsPose && !pass.slideStep.ownsPose && !self.upperBodyRelease.IsReacquiring();
+				!pass.airStep.ownsPose && !self.upperBodyRelease.IsReacquiring();
 			const bool reaching = self.wallReach.Active();
 			const bool sprintReach = self.wallReach.Sprint();
 			const bool approaching = reaching && self.wall.CanReach();
@@ -707,18 +702,18 @@ namespace OSF::Locomotion::Animation
 		{
 			OSF_PERF_SCOPE(Telemetry::PerfStage::kDriverFootstepDetect);
 			Audio::Footsteps::SetLocomotionActive(true);
-			if (pass.airStep.isAirbornePose || pass.slideStep.isSlidingPose || self.wall.Planted()) {
+			if (pass.airStep.isAirbornePose || self.wall.Planted()) {
 				self.footstepCtrl.Reset();
 				return Audio::FootstepKind::kNone;
 			}
-			if (pass.airStep.justTouchedDown || pass.slideStep.justExitedSlide) {
-				self.footstepCtrl.ResetWithGrace(pass.airStep.justTouchedDown ? 0.15f : 0.12f);
+			if (pass.airStep.justTouchedDown) {
+				self.footstepCtrl.ResetWithGrace(0.15f);
 				return Audio::FootstepKind::kNone;
 			}
 			if (Audio::Footsteps::IsEnabled() && pass.ctx.player) {
 				const bool isActionStep = activeClip.isStart || activeClip.isStop || activeClip.isMicroStep || activeClip.isTurn ||
 				                          activeClip.isPivot || activeClip.isBoxCut || activeClip.isStandTurn ||
-				                          pass.airStep.isLandingPose || pass.slideStep.isExitingPose;
+				                          pass.airStep.isLandingPose;
 				const bool isIdleSpecial = (activeClip.gait == Matching::ClipGait::kIdle) ||
 				                           activeClip.isIdleBreak || activeClip.isStanceTransition;
 				return self.footstepCtrl.Update(

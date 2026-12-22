@@ -77,7 +77,6 @@ namespace
 		bool  walk = false;
 		bool  crouch = false;
 		bool  airborne = false;
-		bool  sliding = false;
 		bool  wallBlocked = false;
 		bool  handsOnWall = false;
 		bool  loweredWeapon = false;
@@ -118,9 +117,6 @@ namespace
 			} },
 			{ "jog_jump", 4.5f, false, [](float t) {
 				return Frame{ .moveY = t > 0.4f && t < 3.4f ? 1.0f : 0.0f, .airborne = t > 1.8f && t < 2.5f };
-			} },
-			{ "sprint_slide", 5.0f, false, [](float t) {
-				return Frame{ .moveY = t > 0.4f && t < 3.8f ? 1.0f : 0.0f, .sprint = true, .sliding = t > 2.0f && t < 2.8f };
 			} },
 			{ "wall", 3.5f, false, [](float t) {
 				return Frame{ .moveY = t > 0.4f && t < 2.8f ? 1.0f : 0.0f, .wallBlocked = t > 1.6f && t < 2.8f };
@@ -210,7 +206,6 @@ namespace
 			if (oneIn(6)) f.walk = !f.walk;
 			if (oneIn(lookAround ? 12 : 3)) f.crouch = !f.crouch;
 			f.airborne = oneIn(lookAround ? 30 : 8);
-			f.sliding = !combat && !f.airborne && oneIn(10);
 			f.wallBlocked = oneIn(12);
 			f.handsOnWall = f.wallBlocked && oneIn(2);
 			f.loweredWeapon = combat && oneIn(8);
@@ -228,7 +223,7 @@ namespace
 	}
 
 	// Stands in for the game: moves a capsule with the shipped SmoothMover and feeds each
-	// frame to the shipped trajectory, airborne, slide and clip-selection code.
+	// frame to the shipped trajectory, airborne and clip-selection code.
 	class Player
 	{
 	public:
@@ -277,11 +272,7 @@ namespace
 			const auto& db = bank.Motion().Database();
 			const float nextTime = state.localTimeSec + kDt * state.playRate;
 			const AirborneStepResult air = bank.airborne.Update(db, AirInput(in, query), state.currentClip, nextTime);
-			SlideStepResult slide{};
-			if (bank.slide.IsConfigured() && bank.slide.NeedsUpdate(in.sliding)) {
-				slide = bank.slide.Update(db, SlideInputFor(in, query), state.currentClip, nextTime);
-			}
-			return Select(in, visualHeading, air, slide, query);
+			return Select(in, visualHeading, air, query);
 		}
 
 		ClipSelectionState state;
@@ -412,27 +403,10 @@ namespace
 			return out;
 		}
 
-		[[nodiscard]] SlideInput SlideInputFor(const Frame& in, const QueryFeatures& query) const
-		{
-			SlideInput out{};
-			out.dt = kDt;
-			out.isSliding = in.sliding;
-			out.isSneaking = in.crouch;
-			out.hasMoveIntent = query.isMoving;
-			out.walkMode = in.walk;
-			out.sprintHeld = in.sprint;
-			out.actualSpeedXY = query.actualSpeedXY;
-			out.desiredSpeedXY = query.desiredSpeedXY;
-			out.headingRad = heading;
-			SetFeet(out);
-			return out;
-		}
-
 		[[nodiscard]] const Matching::ClipEntry* Select(
 			const Frame&              in,
 			float                     visualHeading,
 			const AirborneStepResult& air,
-			const SlideStepResult&    slide,
 			QueryFeatures&            query)
 		{
 			(void)state.CopyFootPoseFeatures(query);
@@ -441,7 +415,6 @@ namespace
 			const ClipSelectionInput input{
 				.feelCfg = m_feel,
 				.airStep = air,
-				.slideStep = slide,
 				.nowSec = m_nowSec,
 				.deltaTime = kDt,
 				.capsulePos = { capX, capY, 0.0f },

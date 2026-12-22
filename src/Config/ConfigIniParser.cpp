@@ -133,8 +133,6 @@ namespace OSF::Locomotion::Config
 					if (!ReadKey(value, options.recentVk)) issues.general = true;
 				} else if (key == "presettogglekey") {
 					if (!ReadKey(value, options.presetToggleVk)) issues.general = true;
-				} else if (key == "slideanimations") {
-					if (!ReadBool(value, options.slideAnimations)) issues.general = true;
 				} else if (key == "jumpanimations") {
 					if (!ReadBool(value, options.jumpAnimations)) issues.general = true;
 				} else if (key == "wallbracing") {

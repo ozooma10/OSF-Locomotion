@@ -28,7 +28,6 @@ namespace OSF::Locomotion::Animation
 		const SampledFrame&            sampled) noexcept
 	{
 		const auto& airStep = in.airStep;
-		const auto& slideStep = in.slideStep;
 		const bool isIdleOrStopping = (activeClip.gait == Matching::ClipGait::kIdle) ||
 		                              activeClip.isStop || activeClip.isMicroStep;
 		float offsetM = 0.0f;
@@ -41,23 +40,23 @@ namespace OSF::Locomotion::Animation
 			combatPosCfg.posInterpolateHalfLifeSec = 0.065f;
 			combatPosCfg.posIdleStopHalfLifeSec = 0.055f;
 
-			const bool adsOrAir = airStep.isAirbornePose || slideStep.isSlidingPose || query.walkMode || activeClip.isStandTurn;
+			const bool adsOrAir = airStep.isAirbornePose || query.walkMode || activeClip.isStandTurn;
 			const float speedGapMps = std::abs(query.actualSpeedXY - sampled.effectiveRootSpeed);
 			const float speedGapThresh = activeClip.isLoop ? 0.85f : 0.45f;
 			const bool activeStopBrake = (activeClip.isStop || activeClip.isMicroStep) && query.actualSpeedXY >= 0.20f;
-			const bool accumulatePosOffset = !adsOrAir && !airStep.isLandingPose && !slideStep.isExitingPose && (
+			const bool accumulatePosOffset = !adsOrAir && !airStep.isLandingPose && (
 				activeClip.isPivot || activeClip.isBoxCut || activeClip.isStart ||
 				activeStopBrake || activeClip.isTransition ||
 				(speedGapMps > speedGapThresh && query.actualSpeedXY > 0.35f));
-			const bool allowWidePosOffset = !adsOrAir && !airStep.isLandingPose && !slideStep.isExitingPose && (
+			const bool allowWidePosOffset = !adsOrAir && !airStep.isLandingPose && (
 				activeClip.isPivot || activeClip.isBoxCut || activeClip.isStart || activeStopBrake);
 			offsetM = state.offsetRoot.UpdateTranslation(
 				in.capsulePos.x, in.capsulePos.y,
 				adsOrAir ? 0.0f : sampled.effectiveRootSpeed, 1.0f,
 				accumulatePosOffset ? OffsetRootMode::kAccumulate : OffsetRootMode::kInterpolate,
 				allowWidePosOffset, in.deltaTime, combatPosCfg,
-				adsOrAir || isIdleOrStopping || airStep.isLandingPose || slideStep.isExitingPose);
-		} else if (airStep.isAirbornePose || slideStep.isSlidingPose) {
+				adsOrAir || isIdleOrStopping || airStep.isLandingPose);
+		} else if (airStep.isAirbornePose) {
 			offsetM = state.offsetRoot.UpdateTranslation(
 				in.capsulePos.x, in.capsulePos.y,
 				0.0f, 1.0f,
@@ -75,12 +74,12 @@ namespace OSF::Locomotion::Animation
 			const bool isMovingLand = airStep.isLandingPose && activeClip.jumpTargetGait >= 1u;
 			const bool movingLandSettle = isMovingLand && (airStep.landingElapsedSec >= 0.06f);
 			const bool accumulatePosOffset = !isTurn180 && !stoppingDecel && !activeClip.isStop &&
-				!slideStep.isExitingPose && (!airStep.isLandingPose || movingLandSettle) && (
+				(!airStep.isLandingPose || movingLandSettle) && (
 				sampled.effectiveReversal || activeClip.isTurn || activeClip.isStart ||
 				activeMicroBrake || activeClip.isTransition || movingLandSettle ||
 				(speedGapMps > speedGapThresh && query.actualSpeedXY > 0.25f));
 			const bool allowWidePosOffset = !isTurn180 && !stoppingDecel && !activeClip.isStop &&
-				!airStep.isLandingPose && !slideStep.isExitingPose && (
+				!airStep.isLandingPose && (
 				sampled.effectiveReversal || activeClip.isTurn || activeClip.isStart || activeMicroBrake);
 			auto posOffCfg = in.feelCfg.offsetRoot;
 			if (in.lowerBodyOnly) {
@@ -93,7 +92,7 @@ namespace OSF::Locomotion::Animation
 				translationSpeed, 1.0f,
 				accumulatePosOffset ? OffsetRootMode::kAccumulate : OffsetRootMode::kInterpolate,
 				allowWidePosOffset, in.deltaTime, posOffCfg,
-				isIdleOrStopping || stoppingDecel || slideStep.isExitingPose || (airStep.isLandingPose && !isMovingLand));
+				isIdleOrStopping || stoppingDecel || (airStep.isLandingPose && !isMovingLand));
 		}
 		state.offsetRoot.ApplyTranslationToPose(state.displayedPose, static_cast<int>(state.comOzzIndex), in.headingRad);
 		return offsetM;
@@ -107,7 +106,6 @@ namespace OSF::Locomotion::Animation
 		const SampledFrame&            sampled) noexcept
 	{
 		const auto& airStep = in.airStep;
-		const auto& slideStep = in.slideStep;
 		const auto& db = state.ActiveBank().Motion().Database();
 		const bool isIdleClip = (activeClip.gait == Matching::ClipGait::kIdle);
 		const bool isTurn180 = activeClip.isTurn && activeClip.isTurn180;
@@ -142,9 +140,6 @@ namespace OSF::Locomotion::Animation
 		} else if (airStep.isLandingPose) {
 			cfg.minStrideScale = 0.55f;
 			cfg.maxStrideScale = 1.18f;
-		} else if (slideStep.isExitingPose) {
-			cfg.minStrideScale = 0.65f;
-			cfg.maxStrideScale = 1.15f;
 		} else if (activeClip.isMicroStep || activeClip.isStanceTransition ||
 		           activeClip.gait == Matching::ClipGait::kIdle ||
 		           activeClip.gait == Matching::ClipGait::kStandTurn) {
@@ -164,8 +159,6 @@ namespace OSF::Locomotion::Animation
 			cfg.lockStrength = (activeClip.jumpTargetGait == 0u)
 				? std::clamp((airStep.landingElapsedSec - 0.025f) / 0.055f, 0.0f, 1.0f)
 				: std::clamp((airStep.landingElapsedSec - 0.06f) / 0.08f, 0.0f, 1.0f);
-		} else if (slideStep.isExitingPose) {
-			cfg.lockStrength = std::clamp((slideStep.exitElapsedSec - 0.08f) / 0.10f, 0.0f, 1.0f);
 		} else if (activeClip.isStop) {
 			const auto* primSlot = state.blendStack.PrimarySlot();
 			ConfigureStopFootLock(cfg, db, activeClip, query, state.localTimeSec, primSlot ? primSlot->weight : 1.0f,
@@ -177,10 +170,10 @@ namespace OSF::Locomotion::Animation
 			}
 		}
 		const bool walking = query.walkMode || query.walkSupport >= 0;
-		if (!airStep.ownsPose && !slideStep.isExitingPose) {
+		if (!airStep.ownsPose) {
 			cfg.swingClearance = walking || in.isSneaking ? kLowStepClearanceM : kMovingBootClearanceM;
 		}
-		if (!in.combatMode && !in.lowerBodyOnly && !airStep.isLandingPose && !slideStep.isExitingPose && !turningInPlace) {
+		if (!in.combatMode && !in.lowerBodyOnly && !airStep.isLandingPose && !turningInPlace) {
 			ConfigureWalkStop(cfg, db, activeClip, query, state.localTimeSec);
 		}
 		return cfg;

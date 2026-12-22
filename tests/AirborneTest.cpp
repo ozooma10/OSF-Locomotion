@@ -1926,7 +1926,7 @@ namespace
 			replay(database, { true, quarter, 0, 0, quarter, 0, 1 }, turned, 3, true,
 				"F_Start_Stand_", "F_Land_Run_Heavy", "", "", fps);
 		}
-		constexpr std::size_t firstDirection = 209;  // Immediately after the slides.
+		constexpr std::size_t firstDirection = 198;  // Immediately after directional stops.
 		for (std::size_t i = firstDirection; i < reached.size(); ++i) {
 			const auto& clip = database.clips[i];
 			if (i < firstDirection + 30) {
@@ -1967,7 +1967,7 @@ int main()
 		std::fprintf(stderr, "FAIL: Could not load %s: %s\n", mmdbPath.string().c_str(), err.c_str());
 		return 1;
 	}
-	Check(db.clips.size() == 263u, "Holstered bank includes 30 directional jumps and 24 ground variants");
+	Check(db.clips.size() == 252u, "Holstered bank includes 30 directional jumps and 24 ground variants");
 
 	TestDatabaseJumpClassificationAndGroundedExclusion(db);
 	TestStandard1GStandJumpAndLightLanding(db);
@@ -1988,6 +1988,6 @@ int main()
 		std::fprintf(stderr, "AirborneTest FAILED (%d failures)\n", g_failures);
 		return 1;
 	}
-	std::printf("AirborneTest PASSED (263 clips, 59 jump/fall/land, 12 curved arcs, 8 micro-steps, 11 slides verified)\n");
+	std::printf("AirborneTest PASSED (252 clips, 59 jump/fall/land, 12 curved arcs, 8 micro-steps verified)\n");
 	return 0;
 }

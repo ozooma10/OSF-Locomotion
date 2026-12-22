@@ -1,6 +1,6 @@
 # Private jump and ground movement packs
 
-These instructions reproduce the historical RC4 study. For current development and release builds, use the [standard asset builders](../../../docs/internal/DEVELOPMENT.md#generate-the-motion-libraries). They include the expanded clips and slides, and the DLL embeds the wall poses. The old study pack lacks the slides and uses different indices.
+These instructions reproduce the historical RC4 study. For current development and release builds, use the [standard asset builders](../../../docs/internal/DEVELOPMENT.md#generate-the-motion-libraries). They include the expanded clips, and the DLL embeds the wall poses.
 
 | `--append` | Required input | Added clips | Holstered / combat count |
 |---|---|---|---|
@@ -12,7 +12,7 @@ These instructions reproduce the historical RC4 study. For current development a
 
 - Use the unmodified RC4 `Locomotion.ozzpack` and the verified private motion library containing `library.mmdb`, `catalog.csv` and `clips/`. The builder pins both inputs and checks the individual GLB hashes.
 - Indices 198–227 follow ascending source names. Starts and moving landings use B, LL and RL for backward, left and right. Standing landings use LR for left. Moving landings lack a foot suffix.
-- Holstered indices 228–251 and combat indices 296–313 are sorted by source name within each addition. Only the two 20° sprint variants loop. Their source tracks travel diagonally without yaw. Curved paths require steering. The lateral shuffles and switches change the leading leg while moving in one direction. No slide clips are included.
+- Holstered indices 228–251 and combat indices 296–313 are sorted by source name within each addition. Only the two 20° sprint variants loop. Their source tracks travel diagonally without yaw. Curved paths require steering. The lateral shuffles and switches change the leading leg while moving in one direction.
 - `Locomotion.ozzpack` is the combined workbench payload. `holstered.mmdb` and the final stage’s `combat.mmdb` are analysis fixtures. Their GLB paths span the original library and the private bake. `pack.json` lists the added entries, source windows and file hashes. `loader.log` records the production reader check.
 - The builder validates the original MMDB records and frame bytes, the updated archive’s original prefix and all unmodified sections. The production reader reloads the output, including the new animation durations. These checks cover data integrity only. Clip selection and on-screen timing need runtime verification.
 

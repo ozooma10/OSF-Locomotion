@@ -9,7 +9,6 @@ OSF Locomotion uses motion matching to pick the animation that best fits your ch
 - **Motion-matched movement** for walking, jogging, sprinting, pivots and stops.
 - **360° movement** in any direction relative to the camera, including with a lowered weapon.
 - **Combat footwork** while moving with a drawn weapon.
-- **Slides** feet first when holstered, or on your knees with a weapon drawn.
 - **Jumps, landings and wall bracing** that carry your momentum.
 - **[Movement styles and speeds](#movement-speed-and-style).** Choose Natural, Snappy or Weighted, with matched, vanilla, fast-sprint or custom speeds.
 - **[Body tuning](#body-movement)** for turn lean, weight transfer, slope posture, head tracking and spacesuit arm clearance.
@@ -28,7 +27,6 @@ Requires [SFSE](https://www.nexusmods.com/starfield/mods/106) and [Address Libra
 ## Compatibility
 
 - **Stride and other 360° movement mods** — If another mod controls facing, turn off **360 movement** (`DirectionalMovement = false`). Locomotion leaves it enabled until you change it.
-- **Slide replacers** — Turn off **Slides** (`SlideAnimations = false`) to use another mod's slides. You can leave **Combat footwork** on.
 - **OSF Animation** — Locomotion yields when a scene takes control of your character and resumes when the scene ends.
 - **Camera mods** — If zoom, shoulder swap or lean happens twice, check for overlapping controls and assign each action to one mod.
 
@@ -76,7 +74,6 @@ During a stop, pivot or landing, speed and style changes take effect once the an
 | 360 with lowered weapon | `LoweredWeapon360` | `true` |
 | Motion matching | `MotionMatching` | `true` |
 | Combat footwork | `CombatLocomotion` | `true` |
-| Slides | `SlideAnimations` | `true` |
 | Jumps and landings | `JumpAnimations` | `true` |
 | Wall bracing | `WallBracing` | `true` |
 | Walk speed override (INI only, 1.00–2.60 m/s or `0` = auto) | `WalkSpeedMps` | `auto` |
@@ -143,7 +140,6 @@ Check `Documents/My Games/Starfield/SFSE/Logs/OSF Locomotion.log` after loading 
 - **No log** - Enable the mod and launch through SFSE.
 - **Pack verification failed** - Reinstall the DLL and `Locomotion.ozzpack` from the same release.
 - **Missing settings** - Check that OSF Settings is installed and your mod manager loads the matching `SFSE/Plugins/OSF/Settings/schemas/osf.locomotion.json`.
-- **Missing or vanilla slides** - With Gymnastics rank 1, sprint on level ground and press Sneak. If you see the vanilla slide, check **Enable OSF Locomotion**, **Motion matching** and **Slides**.
 
 Hands and helmets can clip through walls in tight spaces. Feet may slide slightly when stopping at very low speeds.
 

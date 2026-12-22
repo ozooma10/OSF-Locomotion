@@ -40,7 +40,6 @@ namespace OSF::Locomotion::Animation
 			BankMode            targetBankMode,
 			bool                prevStampedUpper) noexcept
 		{
-			const SlideController prevSlide = self.ActiveBank().slide;
 			if (self.mode == DriveMode::kActive &&
 			    IsFullBodyBankMode(self.activeBankMode) &&
 			    IsLowerBodyOnlyBankMode(targetBankMode)) {
@@ -75,9 +74,6 @@ namespace OSF::Locomotion::Animation
 				self.currentClip = -1;
 			}
 			self.activeBankMode = targetBankMode;
-			if (prevSlide.IsActive()) {
-				self.ActiveBank().slide.AdoptFrom(prevSlide);
-			}
 			self.poseHistory.valid = false;
 			self.lastSearchSec = -1.0;
 			self.lastSwitchSec = -1.0;
@@ -242,8 +238,6 @@ namespace OSF::Locomotion::Animation
 		stopRotation = {};
 		holsteredBank.airborne.OnYielded();
 		combatBank.airborne.OnYielded();
-		holsteredBank.slide.OnYielded();
-		combatBank.slide.OnYielded();
 		releaseBankMode = activeBankMode;
 		mode = DriveMode::kReleasing;
 	}
@@ -268,8 +262,7 @@ namespace OSF::Locomotion::Animation
 	bool LocomotionDriver::Impl::ProbeAirborneGroundDistance(
 		const FrameContext& ctx,
 		float&              outDistM,
-		float&              outPenetrationM,
-		RigMath::Vec3*      outNormalWorld) const noexcept
+		float&              outPenetrationM) const noexcept
 	{
 		outDistM = 0.0f;
 		outPenetrationM = 0.0f;
@@ -289,9 +282,6 @@ namespace OSF::Locomotion::Animation
 		const float deltaZ = ctx.capsulePos.z - hit.groundWorldZ;
 		outDistM = std::max(0.0f, deltaZ);
 		outPenetrationM = std::clamp(-deltaZ, 0.0f, 0.18f);
-		if (outNormalWorld) {
-			*outNormalWorld = hit.normalWorld;
-		}
 		return true;
 	}
 
@@ -351,11 +341,8 @@ namespace OSF::Locomotion::Animation
 			 airYieldReason == AirborneYieldReason::kExternalGlide);
 		holsteredBank.airborne.OnYielded(preserveYieldedAir);
 		combatBank.airborne.OnYielded(preserveYieldedAir);
-		holsteredBank.slide.OnYielded();
-		combatBank.slide.OnYielded();
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 		diag.prevAirPhase = AirbornePhase::kGrounded;
-		diag.prevSlidePhase = SlidePhase::kInactive;
 		const char* const yieldReason = gate.yieldReason;
 		status.yieldReason = yieldReason;
 		if (wasActiveLastFrame && diag.yieldCount < 40) {
@@ -528,7 +515,6 @@ namespace OSF::Locomotion::Animation
 		m_impl->stopRotation = {};
 		m_impl->wall.Reset();
 		m_impl->jumpHandoff = {};
-		m_impl->slideHandoff = {};
 		m_impl->wallReach.Reset();
 		m_impl->wallStep.Reset();
 		m_impl->inertializer.Reset();
@@ -536,8 +522,6 @@ namespace OSF::Locomotion::Animation
 		m_impl->footstepCtrl.Reset();
 		m_impl->holsteredBank.airborne.Reset();
 		m_impl->combatBank.airborne.Reset();
-		m_impl->holsteredBank.slide.Reset();
-		m_impl->combatBank.slide.Reset();
 		m_impl->mode = DriveMode::kInactive;
 		m_impl->activeBankMode = BankMode::kNone;
 		m_impl->releaseBankMode = BankMode::kNone;
@@ -622,9 +606,6 @@ namespace OSF::Locomotion::Animation
 				Movement::Directional::ResetSettingsPose();
 				m_impl->wall.Reset();
 				m_impl->jumpHandoff = {};
-				m_impl->slideHandoff = {};
-				m_impl->holsteredBank.slide.OnYielded();
-				m_impl->combatBank.slide.OnYielded();
 				m_impl->wallReach.Reset();
 				m_impl->wallStep.Reset();
 				status.yieldReason = !status.loaded ? "dbUnloaded" : "incompatibleRig";
@@ -660,8 +641,6 @@ namespace OSF::Locomotion::Animation
 
 			const float rawMoveMag = Math::FastHypot(ctx.input.moveX, ctx.input.moveY);
 			const bool rawHasMoveInput = Movement::HasActiveMoveInput(rawMoveMag);
-			const bool wantsSlide = m_impl->slideHandoff.Update(
-				feelCfg.slideAnimations, ctx.isSliding, m_impl->ActiveBank().slide);
 			const bool extDriveActive = API::CharacterBus::GetSingleton().QueryActiveMovementDrive().active;
 			const LocomotionGateInput gateIn{
 				.driverEnabled = status.enabled,
@@ -671,7 +650,6 @@ namespace OSF::Locomotion::Animation
 				.loweredWeapon360Active = (ctx.weaponState != 0) && camera.loweredWeapon360,
 				.holsteredBankLoaded = m_impl->holsteredBank.loaded,
 				.combatBankLoaded = m_impl->combatBank.loaded,
-				.combatSlideConfigured = m_impl->combatBank.slide.IsConfigured(),
 				.hasPlayer = (ctx.player != nullptr),
 				.hasAuthVelocity = authMotion.hasVelocity,
 				.isThirdPerson = (ctx.cameraState == RE::CameraState::kThirdPerson),
@@ -709,7 +687,6 @@ namespace OSF::Locomotion::Animation
 				.isClimbingLadder = ctx.isClimbingLadder,
 				.isInCover = ctx.isInCover,
 				.isSliding = ctx.isSliding,
-				.wantsSlide = wantsSlide,
 				.isGravDashing = ctx.isGravDashing,
 				.isExternalGlide = ctx.isExternalGlide,
 			};
@@ -742,7 +719,7 @@ namespace OSF::Locomotion::Animation
 
 			auto& activeBank = m_impl->ActiveBank();
 			const bool allowWall = EvaluateWallProbeAllowed(
-				gateIn, bankGate, activeBank.airborne.IsAirborneOrLanding(), activeBank.slide.IsActive());
+				gateIn, bankGate, activeBank.airborne.IsAirborneOrLanding());
 			UpdateWallResponseProbe(*m_impl, ctx, feelCfg, clampedDt, allowWall);
 
 			const bool blocked = m_impl->wall.Blocked();
@@ -879,8 +856,7 @@ namespace OSF::Locomotion::Animation
 			airIn.isSwimming = ctx.isSwimming;
 			airIn.isClimbingLadder = ctx.isClimbingLadder;
 			airIn.isInCover = ctx.isInCover;
-			const bool nativeSlide = IsNativeSlideFallback(gateIn, bankGate, activeBank.slide.IsConfigured());
-			airIn.isSliding = nativeSlide;
+			airIn.isSliding = ctx.isSliding;
 			airIn.isGravDashing = ctx.isGravDashing;
 			airIn.isExternalGlide = ctx.isExternalGlide;
 			airIn.externalYieldAirborne = bankGate.leaseYieldAirborne || bankGate.leaseYieldFullBody;
@@ -890,25 +866,15 @@ namespace OSF::Locomotion::Animation
 			std::memcpy(airIn.liveLFootLocal, liveLFoot, sizeof(liveLFoot));
 			std::memcpy(airIn.liveRFootLocal, liveRFoot, sizeof(liveRFoot));
 
-			const bool probeAirGround =
-				activeBank.airborne.IsAirborneOrLanding() || ctx.inJumpState || ctx.isInAir ||
-				(ctx.hasSyncJumpState && ctx.syncJumpState != 0);
-			const bool probeSlideGround = wantsSlide && !nativeSlide;
-			if (probeAirGround || probeSlideGround) {
+			if (activeBank.airborne.IsAirborneOrLanding() || ctx.inJumpState || ctx.isInAir ||
+			    (ctx.hasSyncJumpState && ctx.syncJumpState != 0)) {
 				OSF_PERF_SCOPE(Telemetry::PerfStage::kDriverAirborneGroundRay);
-				RigMath::Vec3 probeNormal{ 0.0f, 0.0f, 1.0f };
 				float probeDistM = 0.0f;
 				float probePenM = 0.0f;
-				if (m_impl->ProbeAirborneGroundDistance(ctx, probeDistM, probePenM, &probeNormal)) {
-					if (probeAirGround) {
-						airIn.hasGroundDistance = true;
-						airIn.groundDistanceM = probeDistM;
-						airIn.groundPenetrationM = probePenM;
-					}
-					if (probeSlideGround && probeDistM <= 0.45f) {
-						m_impl->lastGroundNormalWorld = probeNormal;
-						m_impl->hasLastGroundNormal = true;
-					}
+				if (m_impl->ProbeAirborneGroundDistance(ctx, probeDistM, probePenM)) {
+					airIn.hasGroundDistance = true;
+					airIn.groundDistanceM = probeDistM;
+					airIn.groundPenetrationM = probePenM;
 				}
 			}
 
@@ -920,39 +886,12 @@ namespace OSF::Locomotion::Animation
 					activeDb, airIn, m_impl->currentClip, projLocalTime, {}, &m_impl->jumpHandoff);
 			}
 
-			SlideStepResult slideStep{};
-			if (!nativeSlide && activeBank.slide.IsConfigured() && activeBank.slide.NeedsUpdate(ctx.isSliding)) {
-				SlideInput slideIn{};
-				slideIn.dt = clampedDt;
-				slideIn.isSliding = ctx.isSliding;
-				slideIn.isSneaking = ctx.isSneaking;
-				slideIn.hasMoveIntent = query.isMoving;
-				slideIn.walkMode = combatMode ? query.walkMode : walkMode;
-				slideIn.sprintHeld = combatMode ? query.sprintHeld : effectiveSprint;
-				slideIn.inReversal = combatMode ? query.strafeReversal : (inReversalPivot || query.inReversal);
-				slideIn.hardCancel = (targetBankMode == BankMode::kNone) || airStep.ownsPose ||
-				                     airStep.shouldYieldToVanilla || bankGate.externalMoveYield;
-				slideIn.actualSpeedXY = query.actualSpeedXY;
-				slideIn.desiredSpeedXY = query.desiredSpeedXY;
-				slideIn.headingRad = ctx.headingRad;
-				slideIn.liveLFootY = liveLFoot[1];
-				slideIn.liveRFootY = liveRFoot[1];
-				slideIn.hasLiveFeet3D = hasLiveFeet3D;
-				std::memcpy(slideIn.liveLFootLocal, liveLFoot, sizeof(liveLFoot));
-				std::memcpy(slideIn.liveRFootLocal, liveRFoot, sizeof(liveRFoot));
-				slideIn.hasGroundNormal = m_impl->hasLastGroundNormal;
-				slideIn.groundNormalWorld[0] = m_impl->lastGroundNormalWorld.x;
-				slideIn.groundNormalWorld[1] = m_impl->lastGroundNormalWorld.y;
-				slideIn.groundNormalWorld[2] = m_impl->lastGroundNormalWorld.z;
-				slideStep = activeBank.slide.Update(activeDb, slideIn, m_impl->currentClip, projLocalTime);
-			}
-
 			const std::int8_t rawSlopeState = m_impl->UpdateSlopeGrade(
-				ctx, clampedDt, airStep.isAirbornePose || airStep.isLandingPose || slideStep.ownsPose);
+				ctx, clampedDt, airStep.isAirbornePose || airStep.isLandingPose);
 			query.slopeState = combatMode ? 0 : rawSlopeState;
 
 			const LocomotionGateDecision gate = EvaluateLocomotionGate(
-				gateIn, bankGate, airStep, slideStep, nativeSlide, blocked, activeDb.hasDirectionalStops);
+				gateIn, bankGate, airStep, blocked, activeDb.hasDirectionalStops);
 
 			PopulateBaseTelemetryStatus(
 				*m_impl, ctx, query, airIn, airStep,
@@ -964,7 +903,6 @@ namespace OSF::Locomotion::Animation
 			feedback.powerTargetAimActive = gate.allowPowerTargetAim;
 			feedback.loweredWeapon360Blocked = gate.blockLowered360Special;
 			feedback.interactionFacingBlocked = gate.interactionFacingBlocked;
-			feedback.slideHeadingLock = slideStep.isSlidingPose;
 			if (!gate.allowDirectionalStops) {
 				query.stopFacing = {};
 				query.crouchPivotHeading.reset();
@@ -979,7 +917,6 @@ namespace OSF::Locomotion::Animation
 					.ctx = ctx,
 					.feelCfg = feelCfg,
 					.airStep = airStep,
-					.slideStep = slideStep,
 					.deltaTime = clampedDt,
 					.moveMag = matchMoveMag,
 					.preVisualHeading = preVisualHeading,
@@ -1028,7 +965,6 @@ namespace OSF::Locomotion::Animation
 					}
 					feedback.smoothMoverAllowed = false;
 					feedback.combatSmoothAllowed = false;
-					feedback.slideHeadingLock = false;
 				}
 				m_impl->HandleYieldAndRelease(modelNode, localBuf, ctx, clampedDt, airStep, gate, query, status);
 				status.bankMode = ToPublicBankMode(m_impl->activeBankMode);

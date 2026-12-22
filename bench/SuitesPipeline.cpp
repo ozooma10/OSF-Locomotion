@@ -273,7 +273,6 @@ namespace OSF::Locomotion::Bench
 				m_sel.stopDebouncePending = false;
 				m_sel.zeroInputSinceSec = -1.0;
 				m_sel.ActiveBank().airborne.Reset();
-				m_sel.ActiveBank().slide.Reset();
 
 				m_mover.Reset();
 				m_leanAndLook.Reset();
@@ -443,11 +442,9 @@ namespace OSF::Locomotion::Bench
 
 				// Stages 04-11: shipped clip selection. Its own profiler scopes provide the timings.
 				const auto& recordJoints = m_combatMode ? m_fx.lowerAndWaistOzzIndices : m_fx.drivenOzzIndices;
-				const SlideStepResult slideStep{};
 				const ClipSelectionInput selection{
 					.feelCfg = feel,
 					.airStep = airStep,
-					.slideStep = slideStep,
 					.nowSec = m_nowSec,
 					.deltaTime = deltaTime,
 					.capsulePos = { m_capX, m_capY, in.capsuleZ },
@@ -483,7 +480,6 @@ namespace OSF::Locomotion::Bench
 				const GroundContactInput contact{
 					.feelCfg = feel,
 					.airStep = airStep,
-					.slideStep = slideStep,
 					.capsulePos = selection.capsulePos,
 					.headingRad = m_heading,
 					.deltaTime = deltaTime,

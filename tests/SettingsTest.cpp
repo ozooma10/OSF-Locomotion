@@ -126,7 +126,6 @@ namespace
 		checkRow("locomotion.loweredWeapon360", "General", enabled, directional);
 		checkRow("locomotion.motionMatching", "General", enabled);
 		checkRow("locomotion.combatLocomotion", "Animations");
-		checkRow("locomotion.slideAnimations", "Animations");
 		checkRow("locomotion.jumpAnimations", "Animations");
 		checkRow("locomotion.wallBracing", "Animations", {}, directional);
 		checkRow("locomotion.showAdvanced", "Advanced");
@@ -160,7 +159,7 @@ namespace
 		Check(values.at("locomotion.enabled") == true, "Master defaults on");
 		const auto defaults = values;
 		const auto& arm = entries.at("locomotion.armCarriageDeg");
-		Check(entries.size() == 25 && arm.at("min") == -6 && arm.at("max") == 6 && arm.at("step") == .5,
+		Check(entries.size() == 24 && arm.at("min") == -6 && arm.at("max") == 6 && arm.at("step") == .5,
 			"Only the qualified controls, menu toggle and arm range are published");
 
 		auto& rt = RuntimeConfig::GetSingleton();
@@ -200,31 +199,6 @@ namespace
 		Check(!reads && !rejected && !rt.SnapshotIfChanged(version, cached), "Menu-only advanced toggle is a no-op");
 		refresh("other.setting");
 		Check(!reads && !rejected && !rt.SnapshotIfChanged(version, cached), "Unknown notification is a no-op");
-
-		constexpr auto kSlides = "locomotion.slideAnimations";
-		FeelProfile dev{};
-		Check(shipped.slideAnimations && cached.slideAnimations && values.at(kSlides) == true &&
-			LoadFromFile("assets/dev/OSF Locomotion.ini", dev) && dev.slideAnimations,
-			"Both INIs and the menu preserve slide animations by default");
-		values[kSlides] = false;
-		refresh(kSlides);
-		const auto off = rt.Snapshot();
-		Check(reads == 1 && !rejected && !off.slideAnimations && off.enableCombatLocomotion &&
-			off.jumpAnimations && off.wallBracing && Fields(off) == Fields(cached),
-			"Turning off slides changes no other animation or movement options");
-		values.erase(kSlides);
-		refresh();
-		Check(rejected == 1 && !rt.Snapshot().slideAnimations, "An older schema preserves the slide choice");
-		values = defaults;
-		refresh();
-		Check(rt.Snapshot().slideAnimations, "Menu reset restores slide animations");
-		IniIssues slideIssues{};
-		const auto standalone = ParsePreferences("[General]\nSlideAnimations=off\nSlideAnimations=bad\n", slideIssues).Resolve();
-		Check(slideIssues.general && !standalone.slideAnimations && standalone.enableCombatLocomotion,
-			"Invalid INI input preserves the last valid slide choice independently of combat footwork");
-		const auto legacy = ParsePreferences(kTuned, slideIssues).Resolve();
-		Check(legacy.slideAnimations && !legacy.enableCombatLocomotion,
-			"Legacy INIs without the slide key default on even with combat footwork off");
 
 		for (const auto& setting : kMovementSettings) {
 			const auto& row = entries.at(setting.key);

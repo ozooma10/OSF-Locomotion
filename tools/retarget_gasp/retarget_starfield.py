@@ -644,8 +644,7 @@ def retarget_clip(
     is_jump_clip = ("_Jump_" in clip.name)
     is_jump_land_clip = is_jump_clip and ("_Land_" in clip.name)
     is_jump_start_clip = is_jump_clip and ("_Start_" in clip.name)
-    is_slide_clip = ("_Slide_" in clip.name)
-    is_slope_clip = (not is_jump_clip) and (not is_slide_clip) and (root_z_span > 0.35)
+    is_slope_clip = (not is_jump_clip) and (root_z_span > 0.35)
     strip_root_z = is_slope_clip or is_jump_clip
 
     # Normalize Jump Start/Land entry windows when the source UE5 asset omitted a leading
@@ -664,48 +663,11 @@ def retarget_clip(
         if effective_entry_window is not None and effective_entry_window[0] == 0 and effective_entry_window[1] > 1:
             launch_f_norm = min(clip.num_frames - 1, effective_entry_window[1] - 1)
             effective_entry_window = (launch_f_norm, min(clip.num_frames, launch_f_norm + 1))
-    elif is_slide_clip and clip.num_frames > 0:
-        # Bake deterministic kinematic entry and phase-end frames for Slide clips:
-        #   - Into: [drop_f - 4, bottom_f + 1) so SlideController drops immediately on trigger
-        #     and knows when the pelvis reaches full low slide posture.
-        #   - Out:  [rise_f - 3, settle_f + 3) so SlideController starts pushing up immediately
-        #     on slide release and knows when the target gait/stance height is reached.
-        pelvis_zs = [fr[ue_pelvis_idx][2] for fr in clip.local_pos_rh_m]
-        if "_Into_" in clip.name:
-            drop_f = next((i for i, z in enumerate(pelvis_zs) if z < 0.78), 0)
-            bot_f = next(
-                (i for i in range(drop_f, clip.num_frames) if pelvis_zs[i] <= 0.22),
-                min(clip.num_frames - 1, drop_f + 12),
-            )
-            es = max(0, drop_f - 4)
-            ee = max(es + 1, min(clip.num_frames, bot_f + 1))
-            effective_entry_window = (es, ee)
-        elif "_Out_" in clip.name:
-            rise_f = next((i for i, z in enumerate(pelvis_zs) if z > 0.22), 0)
-            if "_Idle_Crouch" in clip.name:
-                target_z = 0.54
-            elif "_Moving_Crouch" in clip.name:
-                target_z = 0.62
-            else:
-                target_z = 0.78
-            settle_f = next(
-                (i for i in range(rise_f, clip.num_frames) if pelvis_zs[i] >= target_z),
-                min(clip.num_frames - 1, rise_f + 18),
-            )
-            es = max(0, rise_f - 3)
-            ee = max(es + 1, min(clip.num_frames, settle_f + 3))
-            effective_entry_window = (es, ee)
-        else:
-            effective_entry_window = None
 
-    # Per-frame airborne/sliding contact mask so airborne frames and low-slide frames never get
-    # floor-clamped or fake Foot-Lock IK contact pins from a sideways tucked sliding ankle.
+    # Per-frame airborne contact mask so airborne frames never get floor-clamped or fake contact pins.
     frame_in_air: List[bool] = [False] * clip.num_frames
     jump_launch_f = 0
-    if is_slide_clip and clip.num_frames > 0:
-        for f in range(clip.num_frames):
-            frame_in_air[f] = clip.local_pos_rh_m[f][ue_pelvis_idx][2] < 0.45
-    elif is_jump_clip and clip.num_frames > 0:
+    if is_jump_clip and clip.num_frames > 0:
         if "Loop_Fall" in clip.name:
             frame_in_air = [True] * clip.num_frames
         elif is_jump_land_clip:
@@ -760,26 +722,6 @@ def retarget_clip(
             pelvis_rel = (pelvis_rel[0], pelvis_rel[1], pelvis_rel[2] + dz_corr)
             lfoot_rel = (lfoot_rel[0], lfoot_rel[1], lfoot_rel[2] + dz_corr)
             rfoot_rel = (rfoot_rel[0], rfoot_rel[1], rfoot_rel[2] + dz_corr)
-
-        if is_slide_clip:
-            if "_KneesOut_" in clip.name:
-                # KneesOut slides forward on both knees/shins. Starfield's +17% longer thighs
-                # push L_Calf / R_Calf ~13 cm deeper into the floor than UEFN's authored
-                # +4..+6 cm kneecap clearance. Lift pelvis+feet smoothly during low knee-slide
-                # frames so both knees clear the floor evenly across Into, Loop, and Out while
-                # upright run-in / exit footsteps stay grounded at exact sf_ankle_z.
-                slide_lift = (1.0 - _smoothstep(0.24, 0.56, pelvis_rel[2])) * 0.200
-            else:
-                # Starfield's wider pelvis (+49%) and longer thighs (+17%) drop the tucked side knee
-                # (R_Calf) ~6 cm lower than UEFN's +5 cm clearance when rolled onto the hip in FootOut.
-                # Apply a smooth pelvis-height-gated clearance lift strictly during low slide frames so
-                # upright entry/exit footsteps stay grounded at exact sf_ankle_z while knees & boots
-                # clear the floor evenly across Into, Loop, and Out.
-                slide_lift = (1.0 - _smoothstep(0.22, 0.48, pelvis_rel[2])) * 0.060
-            if slide_lift > 1e-5:
-                pelvis_rel = (pelvis_rel[0], pelvis_rel[1], pelvis_rel[2] + slide_lift)
-                lfoot_rel = (lfoot_rel[0], lfoot_rel[1], lfoot_rel[2] + slide_lift)
-                rfoot_rel = (rfoot_rel[0], rfoot_rel[1], rfoot_rel[2] + slide_lift)
 
         # Compute target world rotations in hierarchy order.
         dst_wrot: List[Quat] = [b.bind_rot for b in sf_rig.bones]
@@ -982,9 +924,7 @@ def retarget_clip(
         raw_sf_wpos.append(fwpos)
 
     # 4. Clip-wide subtle ground-plane micro-alignment (flat grounded clips and Jump_Land recovery frames).
-    # Skip Slide clips: their sideways tucked ankle sits lower than upright sf_ankle_z and would
-    # otherwise lift the entire run-in / run-out clip off the floor.
-    if not is_slope_clip and not is_slide_clip and (not is_jump_clip or is_jump_land_clip):
+    if not is_slope_clip and (not is_jump_clip or is_jump_land_clip):
         contact_zs: List[float] = []
         grounded_frames = [f for f in range(clip.num_frames) if not frame_in_air[f]]
         for f in grounded_frames:

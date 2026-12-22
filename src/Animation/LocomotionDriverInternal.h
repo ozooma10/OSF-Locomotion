@@ -127,10 +127,8 @@ namespace OSF::Locomotion::Animation
 		std::uint32_t yieldCount = 0;
 		std::uint32_t stanceCount = 0;
 		std::uint32_t airborneCount = 0;
-		std::uint32_t slideCount = 0;
 		std::uint32_t rebindCount = 0;
 		AirbornePhase prevAirPhase = AirbornePhase::kGrounded;
-		SlidePhase    prevSlidePhase = SlidePhase::kInactive;
 		bool          loggedIdle = false;
 		bool          loggedRun = false;
 		bool          loggedTerrain = false;
@@ -157,7 +155,6 @@ namespace OSF::Locomotion::Animation
 
 		WallResponse                   wall;
 		JumpHandoff                    jumpHandoff;
-		SlideHandoff                   slideHandoff;
 		WallReach                      wallReach;
 		WallStep                       wallStep;
 		UpperBodyReleaseBlender        upperBodyRelease;
@@ -228,7 +225,6 @@ namespace OSF::Locomotion::Animation
 			const FrameContext&        ctx;
 			const Config::FeelProfile& feelCfg;
 			const AirborneStepResult&  airStep;
-			const SlideStepResult&     slideStep;
 			float                      deltaTime = 0.0f;
 			float                      moveMag = 0.0f;
 			float                      preVisualHeading = 0.0f;
@@ -285,8 +281,7 @@ namespace OSF::Locomotion::Animation
 		[[nodiscard]] bool ProbeAirborneGroundDistance(
 			const FrameContext& ctx,
 			float&              outDistM,
-			float&              outPenetrationM,
-			RigMath::Vec3*      outNormalWorld = nullptr) const noexcept;
+			float&              outPenetrationM) const noexcept;
 		std::int8_t UpdateSlopeGrade(const FrameContext& ctx, float deltaTime, bool suppressSlope) noexcept;
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 		[[nodiscard]] const char* ActiveLowerOwnerName() const noexcept;

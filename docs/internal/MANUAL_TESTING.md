@@ -7,7 +7,6 @@ Use the same save, camera settings, bindings and route for each comparison. Star
 ## Movement ownership
 
 - Test Stride with **360 movement** disabled. Check for a single facing response and confirm the Stride detection message in the log.
-- With a slide replacer, disable **Slides** and check that **Combat footwork** still works independently.
 - An **OSF Animation** scene that controls the lower body, pins the root or locks player input takes priority. Compare a full-body scene with an unlocked upper-body overlay. The overlay should leave movement available.
 - For **traversal plugins**, use [exclusive actions](../LOCOMOTION_BUS_SPEC.md#exclusive-full-body-actions) for full-body control. Test a higher-priority takeover, a rejected second action, and a normal exit. Check that only the normal exit carries momentum. Use cooperative leases for individual joints.
 - Use a single **camera mod** for shoulder swap, field of view and zoom. Check for doubled lean and conflicting keys.
@@ -18,8 +17,7 @@ Use the same save, camera settings, bindings and route for each comparison. Star
 | --- | --- | --- |
 | Keyboard and gamepad | Remap movement, swap jump and interact, reconnect the pad, then sweep the stick slowly. | Old bindings still firing, duplicate actions or a missing walk range. |
 | Game speed rules | Hold sprint during forced walking. Repeat with a speed modifier, moving forward, backward and sideways. | Sprint bypassing the restriction, unexpected stalls or different speeds by heading. |
-| Combat slides | With Gymnastics rank 1 and motion matching on, sprint and press Sneak. Try all four combinations of Slides and Combat footwork, holstered and drawn. Change the slide option mid-slide, then slide again. | A change before the next slide, a locked heading with OSF slides off, or the wrong footwork after recovery. |
-| Slide interruptions and cover | Try hold and toggle sprint, cancel a slide, pause mid-slide, then enter and exit high and low cover from both sides. | A pose ending early, feet sticking or a delayed return to the chosen gait. |
+| Slide and cover handoff | With Gymnastics rank 1, trigger a combat slide, try hold and toggle sprint, cancel or pause mid-slide, then enter and exit high and low cover from both sides. | A pose sticking, delayed yield to Starfield or a delayed return to the chosen gait. |
 | Airborne movement | Open Favorites during a jump, change input, then close it. Repeat near a ledge and during a sustained hover. | Extra speed, missed input, redirected mantles or foot planting before landing. |
 | Camera and saves | Enter a seat, cockpit, dialogue, scanner and workbench. Change view, quickload and switch characters. | Stale heading, lost pitch or zoom, unexpected orbit or controls requiring a second keypress. |
 | Props and aiming | Use a helmet, aid or food animation at rest and while moving. Raise, aim, reload and holster with each camera shoulder. | Hands leaving the prop, a grip that corrects only on the second aim or a lower-body pop. |
@@ -31,11 +29,11 @@ For a report, include the plugin log and a short clip showing the transition. Th
 
 ## Manual movement checks
 
-Use the [standard development build](DEVELOPMENT.md#generate-the-motion-libraries) with both rebuilt motion libraries. Run `xmake` with Starfield closed. Check the plugin log for 263 holstered and 322 combat clips. The development DLL reads loose banks and ignores any older base `Locomotion.ozzpack` beside them. The release uses the matching packed banks.
+Use the [standard development build](DEVELOPMENT.md#generate-the-motion-libraries) with both rebuilt motion libraries. Run `xmake` with Starfield closed. Check the plugin log for 252 holstered and 314 combat clips. The development DLL reads loose banks and ignores any older base `Locomotion.ozzpack` beside them. The release uses the matching packed banks.
 
 F11 saves the previous three seconds of movement and bone poses, including the wall and footstep columns. F7 starts and stops a longer recording. Both shortcuts are development features.
 
-For the first pass use third person, holstered, on flat ground. Try sprinting into a wall on either stride and leaving immediately. Reverse A ↔ D while sprinting, steer into a sustained curve, then jump laterally and change direction before landing. Test short walk and run changes separately with a weapon drawn. Check the feet-first slide with a holstered weapon and the kneeling slide with a drawn weapon.
+For the first pass use third person, holstered, on flat ground. Try sprinting into a wall on either stride and leaving immediately. Reverse A ↔ D while sprinting, steer into a sustained curve, then jump laterally and change direction before landing. Test short walk and run changes separately with a weapon drawn.
 
 For a diagonal sprint crossover, keep the camera steady and hold W+A until sprinting at full speed. Keep W and sprint active, release A and press D. Hold the new direction for half a second. Repeat from W+D to W+A. Try a direct swap and a short pause on W. The first diagonal needs 80 ms, the W-only gap can last up to 160 ms and the new diagonal needs 45 ms. A steady diagonal runs straight once the body aligns. To test a banked curve, sprint forward and pan smoothly to one side. To test the boot correction, sprint with W+A, release sprint and reverse to S+D, then mirror the sequence.
 

@@ -201,7 +201,6 @@ namespace
 			.rigCompatible = true,
 			.smoothMoverAllowed = true,
 			.powerTargetAimActive = true,
-			.slideHeadingLock = true,
 			.capsuleVelX = 2.0f,
 			.rootMotion = { .mode = RootMotionMode::kTurn180, .speedMps = 1.5f, .yawRateCw = 3.0f, .hasYawRate = true },
 		};
@@ -217,7 +216,7 @@ namespace
 
 		animation.EndSteering();
 		auto held = animation.Read(start);
-		Check(!held.powerTargetAimActive && !held.slideHeadingLock && held.rootMotion.mode == RootMotionMode::kNone,
+		Check(!held.powerTargetAimActive && held.rootMotion.mode == RootMotionMode::kNone,
 			"Leaving third person releases the heading");
 		Check(held.rigCompatible && held.smoothMoverAllowed, "Leaving third person keeps permissions");
 
@@ -270,7 +269,7 @@ namespace
 				const float n = frame.capsuleVelX;
 				if (n == 0.0f) continue;
 				const bool even = static_cast<int>(n) % 2 == 0;
-				torn += frame.capsuleVelY != -n || frame.smoothMoverAllowed != even || frame.slideHeadingLock != even ||
+				torn += frame.capsuleVelY != -n || frame.smoothMoverAllowed != even ||
 				        (frame.rootMotion.mode == RootMotionMode::kTurn180) != even || n < last;
 				seen += n != last;
 				last = n;
@@ -281,7 +280,6 @@ namespace
 			const bool even = i % 2 == 0;
 			(void)animation.Publish({
 				.smoothMoverAllowed = even,
-				.slideHeadingLock = even,
 				.capsuleVelX = n,
 				.capsuleVelY = -n,
 				.rootMotion = { .mode = even ? RootMotionMode::kTurn180 : RootMotionMode::kNone },

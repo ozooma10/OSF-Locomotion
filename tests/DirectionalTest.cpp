@@ -2523,10 +2523,6 @@ namespace
 				"Raised weapon or LoweredWeapon360=false selects 8-way kCombatStrafeLowerBody");
 			Check(ResolveWeaponDrawnMotionPolicy(false, true, false, true, true) == WeaponDrawnMotionPolicy::kYield,
 				"CombatLocomotion=false yields drawn legs to vanilla even while lowered360 is active");
-			Check(ResolveWeaponDrawnMotionPolicy(false, true, false, true, true, true) == WeaponDrawnMotionPolicy::kCombatStrafeLowerBody,
-				"Drawn slide selects the combat bank independently of ordinary combat footwork");
-			Check(ResolveWeaponDrawnMotionPolicy(false, true, false, true, false, true) == WeaponDrawnMotionPolicy::kYield,
-				"Slide request cannot claim a missing combat bank");
 		}
 
 		// 3. LoweredWeapon360Controller full lifecycle:
@@ -2710,14 +2706,12 @@ namespace
 			in.directionalEnabled = true;
 			in.holsteredBankLoaded = true;
 			in.combatBankLoaded = true;
-			in.combatSlideConfigured = true;
 			in.hasPlayer = true;
 			in.hasAuthVelocity = true;
 			in.isThirdPerson = true;
 			return in;
 		};
 		const AirborneStepResult groundedAir{};
-		const SlideStepResult noSlide{};
 
 		// 1. Holstered 360 grounded exploration
 		{
@@ -2725,9 +2719,9 @@ namespace
 			const auto bank = EvaluateBankGate(in);
 			Check(bank.baseCommon && bank.targetBankMode == BankMode::kHolsteredFullBody && !bank.combatMode && !bank.lowerBodyOnly,
 				"LocomotionGate selects HolsteredFullBody in third-person 360 mode");
-			Check(EvaluateWallProbeAllowed(in, bank, false, false),
+			Check(EvaluateWallProbeAllowed(in, bank, false),
 				"LocomotionGate allows wall probe during grounded HolsteredFullBody");
-			const auto gate = EvaluateLocomotionGate(in, bank, groundedAir, noSlide, false, false, true);
+			const auto gate = EvaluateLocomotionGate(in, bank, groundedAir, false, true);
 			Check(gate.wantsActive && gate.allow360Smooth && !gate.allowCombatSmooth && !gate.realNativeOverride && gate.allowDirectionalStops,
 				"LocomotionGate authorizes 360 SmoothMover and directional stops");
 			Check(std::string_view(gate.yieldReason) == "none", "Active gate reports yieldReason 'none'");
@@ -2740,7 +2734,7 @@ namespace
 			const auto bank = EvaluateBankGate(in);
 			Check(bank.targetBankMode == BankMode::kHolsteredStrafeFullBody && bank.combatMode && !bank.lowerBodyOnly,
 				"LocomotionGate selects HolsteredStrafeFullBody when 360 is disabled");
-			const auto gate = EvaluateLocomotionGate(in, bank, groundedAir, noSlide, false, false, true);
+			const auto gate = EvaluateLocomotionGate(in, bank, groundedAir, false, true);
 			Check(gate.wantsActive && !gate.allow360Smooth && gate.allowCombatSmooth && !gate.allowDirectionalStops,
 				"HolsteredStrafeFullBody authorizes combat SmoothMover without 360 stops");
 		}
@@ -2752,7 +2746,7 @@ namespace
 			const auto bankCombat = EvaluateBankGate(in);
 			Check(bankCombat.targetBankMode == BankMode::kCombatLowerBody && bankCombat.combatMode && bankCombat.lowerBodyOnly,
 				"Raised weapon selects CombatLowerBody");
-			const auto gateCombat = EvaluateLocomotionGate(in, bankCombat, groundedAir, noSlide, false, false, true);
+			const auto gateCombat = EvaluateLocomotionGate(in, bankCombat, groundedAir, false, true);
 			Check(gateCombat.wantsActive && gateCombat.allowCombatSmooth && gateCombat.allow360Smooth,
 				"Grounded CombatLowerBody pre-authorizes paired 360 SmoothMover for zero-gap transitions");
 
@@ -2760,7 +2754,7 @@ namespace
 			const auto bankLowered = EvaluateBankGate(in);
 			Check(bankLowered.targetBankMode == BankMode::kWeaponLowered360LowerBody && !bankLowered.combatMode && bankLowered.lowerBodyOnly,
 				"Lowered weapon selects WeaponLowered360LowerBody");
-			const auto gateLowered = EvaluateLocomotionGate(in, bankLowered, groundedAir, noSlide, false, false, true);
+			const auto gateLowered = EvaluateLocomotionGate(in, bankLowered, groundedAir, false, true);
 			Check(gateLowered.wantsActive && gateLowered.allow360Smooth && gateLowered.allowCombatSmooth,
 				"Grounded WeaponLowered360LowerBody pre-authorizes paired combat SmoothMover");
 		}
@@ -2774,28 +2768,42 @@ namespace
 			const auto bank = EvaluateBankGate(in);
 			Check(bank.targetBankMode == BankMode::kHolsteredStrafeFullBody && !bank.stationaryPowerCast,
 				"Moving aimed power cast switches holstered player into strafe bank");
-			const auto gate = EvaluateLocomotionGate(in, bank, groundedAir, noSlide, false, false, true);
+			const auto gate = EvaluateLocomotionGate(in, bank, groundedAir, false, true);
 			Check(gate.allowPowerTargetAim && !gate.interactionFacingBlocked,
 				"Moving aimed power cast enables allowPowerTargetAim without interaction-facing block");
 		}
 
-		// 5. Boostpack / Zero-G yield enables additive flight overlay and reports exact yieldReason
+		// 5. Boostpack / Zero-G / native slide yield and external full-body lease
 		{
 			auto in = makeBase();
 			AirborneStepResult boostAir{};
 			boostAir.shouldYieldToVanilla = true;
 			boostAir.yieldReason = AirborneYieldReason::kBoostPack;
 			const auto bank = EvaluateBankGate(in);
-			const auto gate = EvaluateLocomotionGate(in, bank, boostAir, noSlide, false, false, true);
+			const auto gate = EvaluateLocomotionGate(in, bank, boostAir, false, true);
 			Check(!gate.wantsActive && gate.realNativeOverride && gate.blockLowered360Special &&
 			      gate.additiveFlightEligible && gate.yieldAirMode == AerialDynamicsMode::kBoost &&
 			      std::string_view(gate.yieldReason) == "boostPack",
 				"Boostpack yield sets additive flight kBoost and yieldReason 'boostPack'");
 
+			// Native Gymnastics combat slide yields to Starfield and blocks wall probe / lowered-360 / facing overrides.
+			auto slideIn = makeBase();
+			slideIn.isSliding = true;
+			AirborneStepResult slideAir{};
+			slideAir.shouldYieldToVanilla = true;
+			slideAir.yieldReason = AirborneYieldReason::kSlide;
+			const auto bankSlide = EvaluateBankGate(slideIn);
+			Check(!EvaluateWallProbeAllowed(slideIn, bankSlide, false),
+				"Native slide disables wall probe");
+			const auto gateSlide = EvaluateLocomotionGate(slideIn, bankSlide, slideAir, false, true);
+			Check(!gateSlide.wantsActive && gateSlide.realNativeOverride && gateSlide.blockLowered360Special &&
+			      gateSlide.interactionFacingBlocked && std::string_view(gateSlide.yieldReason) == "combatSlide",
+				"Native combat slide yields cleanly to Starfield");
+
 			// Full-body external lease disables additive flight and reports externalFullBodyLease
 			in.externalLeaseMask = kOSFLease_YieldFullBodyPose;
 			const auto bankLease = EvaluateBankGate(in);
-			const auto gateLease = EvaluateLocomotionGate(in, bankLease, groundedAir, noSlide, false, false, true);
+			const auto gateLease = EvaluateLocomotionGate(in, bankLease, groundedAir, false, true);
 			Check(!gateLease.wantsActive && !gateLease.additiveFlightEligible &&
 			      std::string_view(gateLease.yieldReason) == "externalFullBodyLease",
 				"External full-body lease yields locomotion, disables additive flight, and reports reason");

@@ -185,11 +185,11 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 								move.smoothGround = false;
 								handledExternalDrive = true;
 							} else if (!extDrive.active &&
-							           (Audio::Footsteps::IsGravDashActive() || animation.slideHeadingLock) &&
+							           Audio::Footsteps::IsGravDashActive() &&
 							           rt.active.load(std::memory_order_relaxed) && IsInThirdPersonCameraNow() &&
 							           !animation.interactionFacingBlocked &&
 							           !(API::CharacterBus::GetSingleton().ActiveLeaseMask() & kOSFLease_YieldMovement)) {
-								// Hold the launch heading during a dash or combat slide while keeping native displacement.
+								// Hold the launch heading during a dash while keeping native displacement.
 								dRot[2] = 0.0f;
 							}
 						}
@@ -627,10 +627,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 					rt.movement.PublishTick(deltaTime, sample, steering, smoothAllowed);
 				}
 
-				const bool slideHeadingLock = holsteredActive &&
-					animation.slideHeadingLock &&
-					!osfMoveLocked && !osfDecision.blocksLocomotion && !IsExternalMovementYielded();
-				if (holsteredActive && (!nativeOverride || slideHeadingLock || (powerTargetAim && !osfMoveLocked && !osfDecision.blocksLocomotion && !IsExternalMovementYielded()))) {
+				if (holsteredActive && (!nativeOverride || (powerTargetAim && !osfMoveLocked && !osfDecision.blocksLocomotion && !IsExternalMovementYielded()))) {
 					*reinterpret_cast<float*>(outBytes + kMovementOutputAngVelZOffset) = smoothOut.yawVelRadS;
 				} else if (aimCatchUpActive && !nativeOverride && !osfMoveLocked && !osfDecision.blocksLocomotion) {
 					ApplyCombatAimCatchUp(outBytes, camera, camWorldYaw, actorHeading, deltaTime, inputMag, measuredVx, measuredVy);

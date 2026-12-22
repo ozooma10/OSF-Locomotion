@@ -57,7 +57,6 @@ namespace OSF::Locomotion::Config
 		bool                    enableLoweredWeapon360 = true; // Free 360° exploration while carrying a relaxed/lowered weapon
 		bool                    enableMotionMatching = true;
 		bool                    enableCombatLocomotion = true;
-		bool                    slideAnimations = true;
 		bool                    jumpAnimations = true;
 		bool                    wallBracing = true;
 		CustomSpeeds            customSpeeds{};
@@ -144,7 +143,6 @@ namespace OSF::Locomotion::Config
 		std::optional<bool>                combatLocomotion;
 		std::optional<double>              armCarriageDeg;
 		std::optional<BodyPercentages>     body;
-		std::optional<bool>                slideAnimations;
 		std::optional<bool>                jumpAnimations;
 		std::optional<bool>                wallBracing;
 		std::optional<CustomSpeeds>        customSpeeds;

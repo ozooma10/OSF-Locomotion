@@ -922,7 +922,7 @@ namespace
 		Require(bank.SelectVariant(&replacement) && !bank.sprintCurve.Owns(target) &&
 			bank.Motion().Database().clips[target].frameCount < base.Database().clips[target].frameCount,
 			"Initial pack kept the base crossover timing");
-		Require(!bank.SelectVariant(&replacement) && bank.slide.IsConfigured(),
+		Require(!bank.SelectVariant(&replacement) && bank.hasGroundSelectors,
 			"Repeated pack selection must preserve the existing controllers");
 		Require(bank.SelectVariant(nullptr) && bank.sprintCurve.Diamond(target) && &bank.Motion() == &base,
 			"Returning to the base bank must restore sprint choices");
@@ -1022,8 +1022,8 @@ int main() try
 	Require(pack.Load(path, error), error);
 	Require(pack.leans.IsReady() && pack.aimOffset.IsReady(), "unbound additives");
 	CheckWallReach(pack.holsteredClips);
-	CheckBank("assets/gasp_holstered/holstered.mmdb", pack.holsteredDb, pack.holsteredClips, 263);
-	CheckBank("assets/gasp_combat/combat.mmdb", pack.combatDb, pack.combatClips, 322);
+	CheckBank("assets/gasp_holstered/holstered.mmdb", pack.holsteredDb, pack.holsteredClips, 252);
+	CheckBank("assets/gasp_combat/combat.mmdb", pack.combatDb, pack.combatClips, 314);
 
 	CheckReleaseCatalog(pack.holsteredDb, PackHeader::HolsteredDb);
 	CheckReleaseCatalog(pack.combatDb, PackHeader::CombatDb);

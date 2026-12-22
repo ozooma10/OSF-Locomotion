@@ -21,7 +21,6 @@ namespace OSF::Locomotion::Animation
 		}
 		const auto& ctx = pass.ctx;
 		const auto& airStep = pass.airStep;
-		const auto& slideStep = pass.slideStep;
 		if (airStep.ownsPose) {
 			if (airStep.phase != diag.prevAirPhase && diag.airborneCount < 24u) {
 				++diag.airborneCount;
@@ -40,18 +39,6 @@ namespace OSF::Locomotion::Animation
 					airStep.fallDropM,
 					airStep.isHeavyLanding ? 1 : 0);
 			}
-		} else if (slideStep.ownsPose) {
-			if (slideStep.phase != diag.prevSlidePhase && diag.slideCount < 24u) {
-				++diag.slideCount;
-				REX::INFO("[Slide] {} -> clip='{}' (sliding={}, sneak={}, spd={:.2f} m/s, rate={:.2f}x, slopePitch={:+.1f}d)",
-					SlideController::PhaseName(slideStep.phase),
-					clip.name,
-					ctx.isSliding ? 1 : 0,
-					ctx.isSneaking ? 1 : 0,
-					query.actualSpeedXY,
-					slideStep.playRate,
-					slideStep.slopePitchRad * Math::kRadToDeg);
-			}
 		} else if (stanceChanged && diag.stanceCount < 12) {
 			++diag.stanceCount;
 			REX::INFO("[Locomotion] Stance -> {} (mode={}, spd={:.2f} m/s, clip='{}', f={:.1f})",
@@ -60,7 +47,6 @@ namespace OSF::Locomotion::Animation
 				query.actualSpeedXY, clip.name, localTimeSec * clip.fps);
 		}
 		diag.prevAirPhase = airStep.ownsPose ? airStep.phase : AirbornePhase::kGrounded;
-		diag.prevSlidePhase = !airStep.ownsPose && slideStep.ownsPose ? slideStep.phase : SlidePhase::kInactive;
 	}
 #endif
 
@@ -100,7 +86,6 @@ namespace OSF::Locomotion::Animation
 		const ClipSelectionInput in{
 			.feelCfg = pass.feelCfg,
 			.airStep = pass.airStep,
-			.slideStep = pass.slideStep,
 			.nowSec = ctx.nowSec,
 			.deltaTime = pass.deltaTime,
 			.capsulePos = ctx.capsulePos,

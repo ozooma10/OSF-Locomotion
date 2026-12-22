@@ -245,7 +245,7 @@ namespace OSF::Locomotion::Animation
 
 			sig.curIsStandTurn = sig.curClipPtr && sig.curClipPtr->isStandTurn;
 			const bool stationaryGroundedForGate =
-				!sig.hasMoveIntent && (query.actualSpeedXY < 0.30f) && !pass.airStep.ownsPose && !pass.slideStep.ownsPose &&
+				!sig.hasMoveIntent && (query.actualSpeedXY < 0.30f) && !pass.airStep.ownsPose &&
 				!(sig.curClipPtr && (sig.curClipPtr->isStop || sig.curClipPtr->isMicroStep));
 			if (sig.entering) {
 				self.combatTurnGate.SyncHeading(pass.headingRad);
@@ -274,7 +274,6 @@ namespace OSF::Locomotion::Animation
 			Raise(sig.reason, gaitChanged && !sig.curCommittedTurn180, kGaitChanged);
 			Raise(sig.reason, nearClipEnd, kClipEnded);
 			Raise(sig.reason, pass.airStep.justFinishedLanding, kLanded);
-			Raise(sig.reason, pass.slideStep.justFinishedSlideExit, kSlideEnded);
 			Raise(sig.reason, !combatMode && pass.wallPlanted && !sig.hasMoveIntent && curIsStart, kStoppedAtWall);
 			Raise(sig.reason, moveStarted && curIsIdleOrStand, kMoveStarted);
 			Raise(sig.reason, resumeStop, kStopResumed);
@@ -337,28 +336,6 @@ namespace OSF::Locomotion::Animation
 			return incoming;
 		}
 
-		// Plays a clip picked by the airborne or slide controller. `crisp` clips move on their
-		// first frame. The rest ease in.
-		[[nodiscard]] bool SwitchToControllerClip(
-			ClipSelectionState&             self,
-			const ClipSelectionInput&       pass,
-			const Matching::MotionDatabase& db,
-			ClipSwitch                      next,
-			bool                            crisp,
-			SwitchReason                    reason,
-			SwitchReason&                   outSwitched) noexcept
-		{
-			const auto* clip = db.FindPlayableClip(next.clipIndex);
-			if (!clip) return false;
-			next.curve = crisp ? BlendCurve::kNatural : BlendCurve::kQuintic;
-			next.elapsedSec = crisp ? pass.deltaTime : 0.0f;
-			SwitchClip(self, pass.nowSec, *clip, next, reason, outSwitched);
-			self.footLock.SoftReleasePins();
-			// The idle timer only ticks on the ground, so it would resume where it left off.
-			self.idleBreak.Reset();
-			return true;
-		}
-
 		[[nodiscard]] bool ApplyAirborneClip(
 			ClipSelectionState&             self,
 			const ClipSelectionInput&       pass,
@@ -368,33 +345,26 @@ namespace OSF::Locomotion::Animation
 		{
 			const auto& step = pass.airStep;
 			if (!step.switchedClip) return true;
+			const auto* clip = db.FindPlayableClip(step.clipIndex);
+			if (!clip) return false;
 			// Landing eases in so touchdown stacks smoothly with PelvisDynamics's first-frame impulse.
 			const bool crisp = step.phase == AirbornePhase::kJumpStart || step.phase == AirbornePhase::kStepOff ||
 				step.phase == AirbornePhase::kPreLand;
 			const float blendSec = entering
 				? 0.05f
 				: std::clamp(step.blendDurationSec * (0.90f + 0.10f * pass.feelCfg.blendScale), 0.08f, 0.42f);
-			return SwitchToControllerClip(self, pass, db,
-				{ .clipIndex = step.clipIndex, .startSec = step.entryTimeSec, .playRate = step.playRate, .blendSec = blendSec },
-				crisp, SwitchReason::kAirborne, outSwitched);
-		}
-
-		[[nodiscard]] bool ApplySlideClip(
-			ClipSelectionState&             self,
-			const ClipSelectionInput&       pass,
-			const Matching::MotionDatabase& db,
-			bool                            entering,
-			SwitchReason&                   outSwitched) noexcept
-		{
-			const auto& step = pass.slideStep;
-			if (!step.switchedClip) return true;
-			const bool crisp = step.phase == SlidePhase::kInto;
-			const float blendSec = entering
-				? 0.05f
-				: std::clamp(step.blendDurationSec * (0.90f + 0.10f * pass.feelCfg.blendScale), 0.07f, 0.28f);
-			return SwitchToControllerClip(self, pass, db,
-				{ .clipIndex = step.clipIndex, .startSec = step.entryTimeSec, .playRate = step.playRate, .blendSec = blendSec },
-				crisp, SwitchReason::kSlide, outSwitched);
+			SwitchClip(self, pass.nowSec, *clip, {
+				.clipIndex = step.clipIndex,
+				.startSec = step.entryTimeSec,
+				.playRate = step.playRate,
+				.blendSec = blendSec,
+				.curve = crisp ? BlendCurve::kNatural : BlendCurve::kQuintic,
+				.elapsedSec = crisp ? pass.deltaTime : 0.0f,
+			}, SwitchReason::kAirborne, outSwitched);
+			self.footLock.SoftReleasePins();
+			// The idle timer only ticks on the ground, so it would resume where it left off.
+			self.idleBreak.Reset();
+			return true;
 		}
 
 		[[nodiscard]] float ComputeGroundedBlendDuration(
@@ -416,8 +386,6 @@ namespace OSF::Locomotion::Animation
 				blendDur = 0.05f;
 			} else if (pass.airStep.justFinishedLanding) {
 				blendDur = (nextClip.gait == Matching::ClipGait::kIdle) ? 0.28f : 0.24f;
-			} else if (pass.slideStep.justFinishedSlideExit) {
-				blendDur = (nextClip.gait == Matching::ClipGait::kIdle) ? 0.24f : 0.20f;
 			} else if (wasIdleBreak && pass.moveMag <= 0.08f && nextClip.gait == Matching::ClipGait::kIdle) {
 				blendDur = 0.45f;
 			} else if (wasStanceTrans && pass.moveMag <= 0.08f && nextClip.gait == Matching::ClipGait::kIdle) {
@@ -825,7 +793,7 @@ namespace OSF::Locomotion::Animation
 			const Matching::QueryFeatures&  query,
 			float                           localTimeSec) noexcept
 		{
-			if (!pass.combatMode || !activeClip.isStandTurn || pass.airStep.ownsPose || pass.slideStep.ownsPose) {
+			if (!pass.combatMode || !activeClip.isStandTurn || pass.airStep.ownsPose) {
 				return 1.0f;
 			}
 			const std::uint32_t curF = static_cast<std::uint32_t>(std::clamp<int>(
@@ -884,21 +852,6 @@ namespace OSF::Locomotion::Animation
 					outTargetRate = pass.airStep.ownsPose ? pass.airStep.playRate : 1.0f;
 				}
 				outHalfLife = 0.050f;
-			} else if (sc.isSlide) {
-				const bool movingSlideExit =
-					pass.slideStep.isExitingPose &&
-					(sc.slideKind == Matching::SlideClipKind::kOutWalk ||
-					 sc.slideKind == Matching::SlideClipKind::kOutCrouch ||
-					 sc.slideKind == Matching::SlideClipKind::kOutRun ||
-					 sc.slideKind == Matching::SlideClipKind::kOutSprint);
-				if (movingSlideExit && sf.rootSpeed > 0.5f && query.actualSpeedXY > 0.35f) {
-					outTargetRate = std::clamp(
-						Matching::MotionMatcher::ComputePlayRate(query.actualSpeedXY, sf.rootSpeed, 0.85f, 1.30f),
-						0.85f, 1.30f);
-				} else {
-					outTargetRate = pass.slideStep.ownsPose ? pass.slideStep.playRate : 1.0f;
-				}
-				outHalfLife = 0.050f;
 			} else if (sc.isStandTurn && !pass.combatMode) {
 				outTargetRate = 1.0f;
 			} else if (sc.isStandTurn) {
@@ -944,7 +897,7 @@ namespace OSF::Locomotion::Animation
 			bool                                      sprintPlant) noexcept
 		{
 			if ((!activeClip.isStop && !activeClip.isStandTurn) || out.hasMoveInput || pass.combatMode ||
-			    pass.airStep.ownsPose || pass.slideStep.ownsPose || pass.isSneaking) {
+			    pass.airStep.ownsPose || pass.isSneaking) {
 				self.stopRotation = {};
 			} else if (out.SwitchedClip()) {
 				self.stopRotation.Begin(db, activeClip, query.stopFacing, pass.headingRad, self.localTimeSec);
@@ -954,7 +907,7 @@ namespace OSF::Locomotion::Animation
 			if (pass.airStep.isLandingPose && activeClip.isJump && activeClip.jumpTargetGait == 0u) {
 				return { .mode = RootMotionMode::kLandHold };
 			}
-			if (pass.airStep.ownsPose || pass.slideStep.ownsPose || pass.wallBlocked) {
+			if (pass.airStep.ownsPose || pass.wallBlocked) {
 				// A visual stop against a wall must never drive a physical stop or turn.
 				return {};
 			}
@@ -1030,7 +983,7 @@ namespace OSF::Locomotion::Animation
 				query.smoothedSpeedXY, sig.velDotDesired, remDesiredTurnCw, pass.deltaTime, turnCfg);
 
 			const bool phaseMatchActive =
-				!pass.combatMode && !pass.airStep.ownsPose && !pass.slideStep.ownsPose &&
+				!pass.combatMode && !pass.airStep.ownsPose &&
 				out.turnMatch.active && activeClip.isTurn180;
 			const float standTurnYawScale = ComputeStandTurnYawScale(pass, db, activeClip, query, self.localTimeSec);
 
@@ -1103,7 +1056,7 @@ namespace OSF::Locomotion::Animation
 				out.offsetRootCw = 0.0f;
 			} else if (pass.combatMode) {
 				const bool stationaryGrounded = !pass.combatSnapAlign && !out.hasMoveInput && (query.actualSpeedXY < 0.30f) &&
-				                                !pass.airStep.ownsPose && !pass.slideStep.ownsPose && !activeClip.isStop && !activeClip.isMicroStep;
+				                                !pass.airStep.ownsPose && !activeClip.isStop && !activeClip.isMicroStep;
 				if (stationaryGrounded) {
 					out.offsetRootCw = self.offsetRoot.UpdateCombatStationary(
 						pass.headingRad,
@@ -1122,18 +1075,18 @@ namespace OSF::Locomotion::Animation
 						pass.headingRad, 0.0f, 1.0f, OffsetRootMode::kInterpolate, false,
 						pass.deltaTime, moveCfg, /*isIdleOrStopping=*/true);
 				}
-			} else if (pass.airStep.isAirbornePose || pass.slideStep.isSlidingPose) {
+			} else if (pass.airStep.isAirbornePose) {
 				out.offsetRootCw = self.offsetRoot.Update(
 					pass.headingRad, 0.0f, 1.0f, OffsetRootMode::kInterpolate, false,
 					pass.deltaTime, pass.feelCfg.offsetRoot, /*isIdleOrStopping=*/true);
 			} else {
 				const bool isIdleOrStopping = (activeClip.gait == Matching::ClipGait::kIdle) ||
 				                              activeClip.isStop || activeClip.isStandTurn || activeClip.isMicroStep ||
-				                              pass.airStep.isLandingPose || pass.slideStep.isExitingPose;
+				                              pass.airStep.isLandingPose;
 				rootYaw.Resolve(activeClip, sig.effectiveReversal, out.hasMoveInput, query.actualSpeedXY,
-					pass.airStep.isLandingPose || pass.slideStep.isExitingPose, out.effectiveYawRateCcw,
+					pass.airStep.isLandingPose, out.effectiveYawRateCcw,
 					query.preparingWalkCut, query.steerSprint, sprintPlant);
-				const bool allowWideOffset = !pass.airStep.isLandingPose && !pass.slideStep.isExitingPose && (
+				const bool allowWideOffset = !pass.airStep.isLandingPose && (
 					sig.effectiveReversal || (activeClip.isTurn && (activeClip.isTurn180 ||
 						(query.springStops && activeClip.gait == Matching::ClipGait::kWalk))) || activeClip.isStart);
 				const float curveLagFrac = pass.feelCfg.CurveLag(!isIdleOrStopping && out.hasMoveInput, query.actualSpeedXY);
@@ -1167,7 +1120,7 @@ namespace OSF::Locomotion::Animation
 				const auto& sc = *slotsState.slotFeat[slotIdx].movement;
 				const bool sprintSlot = sc.RequiresGroundSelector() && bank.sprintCurve.Owns(slots[slotIdx].clipIndex);
 				const float slotOrientWeight = (sc.RefacingStop() || (sc.isTurn && sc.isTurn180) || sc.isPivot || sc.isBoxCut || sc.isStandTurn ||
-				                                (sc.isJump && pass.airStep.isAirbornePose) || sc.isSlide)
+				                                (sc.isJump && pass.airStep.isAirbornePose))
 					? 0.0f
 					: std::clamp(slotsState.slotFeat[slotIdx].enableWarping, 0.0f, 1.0f);
 				const float slotWarpCw = OrientationWarper::StepWarpAngle(
@@ -1177,7 +1130,7 @@ namespace OSF::Locomotion::Animation
 					sprintSlot ? 0.0f : slotsState.slotFeat[slotIdx].dispX,
 					sprintSlot ? 1.0f : slotsState.slotFeat[slotIdx].dispY,
 					slotOrientWeight, pass.deltaTime, slotOrientCfg, &slots[slotIdx].hipWarpCw,
-					!pass.combatMode && !pass.lowerBodyOnly && !pass.airStep.ownsPose && !pass.slideStep.ownsPose &&
+					!pass.combatMode && !pass.lowerBodyOnly && !pass.airStep.ownsPose &&
 						slots[slotIdx].UseHipWarp(query.cameraSteering, query.steerSprint && sc.isTurn));
 				const float tangent = sprintSlot ? bank.sprintCurve.HeadingCw(slots[slotIdx].clipIndex,
 					slots[slotIdx].localTimeSec * sc.fps) : 0.0f;
@@ -1377,9 +1330,8 @@ namespace OSF::Locomotion::Animation
 		bool futurePredicted = false;
 		const SelectionSignals sig = EvaluateSelectionSignals(self, pass, db, curLocalFrame, nearClipEnd, query, futurePredicted);
 
-		// Always tick ground selectors so airborne/slide phases decay selector state cleanly.
+		// Always tick ground selectors so airborne phases decay selector state cleanly.
 		const bool grounded = bank.hasGroundSelectors && !sig.entering && !pass.airStep.ownsPose && !pass.airStep.justFinishedLanding &&
-			!pass.slideStep.ownsPose && !pass.slideStep.justFinishedSlideExit &&
 			!pass.wallBlocked && !sig.stanceChanged && !query.slopeState && !sig.effectiveReversal &&
 			!sig.curCommittedTurn180 && !sig.curIsStanceTrans && !sig.curIsStandTurn && sig.hasMoveIntent;
 		float right = 0.0f, forward = 0.0f, moveX = 0.0f, moveY = 0.0f;
@@ -1401,8 +1353,6 @@ namespace OSF::Locomotion::Animation
 		SwitchReason switchReason = SwitchReason::kNone;
 		if (pass.airStep.ownsPose) {
 			if (!ApplyAirborneClip(self, pass, db, sig.entering, switchReason)) return nullptr;
-		} else if (pass.slideStep.ownsPose) {
-			if (!ApplySlideClip(self, pass, db, sig.entering, switchReason)) return nullptr;
 		} else {
 			if (!SelectGroundedClip(
 				self, pass, bank, db, sig, curLocalFrame,

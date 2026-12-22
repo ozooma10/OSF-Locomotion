@@ -2,7 +2,6 @@
 
 #include "Animation/AirborneController.h"
 #include "Animation/ResolvedBank.h"
-#include "Animation/SlideController.h"
 #include "Matching/FootChange.h"
 #include "Matching/SprintCurve.h"
 
@@ -17,7 +16,6 @@ namespace OSF::Locomotion::Animation
 		std::int32_t             standIdle = -1;
 		std::int32_t             crouchIdle = -1;
 		AirborneController       airborne;
-		SlideController          slide;
 		Matching::FootChange     footChange;
 		Matching::SprintCurve    sprintCurve;
 		bool                     hasGroundSelectors = false;
@@ -61,7 +59,6 @@ namespace OSF::Locomotion::Animation
 			hasGroundSelectors = std::ranges::any_of(db.clips, &Matching::ClipEntry::RequiresGroundSelector);
 			footChange.Configure(db);
 			sprintCurve.Bind(db);
-			slide.Configure(db);
 		}
 
 		ResolvedBank m_base;

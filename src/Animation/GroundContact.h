@@ -13,7 +13,6 @@ namespace OSF::Locomotion::Animation
 	{
 		const Config::FeelProfile& feelCfg;
 		const AirborneStepResult&  airStep;
-		const SlideStepResult&     slideStep;
 		RigMath::Vec3              capsulePos{};
 		float                      headingRad = 0.0f;
 		float                      deltaTime = 0.0f;

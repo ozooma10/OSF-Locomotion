@@ -319,7 +319,6 @@ namespace OSF::Locomotion::Config
 			if (update.combatLocomotion) options.enableCombatLocomotion = *update.combatLocomotion;
 			if (update.armCarriageDeg) prefs.liveArm = static_cast<float>(*update.armCarriageDeg);
 			if (update.body) prefs.body = *update.body;
-			if (update.slideAnimations) options.slideAnimations = *update.slideAnimations;
 			if (update.jumpAnimations) options.jumpAnimations = *update.jumpAnimations;
 			if (update.wallBracing) options.wallBracing = *update.wallBracing;
 			if (update.customSpeeds) options.customSpeeds = *update.customSpeeds;

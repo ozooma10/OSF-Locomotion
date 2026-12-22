@@ -48,7 +48,6 @@ namespace OSF::Locomotion::Config
 		flag("locomotion.directional", update.directional);
 		flag("locomotion.loweredWeapon360", update.loweredWeapon360);
 		flag("locomotion.combatLocomotion", update.combatLocomotion);
-		flag("locomotion.slideAnimations", update.slideAnimations);
 
 		constexpr auto kArm = "locomotion.armCarriageDeg";
 		if (selected(kArm)) {

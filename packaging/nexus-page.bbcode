@@ -5,7 +5,7 @@ Run left, then turn hard to the right. Watch your character plant a foot and pus
 
 [b]OSF Locomotion[/b] changes how your character moves in third person. Real-time motion matching chooses your next step based on your speed, direction and which foot is on the ground. First-person and NPC animations stay unchanged.
 
-[center][b]585 animation slots • No other OSF mods required[/b][/center]
+[center][b]566 animation slots • No other OSF mods required[/b][/center]
 
 [b]Prefer Starfield’s original speeds?[/b] The default profile gives you a brisker walk, a slower jog and Starfield’s sprint speed. Choose [b]Movement speed → Vanilla[/b] to keep the original pace with the new animations.
 
@@ -16,9 +16,6 @@ Run toward the camera and let go. Your character comes to a stop facing you. At 
 
 [b]360° movement and combat[/b]
 Keep the camera on your ship while you run around it. Your character faces the direction of travel, even with a lowered weapon. Raise it to aim and your legs switch to strafing while Starfield handles aiming, reloading and recoil.
-
-[b]Combat slides[/b]
-Unlock [b]Gymnastics rank 1[/b] in the Physical skill tree, then press [b]Sneak[/b] while sprinting in third person. With the default controls, slide feet first with your weapon holstered or on your knees with it drawn. Keep moving to run out of the slide, or release movement to stop. Starfield controls when you can slide. The rest of the mod works without the perk.
 
 [b]Walls and obstacles[/b]
 With your weapon holstered and 360° movement enabled, run straight into a tall wall to brace with both hands and plant a foot. Approach at an angle and you can keep moving along the wall. Starfield still handles collision, stepping up and mantling.
@@ -79,8 +76,7 @@ With OSF Settings, bind [b]Toggle locomotion[/b] and [b]Cycle movement style[/b]
 [list]
 [*]For camera-facing movement with the new animations, turn off [b]360 movement[/b] ([font=Courier New]DirectionalMovement = false[/font]).[/*]
 [*]For 360° movement with the original animations, turn off [b]Motion matching[/b] ([font=Courier New]MotionMatching = false[/font]).[/*]
-[*]Turn off [b]Animations → Slides[/b] ([font=Courier New]SlideAnimations = false[/font]) for Starfield’s slides or another slide mod. Your choice applies to the next slide, holstered or drawn. OSF slides require [b]Motion matching[/b].[/*]
-[*]Use [b]Combat footwork[/b] for ordinary drawn-weapon movement and [b]360 with lowered weapon[/b] for facing. Both work independently of the slide setting.[/*]
+[*]Turn off [b]Combat footwork[/b] for vanilla legs when a weapon is drawn, or turn off [b]360 with lowered weapon[/b] for camera-facing movement with a lowered weapon.[/*]
 [*]Turn off [b]Jumps and landings[/b] for Starfield’s jumps, falls and landings. Turn off [b]Wall bracing[/b] to remove the visible lean and reach near walls.[/*]
 [/list]
 
@@ -96,8 +92,6 @@ Install add-ons as separate mods. Place their [font=Courier New].ozzpack[/font] 
 
 [b]Known limitations[/b]
 In tight spaces, hands and helmets can still clip through walls and the camera can move inside a suit. Ground movement can trail collision by one physics tick. Scripted stops may cause a small forward shift. You may see slight foot sliding during some slow walking stops.
-
-[b]Trouble sliding?[/b] Check Gymnastics rank 1, get up to a sprint on level ground, then press Sneak. If you see Starfield’s slide, check [b]Motion matching[/b] and [b]Slides[/b] in the Animations group. If the option is missing, check for an older settings schema overriding this release.
 
 [b]Nothing changed?[/b] After loading a save, check [font=Courier New]Documents\My Games\Starfield\SFSE\Logs\OSF Locomotion.log[/font] for [i]Verified Locomotion.ozzpack[/i], [i]Gameplay ready[/i] and [i]Bound player rig[/i]. If pack verification fails, reinstall the main file.
 

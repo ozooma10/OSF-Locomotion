@@ -40,7 +40,7 @@ namespace OSF::Locomotion::Matching
 			for (std::size_t i = 0; i < db.clips.size() && m_count < m_takes.size(); ++i) {
 				const auto& c = db.clips[i];
 				if (c.footChange == FootChangeKind::kNone ||
-				    c.isLoop || c.isJump || c.isSlide || c.isCrouch || c.fps != 30.0f || c.frameCount < 12 ||
+				    c.isLoop || c.isJump || c.isCrouch || c.fps != 30.0f || c.frameCount < 12 ||
 				    c.startFrameIndex > db.frames.size() || c.frameCount > db.frames.size() - c.startFrameIndex)
 					continue;
 
@@ -120,7 +120,7 @@ namespace OSF::Locomotion::Matching
 			if (m_age < 0.033f || m_age > 0.32f || m_cooldown > 0.0f || !(lead > 0.01f)) return {};
 			if (in.currentClip >= 0 && static_cast<std::size_t>(in.currentClip) < db.clips.size()) {
 				const auto& c = db.clips[in.currentClip];
-				if (c.RequiresGroundSelector() || c.isTurn || c.isPivot || c.isBoxCut || c.isStandTurn || c.isJump || c.isSlide ||
+				if (c.RequiresGroundSelector() || c.isTurn || c.isPivot || c.isBoxCut || c.isStandTurn || c.isJump ||
 				    c.isTransition || c.isStop || c.isMicroStep || (c.isStart && in.localTimeSec < 0.15f)) return {};
 			}
 

@@ -211,7 +211,7 @@ namespace
 			std::fprintf(stderr, "DB load error: %s\n", err.c_str());
 		}
 		Check(loadedDb, "MotionDatabase loads assets/gasp_holstered/holstered.mmdb");
-		Check(db.clips.size() == 263, "Holstered bank includes slides, directional jumps, sprint steering and foot changes");
+		Check(db.clips.size() == 252, "Holstered bank includes directional jumps, sprint steering and foot changes");
 		Check(db.frames.size() > 14000, "MotionDatabase contains >14000 indexed frames");
 		if (!loadedDb) return;
 
@@ -3860,7 +3860,6 @@ namespace
 		const GroundContactInput contact{
 			.feelCfg = in.feelCfg,
 			.airStep = in.airStep,
-			.slideStep = in.slideStep,
 			.capsulePos = in.capsulePos,
 			.headingRad = in.headingRad,
 			.deltaTime = in.deltaTime,
@@ -4036,7 +4035,6 @@ namespace
 		const auto trajectoryCfg = TrajectoryFor(feel, bank);
 		const auto allJoints = AllJoints(lib);
 		const AirborneStepResult noAir{};
-		const SlideStepResult noSlide{};
 		SampledFrame sampled{};
 		BrakeTracker brake;
 		FootSlipTracker slipTracker;
@@ -4113,7 +4111,6 @@ namespace
 			const ClipSelectionInput input{
 				.feelCfg = feel,
 				.airStep = noAir,
-				.slideStep = noSlide,
 				.nowSec = now,
 				.deltaTime = dt,
 				.capsulePos = { capX, capY, 0.0f },
@@ -5910,7 +5907,6 @@ namespace
 			auto& disp = state.displayedPose;
 			SampledFrame sampled{};
 			const AirborneStepResult noAir{};
-			const SlideStepResult noSlide{};
 			const auto trajectoryCfg = TrajectoryFor(feel, bank);
 
 			float capX = 0.0f, capY = 0.0f, hdg = 0.0f;
@@ -6046,7 +6042,6 @@ namespace
 				const ClipSelectionInput input{
 					.feelCfg = feel,
 					.airStep = noAir,
-					.slideStep = noSlide,
 					.nowSec = now,
 					.deltaTime = dt,
 					.capsulePos = { capX, capY, 0.0f },
@@ -7114,12 +7109,8 @@ namespace
 				"ClipKind: stance transition takes precedence over isTransition");
 			Check(roleFor([](ClipRole& r) { r.isJump = true; }).Kind() == ClipKind::kJump,
 				"ClipKind: jump");
-			Check(roleFor([](ClipRole& r) { r.isSlide = true; }).Kind() == ClipKind::kSlide,
-				"ClipKind: slide");
 			Check(roleFor([](ClipRole& r) { r.isJump = true; }).IsExcludedFromGroundedSearch(),
 				"ClipRole::IsExcludedFromGroundedSearch excludes jump");
-			Check(roleFor([](ClipRole& r) { r.isSlide = true; }).IsExcludedFromGroundedSearch(),
-				"ClipRole::IsExcludedFromGroundedSearch excludes slide");
 			Check(roleFor([](ClipRole& r) { r.isStanceTransition = true; }).IsExcludedFromGroundedSearch(),
 				"ClipRole::IsExcludedFromGroundedSearch excludes stance transition");
 			Check(roleFor([](ClipRole& r) { r.isIdleBreak = true; }).IsExcludedFromGroundedSearch(),
@@ -7146,7 +7137,6 @@ namespace
 			for (const auto& c : db.clips) {
 				const int primaryCount =
 					(c.isJump ? 1 : 0) +
-					(c.isSlide ? 1 : 0) +
 					(c.isStanceTransition ? 1 : 0) +
 					(c.isIdleBreak ? 1 : 0) +
 					((c.isTransition && !c.isStanceTransition) ? 1 : 0) +
@@ -7165,7 +7155,7 @@ namespace
 					exclusiveOk = false;
 				}
 				if (c.isLoop && kind != ClipKind::kLoop && kind != ClipKind::kIdle &&
-				    kind != ClipKind::kJump && kind != ClipKind::kSlide) {
+				    kind != ClipKind::kJump) {
 					loopKindOk = false;
 				}
 				if (kind == ClipKind::kTurn) {
@@ -7183,7 +7173,7 @@ namespace
 				}
 			}
 			Check(exclusiveOk, "Bank clips have mutually exclusive primary ClipKind");
-			Check(loopKindOk, "All isLoop clips classify as kLoop, kIdle, kJump, or kSlide");
+			Check(loopKindOk, "All isLoop clips classify as kLoop, kIdle, or kJump");
 			Check(turnPartitionOk, "IsTurn180/IsTurn90 cleanly partition ClipKind::kTurn");
 			Check(loopGaitOk, "LoopGaitId matches looping Walk/Run/Sprint gait IDs");
 		}

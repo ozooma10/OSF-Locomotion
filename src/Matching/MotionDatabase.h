@@ -126,7 +126,6 @@ namespace OSF::Locomotion::Matching
 		kTransition,
 		kCrouch,
 		kJump,
-		kSlide,
 	};
 
 	enum class JumpClipKind : std::uint8_t
@@ -137,20 +136,6 @@ namespace OSF::Locomotion::Matching
 		kFallLoop,
 		kLandLight,
 		kLandHeavy,
-	};
-
-	enum class SlideClipKind : std::uint8_t
-	{
-		kNone = 0,
-		kIntoRun,
-		kIntoSprint,
-		kLoop,
-		kOutStandIdle,
-		kOutCrouchIdle,
-		kOutWalk,
-		kOutCrouch,
-		kOutRun,
-		kOutSprint,
 	};
 
 	// A sideways step preserves facing. A reface starts forward and turns during the plant.
@@ -174,7 +159,6 @@ namespace OSF::Locomotion::Matching
 		kGaitTransition,
 		kStanceTransition,
 		kJump,
-		kSlide,
 	};
 
 	enum class JumpDirection : std::uint8_t { kForward, kBack, kLeft, kRight };
@@ -199,7 +183,6 @@ namespace OSF::Locomotion::Matching
 		bool          isIdleBreak = false;
 		bool          isCrouch = false;
 		bool          isJump = false;
-		bool          isSlide = false;
 		bool          isArcLoop = false;
 		// Steering and foot transfers require live history and explicit entry frames.
 		// These belong to the destination slot even when a pack supplies the pose.
@@ -215,9 +198,6 @@ namespace OSF::Locomotion::Matching
 		std::uint8_t  jumpTargetGait = 0;
 		// Lead foot side for Jump Start/Off/Land clips: -1=Lfoot, +1=Rfoot, 0=Any.
 		std::int8_t   jumpFootSide = 0;
-		SlideClipKind slideKind = SlideClipKind::kNone;
-		// Lead foot side for Slide Into clips: -1=Lfoot, +1=Rfoot, 0=Any.
-		std::int8_t   slideFootSide = 0;
 		// Gait IDs for Transition_* clips: 1 = Walk, 2 = Run, 3 = Sprint (0 = non-transition).
 		std::uint8_t  transFromGait = 0;
 		std::uint8_t  transToGait = 0;
@@ -234,7 +214,6 @@ namespace OSF::Locomotion::Matching
 		[[nodiscard]] ClipKind Kind() const noexcept
 		{
 			if (isJump) return ClipKind::kJump;
-			if (isSlide) return ClipKind::kSlide;
 			if (isStanceTransition) return ClipKind::kStanceTransition;
 			if (isIdleBreak) return ClipKind::kIdleBreak;
 			if (isTransition) return ClipKind::kGaitTransition;
@@ -254,7 +233,7 @@ namespace OSF::Locomotion::Matching
 		[[nodiscard]] bool IsStopOrMicroStep() const noexcept { return isStop || isMicroStep; }
 		[[nodiscard]] bool IsExcludedFromGroundedSearch() const noexcept
 		{
-			return RequiresGroundSelector() || isIdleBreak || isStanceTransition || isJump || isSlide;
+			return RequiresGroundSelector() || isIdleBreak || isStanceTransition || isJump;
 		}
 		[[nodiscard]] std::uint8_t LoopGaitId() const noexcept
 		{
@@ -287,25 +266,23 @@ namespace OSF::Locomotion::Matching
 			           name.starts_with("M_Relaxed_Run_Switch_") || name.starts_with("M_Relaxed_Walk_Switch_")) {
 				e.footChange = name.contains("_Shuffle_F_") ? FootChangeKind::kForward : FootChangeKind::kSide;
 			}
-			e.isSlide = !e.isJump && (name.find("_Slide_") != std::string::npos);
-			const bool isSpecial = e.isJump || e.isSlide;
-			e.isTransition = !isSpecial && (name.find("Transition_") != std::string::npos);
+			e.isTransition = !e.isJump && (name.find("Transition_") != std::string::npos);
 			e.isStanceTransition =
-				!isSpecial &&
+				!e.isJump &&
 				((name.find("Stand_to_Crouch") != std::string::npos) ||
 				 (name.find("Crouch_to_Stand") != std::string::npos));
-			e.isStandTurn = !isSpecial && !e.isTransition &&
+			e.isStandTurn = !e.isJump && !e.isTransition &&
 			                ((name.find("Stand_Turn") != std::string::npos) ||
 			                 (name.find("Idle_Turn") != std::string::npos));
-			e.isPivot = !isSpecial && !e.isTransition &&
+			e.isPivot = !e.isJump && !e.isTransition &&
 			            (name.find("_Pivot_") != std::string::npos);
-			e.isBoxCut = !isSpecial && !e.isTransition &&
+			e.isBoxCut = !e.isJump && !e.isTransition &&
 			             (name.find("_Box_") != std::string::npos);
-			e.isTurn = !isSpecial && !e.isTransition && !e.isStandTurn &&
+			e.isTurn = !e.isJump && !e.isTransition && !e.isStandTurn &&
 			           (name.find("_Turn_") != std::string::npos);
-			e.isTurn180 = !isSpecial && (name.find("_180") != std::string::npos);
-			e.isStart = !isSpecial && (name.find("_Start") != std::string::npos);
-			e.isStop = !isSpecial && (name.find("_Stop") != std::string::npos);
+			e.isTurn180 = !e.isJump && (name.find("_180") != std::string::npos);
+			e.isStart = !e.isJump && (name.find("_Start") != std::string::npos);
+			e.isStop = !e.isJump && (name.find("_Stop") != std::string::npos);
 			if (e.isStop && name.starts_with("M_Relaxed_")) {
 				if (name.contains("_Reface_Stop_090_L_")) e.stopStyle = StopStyle::kLeft90;
 				else if (name.contains("_Reface_Stop_090_R_")) e.stopStyle = StopStyle::kRight90;
@@ -316,9 +293,9 @@ namespace OSF::Locomotion::Matching
 				else if (name.contains("_Stop_B_")) e.stopStyle = StopStyle::kBack;
 				e.isTurn180 = false;  // Never enter reversal logic for a stop.
 			}
-			e.isMicroStep = !isSpecial && (name.find("avoid_idle_move_") != std::string::npos);
-			e.isIdleBreak = !isSpecial && (name.find("Idle_Break") != std::string::npos);
-			e.isCrouch = !isSpecial &&
+			e.isMicroStep = !e.isJump && (name.find("avoid_idle_move_") != std::string::npos);
+			e.isIdleBreak = !e.isJump && (name.find("Idle_Break") != std::string::npos);
+			e.isCrouch = !e.isJump &&
 			             (name.find("Crouch") != std::string::npos) &&
 			             (name.find("Crouch_to_Stand") == std::string::npos);
 			if (name.find("_Slope_up_") != std::string::npos) {
@@ -326,7 +303,7 @@ namespace OSF::Locomotion::Matching
 			} else if (name.find("_Slope_down_") != std::string::npos) {
 				e.slopeDir = -1;
 			}
-			e.isArcLoop = !isSpecial && (name.find("_Arc_") != std::string::npos);
+			e.isArcLoop = !e.isJump && (name.find("_Arc_") != std::string::npos);
 			if (e.isArcLoop) {
 				if (name.size() >= 2 && name.compare(name.size() - 2, 2, "_L") == 0) {
 					e.arcDir = -1;
@@ -346,7 +323,6 @@ namespace OSF::Locomotion::Matching
 			e.gait = ClassifyName(name, e.isLoop);
 			ParseTransitionGaits(name, e.transFromGait, e.transToGait);
 			ParseJumpMeta(name, e.jumpKind, e.jumpTargetGait, e.jumpFootSide);
-			ParseSlideMeta(name, e.slideKind, e.slideFootSide);
 			return e;
 		}
 
@@ -354,7 +330,6 @@ namespace OSF::Locomotion::Matching
 		[[nodiscard]] static ClipGait ClassifyName(const std::string& name, bool isLoop) noexcept
 		{
 			if (name.find("_Jump_") != std::string::npos) return ClipGait::kJump;
-			if (name.find("_Slide_") != std::string::npos) return ClipGait::kSlide;
 			if (name.find("Transition_") != std::string::npos) return ClipGait::kTransition;
 			if (name.find("Stand_Turn") != std::string::npos || name.find("Idle_Turn") != std::string::npos) {
 				return ClipGait::kStandTurn;
@@ -402,40 +377,6 @@ namespace OSF::Locomotion::Matching
 			else if (name.find("_Run") != std::string::npos) targetGait = 2;
 			else if (name.find("_Walk") != std::string::npos) targetGait = 1;
 			else targetGait = 0;
-
-			if (name.find("_Lfoot") != std::string::npos) footSide = -1;
-			else if (name.find("_Rfoot") != std::string::npos) footSide = 1;
-		}
-
-		static void ParseSlideMeta(
-			const std::string& name,
-			SlideClipKind&     kind,
-			std::int8_t&       footSide) noexcept
-		{
-			kind = SlideClipKind::kNone;
-			footSide = 0;
-			if (name.find("_Slide_") == std::string::npos) {
-				return;
-			}
-			if (name.find("_Loop") != std::string::npos) {
-				kind = SlideClipKind::kLoop;
-			} else if (name.find("_Into_Sprint") != std::string::npos) {
-				kind = SlideClipKind::kIntoSprint;
-			} else if (name.find("_Into_") != std::string::npos) {
-				kind = SlideClipKind::kIntoRun;
-			} else if (name.find("_Out_Idle_Stand") != std::string::npos) {
-				kind = SlideClipKind::kOutStandIdle;
-			} else if (name.find("_Out_Idle_Crouch") != std::string::npos) {
-				kind = SlideClipKind::kOutCrouchIdle;
-			} else if (name.find("_Out_Moving_Walk") != std::string::npos) {
-				kind = SlideClipKind::kOutWalk;
-			} else if (name.find("_Out_Moving_Crouch") != std::string::npos) {
-				kind = SlideClipKind::kOutCrouch;
-			} else if (name.find("_Out_Moving_Sprint") != std::string::npos) {
-				kind = SlideClipKind::kOutSprint;
-			} else if (name.find("_Out_Moving_Run") != std::string::npos) {
-				kind = SlideClipKind::kOutRun;
-			}
 
 			if (name.find("_Lfoot") != std::string::npos) footSide = -1;
 			else if (name.find("_Rfoot") != std::string::npos) footSide = 1;
@@ -569,7 +510,7 @@ namespace OSF::Locomotion::Matching
 				hasStrafePivotByGait[i] = false;
 			}
 			for (const auto& e : clips) {
-				if (e.isIdleBreak || e.isStanceTransition || e.isJump || e.isSlide || e.isArcLoop || e.isTurn ||
+				if (e.isIdleBreak || e.isStanceTransition || e.isJump || e.isArcLoop || e.isTurn ||
 				    e.isTransition || e.isStop || e.isMicroStep || e.isStandTurn || e.gait == ClipGait::kIdle) {
 					continue;
 				}
@@ -726,7 +667,7 @@ namespace OSF::Locomotion::Matching
 
 				const auto idx16 = static_cast<std::uint16_t>(ci);
 				// Holstered buckets (exact mirror of unconditional exclusions in IsClipAllowedForQueryCtx).
-				if (!e.isIdleBreak && !e.isStanceTransition && !e.isJump && !e.isSlide && e.gait != ClipGait::kStandTurn) {
+				if (!e.isIdleBreak && !e.isStanceTransition && !e.isJump && e.gait != ClipGait::kStandTurn) {
 					if (e.isCrouch) {
 						holsteredCrouchClips.push_back(idx16);
 						if (!e.isTransition && e.gait != ClipGait::kIdle && !e.isMicroStep && !e.isStop) {
@@ -743,7 +684,7 @@ namespace OSF::Locomotion::Matching
 				}
 
 				// Combat / Strafe buckets (1-to-1 mirror of IsClipAllowedForStrafe branches).
-				if (!e.isIdleBreak && !e.isStanceTransition && !e.isJump && !e.isSlide && !e.isArcLoop && !e.isTurn) {
+				if (!e.isIdleBreak && !e.isStanceTransition && !e.isJump && !e.isArcLoop && !e.isTurn) {
 					if (e.isStandTurn || e.gait == ClipGait::kIdle) {
 						(e.isCrouch ? strafeCrouchIdleStopClips : strafeStandIdleStopClips).push_back(idx16);
 					} else if (e.isTransition) {

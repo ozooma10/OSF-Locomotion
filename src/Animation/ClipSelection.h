@@ -13,7 +13,6 @@
 #include "Animation/LocomotionBank.h"
 #include "Animation/LocomotionGate.h"
 #include "Animation/PoseWarping.h"
-#include "Animation/SlideController.h"
 #include "Config/LocomotionConfig.h"
 #include "Matching/IdleBreakScheduler.h"
 #include "Matching/Inertializer.h"
@@ -48,14 +47,12 @@ namespace OSF::Locomotion::Animation
 		kGroundSelector,  // The sprint curve or a foot change picked the clip.
 		kIdleBreak,
 		kAirborne,
-		kSlide,
 
 		// The clip has to change, but the stride carries on, so planted feet stay planted.
 		kSteered,
 		kGaitChanged,
 		kClipEnded,
 		kLanded,
-		kSlideEnded,
 		kLeftGroundSelector,
 		kStoppedAtWall,
 
@@ -87,12 +84,10 @@ namespace OSF::Locomotion::Animation
 		case SwitchReason::kGroundSelector: return "ground_selector";
 		case SwitchReason::kIdleBreak: return "idle_break";
 		case SwitchReason::kAirborne: return "airborne";
-		case SwitchReason::kSlide: return "slide";
 		case SwitchReason::kSteered: return "steered";
 		case SwitchReason::kGaitChanged: return "gait_changed";
 		case SwitchReason::kClipEnded: return "clip_ended";
 		case SwitchReason::kLanded: return "landed";
-		case SwitchReason::kSlideEnded: return "slide_ended";
 		case SwitchReason::kLeftGroundSelector: return "left_ground_selector";
 		case SwitchReason::kStoppedAtWall: return "stopped_at_wall";
 		case SwitchReason::kMoveStarted: return "move_started";
@@ -179,7 +174,6 @@ namespace OSF::Locomotion::Animation
 	{
 		const Config::FeelProfile& feelCfg;
 		const AirborneStepResult&  airStep;
-		const SlideStepResult&     slideStep;
 		double                     nowSec = 0.0;
 		float                      deltaTime = 0.0f;
 		RigMath::Vec3              capsulePos{};

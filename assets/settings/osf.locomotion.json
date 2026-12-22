@@ -159,13 +159,6 @@
         "default": true
       },
       {
-        "key": "locomotion.slideAnimations",
-        "type": "bool",
-        "label": "Slides",
-        "hint": "Replace sprint-slide animations (requires Gymnastics rank 1).",
-        "default": true
-      },
-      {
         "key": "locomotion.jumpAnimations",
         "type": "bool",
         "label": "Jumps and landings",

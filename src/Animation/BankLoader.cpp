@@ -333,11 +333,10 @@ namespace OSF::Locomotion::Animation
 		for (const auto& c : hDb.clips) {
 			if (c.isArcLoop) ++arcLoopCount;
 		}
-		REX::INFO("[Locomotion] Loaded holstered bank '{}' ({} clips [{} idle breaks ({} stand + {} crouch), {} jump/fall/land, {} slide, {} curved arcs], {} frames, {} joints)",
+		REX::INFO("[Locomotion] Loaded holstered bank '{}' ({} clips [{} idle breaks ({} stand + {} crouch), {} jump/fall/land, {} curved arcs], {} frames, {} joints)",
 			source.string(), hDb.clips.size(), m_impl->idleBreak.BreakClipCount(),
 			m_impl->idleBreak.StandBreakClipCount(), m_impl->idleBreak.CrouchBreakClipCount(),
 			m_impl->holsteredBank.airborne.JumpClipCount(),
-			m_impl->holsteredBank.slide.SlideClipCount(),
 			arcLoopCount, hDb.frames.size(), numJoints);
 	}
 
@@ -382,10 +381,9 @@ namespace OSF::Locomotion::Animation
 		RefreshCombatIdle();
 		m_impl->combatBank.loaded = true;
 
-		REX::INFO("[Locomotion] Loaded combat bank '{}' ({} clips [{} pivots, {} boxCuts, {} standTurns, {} jump/fall/land, {} slide], {} frames)",
+		REX::INFO("[Locomotion] Loaded combat bank '{}' ({} clips [{} pivots, {} boxCuts, {} standTurns, {} jump/fall/land], {} frames)",
 			source.string(), cDb.clips.size(), pivotCount, boxCount, standTurnCount,
-			m_impl->combatBank.airborne.JumpClipCount(),
-			m_impl->combatBank.slide.SlideClipCount(), cDb.frames.size());
+			m_impl->combatBank.airborne.JumpClipCount(), cDb.frames.size());
 		return true;
 	}
 

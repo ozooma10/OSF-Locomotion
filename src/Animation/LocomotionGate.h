@@ -6,7 +6,6 @@
 
 #include "Animation/AerialBodyDynamics.h"
 #include "Animation/AirborneController.h"
-#include "Animation/SlideController.h"
 #include "Movement/DirectionalMath.h"
 #include "OSF/LocomotionAPI.h"
 
@@ -62,7 +61,6 @@ namespace OSF::Locomotion::Animation
 		bool loweredWeapon360Active = false;
 		bool holsteredBankLoaded = false;
 		bool combatBankLoaded = false;
-		bool combatSlideConfigured = false;
 		bool hasPlayer = false;
 		bool hasAuthVelocity = false;
 
@@ -106,7 +104,6 @@ namespace OSF::Locomotion::Animation
 		bool         isClimbingLadder = false;
 		bool         isInCover = false;
 		bool         isSliding = false;
-		bool         wantsSlide = false;
 		bool         isGravDashing = false;
 		bool         isExternalGlide = false;
 	};
@@ -172,8 +169,7 @@ namespace OSF::Locomotion::Animation
 				in.loweredWeapon360Active,
 				forceTargetStrafe,
 				in.holsteredBankLoaded,
-				in.combatBankLoaded,
-				in.wantsSlide && in.combatSlideConfigured);
+				in.combatBankLoaded);
 			if (weaponPolicy == Movement::WeaponDrawnMotionPolicy::kLowered360LowerBody) {
 				out.targetBankMode = BankMode::kWeaponLowered360LowerBody;
 			} else if (weaponPolicy == Movement::WeaponDrawnMotionPolicy::kCombatStrafeLowerBody) {
@@ -199,8 +195,7 @@ namespace OSF::Locomotion::Animation
 	[[nodiscard]] inline bool EvaluateWallProbeAllowed(
 		const LocomotionGateInput& in,
 		const BankGateDecision&    bank,
-		bool                       activeBankAirborneOrLanding,
-		bool                       activeBankSlideActive) noexcept
+		bool                       activeBankAirborneOrLanding) noexcept
 	{
 		return bank.targetBankMode == BankMode::kHolsteredFullBody &&
 			in.hasPlayer && in.hasAuthVelocity &&
@@ -212,16 +207,8 @@ namespace OSF::Locomotion::Animation
 			(!in.hasSyncJumpState || in.syncJumpState == 0) &&
 			(!in.hasIsTouchingGround || in.isTouchingGround) &&
 			!in.isLandingGraph && !in.isMantling && !in.isZeroG && !in.isSwimming &&
-			!in.isClimbingLadder && !in.isInCover && !in.isSliding && !activeBankSlideActive &&
+			!in.isClimbingLadder && !in.isInCover && !in.isSliding &&
 			!in.isGravDashing && !in.isExternalGlide;
-	}
-
-	[[nodiscard]] inline bool IsNativeSlideFallback(
-		const LocomotionGateInput& in,
-		const BankGateDecision&    bank,
-		bool                       activeBankSlideConfigured) noexcept
-	{
-		return in.isSliding && (!in.wantsSlide || bank.targetBankMode == BankMode::kNone || !activeBankSlideConfigured);
 	}
 
 	[[nodiscard]] inline const char* ResolveYieldReason(
@@ -254,16 +241,13 @@ namespace OSF::Locomotion::Animation
 		const LocomotionGateInput& in,
 		const BankGateDecision&    bank,
 		const AirborneStepResult&  airStep,
-		const SlideStepResult&     slideStep,
-		bool                       nativeSlide,
 		bool                       wallBlocked,
 		bool                       hasDirectionalStops) noexcept
 	{
 		LocomotionGateDecision out{};
 		out.wantsActive =
 			(bank.targetBankMode != BankMode::kNone) &&
-			!airStep.shouldYieldToVanilla &&
-			(in.weaponState == 0 || in.enableCombatLocomotion || slideStep.ownsPose);
+			!airStep.shouldYieldToVanilla;
 
 		out.holsteredSmoothActive =
 			out.wantsActive &&
@@ -274,7 +258,6 @@ namespace OSF::Locomotion::Animation
 
 		out.realNativeOverride =
 			airStep.isAirbornePose ||
-			slideStep.isSlidingPose ||
 			airStep.shouldYieldToVanilla ||
 			bank.externalMoveYield ||
 			in.isSittingOrSleeping || in.isScannerOpen ||
@@ -294,7 +277,6 @@ namespace OSF::Locomotion::Animation
 			!bank.leaseYieldFullBody &&
 			!bank.externalMoveYield &&
 			!airStep.isAirbornePose &&
-			!slideStep.isSlidingPose &&
 			!airStep.shouldYieldToVanilla &&
 			in.isPowerTargetAim &&
 			in.powerCastHeld;
@@ -307,7 +289,7 @@ namespace OSF::Locomotion::Animation
 			airStep.yieldReason == AirborneYieldReason::kExternalGlide;
 
 		out.blockLowered360Special =
-			in.isInCover || in.isZeroG || in.isSwimming ||
+			in.isInCover || in.isSliding || in.isZeroG || in.isSwimming ||
 			in.isClimbingLadder || in.isMantling || in.isGravDashing ||
 			isBoostOrGlide || in.isFurnitureExit || in.isPairedAnim ||
 			in.isStaggered || in.isBleedingOut || in.fullBodyActionHeld;
@@ -315,11 +297,11 @@ namespace OSF::Locomotion::Animation
 		out.interactionFacingBlocked =
 			in.fullBodyActionHeld || bank.stationaryAnimObj ||
 			(bank.stationaryPowerCast && !out.allowPowerTargetAim) ||
-			in.isInCover || nativeSlide || in.isMantling || in.isClimbingLadder;
+			in.isInCover || in.isSliding || in.isMantling || in.isClimbingLadder;
 
 		// Pre-authorize the paired weapon-drawn SmoothMover mode while grounded so
 		// lowered-360 <-> combat-strafe carries velocity with zero 1-frame gap.
-		const bool smoothGrounded = !airStep.isAirbornePose && !slideStep.isSlidingPose && !bank.externalMoveYield;
+		const bool smoothGrounded = !airStep.isAirbornePose && !bank.externalMoveYield;
 		out.allow360Smooth =
 			(out.holsteredSmoothActive ||
 			 (out.wantsActive && bank.targetBankMode == BankMode::kCombatLowerBody && in.holsteredBankLoaded)) &&
@@ -332,7 +314,7 @@ namespace OSF::Locomotion::Animation
 		out.allowDirectionalStops =
 			!wallBlocked && out.allow360Smooth && !bank.combatMode &&
 			!out.realNativeOverride && !out.blockLowered360Special &&
-			!out.allowPowerTargetAim && !airStep.ownsPose && !slideStep.ownsPose &&
+			!out.allowPowerTargetAim && !airStep.ownsPose &&
 			hasDirectionalStops;
 
 		out.additiveFlightEligible = IsAdditiveFlightEligible({
