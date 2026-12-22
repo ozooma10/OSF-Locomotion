@@ -5214,7 +5214,9 @@ namespace
 			{ -95, 0.61f }, { 95, 0.43f },
 			// Late releases leave the turn part way through its last blend.
 			{ -95, 0.58f }, { -95, 0.64f }, { -95, 0.76f }, { 95, 0.64f },
-			{ -130, 0.37f }, { 130, 0.37f }, { -130, 0.40f }, { 130, 0.40f }
+			{ -130, 0.37f }, { 130, 0.37f }, { -130, 0.40f }, { 130, 0.40f },
+			// Early releases in a gentler sweep go through a curved running loop instead of a turn.
+			{ -60, 0.16f }, { -60, 0.19f }
 		};
 		// How sharply part of the body changes its turning speed, between two spans of 1/30 s so
 		// every frame rate is judged alike. Steady running reaches about 75 rad/s2.
@@ -5261,8 +5263,9 @@ namespace
 				}
 				const float progress = side * WrapPi(facing[start + 2 * hz / 5].visual) * kRadToDeg;
 				const float error = std::abs(WrapPi(facing.back().visual - angle * kDegToRad)) * kRadToDeg;
-				Check(facing[start - 1].loop && sawTurn, "Sprint sweep enters a planted turn from a steady loop");
-				Check(slowest > 1.5f && minCap > 1.5f, "Sprint capsule and body keep turning through the braking stride");
+				const bool planted = std::abs(angle) >= 90.0f;
+				Check(facing[start - 1].loop && (sawTurn || !planted), "Sprint sweep enters a planted turn from a steady loop");
+				Check(!planted || (slowest > 1.5f && minCap > 1.5f), "Sprint capsule and body keep turning through the braking stride");
 				if (peak >= 160.0f) std::printf("Sprint snap: %d Hz %.0f deg sprint %.2f, %.0f rad/s2\n", hz, angle, sprintUntil, peak);
 				Check(peak < 160.0f, "Hips and shoulders do not snap on turn entry, push-off or sprint release");
 				if (progress <= 0.30f * std::abs(angle) || error >= 5.0f)

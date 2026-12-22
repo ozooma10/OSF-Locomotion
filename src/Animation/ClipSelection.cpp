@@ -632,6 +632,21 @@ namespace OSF::Locomotion::Animation
 			return stopping ? SwitchReason::kNone : SwitchReason::kStandTurn;
 		}
 
+		// Leaving a curved loop freezes its blend, which jolts the hips if it is still coming in.
+		// Let it finish before going to another loop of the same gait.
+		[[nodiscard]] bool CurveStillBlendingIn(
+			const ClipSelectionState&       self,
+			const Matching::MotionDatabase& db,
+			const SelectionSignals&         sig,
+			const Matching::MatchResult&    match) noexcept
+		{
+			const auto* next = match.Resolve(db);
+			const auto* slot = self.blendStack.PrimarySlot();
+			return next && slot && sig.curClipPtr && sig.curClipPtr->isArcLoop &&
+				next->isLoop && next->gait == sig.curClipPtr->gait &&
+				slot->fadeElapsed < slot->fadeDuration;
+		}
+
 		[[nodiscard]] bool SelectGroundedClip(
 			ClipSelectionState&                              self,
 			const ClipSelectionInput&                        pass,
@@ -704,7 +719,7 @@ namespace OSF::Locomotion::Animation
 							forced);
 				}
 
-				if (sig.entering || match.switched) {
+				if (sig.entering || (match.switched && (forced || directEntry || !CurveStillBlendingIn(self, db, sig, match)))) {
 					if (!forced) reason = directEntry ? SwitchReason::kGroundSelector : SwitchReason::kBetterMatch;
 					if (!CommitGroundedMatch(
 						self, pass, db, sig, query, match, curve,
