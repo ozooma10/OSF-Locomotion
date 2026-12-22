@@ -76,6 +76,10 @@ def _build_pack_with_exe(
     print(res.stdout.strip())
 
 
+# Lose to any installed add-on, including universal packs that a sex-specific set would otherwise beat.
+PACK_PRIORITY = -100
+
+
 def _clip_key(spec: BaseClip) -> Tuple[str, bool, bool]:
     holstered_micro = not spec.slot.startswith("combat.") and "avoid_idle_move_" in spec.source
     return spec.source, spec.loop, holstered_micro
@@ -179,7 +183,7 @@ def main() -> int:
 
     manifest_gasp = work_dir / "female_gasp.manifest.json"
     manifest_gasp.write_text(
-        json.dumps({"id": "osf_locomotion_female", "female": overrides}, indent=2),
+        json.dumps({"id": "osf_locomotion_female", "priority": PACK_PRIORITY, "female": overrides}, indent=2),
         encoding="utf-8",
     )
     out_gasp_pack = args.out / "OSF_Locomotion_Female.ozzpack"
@@ -230,7 +234,7 @@ def main() -> int:
         manifest_hybrid = work_dir / "female_bandai_hybrid.manifest.json"
         # A distinct ID names the active version when comparing Packs with ComparePacks.
         manifest_hybrid.write_text(
-            json.dumps({"id": "osf_locomotion_female_bandai", "female": hybrid_overrides}, indent=2),
+            json.dumps({"id": "osf_locomotion_female_bandai", "priority": PACK_PRIORITY, "female": hybrid_overrides}, indent=2),
             encoding="utf-8",
         )
         out_hybrid_pack = args.out / "OSF_Locomotion_Female_BandaiLoops.ozzpack"

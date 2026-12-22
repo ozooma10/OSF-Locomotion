@@ -52,7 +52,7 @@ The root file defines the development and release DLLs. Edit [plugin settings](.
 | Command | Result |
 | --- | --- |
 | `xmake` | Development DLL, symbols, INI and loose assets. Deploys to `OSF Locomotion` when a mod path is configured. |
-| `xmake release --no-zip` | Compiles and verifies `Locomotion.ozzpack` and stages the distribution in `build/release/dist`. Leaves any previous ZIP unchanged. |
+| `xmake release --no-zip` | Compiles and verifies `Locomotion.ozzpack` and the female pack from the GASP source and stages the distribution in `build/release/dist`. Leaves any previous ZIP unchanged. |
 | `xmake release` | Also creates `build/release/OSF Locomotion-<version>.zip`. Private symbols stay in `build/release/symbols`. |
 | `xmake release --deploy` | Also replaces the contents of the `OSF Locomotion Release` mod, preserving `meta.ini`. |
 
@@ -165,7 +165,7 @@ The 1.16.244.0 build uses CommonLibSF `befd1b3` and commonlib-shared `42aa243`. 
 ## Before packaging
 
 1. Run the [offline tests](WORKBENCH.md#offline-tests). Use the [profiling guide](PROFILING.md) for timing changes. The player update target is under 0.30 ms per frame.
-2. Run `xmake release`. Check that the ZIP contains only the DLL, release INI, Settings schema and one animation pack under `SFSE/`. Keep the README and license notices separate from the install ZIP.
+2. Run `xmake release`. Check that the ZIP contains only the DLL, release INI, Settings schema, `Locomotion.ozzpack` and `Packs/OSF_Locomotion_Female.ozzpack` under `SFSE/`. Keep the README and license notices separate from the install ZIP.
 3. For an authorized live test, check the staged release with [the movement workbench](WORKBENCH.md#live-tests). Use `-SkipBuild` to preserve the exact stage you just built. Compare the run's DLL and pack hashes with the files in the ZIP.
 4. Check the [manual cases](MANUAL_TESTING.md) affected by the change. For settings changes, apply the [release criteria](MANUAL_TESTING.md#animation-quality-and-release-criteria).
 

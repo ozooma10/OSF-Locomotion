@@ -484,7 +484,8 @@ try {
             $files = @($files | Where-Object { [IO.Path]::GetRelativePath($motion, $_.FullName) -notmatch '^Docs[\\/].+\.txt$' })
         }
         $stagedPack = Join-Path $motion 'Locomotion.ozzpack'
-        Assert-Test ($files.Count -eq 1 -and $files[0].FullName -eq $stagedPack) 'Only Locomotion.ozzpack supplies motion assets'
+        $femalePack = Join-Path $motion 'Packs\OSF_Locomotion_Female.ozzpack'
+        Assert-Test (-not (Compare-Object @($files.FullName) @($stagedPack, $femalePack))) 'Only the base and female packs supply motion assets'
         $script:Run.packSha256 = (Get-FileHash -LiteralPath $stagedPack).Hash
         $expected = Join-Path $PayloadSource 'SFSE\Plugins\OSF\Locomotion\Locomotion.ozzpack'
         Assert-Test ($script:Run.packSha256 -eq (Get-FileHash -LiteralPath $expected).Hash) 'Packed assets match release staging'

@@ -51,13 +51,20 @@ task("release")
         -- with the runtime reader before touching either distribution tree.
         local packfile = path.join(relroot, "Locomotion.ozzpack")
         os.mkdir(relroot)
-        os.vrunv(project.target("osf-locomotion-pack"):targetfile(), {"assets", packfile})
+        local packtool = path.absolute(project.target("osf-locomotion-pack"):targetfile())
+        os.vrunv(packtool, {"assets", packfile})
+
+        -- The female clips are retargeted from the GASP source, never from a leftover build.
+        local femaledir = path.absolute(path.join(relroot, "female"))
+        os.vrunv("python", {"tools/retarget_gasp/build_female_pack.py", "--out", femaledir, "--pack-exe", packtool})
+        local femalepack = path.join(femaledir, "OSF_Locomotion_Female.ozzpack")
 
         local manifest = {
             { reltarget:targetfile(), "SFSE/Plugins/OSF Locomotion.dll" },
             { "assets/OSF Locomotion.ini", "SFSE/Plugins/OSF Locomotion.ini" },
             { "assets/settings/osf.locomotion.json", "SFSE/Plugins/OSF/Settings/schemas/osf.locomotion.json" },
             { packfile, "SFSE/Plugins/OSF/Locomotion/Locomotion.ozzpack" },
+            { femalepack, "SFSE/Plugins/OSF/Locomotion/Packs/OSF_Locomotion_Female.ozzpack" },
         }
         local allowlist, archive_files = {}, {}
         for _, entry in ipairs(manifest) do

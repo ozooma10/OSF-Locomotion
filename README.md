@@ -9,6 +9,7 @@ OSF Locomotion uses motion matching to pick the animation that best fits your ch
 - **Motion-matched movement** for walking, jogging, sprinting, pivots and stops.
 - **360° movement** in any direction relative to the camera, including with a lowered weapon.
 - **Combat footwork** while moving with a drawn weapon.
+- **[Female animations](#female-animations)** with their own posture, stance and arm carriage.
 - **Jumps, landings and wall bracing** that carry your momentum.
 - **[Movement styles and speeds](#movement-speed-and-style).** Choose Natural, Snappy or Weighted, with matched, vanilla, fast-sprint or custom speeds, plus adaptive first-person speed parity.
 - **[Body tuning](#body-movement)** for turn lean, weight transfer, slope posture, head tracking and spacesuit arm clearance.
@@ -118,6 +119,12 @@ Lower **Arm spread** to bring the arms closer to the body. Setting a slider to 0
 At 100%, both lean sliders use the selected style's default. Snappy applies 15% less lean and Weighted applies 10% more than Natural.
 
 Weight transfer and slope posture multiply `PelvisDynamicsScale` and `SlopePostureScale` in `[Tuning]`, up to a limit of 2. A scale of `0` disables that adjustment.
+
+## Female animations
+
+Female characters use a restyled version of the full animation set, with a narrower stance, straighter knees, a more upright chest and closer elbows when running. It loads automatically.
+
+To use the standard animations instead, delete or hide `SFSE/Plugins/OSF/Locomotion/Packs/OSF_Locomotion_Female.ozzpack` and restart. Any animation pack you install takes priority over it. Adjust **Arm spread** if the arms sit too close or too wide for your body or outfit.
 
 ## Optional animation packs
 
