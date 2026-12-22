@@ -219,13 +219,9 @@ namespace OSF::Locomotion::Matching
 					normSpd >= 2.30f && normSpd <= 3.60f && !crispShortStop;
 				const bool runningApproach = overlapSpeed && q.stopFacing.fromTurn &&
 					std::abs(q.stopFacing.turnCw) >= 160.0f * Math::kDegToRad;
-				// A push-off carries farther than an equally fast approach.
-				// Use remaining travel to choose the braking stride.
-				const bool sprintPivot = q.stopFacing.SprintPivot() && q.predictedStopDistM >= 0.f;
-				const bool overlap = overlapSpeed && !runningApproach && !sprintPivot;
-				const bool wantRunStop = sprintPivot
-					? q.predictedStopDistM > (q.stopFacing.approachSpeed < 0.f ? 0.51f : 0.32f) * q.speedScale
-					: (runningApproach || (!q.walkMode && normSpd >= runStopMin && !crispShortStop && !ctx.lightJogStop));
+				const bool overlap = overlapSpeed && !runningApproach;
+				const bool wantRunStop = runningApproach ||
+					(!q.walkMode && normSpd >= runStopMin && !crispShortStop && !ctx.lightJogStop);
 				if (clip.gait == ClipGait::kSprint && normSpd < sprintStopMin) {
 					return false;
 				}
