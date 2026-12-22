@@ -1,5 +1,4 @@
 #include "Animation/LocomotionDriverInternal.h"
-#include "Animation/BodyPlacement.h"
 #include "Animation/PoseStamp.h"
 #include "Animation/StopFootLock.h"
 
@@ -658,8 +657,6 @@ namespace OSF::Locomotion::Animation
 				.isThirdPerson = (ctx.cameraState == RE::CameraState::kThirdPerson),
 				.isFirstPerson = ctx.isFirstPerson,
 				.firstPersonBody = firstPersonBody,
-				.firstPersonRelaxed = firstPersonBody && UseRelaxedFirstPersonStance(ctx.weaponState != 0, ctx.input.moveX, ctx.input.moveY,
-					m_impl->trajectory.SmoothedSpeedXY(), m_impl->activeBankMode == BankMode::kHolsteredFullBody),
 				.weaponState = ctx.weaponState,
 				.drawKeyHeld = ctx.input.IsHeld(Input::Action::kDraw),
 				.isSittingOrSleeping = ctx.isSittingOrSleeping,
@@ -905,6 +902,7 @@ namespace OSF::Locomotion::Animation
 			const std::int8_t rawSlopeState = m_impl->UpdateSlopeGrade(
 				ctx, clampedDt, airStep.isAirbornePose || airStep.isLandingPose);
 			query.slopeState = combatMode ? 0 : rawSlopeState;
+			query.loopsOnly = firstPersonBody;
 
 			const LocomotionGateDecision gate = EvaluateLocomotionGate(
 				gateIn, bankGate, airStep, blocked, activeDb.hasDirectionalStops);

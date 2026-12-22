@@ -68,7 +68,6 @@ namespace OSF::Locomotion::Animation
 		bool         isThirdPerson = false;
 		bool         isFirstPerson = false;
 		bool         firstPersonBody = false;  // Pose the body in first person and leave movement alone.
-		bool         firstPersonRelaxed = false;  // UseRelaxedFirstPersonStance.
 		std::uint8_t weaponState = 0;
 		bool         drawKeyHeld = false;
 
@@ -166,9 +165,7 @@ namespace OSF::Locomotion::Animation
 		const bool forceTargetStrafe = in.isPowerTargetAim && in.powerCastHeld;
 		if (in.firstPersonBody) {
 			// The body always faces the view. The engine's upper body is frozen here, so drive all of it.
-			if (out.baseCommon && in.firstPersonRelaxed && in.holsteredBankLoaded) {
-				out.targetBankMode = BankMode::kHolsteredFullBody;
-			} else if (out.baseCommon && in.combatBankLoaded) {
+			if (out.baseCommon && in.combatBankLoaded) {
 				out.targetBankMode = BankMode::kHolsteredStrafeFullBody;
 			}
 		} else if (out.baseCommon && in.weaponState != 0) {
@@ -205,7 +202,7 @@ namespace OSF::Locomotion::Animation
 		const BankGateDecision&    bank,
 		bool                       activeBankAirborneOrLanding) noexcept
 	{
-		return bank.targetBankMode == BankMode::kHolsteredFullBody && !in.firstPersonBody &&
+		return bank.targetBankMode == BankMode::kHolsteredFullBody &&
 			in.hasPlayer && in.hasAuthVelocity &&
 			!bank.leaseYieldMovement && !bank.leaseYieldAirborne && !in.extDriveActive &&
 			!(in.externalLeaseMask & (kOSFLease_YieldUpperBody | kOSFLease_PreserveTeleportVel)) &&

@@ -5,6 +5,7 @@
 // so the locomotion driver supplies the pose and this file makes the result presentable.
 
 #include "Animation/BodyPlacement.h"
+#include "BuildConfig.h"
 
 #include <array>
 #include <cstddef>
@@ -18,10 +19,11 @@ namespace OSF::Locomotion::Animation::FirstPersonBody
 	void SyncVisibility() noexcept;
 
 	// Compose thread, once per driver update.
-	void ReportDriver(bool active, bool hideArms, bool airborne) noexcept;
+	void ReportDriver(bool active, bool airborne) noexcept;
 
-	// Hides the head, arms and held weapon and moves the body behind the camera for one compose call.
-	// Compose only reads locals, so they are restored afterwards. Does nothing outside first person.
+	// Hides the head, arms and held weapon and fits the body under the camera for one compose call. Starfield
+	// draws its own first-person arms. Compose only reads locals, so they are restored afterwards. Does nothing
+	// outside first person.
 	class ComposeEdits
 	{
 	public:
@@ -38,18 +40,17 @@ namespace OSF::Locomotion::Animation::FirstPersonBody
 		};
 
 		void Set(float& slot, float value) noexcept;
-		void Move(std::uint16_t bone, const BodyPlacement::Vec3& offset) noexcept;
-		void PitchBack(std::uint16_t bone, float yawRad, float angleRad) noexcept;
-		[[nodiscard]] const float* ParentWorld(std::uint16_t bone) const noexcept;
+		void Move(std::uint16_t bone, const RigMath::Transform& parent, const RigMath::Vec3& offset) noexcept;
+		void Turn(std::uint16_t bone, const RigMath::Transform& parent, const std::array<float, 4>& turn) noexcept;
 
-		RE::BGSModelNode*     m_model = nullptr;  // Null when nothing was edited.
-		const float*          m_root = nullptr;
-		float*                m_locals = nullptr;
-		std::array<Edit, 20>  m_edits{};  // Head, arm and weapon scales, two bone positions, one rotation.
-		std::size_t           m_editCount = 0;
-		BodyPlacement::Offset m_offset{};
-		float                 m_straightenRad = 0.0f;
-		float                 m_deltaTime = 0.0f;
-		bool                  m_hidArms = false;
+		RE::BGSModelNode*    m_model = nullptr;  // Null when nothing was edited.
+		float*               m_locals = nullptr;
+		std::array<Edit, 20> m_edits{};  // Five scales, two bone positions, one rotation.
+		std::size_t          m_editCount = 0;
+#if OSF_LOCOMOTION_DEV_TELEMETRY
+		RigMath::Vec3        m_root{};
+		BodyPlacement::Pose  m_pose{};  // Before the edits.
+		BodyPlacement::Edit  m_edit{};
+#endif
 	};
 }

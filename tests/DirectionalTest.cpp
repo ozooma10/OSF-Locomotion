@@ -2716,84 +2716,73 @@ namespace
 			Check(!gate.allow360Smooth && !gate.allowCombatSmooth && !gate.allowDirectionalStops,
 				"First-person body never authorizes third-person movement");
 		}
-		in.weaponState = 0;
-		in.hasAuthVelocity = in.firstPersonRelaxed = true;
-		{
-			const auto bank = EvaluateBankGate(in);
-			const auto gate = EvaluateLocomotionGate(in, bank, {}, false, true);
-			Check(gate.wantsActive && bank.targetBankMode == BankMode::kHolsteredFullBody && !gate.allow360Smooth &&
-			      !gate.allowDirectionalStops && !EvaluateWallProbeAllowed(in, bank, false),
-				"Relaxed first-person body poses only, without 360 movement or wall reactions");
-		}
-		Check(UseRelaxedFirstPersonStance(false, 0.0f, 1.0f, 3.0f, false) && UseRelaxedFirstPersonStance(false, 0.0f, 0.0f, 0.0f, false),
-			"Relaxed stance covers standing and forward travel");
-		Check(!UseRelaxedFirstPersonStance(true, 0.0f, 1.0f, 3.0f, true) && !UseRelaxedFirstPersonStance(false, 1.0f, 1.0f, 3.0f, true) &&
-		      !UseRelaxedFirstPersonStance(false, 0.0f, -1.0f, 3.0f, true),
-			"Weapons, diagonals and backpedalling use the strafe stance");
-		Check(!UseRelaxedFirstPersonStance(false, 0.0f, 0.0f, 2.0f, false), "A strafe stop finishes before relaxing");
-
 		in.isScannerOpen = true;
 		Check(EvaluateBankGate(in).targetBankMode == BankMode::kNone, "Scanner hides the first-person body");
 
-		// After placement the neck sits behind and below the eye along the view, whatever the heading.
-		constexpr float dt = 0.016f;
 		using Vec3 = BodyPlacement::Vec3;
+		constexpr float dt = 1.0f / 60.0f;
+		constexpr float deg = 3.14159265f / 180.0f;
+		// A 0.45 m torso turned off the view, rolled and leaning forward.
+		const auto torso = [](float viewYaw, float yaw, float roll, float lean, const Vec3& spine) {
+			const Vec3 up{ 0.0f, std::sin(lean), std::cos(lean) };
+			const Vec3 right{ std::cos(yaw) * std::cos(roll), -std::sin(yaw) * std::cos(roll), std::sin(roll) };
+			return BodyPlacement::Pose{ .spine = BodyPlacement::ToWorld(spine, viewYaw), .neck = BodyPlacement::ToWorld(spine + up * 0.45f, viewYaw),
+				.right = BodyPlacement::ToWorld(right, viewYaw) };
+		};
+		// What compose does with the edit.
+		const auto apply = [](const BodyPlacement::Pose& pose, const BodyPlacement::Edit& edit) {
+			namespace Rig = OSF::Locomotion::RigMath;
+			const auto spine = pose.spine + edit.body + edit.spine;
+			return BodyPlacement::Pose{ .spine = spine, .neck = spine + Rig::QuatRotate(edit.turn.data(), pose.neck - pose.spine),
+				.right = Rig::QuatRotate(edit.turn.data(), pose.right) };
+		};
 		const Vec3 eye{ 0.10f, 0.25f, 1.65f };
 		for (const float yaw : { 0.0f, 1.2f, 4.0f }) {
 			BodyPlacement placement;
-			Check(placement.Place(eye, yaw, false, dt).body.x == 0.0f, "Body placement waits for a composed neck");
-			const Vec3 neck{ -0.05f, 0.08f, 1.40f };
-			placement.ObserveNeck(neck, yaw, dt);
-			const auto offset = placement.Place(eye, yaw, false, dt);
-			Check(Near(eye.x - neck.x - offset.body.x, std::sin(yaw) * BodyPlacement::kNeckBehindEyeM, 1e-4f) &&
-			      Near(eye.y - neck.y - offset.body.y, std::cos(yaw) * BodyPlacement::kNeckBehindEyeM, 1e-4f) &&
-			      Near(eye.z - neck.z - offset.body.z - offset.spineLift, BodyPlacement::kNeckBelowEyeM, 1e-4f),
-				"Body placement keeps the neck behind and below the eye");
+			const auto pose = torso(yaw, 20.0f * deg, 0.0f, 5.0f * deg, { -0.05f, 0.08f, 1.0f });
+			const auto drawn = apply(pose, placement.Place(pose, eye, yaw, false, dt));
+			const auto offset = BodyPlacement::ToView(eye - drawn.neck, yaw);
+			Check(Near(offset.x, 0.0f, 1e-4f) && Near(offset.y, BodyPlacement::kNeckBehindEyeM, 1e-4f) &&
+			      Near(offset.z, BodyPlacement::kNeckBelowEyeM, 1e-4f), "The first composed frame puts the neck behind and below the eye");
 		}
 		{
-			BodyPlacement placement;
-			placement.ObserveNeck({ 0.0f, 0.0f, 1.47f }, 0.0f, dt);
-			(void)placement.Place({ 0.0f, 0.0f, 1.67f }, 0.0f, false, dt);
-			const auto moving = placement.Place({ 0.0f, -0.23f, 1.67f }, 0.0f, false, dt);
-			Check(Near(moving.body.y, -0.23f - BodyPlacement::kNeckBehindEyeM, 1e-4f), "The body follows the camera in the same frame");
-
-			// Weapon-ready start: the neck drops 0.45 m in 0.2 s.
-			float worst = 0.0f;
-			float bodyLift = 0.0f;
-			for (int i = 1; i <= 24; ++i) {
-				const float neckZ = 1.47f - 0.45f * std::min(static_cast<float>(i) / 24.0f, 1.0f);
-				placement.ObserveNeck({ 0.0f, 0.0f, neckZ }, 0.0f, 1.0f / 120.0f);
-				const auto offset = placement.Place({ 0.0f, 0.0f, 1.67f }, 0.0f, false, 1.0f / 120.0f);
-				worst = std::max(worst, std::abs(1.67f - neckZ - offset.body.z - offset.spineLift - BodyPlacement::kNeckBelowEyeM));
-				bodyLift = std::max(bodyLift, offset.body.z);
-			}
-			Check(worst < 0.09f && bodyLift <= BodyPlacement::kMaxGroundedBodyLiftM + 1e-4f,
-				"A starting dip stays under the camera without lifting the feet far");
-		}
-		{
-			// A 57 degree crouched lean settles at the limit without oscillating. Upright poses are left alone.
+			// A jog: the chest swings 40 degrees and rolls 20 once per stride, and the neck bobs 10 cm twice.
 			constexpr float yaw = 1.2f;
-			const auto leaning = [](float rad) {
-				return Vec3{ 0.4f * std::sin(rad) * std::sin(yaw), 0.4f * std::sin(rad) * std::cos(yaw), 0.4f * std::cos(rad) };
-			};
 			BodyPlacement placement;
-			for (int i = 0; i < 60; ++i) {
-				const float applied = placement.StraightenRad();
-				placement.ObserveLean(BodyPlacement::PitchBack(leaning(1.0f), yaw, applied), applied, yaw, dt);
+			float maxYaw = 0.0f, maxRoll = 0.0f, maxNeck = 0.0f, minFeet = 1.0f, maxFeet = -1.0f;
+			for (int i = 0; i < 300; ++i) {
+				const float phase = static_cast<float>(i) * dt * 1.4f * 6.2831853f;
+				const auto pose = torso(yaw, 20.0f * deg * std::sin(phase), 10.0f * deg * std::cos(phase), 15.0f * deg,
+					{ 0.03f * std::sin(phase), 0.0f, 0.98f + 0.05f * std::sin(2.0f * phase) });
+				const Vec3 lagging = BodyPlacement::ToWorld({ 0.0f, -0.26f, 1.67f }, yaw);
+				const auto edit = placement.Place(pose, lagging, yaw, false, dt);
+				if (i < 180) continue;
+				const auto drawn = apply(pose, edit);
+				const auto angles = BodyPlacement::ChestAngles(drawn, yaw);
+				const auto neck = BodyPlacement::ToView(drawn.neck - lagging, yaw);
+				maxYaw = std::max(maxYaw, std::abs(angles.x));
+				maxRoll = std::max(maxRoll, std::abs(angles.y));
+				maxNeck = std::max(maxNeck, std::hypot(neck.x, neck.y + BodyPlacement::kNeckBehindEyeM, neck.z + BodyPlacement::kNeckBelowEyeM));
+				minFeet = std::min(minFeet, edit.body.z);
+				maxFeet = std::max(maxFeet, edit.body.z);
 			}
-			const auto view = BodyPlacement::ToView(BodyPlacement::PitchBack(leaning(1.0f), yaw, placement.StraightenRad()), yaw);
-			Check(Near(std::atan2(view.y, view.z), BodyPlacement::kMaxLeanRad, 1e-3f) && Near(view.x, 0.0f, 1e-4f),
-				"A crouched lean is straightened to the limit");
-			BodyPlacement upright;
-			for (int i = 0; i < 60; ++i) upright.ObserveLean(leaning(0.30f), 0.0f, yaw, dt);
-			Check(upright.StraightenRad() == 0.0f, "Standing travel keeps its lean");
+			Check(maxYaw < 6.0f * deg && maxRoll < 4.0f * deg && maxNeck < 0.03f, "A jog leaves the chest nearly still under the camera");
+			Check(maxFeet - minFeet < 0.03f, "The spine takes the bob instead of the feet");
 		}
-		BodyPlacement far;
-		far.ObserveNeck({}, 0.0f, dt);
-		const auto clamped = far.Place({ 5.0f, 0.0f, 3.0f }, 0.0f, false, dt);
-		Check(std::hypot(clamped.body.x, clamped.body.y) <= BodyPlacement::kMaxOffsetM + 1e-4f &&
-		      clamped.body.z <= BodyPlacement::kMaxGroundedBodyLiftM + 1e-4f && clamped.spineLift <= BodyPlacement::kMaxSpineLiftM + 1e-4f,
-			"Body placement is bounded");
+		{
+			BodyPlacement placement;
+			const auto pose = torso(0.0f, 0.0f, 0.0f, 0.0f, { 0.0f, 0.0f, 1.02f });
+			(void)placement.Place(pose, { 0.0f, 0.0f, 1.67f }, 0.0f, false, dt);
+			const auto moving = placement.Place(pose, { 0.0f, -0.23f, 1.67f }, 0.0f, false, dt);
+			Check(Near(moving.body.y, -0.23f - BodyPlacement::kNeckBehindEyeM, 1e-4f), "The body follows the camera in the same frame");
+		}
+		{
+			BodyPlacement placement;
+			const auto edit = placement.Place(torso(0.0f, 0.0f, 0.0f, 0.0f, {}), { 5.0f, 0.0f, 3.0f }, 0.0f, false, dt);
+			Check(std::hypot(edit.body.x, edit.body.y) <= BodyPlacement::kMaxOffsetM + 1e-4f &&
+			      edit.body.z <= BodyPlacement::kMaxGroundedBodyLiftM + 1e-4f && edit.spine.z <= BodyPlacement::kMaxSpineLiftM + 1e-4f,
+				"Body placement is bounded");
+		}
 	}
 
 	void TestLocomotionGate()

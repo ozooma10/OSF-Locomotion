@@ -424,7 +424,7 @@ namespace OSF::Locomotion::Telemetry
 				mmStatus = driver.PreComposeUpdate(self, ctx);
 				if constexpr (Build::kFirstPersonBody) {
 					const auto air = static_cast<Animation::AirbornePhase>(mmStatus.airbornePhase);
-					Animation::FirstPersonBody::ReportDriver(mmStatus.active, sample.weaponState != 0 || sample.isPowerCasting,
+					Animation::FirstPersonBody::ReportDriver(mmStatus.active,
 						air != Animation::AirbornePhase::kGrounded && air != Animation::AirbornePhase::kLanding);
 				}
 			}
