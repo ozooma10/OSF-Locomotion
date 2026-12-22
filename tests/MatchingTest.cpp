@@ -215,7 +215,7 @@ namespace
 		Check(db.frames.size() > 14000, "MotionDatabase contains >14000 indexed frames");
 		if (!loadedDb) return;
 
-		// Verify .mmdb v2 baked UE 5.8 per-frame enable_warping & disable_additiveleans curves:
+		// Verify .mmdb v1 baked UE 5.8 per-frame enable_warping & disable_additiveleans curves:
 		{
 			bool sawRunLoop = false, sawRefaceStart = false, sawRunTurn90 = false;
 			for (const auto& c : db.clips) {
@@ -223,23 +223,23 @@ namespace
 					sawRunLoop = true;
 					Check(db.frames[c.startFrameIndex].enableWarping > 0.95f &&
 					      db.frames[c.startFrameIndex].disableAdditiveLeans < 0.05f,
-						"mmdb v2 Run_Loop_F enables warping and keeps additive leans enabled");
+						"mmdb v1 Run_Loop_F enables warping and keeps additive leans enabled");
 				} else if (c.name == "M_Relaxed_Run_Reface_Start_090_L_Lfoot") {
 					sawRefaceStart = true;
 					Check(db.frames[c.startFrameIndex + 3u].enableWarping < 0.05f &&
 					      db.frames[c.startFrameIndex + 25u].enableWarping > 0.95f,
-						"mmdb v2 Run_Reface_Start_090 masks warping during curved launch (f=3) and enables after (f=25)");
+						"mmdb v1 Run_Reface_Start_090 masks warping during curved launch (f=3) and enables after (f=25)");
 				} else if (c.name == "M_Relaxed_Run_Turn_L_090_Lfoot") {
 					sawRunTurn90 = true;
 					Check(db.frames[c.startFrameIndex + 10u].enableWarping < 0.05f &&
 					      db.frames[c.startFrameIndex + c.frameCount - 5u].enableWarping > 0.95f,
-						"mmdb v2 Run_Turn_L_090 masks warping during authored turn and enables on straight exit");
+						"mmdb v1 Run_Turn_L_090 masks warping during authored turn and enables on straight exit");
 					Check(db.frames[c.startFrameIndex + 10u].disableAdditiveLeans > 0.95f &&
 					      db.frames[c.startFrameIndex + c.frameCount - 5u].disableAdditiveLeans < 0.05f,
-						"mmdb v2 Run_Turn_L_090 disables additive leans during authored turn and restores on exit");
+						"mmdb v1 Run_Turn_L_090 disables additive leans during authored turn and restores on exit");
 				}
 			}
-			Check(sawRunLoop && sawRefaceStart && sawRunTurn90, "Verified mmdb v2 curves on Run_Loop, Reface_Start_090, and Run_Turn_090");
+			Check(sawRunLoop && sawRefaceStart && sawRunTurn90, "Verified mmdb v1 curves on Run_Loop, Reface_Start_090, and Run_Turn_090");
 		}
 
 		std::vector<std::string> relPaths;
@@ -2624,8 +2624,8 @@ namespace
 				"Hoisted early-out MotionMatcher::Search matches brute-force ScoreFrame exactly");
 		}
 
-		// 3b. Verify mmdb v3 baked UE 5.8 PoseSearchExcludeFromDatabase + BlockTransition entry windows
-		//     and +1.0s trajectory horizon across the full 114-clip database.
+		// 3b. Verify mmdb v1 baked UE 5.8 PoseSearchExcludeFromDatabase + BlockTransition entry windows
+		//     and +1.0s trajectory horizon across the full database.
 		{
 			int bakedCount = 0;
 			bool checkedReface = false, checkedTurn90 = false, checkedCrouchStop = false, checkedRunLoop = false;
@@ -2635,28 +2635,28 @@ namespace
 				MotionMatcher::EntryFrameWindow(c, false, w, s, e);
 				if (c.name == "M_Relaxed_Run_Reface_Start_090_L_Lfoot") {
 					Check(c.hasBakedEntryWindow && s == 0u && e == 5u,
-						"mmdb v3 bakes exact [0, 5) UE 5.8 entry window for Run_Reface_Start_090_L_Lfoot");
+						"mmdb v1 bakes exact [0, 5) UE 5.8 entry window for Run_Reface_Start_090_L_Lfoot");
 					checkedReface = true;
 				} else if (c.name == "M_Relaxed_Run_Turn_L_090_Lfoot") {
 					Check(c.hasBakedEntryWindow && s == 20u && e == 28u,
-						"mmdb v3 bakes exact [20, 28) UE 5.8 entry window for Run_Turn_L_090_Lfoot");
+						"mmdb v1 bakes exact [20, 28) UE 5.8 entry window for Run_Turn_L_090_Lfoot");
 					checkedTurn90 = true;
 				} else if (c.name == "M_Relaxed_Crouch_Stop_F_Lfoot") {
 					Check(c.hasBakedEntryWindow && s == 50u && e == 63u,
-						"mmdb v3 bakes exact [50, 63) UE 5.8 entry window for Crouch_Stop_F_Lfoot");
+						"mmdb v1 bakes exact [50, 63) UE 5.8 entry window for Crouch_Stop_F_Lfoot");
 					checkedCrouchStop = true;
 				} else if (c.name == "M_Relaxed_Run_Loop_F") {
 					Check(c.hasBakedEntryWindow && s == 0u && e == 25u,
-						"mmdb v3 bakes exact [0, 25) single-stride UE 5.8 entry window for Run_Loop_F");
+						"mmdb v1 bakes exact [0, 25) single-stride UE 5.8 entry window for Run_Loop_F");
 					const auto& f0 = db.frames[c.startFrameIndex];
 					Check(f0.trajPosXY[4][1] > f0.trajPosXY[3][1] + 1.2f,
-						"mmdb v3 stores +1.0s trajectory horizon extending past +0.6s");
+						"mmdb v1 stores +1.0s trajectory horizon extending past +0.6s");
 					checkedRunLoop = true;
 				}
 			}
 			const float d06 = std::hypot(qCombined.trajPosXY[3][0], qCombined.trajPosXY[3][1]);
 			const float d10 = std::hypot(qCombined.trajPosXY[4][0], qCombined.trajPosXY[4][1]);
-			std::printf("  mmdb v3 baked entry windows: %d/%zu clips | +1.0s dist=%.2fm (vs +0.6s %.2fm)\n",
+			std::printf("  mmdb v1 baked entry windows: %d/%zu clips | +1.0s dist=%.2fm (vs +0.6s %.2fm)\n",
 				bakedCount, db.clips.size(), d10, d06);
 			Check(bakedCount >= 100 && checkedReface && checkedTurn90 && checkedCrouchStop && checkedRunLoop,
 				"All UE 5.8 PoseSearch entry windows and +1.0s trajectory horizon verified");

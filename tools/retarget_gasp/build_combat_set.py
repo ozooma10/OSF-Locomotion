@@ -1,4 +1,4 @@
-"""Build eight-way combat strafe clips, the v3 motion database and its JSON manifest.
+"""Build eight-way combat strafe clips, the v1 motion database and its JSON manifest.
 
 The runtime applies these clips to the lower body while Starfield controls aiming.
 """

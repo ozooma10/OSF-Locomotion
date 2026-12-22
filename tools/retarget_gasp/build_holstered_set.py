@@ -1,4 +1,4 @@
-"""Build holstered movement clips, the v3 motion database and its JSON manifest.
+"""Build holstered movement clips, the v1 motion database and its JSON manifest.
 
 A full build also writes holstered_leans.mmlp and holstered_aimoffset.mmao.
 """

@@ -1154,12 +1154,12 @@ def write_glb(retargeted: RetargetedClip, sf_rig: StarfieldRig, out_path: str | 
 
 
 # ---------------------------------------------------------------------------
-# Binary .mmdb v3 writer (direct zero-parse runtime load for OSF Locomotion C++)
+# Binary .mmdb v1 writer (direct zero-parse runtime load for OSF Locomotion C++)
 # ---------------------------------------------------------------------------
 # Layout:
 #   Header (24 bytes):
 #     char[4] magic = "MMDB"
-#     u32 version = 3
+#     u32 version = 1
 #     u32 clipCount
 #     u32 totalFrameCount
 #     u32 frameStrideBytes = 164 (41 float32s)
@@ -1182,7 +1182,7 @@ def write_glb(retargeted: RetargetedClip, sf_rig: StarfieldRig, out_path: str | 
 #     enableWarping, disableAdditiveLeans
 
 MMDB_MAGIC = b"MMDB"
-MMDB_VERSION = 3
+MMDB_VERSION = 1
 MMDB_FRAME_FLOATS = 41
 MMDB_FRAME_STRIDE = MMDB_FRAME_FLOATS * 4
 

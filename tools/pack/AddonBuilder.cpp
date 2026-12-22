@@ -25,10 +25,14 @@ namespace OSF::Locomotion::Animation
 			std::memcpy(dst, text.c_str(), text.size() + 1);
 		}
 
-		// Translate author shortcuts before validation so every path uses the
-		// existing slot checks, condition parser, clip sharing and archive writer.
-		Json ExpandShortcuts(Json doc)
+		// Normalize shortcuts and pack defaults into one unified OSFA v1 manifest.
+		Json NormalizeManifest(Json doc)
 		{
+			if (doc.contains("version")) {
+				Require(doc.at("version").is_number_integer() && doc.at("version") == 1,
+					"expected manifest version 1");
+				doc.erase("version");
+			}
 			Require(doc.contains("id") && doc.at("id").is_string(), "expected a pack id");
 			doc["id"] = Math::ToLower(doc.at("id").get<std::string>());
 			Json sets = Json::array();
@@ -37,7 +41,8 @@ namespace OSF::Locomotion::Animation
 				doc.erase("sets");
 				Require(sets.is_array(), "sets must be an array");
 				for (auto& entry : sets) {
-					if (!entry.contains("when") || !entry.at("when").contains("sex")) continue;
+					if (!entry.is_object() || !entry.contains("when") || !entry.at("when").is_object() ||
+						!entry.at("when").contains("sex")) continue;
 					Require(!entry.contains("sex"), "specify sex only once in a set");
 					auto& when = entry.at("when");
 					entry["sex"] = std::move(when.at("sex"));
@@ -48,7 +53,6 @@ namespace OSF::Locomotion::Animation
 
 			// Advanced sets win otherwise equal ties. Shortcut order is stable
 			// even when an editor reorders the JSON object.
-			const bool advanced = !sets.empty();
 			auto add = [&](const std::string& key, Json entry) {
 				auto it = doc.find(key);
 				if (it == doc.end()) return;
@@ -67,25 +71,9 @@ namespace OSF::Locomotion::Animation
 			add("holstered", { { "when", { { "weaponDrawn", false } } } });
 			add("unarmed", { { "when", { { "equippedWeapon", "none" } } } });
 			for (const auto& [key, value] : doc.items())
-				Require(key == "id" || key == "priority", "unknown manifest field " + key);
-			Require(!sets.empty(), "expected at least one animation shortcut or advanced set");
-			bool needsV5 = false;
-			for (const auto& entry : sets) {
-				if (entry.contains("when") && entry.at("when").contains("surface")) {
-					needsV5 = true;
-					break;
-				}
-			}
-			if (needsV5) {
-				doc["version"] = 5;
-				doc["sets"] = std::move(sets);
-			} else if (!advanced && sets.size() == 1) {
-				doc["version"] = sets.front().contains("when") ? 2 : 1;
-				doc.update(sets.front());
-			} else {
-				doc["version"] = 3;
-				doc["sets"] = std::move(sets);
-			}
+				Require(key == "id" || key == "priority" || key == "sex", "unknown manifest field " + key);
+			Require(!sets.empty() && sets.size() <= kMaxAddonSets, "expected 1 to 128 animation sets");
+			doc["sets"] = std::move(sets);
 			return doc;
 		}
 
@@ -102,19 +90,9 @@ namespace OSF::Locomotion::Animation
 				return true;
 			});
 			Require(doc.is_object(), "expected a manifest object");
-			if (!doc.contains("version")) doc = ExpandShortcuts(std::move(doc));
-			Require(doc.at("version").is_number_integer() &&
-				(doc.at("version") == 1 || doc.at("version") == 2 || doc.at("version") == 3 || doc.at("version") == 5),
-				"expected manifest version 1, 2, 3 or 5");
-			header.version = doc.at("version").get<std::uint32_t>();
-			for (const auto& [key, value] : doc.items()) {
-				Require(key == "id" || key == "version" || key == "sex" || key == "priority" ||
-					(header.version >= 3 ? key == "sets" : key == "overrides") ||
-					(header.version == 2 && key == "when"),
-					"unknown manifest field " + key);
-			}
+			doc = NormalizeManifest(std::move(doc));
+			header.version = 1;
 			CopyText(header.id, doc.at("id").get<std::string>());
-			Require(header.version != 2 || doc.contains("when"), "version 2 requires when");
 			return doc;
 		}
 
@@ -134,7 +112,7 @@ namespace OSF::Locomotion::Animation
 			}
 		}
 
-		const Json& Overrides(const Json& doc, AddonConditions& when, SurfaceKey& surface, std::uint32_t version)
+		const Json& Overrides(const Json& doc, AddonConditions& when, SurfaceKey& surface)
 		{
 			if (doc.contains("when")) {
 				const auto& conditions = doc.at("when");
@@ -154,8 +132,8 @@ namespace OSF::Locomotion::Animation
 						continue;
 					}
 					if (key == "surface") {
-						Require(version == 5 && value.is_string() && surface.Assign(value.get<std::string>()),
-							"surface needs a Provider.State name (3-63 ASCII bytes) and a v5 or unversioned manifest");
+						Require(value.is_string() && surface.Assign(value.get<std::string>()),
+							"surface needs a Provider.State name (3-63 ASCII bytes)");
 						continue;
 					}
 					Require(value.is_boolean(), "expected boolean condition " + key);
@@ -197,45 +175,36 @@ namespace OSF::Locomotion::Animation
 			"choose a separate <pack-id>.ozzpack output");
 		AddonHeader header;
 		const auto doc = Manifest(manifest, header);
-		Defaults(doc, header.audience, header.priority);
+		Audience defaultAudience = Audience::Universal;
+		std::int32_t defaultPriority = 0;
+		Defaults(doc, defaultAudience, defaultPriority);
 		using SlotClip = std::pair<std::string, std::string>;
 		std::vector<SlotClip> clips;
 		std::map<SlotClip, std::uint32_t> indices;
 		std::vector<AnimSet> sets;
-		auto addSet = [&](const Json& entry) {
-			auto& set = sets.emplace_back();
-			set.rule.audience = header.audience;
-			set.rule.priority = header.priority;
-			if (header.version >= 3) {
+		const auto& entries = doc.at("sets");
+		for (const auto& entry : entries) {
+			try {
 				Require(entry.is_object(), "expected an animation set object");
+				auto& set = sets.emplace_back();
+				set.rule.audience = defaultAudience;
+				set.rule.priority = defaultPriority;
 				for (const auto& [key, value] : entry.items())
 					Require(key == "sex" || key == "priority" || key == "when" || key == "overrides",
 						"unknown set field " + key);
 				Defaults(entry, set.rule.audience, set.rule.priority);
-			}
-			for (const auto& [slot, value] : Overrides(entry, set.rule.when, set.surface, header.version).items()) {
-				const SlotClip key{ slot, value.get<std::string>() };
-				const auto [it, added] = indices.emplace(key, static_cast<std::uint32_t>(clips.size()));
-				if (added) {
-					Require(clips.size() < kMaxAddonClips, "too many distinct slot/clip pairs");
-					clips.push_back(key);
+				for (const auto& [slot, value] : Overrides(entry, set.rule.when, set.rule.surface).items()) {
+					const SlotClip key{ slot, value.get<std::string>() };
+					const auto [it, added] = indices.emplace(key, static_cast<std::uint32_t>(clips.size()));
+					if (added) {
+						Require(clips.size() < kMaxAddonClips, "too many distinct slot/clip pairs");
+						clips.push_back(key);
+					}
+					set.indices.push_back(it->second);
 				}
-				set.indices.push_back(it->second);
-			}
-			set.rule.count = static_cast<std::uint32_t>(set.indices.size());
-		};
-		if (header.version < 3) {
-			addSet(doc);
-		} else {
-			const auto& entries = doc.at("sets");
-			Require(entries.is_array() && !entries.empty() && entries.size() <= kMaxAddonSets,
-				"expected 1 to 128 animation sets");
-			for (const auto& entry : entries) {
-				try {
-					addSet(entry);
-				} catch (const std::exception& ex) {
-					throw std::runtime_error("set " + std::to_string(sets.size()) + ": " + ex.what());
-				}
+				set.rule.count = static_cast<std::uint32_t>(set.indices.size());
+			} catch (const std::exception& ex) {
+				throw std::runtime_error("set " + std::to_string(sets.size()) + ": " + ex.what());
 			}
 		}
 		std::map<std::string, const Matching::ClipEntry*> byName;
@@ -276,15 +245,11 @@ namespace OSF::Locomotion::Animation
 			const auto part = std::as_bytes(std::span(data));
 			bytes.insert(bytes.end(), part.begin(), part.end());
 		};
-		if (header.version == 2) append(std::span{ &sets.front().rule.when, 1 });
-		if (header.version >= 3) {
-			const auto count = static_cast<std::uint32_t>(sets.size());
-			append(std::span{ &count, 1 });
-			for (const auto& set : sets) {
-				append(std::span{ &set.rule, 1 });
-				if (header.version == 5) append(set.surface.bytes);
-				append(set.indices);
-			}
+		const auto setCount = static_cast<std::uint32_t>(sets.size());
+		append(std::span{ &setCount, 1 });
+		for (const auto& set : sets) {
+			append(std::span{ &set.rule, 1 });
+			append(set.indices);
 		}
 		append(records);
 		append(frames);

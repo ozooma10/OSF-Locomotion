@@ -151,14 +151,15 @@ namespace
 				"unexpected condition compiler result: " + error);
 		};
 		AnimPacks packs;
-		Require(BuildAddon("tools/pack/examples/low-g-suit.json", "assets/gasp_combat/combat.mmdb",
+		Require(BuildAddon("tools/pack/examples/suit-movement.json", "assets/gasp_combat/combat.mmdb",
 			dir / "suit.ozzpack", error), error);
 		auto report = packs.Load(dir, base, combat);
 		Require(report.loaded.size() == 1 && report.warnings.empty() && packs.HasConditions() &&
 			!packs.NeedsEquipment() && !packs.HasSexOverrides(), "unnecessary actor probes");
 		PackState state{ Audience::Female, true, false, true };
 		const auto suit = packs.Select(state);
-		Require(suit.holstered && suit.holstered->Bindings()[walk].provider == "demo_low_g_suit" && !suit.combat,
+		Require(suit.holstered && suit.holstered->Bindings()[walk].provider == "suitmovement" &&
+			suit.holstered->Bindings()[run].provider == "suitmovement" && !suit.combat,
 			"conditional sample did not load");
 		state.weaponDrawn = true;
 		Require(!packs.Select(state).holstered, "draw predicate ignored");
@@ -171,7 +172,9 @@ namespace
 		state.spacesuit = true;
 		Require(packs.Select(state) == suit, "repeat state rebuilt bank");
 		const auto invalid = dir / "invalid.ozzpack";
-		Malformed(dir / "suit.ozzpack", invalid, sizeof(AddonHeader) + offsetof(AddonConditions, lowGravity), 42);
+		const auto firstSet = sizeof(AddonHeader) + sizeof(std::uint32_t);
+		Malformed(dir / "suit.ozzpack", invalid,
+			firstSet + offsetof(AddonSetHeader, when) + offsetof(AddonConditions, lowGravity), 42);
 		AnimPack rejected;
 		Require(!rejected.Load(invalid, error), "bad condition with valid checksum accepted");
 		fs::remove(invalid);
@@ -182,26 +185,31 @@ namespace
 			R"({"lowGravity":false,"lowGravity":true})", R"({"equippedWeapon":"01001234"})",
 			R"({"equippedWeapon":"../Test.esm:1"})", R"({"equippedWeapon":"Test.esm:FFFFFFF"})",
 			R"({"equippedWeapon":"Test.esm:000000"})", R"({"equippedWeapon":"Test.esm:12junk"})" }) {
-			build("suit.ozzpack", std::string(R"({"version":2,"id":"bad","when":)") + bad +
-				R"(,"overrides":{"walk.forward":"M_Relaxed_Walk_Loop_F"}})", false);
+			build("suit.ozzpack", std::string(R"({"id":"bad","sets":[{"when":)") + bad +
+				R"(,"overrides":{"walk.forward":"M_Relaxed_Walk_Loop_F"}}]})", false);
 		}
-		build("suit.ozzpack", R"({"version":1,"id":"bad","when":{"spacesuit":true},
-			"overrides":{"walk.forward":"M_Relaxed_Walk_Loop_F"}})", false);
-		build("base.ozzpack", R"({"version":1,"id":"common","priority":10,
-			"overrides":{"walk.forward":"M_Relaxed_Walk_Loop_F","run.forward":"M_Relaxed_Run_Loop_F"}})");
-		build("weak.ozzpack", R"({"version":2,"id":"weak","priority":5,"sex":"female",
-			"when":{"lowGravity":true,"spacesuit":true},"overrides":{"run.forward":"M_Relaxed_Run_Loop_F"}})");
-		build("normal.ozzpack", R"({"version":2,"id":"normal","priority":10,"sex":"female",
-			"when":{"lowGravity":false,"spacesuit":false},"overrides":{"run.forward":"M_Relaxed_Run_Slope_down_Loop_F"}})");
-		build("any.ozzpack", R"({"version":2,"id":"any","when":{"equippedWeapon":"any"},
-			"overrides":{"combat.walk.forward":"M_Relaxed_Walk_Loop_F"}})");
-		build("none.ozzpack", R"({"version":2,"id":"empty","when":{"equippedWeapon":"none"},
-			"overrides":{"combat.walk.forward":"M_Relaxed_Walk_Loop_F"}})");
-		build("exact.ozzpack", R"({"version":2,"id":"specific","when":{"equippedWeapon":"Test.ESM:001234"},
-			"overrides":{"combat.walk.forward":"M_Relaxed_Walk_Slope_up_Loop_F"}})");
-		build("combo.ozzpack", R"({"version":2,"id":"combo","sex":"male",
-			"when":{"weaponDrawn":true,"equippedWeapon":"Test.esm:1234","spacesuit":true},
-			"overrides":{"combat.walk.forward":"M_Relaxed_Walk_Loop_F"}})");
+		for (int badVer : { 0, 2, 3, 4, 5 }) {
+			build("suit.ozzpack", R"({"version":)" + std::to_string(badVer) +
+				R"(,"id":"bad","sets":[{"overrides":{"walk.forward":"M_Relaxed_Walk_Loop_F"}}]})", false);
+		}
+		build("suit.ozzpack", R"({"id":"bad","overrides":{"walk.forward":"M_Relaxed_Walk_Loop_F"}})", false);
+		build("suit.ozzpack", R"({"id":"low_g_suit","priority":10,"sets":[
+			{"when":{"spacesuit":true,"lowGravity":true,"weaponDrawn":false},
+			"overrides":{"walk.forward":"M_Relaxed_Walk_Slope_up_Loop_F"}}]})");
+		build("base.ozzpack", R"({"version":1,"id":"common","priority":10,"default":{
+			"walk.forward":"M_Relaxed_Walk_Loop_F","run.forward":"M_Relaxed_Run_Loop_F"}})");
+		build("weak.ozzpack", R"({"id":"weak","priority":5,"sex":"female","sets":[
+			{"when":{"lowGravity":true,"spacesuit":true},"overrides":{"run.forward":"M_Relaxed_Run_Loop_F"}}]})");
+		build("normal.ozzpack", R"({"id":"normal","priority":10,"sex":"female","sets":[
+			{"when":{"lowGravity":false,"spacesuit":false},"overrides":{"run.forward":"M_Relaxed_Run_Slope_down_Loop_F"}}]})");
+		build("any.ozzpack", R"({"id":"any","sets":[{"when":{"equippedWeapon":"any"},
+			"overrides":{"combat.walk.forward":"M_Relaxed_Walk_Loop_F"}}]})");
+		build("none.ozzpack", R"({"id":"empty","unarmed":{"combat.walk.forward":"M_Relaxed_Walk_Loop_F"}})");
+		build("exact.ozzpack", R"({"id":"specific","sets":[{"when":{"equippedWeapon":"Test.ESM:001234"},
+			"overrides":{"combat.walk.forward":"M_Relaxed_Walk_Slope_up_Loop_F"}}]})");
+		build("combo.ozzpack", R"({"id":"combo","sex":"male","sets":[
+			{"when":{"weaponDrawn":true,"equippedWeapon":"Test.esm:1234","spacesuit":true},
+			"overrides":{"combat.walk.forward":"M_Relaxed_Walk_Loop_F"}}]})");
 		report = packs.Load(dir, base, combat);
 		Require(report.loaded.size() == 6 && report.warnings.size() == 2, "unavailable files should skip exact matches");
 		report = packs.Load(dir, base, combat, [](std::string_view file, std::uint32_t local) {
@@ -209,7 +217,7 @@ namespace
 		});
 		Require(report.loaded.size() == 8 && report.warnings.empty() && packs.NeedsEquipment() && packs.HasSexOverrides(),
 			"conditional mix failed to resolve");
-		Require(packs.Select(state).holstered->Bindings()[walk].provider == "demo_low_g_suit" &&
+		Require(packs.Select(state).holstered->Bindings()[walk].provider == "low_g_suit" &&
 			packs.Select(state).holstered->Bindings()[run].provider == "common" && !packs.Select(state).combat,
 			"unconditional fallback, condition priority or unknown equipment failed");
 		state.spacesuit = false;
@@ -235,13 +243,13 @@ namespace
 		check(0x47001234, "specific");
 		state.weapon = kUnknownWeapon;
 		Require(!packs.Select(state).combat, "lost equipment signal kept previous override");
-		Require(!packs.NeedsWeaponType(), "legacy rules enabled category reads");
+		Require(!packs.NeedsWeaponType(), "rules without weaponType enabled category reads");
 		Require(BuildAddon("tools/pack/examples/pistol-walk.json", "assets/gasp_holstered/holstered.mmdb",
 			dir / "pistol.ozzpack", error), error);
 		for (const std::string name : { "rifle", "melee", "shotgun", "heavy" }) {
-			build((name + ".ozzpack").c_str(), R"({"version":2,"id":"class_)" + name +
-				R"(","when":{"weaponType":")" + name + R"("},"overrides":{
-				"combat.walk.forward":"M_Relaxed_Walk_Loop_F","combat.run.forward":"M_Relaxed_Run_Loop_F"}})");
+			build((name + ".ozzpack").c_str(), R"({"id":"class_)" + name +
+				R"(","sets":[{"when":{"weaponType":")" + name + R"("},"overrides":{
+				"combat.walk.forward":"M_Relaxed_Walk_Loop_F","combat.run.forward":"M_Relaxed_Run_Loop_F"}}]})");
 		}
 		report = packs.Load(dir, base, combat, [](std::string_view, std::uint32_t) { return 0x47001234u; });
 		Require(report.warnings.empty() && packs.NeedsWeaponType() && packs.NeedsEquipment(), "type packs failed");
@@ -271,7 +279,7 @@ namespace
 		check(0x02000001, "any");
 		check(0x47001234, "specific");
 		std::cout << "Category packs: keyword mapping, transitions, ambiguous tags and per-slot priority matched\n";
-		std::cout << "Conditional packs: suit, gravity, draw, equipment, mixed versions, fallback and reset matched\n";
+		std::cout << "Conditional packs: suit, gravity, draw, equipment, fallback and reset matched\n";
 	}
 
 	void CheckMultipleSets(const ResolvedBank& base, const ResolvedBank& combat, const fs::path& dir)
@@ -315,16 +323,16 @@ namespace
 			Require(ok == expected && (ok || !error.empty()), "unexpected multi-set compiler result: " + error);
 		};
 		for (const char* bad : {
-			R"({"version":3,"id":"bad","sets":[]})",
-			R"({"version":3,"id":"bad","sets":[{"overrides":{}}]})",
-			R"({"version":3,"id":"bad","sets":[{"overrides":{"walk.forward":"a","walk.forward":"M_Relaxed_Walk_Loop_F"}}]})",
-			R"({"version":3,"id":"bad","sets":[{"overrides":{"run.forward":"M_Relaxed_Run_Loop_F"}},
+			R"({"id":"bad","sets":[]})",
+			R"({"id":"bad","sets":[{"overrides":{}}]})",
+			R"({"id":"bad","sets":[{"overrides":{"walk.forward":"a","walk.forward":"M_Relaxed_Walk_Loop_F"}}]})",
+			R"({"id":"bad","sets":[{"overrides":{"run.forward":"M_Relaxed_Run_Loop_F"}},
 				{"when":{"weaponType":"bogus"},"overrides":{"walk.forward":"M_Relaxed_Walk_Loop_F"}}]})",
-			R"({"version":3,"id":"bad","sets":[{"overrides":{"walk.forward":"M_Relaxed_Walk_Loop_F"},"typo":1}]})" })
+			R"({"id":"bad","sets":[{"overrides":{"walk.forward":"M_Relaxed_Walk_Loop_F"},"typo":1}]})" })
 			build(example, bad, false);
 
 		const auto mixed = dir / "mixed.ozzpack";
-		build(mixed, R"({"version":3,"id":"layers","priority":20,"sex":"female","sets":[
+		build(mixed, R"({"version":1,"id":"layers","priority":20,"sex":"female","sets":[
 			{"when":{"spacesuit":true},"overrides":{"combat.walk.forward":"M_Relaxed_Walk_Slope_down_Loop_F"}},
 			{"when":{"weaponDrawn":true},"overrides":{"combat.walk.forward":"M_Relaxed_Walk_Loop_F"}},
 			{"when":{"weaponType":"rifle","spacesuit":true},"overrides":{"combat.walk.forward":"M_Relaxed_Walk_Loop_F"}},
@@ -385,14 +393,14 @@ namespace
 		Require(version() == 1 && decoded.id == "femalewalk" && decoded.sets.front().rule.audience == Audience::Female &&
 			decoded.sets.front().rule.priority == 0, "single female shortcut or default priority failed");
 		build(R"({"id":"Walk","priority":7,"rifle":{"combat.walk.forward":"M_Relaxed_Walk_Loop_F"}})");
-		Require(version() == 2 && decoded.sets.front().weaponType == WeaponType::Rifle &&
+		Require(version() == 1 && decoded.sets.front().weaponType == WeaponType::Rifle &&
 			decoded.sets.front().rule.priority == 7, "single conditional shortcut failed");
 		build(R"({"id":"Mixed","priority":3,"male":{"walk.forward":"M_Relaxed_Walk_Loop_F"},
 			"lowGravity":{"walk.forward":"M_Relaxed_Walk_Loop_F"},"weaponDrawn":{"walk.forward":"M_Relaxed_Walk_Loop_F"},
 			"holstered":{"walk.forward":"M_Relaxed_Walk_Loop_F"},"unarmed":{"walk.forward":"M_Relaxed_Walk_Loop_F"},
 			"shotgun":{"walk.forward":"M_Relaxed_Walk_Loop_F"},"heavy":{"walk.forward":"M_Relaxed_Walk_Loop_F"},
 			"sets":[{"when":{"sex":"female"},"priority":9,"overrides":{"walk.forward":"M_Relaxed_Walk_Loop_F"}}]})");
-		Require(version() == 3 && decoded.sets.size() == 8 && decoded.slots.size() == 1 &&
+		Require(version() == 1 && decoded.sets.size() == 8 && decoded.slots.size() == 1 &&
 			decoded.sets.front().rule.priority == 9 && decoded.sets.front().rule.audience == Audience::Female &&
 			decoded.sets[1].rule.audience == Audience::Male && decoded.sets[1].rule.priority == 3 &&
 			decoded.sets[2].weaponType == WeaponType::Shotgun && decoded.sets[3].weaponType == WeaponType::Heavy &&
@@ -625,7 +633,7 @@ namespace
 			const bool ok = BuildAddon(manifest, "assets/gasp_holstered/holstered.mmdb", dir / filename, error);
 			Require(ok == expected, "unexpected surface compiler result: " + error);
 		};
-		build("bad.ozzpack", R"({"version":3,"id":"bad","sets":[{"when":{"surface":"Test.Lane"},
+		build("bad.ozzpack", R"({"version":2,"id":"bad","sets":[{"when":{"surface":"Test.Lane"},
 			"overrides":{"walk.forward":"M_Relaxed_Walk_Loop_F"}}]})", false);
 		build("bad.ozzpack", R"({"id":"bad","sets":[{"when":{"surface":"../invalid"},
 			"overrides":{"walk.forward":"M_Relaxed_Walk_Loop_F"}}]})", false);
@@ -633,10 +641,10 @@ namespace
 			"overrides":{"walk.forward":"M_Relaxed_Walk_Slope_up_Loop_F"}},
 			{"when":{"surface":"dynamicmud.deep","spacesuit":true},
 			"overrides":{"run.forward":"M_Relaxed_Run_Slope_up_Loop_F"}}]})");
-		build("sand.ozzpack", R"({"version":5,"id":"sand","sets":[{"when":{"surface":"Sand.Dune"},
+		build("sand.ozzpack", R"({"version":1,"id":"sand","sets":[{"when":{"surface":"Sand.Dune"},
 			"overrides":{"walk.forward":"M_Relaxed_Walk_Slope_down_Loop_F"}}]})");
 		build("common.ozzpack", R"({"version":1,"id":"common",
-			"overrides":{"walk.forward":"M_Relaxed_Walk_Loop_F"}})");
+			"default":{"walk.forward":"M_Relaxed_Walk_Loop_F"}})");
 
 		AnimPacks packs;
 		const auto report = packs.Load(dir, base, combat);
@@ -669,11 +677,12 @@ namespace
 		Require(packs.Select(unknown).holstered == ordinary, "unknown surface did not fall back");
 
 		const auto bad = dir / "bad.ozzpack";
-		Malformed(dir / "mud.ozzpack", bad, sizeof(AddonHeader) + sizeof(std::uint32_t) + sizeof(AddonSetHeader), UINT32_MAX);
+		Malformed(dir / "mud.ozzpack", bad,
+			sizeof(AddonHeader) + sizeof(std::uint32_t) + offsetof(AddonSetHeader, surface), UINT32_MAX);
 		AnimPack rejected;
-		Require(!rejected.Load(bad, error), "corrupt v5 surface selector accepted");
-		Malformed(dir / "mud.ozzpack", bad, offsetof(AddonHeader, version), 4);
-		Require(!rejected.Load(bad, error), "retired v4 layout must fail closed");
+		Require(!rejected.Load(bad, error), "corrupt surface selector accepted");
+		Malformed(dir / "mud.ozzpack", bad, offsetof(AddonHeader, version), 2);
+		Require(!rejected.Load(bad, error), "unsupported OSFA version must fail closed");
 	}
 
 	void CheckExternal(const ResolvedBank& base, const ResolvedBank& combat, fs::path dir)
@@ -712,13 +721,13 @@ namespace
 			Require(ok == expected && (ok || !error.empty()), "unexpected compiler result: " + error);
 		};
 
-		Require(BuildAddon("tools/pack/examples/female-walk.json", "assets/gasp_combat/combat.mmdb",
+		Require(BuildAddon("tools/pack/examples/simple-female-walk.json", "assets/gasp_combat/combat.mmdb",
 			dir / "z.ozzpack", error), error);
 		report = packs.Load(dir, base, combat);
 		Require(report.loaded.size() == 1 && report.warnings.empty() && packs.HasSexOverrides() &&
 			!packs.Find(h, unknown) && !packs.Find(h, male) && !packs.Find(c, female), "female pack leaked");
 		auto* first = packs.Find(h, female);
-		Require(first && first->Bindings()[walk].provider == "demo_female_walk" &&
+		Require(first && first->Bindings()[walk].provider == "femalewalk" &&
 			first->Clips().animations[run] == base.Clips().animations[run] &&
 			first->Database().clips[walk].frameCount == combat.Database().clips[strafe].frameCount,
 			"external partial replacement or fallback failed");
@@ -739,38 +748,40 @@ namespace
 		sample.output = ozz::make_span(b);
 		Require(sample.Run() && !std::memcmp(a.data(), b.data(), a.size() * sizeof(a[0])), "external pose changed");
 
-		build("a.ozzpack", R"({"version":1,"id":"common","priority":10,"sex":"universal","overrides":{
+		build("a.ozzpack", R"({"version":1,"id":"common","priority":0,"default":{
 			"walk.forward":"M_Relaxed_Walk_Loop_F","run.forward":"M_Relaxed_Run_Loop_F",
 			"combat.walk.forward":"M_Relaxed_Walk_Loop_F"}})");
-		build("b.ozzpack", R"({"version":1,"id":"men","priority":20,"sex":"male","overrides":{
+		build("b.ozzpack", R"({"id":"men","priority":20,"male":{
 			"walk.forward":"M_Relaxed_Walk_Slope_up_Loop_F","idle.standing":"M_Relaxed_Stand_Idle_Loop"}})");
-		build("c.ozzpack", R"({"version":1,"id":"weak","priority":1,"sex":"female","overrides":{
+		build("c.ozzpack", R"({"id":"weak","priority":-1,"female":{
 			"run.forward":"M_Relaxed_Run_Slope_down_Loop_F"}})");
-		build("d.ozzpack", R"({"version":1,"id":"alpha","priority":20,"sex":"male","overrides":{
+		build("d.ozzpack", R"({"id":"alpha","priority":20,"male":{
 			"idle.standing":"M_Relaxed_Stand_Idle_Loop"}})");
 		// Failed edits must not replace a previous working file.
 		for (const char* bad : {
-			R"({"version":1,"id":"trial","sex":"other","overrides":{"walk.forward":"M_Relaxed_Walk_Loop_F"}})",
-			R"({"version":1,"id":"trial","overrides":{"walk.forward":"Missing"}})",
-			R"({"version":1,"id":"trial","overrides":{"walk.invalid":"M_Relaxed_Walk_Loop_F"}})",
-			R"({"version":1,"id":"trial","overrides":{"walk.forward":"M_Relaxed_Walk_Start_F_Lfoot"}})",
-			R"({"version":1,"id":"trial","overrides":{"walk.forward":"a","walk.forward":"M_Relaxed_Walk_Loop_F"}})" })
+			R"({"id":"trial","sex":"other","default":{"walk.forward":"M_Relaxed_Walk_Loop_F"}})",
+			R"({"id":"trial","default":{"walk.forward":"Missing"}})",
+			R"({"id":"trial","default":{"walk.invalid":"M_Relaxed_Walk_Loop_F"}})",
+			R"({"id":"trial","default":{"walk.forward":"M_Relaxed_Walk_Start_F_Lfoot"}})",
+			R"({"id":"trial","default":{"walk.forward":"a","walk.forward":"M_Relaxed_Walk_Loop_F"}})" })
 			build("a.ozzpack", bad, false);
 		std::ofstream(dir / "truncated.ozzpack") << "bad";
 		fs::copy_file(dir / "z.ozzpack", dir / "corrupt.ozzpack");
 		std::ofstream(dir / "corrupt.ozzpack", std::ios::app) << "bad";
 		// A correct checksum cannot make malformed features or a bad audience valid.
 		const auto validPath = dir / "z.ozzpack";
-		Malformed(validPath, dir / "bad-sex.ozzpack", offsetof(AddonHeader, audience), 42);
-		Malformed(validPath, dir / "nan.ozzpack", sizeof(AddonHeader) + sizeof(AddonClip), 0x7fc00000);
-		Malformed(validPath, dir / "range.ozzpack", sizeof(AddonHeader) + offsetof(AddonClip, frameCount), UINT32_MAX);
+		const auto setOffset = sizeof(AddonHeader) + sizeof(std::uint32_t);
+		const auto clipOffset = setOffset + sizeof(AddonSetHeader) + sizeof(std::uint32_t);
+		Malformed(validPath, dir / "bad-sex.ozzpack", setOffset + offsetof(AddonSetHeader, audience), 42);
+		Malformed(validPath, dir / "nan.ozzpack", clipOffset + sizeof(AddonClip), 0x7fc00000);
+		Malformed(validPath, dir / "range.ozzpack", clipOffset + offsetof(AddonClip, frameCount), UINT32_MAX);
 		report = packs.Load(dir, base, combat);
 		Require(report.loaded.size() == 5 && report.warnings.size() == 5, "bad packs affected valid neighbors");
 		const auto* universal = packs.Find(h, unknown);
 		const auto* women = packs.Find(h, female);
 		const auto* men = packs.Find(h, male);
 		Require(universal && women && men && universal->Bindings()[walk].provider == "common" &&
-			women->Bindings()[walk].provider == "demo_female_walk" && men->Bindings()[walk].provider == "men" &&
+			women->Bindings()[walk].provider == "femalewalk" && men->Bindings()[walk].provider == "men" &&
 			men->Bindings()[idle].provider == "alpha" && women->Bindings()[idle].provider == "base" &&
 			women->Bindings()[run].provider == "common" && women->Clips().animations[run] == men->Clips().animations[run],
 			"priority, sex, alphabetical tie or shared fallback mismatch");

@@ -37,7 +37,6 @@ namespace OSF::Locomotion::Animation
 		}
 	};
 
-	// OSFA v2 inserts this fixed-size record immediately after the v1 header.
 	enum class ConditionTest : std::uint32_t { Ignore, No, Yes };
 	struct AddonConditions
 	{
@@ -48,20 +47,18 @@ namespace OSF::Locomotion::Animation
 	};
 	static_assert(sizeof(AddonConditions) == 280);
 
-	// OSFA v1, little-endian. Header, one record per slot, consecutive MMDB v3
-	// frames in record order, then one Ozz archive with the same clip order.
+	// OSFA v1, little-endian: header, set count, per-set header + clip indices,
+	// slot/clip table, consecutive MMDB v1 frames, then one Ozz archive.
 	struct AddonHeader
 	{
 		std::uint64_t checksum = 0;  // All following bytes.
 		char magic[4] = { 'O', 'S', 'F', 'A' };
 		std::uint32_t version = 1;
-		Audience audience = Audience::Universal;
-		std::int32_t priority = 0;
 		std::uint32_t count = 0;
 		std::uint32_t frames = 0;
 		char id[64]{};
 	};
-	static_assert(sizeof(AddonHeader) == 96);
+	static_assert(sizeof(AddonHeader) == 88);
 
 	struct AddonClip
 	{
@@ -75,8 +72,6 @@ namespace OSF::Locomotion::Animation
 	};
 	static_assert(sizeof(AddonClip) == 148);
 
-	// OSFA v3 adds a set count and one header followed by count uint32
-	// clip indices per set. All sets reference the same slot/clip table.
 	inline constexpr std::uint32_t kMaxAddonSets = 128;
 	inline constexpr std::uint32_t kMaxAddonClips = 4096;  // ReadClipArchive limit
 	struct AddonSetHeader
@@ -84,16 +79,14 @@ namespace OSF::Locomotion::Animation
 		Audience audience{};
 		std::int32_t priority = 0;
 		AddonConditions when{};
+		SurfaceKey surface{};  // Empty for no surface constraint.
 		std::uint32_t count = 0;
 	};
-	static_assert(sizeof(AddonSetHeader) == 292);
+	static_assert(sizeof(AddonSetHeader) == 356);
 
-	// OSFA v5 stores a 64-byte surface selector after each v3 set header.
-	// Empty selectors have no surface constraint.
 	struct AnimSet
 	{
 		AddonSetHeader rule;
-		SurfaceKey surface;
 		std::vector<std::uint32_t> indices;
 		WeaponType weaponType{};
 		std::uint32_t weaponID = kUnknownWeapon;
