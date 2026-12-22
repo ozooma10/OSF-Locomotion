@@ -31,6 +31,8 @@ namespace OSF::Locomotion::Animation
 		static constexpr float kMaxGroundedBodyLiftM = 0.10f;  // Keeps the feet near the floor.
 		static constexpr float kMaxAirborneBodyLiftM = 0.40f;
 		static constexpr float kBodyLiftSec = 0.06f;
+		static constexpr float kEyeStepNoiseM = 0.004f;
+		static constexpr float kMaxEyeLeadM = 0.05f;
 
 		// World axes, relative to the actor root.
 		struct Pose
@@ -49,6 +51,16 @@ namespace OSF::Locomotion::Animation
 		};
 
 		void Reset() noexcept { *this = {}; }
+
+		// The camera is read before it moves for the frame being drawn. Starts and stops shift it against the
+		// root by centimetres a frame, so carry the last step on. Steady travel only has noise.
+		[[nodiscard]] static Vec3 LeadEye(const Vec3& last, const Vec3& eye) noexcept
+		{
+			const Vec3  step{ eye.x - last.x, eye.y - last.y, 0.0f };
+			const float length = RigMath::LengthXY(step);
+			if (!(length > kEyeStepNoiseM)) return eye;
+			return eye + step * (std::min(length - kEyeStepNoiseM, kMaxEyeLeadM) / length);
+		}
 
 		[[nodiscard]] Edit Place(const Pose& pose, const Vec3& eye, float yawRad, bool airborne, float deltaTime) noexcept
 		{

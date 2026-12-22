@@ -50,6 +50,7 @@ namespace OSF::Locomotion::Animation::FirstPersonBody
 
 		std::mutex    g_lock;  // Guards everything below. Never held across an engine call.
 		View          g_view{};
+		RigMath::Vec3 g_sampledEye{};
 		Bones         g_bones{};
 		BodyPlacement g_placement{};
 		std::uint64_t g_lastComposeNs = 0;
@@ -178,7 +179,9 @@ namespace OSF::Locomotion::Animation::FirstPersonBody
 			const auto& eye = camera->cameraRoot->world.translate;
 			const auto& feet = root->world.translate;
 			std::scoped_lock lock{ g_lock };
-			g_view = { .eye = { eye.x - feet.x, eye.y - feet.y, eye.z - feet.z }, .yaw = player->data.angle.z, .valid = true };
+			const RigMath::Vec3 sampled{ eye.x - feet.x, eye.y - feet.y, eye.z - feet.z };
+			const auto last = std::exchange(g_sampledEye, sampled);
+			g_view = { .eye = g_view.valid ? BodyPlacement::LeadEye(last, sampled) : sampled, .yaw = player->data.angle.z, .valid = true };
 		}
 		g_inFirstPerson = true;
 

@@ -2770,6 +2770,15 @@ namespace
 			Check(maxFeet - minFeet < 0.03f, "The spine takes the bob instead of the feet");
 		}
 		{
+			const Vec3 still{ 0.0f, -0.205f, 1.67f };
+			const auto noisy = BodyPlacement::LeadEye(still, { 0.002f, -0.206f, 1.672f });
+			Check(Near(noisy.x, 0.002f, 1e-6f) && Near(noisy.y, -0.206f, 1e-6f), "Camera noise is not amplified");
+			const auto starting = BodyPlacement::LeadEye({ 0.0f, -0.05f, 1.67f }, { 0.0f, -0.08f, 1.68f });
+			Check(Near(starting.y, -0.106f, 1e-4f) && Near(starting.z, 1.68f, 1e-6f), "The camera's shift on a start is carried one frame");
+			const auto jump = BodyPlacement::LeadEye(still, { 3.0f, 0.0f, 1.67f });
+			Check(Near(jump.x, 3.0f + BodyPlacement::kMaxEyeLeadM, 1e-3f), "The carried shift is bounded");
+		}
+		{
 			// Starting to run throws the neck 12 cm back and 5 cm down in a tenth of a second.
 			BodyPlacement placement;
 			float maxNeck = 0.0f;
