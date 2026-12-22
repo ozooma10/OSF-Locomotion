@@ -233,6 +233,7 @@ def retarget_loop(
     stance_out: float = 0.0,
     smooth: float = 0.0,
     sway: float = 1.0,
+    torso: float = 1.0,
     planted: Optional[RetargetedClip] = None,
 ) -> RetargetedClip:
     """Build a seamless loop. `speed` (m/s) is reached with `cadence` first, then stride length.
@@ -240,6 +241,7 @@ def retarget_loop(
     `arms_out` (degrees) clears Starfield's wider hips. `arm_swing` scales motion about the mean arm pose.
     `stance_out` (metres) widens each foot for Starfield's hips. `smooth` is a filter width in frames.
     `sway` scales all motion about the mean pose, for calmer idles.
+    `torso` scales hip and chest rotation about their mean pose. The arms follow the chest and the head stays put.
     `planted` supplies stationary feet, so an idle shares its stance with the clips around it.
     """
     a, b = window
@@ -307,6 +309,13 @@ def retarget_loop(
         for n, sign in (("LeftFoot", -1.0), ("RightFoot", 1.0)):
             contacts[n] = _contacts(points[n], speed, fps)
             points[n] = [(p[0] + sign * stance_out, p[1], p[2]) for p in _seat(points[n], contacts[n])]
+    if torso != 1.0:
+        wide = deltas["Spine1"]
+        deltas.update({n: _damp(deltas[n], torso) for n in ("Hips", "Spine", "Spine1")})
+        carry = [q_mul(c, q_conj(w)) for c, w in zip(deltas["Spine1"], wide)]
+        for _, side, _ in SIDES:
+            for n in (f"{side}Shoulder", f"{side}Arm", f"{side}ForeArm", f"{side}Hand"):
+                deltas[n] = [q_norm(q_mul(c, q)) for c, q in zip(carry, deltas[n])]
     chest = deltas["Spine1"]
     for _, side, sign in SIDES:
         out = q_axis_angle((0.0, 1.0, 0.0), -sign * math.radians(arms_out))
@@ -438,10 +447,10 @@ def build_loops(source: Path, rig: StarfieldRig, idle: RetargetedClip, fingers: 
 
     return {
         # Slow weight shifts, toned down from a deliberate sway. The longer waiting takes include gestures.
-        "idle.standing": loop("A02_Sway", (9, 312), "ACCAD_F1_Idle", planted=idle, smooth=3.0, sway=0.3, arms_out=5.0),
+        "idle.standing": loop("A02_Sway", (9, 312), "ACCAD_F1_Idle", planted=idle, smooth=3.0, sway=0.15, arms_out=5.0),
         # Four strides. She walks at 1.1 m/s, so raise the cadence to a brisk 126 steps a minute.
         "walk.forward": loop("B03_Walk1", (25, 175), "ACCAD_F1_Walk", speed=1.69, cadence=1.30, arms_out=3.0),
-        # The only steady run is one stride near sprint pace. Calm the arms to suit a jog.
+        # The only steady run is one stride near sprint pace. Calm the torso twist and arms to suit a jog.
         "run.forward": loop("C03_Run", (11, 33), "ACCAD_F1_Run", speed=3.83, cadence=0.95, symmetric=True,
-                            stance_out=0.025, arms_out=-8.0, arm_swing=0.75),
+                            stance_out=0.025, arms_out=-14.0, arm_swing=0.65, torso=0.45),
     }

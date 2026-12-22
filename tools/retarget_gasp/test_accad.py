@@ -77,6 +77,25 @@ class LoopTests(unittest.TestCase):
             for side in "LR":
                 self.assertLess(frame[ix[f"{side}_Wrist"]][2], frame[ix["C_Hips"]][2])
 
+    def test_run_twist_and_idle_sway_stay_calm(self):
+        ix = self.rig.name_to_idx
+        parents = [b.parent for b in self.rig.bones]
+
+        def across(clip, left, right):
+            """Heading and side tilt, in degrees, of the line between two bones in each frame."""
+            out = []
+            for pos, rot in zip(clip.sf_local_pos, clip.sf_local_rot):
+                world = compute_fk(parents, pos, rot)[0]
+                x, y, z = (b - a for a, b in zip(world[ix[left]], world[ix[right]]))
+                out.append((math.degrees(math.atan2(y, x)), math.degrees(math.atan2(z, math.hypot(x, y)))))
+            return out
+
+        run, idle = self.loops["run.forward"], self.loops["idle.standing"]
+        twist = [c[0] - h[0] for c, h in zip(across(run, "L_Biceps", "R_Biceps"), across(run, "L_Thigh", "R_Thigh"))]
+        tilt = [h[1] for h in across(idle, "L_Thigh", "R_Thigh")]
+        self.assertLess(max(twist) - min(twist), 45.0)
+        self.assertLess(max(tilt) - min(tilt), 4.5)
+
 
 if __name__ == "__main__":
     unittest.main()
