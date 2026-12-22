@@ -1,12 +1,12 @@
-[center][size=5][b]OSF Locomotion[/b][/size]
-[size=4]Third-person movement overhaul for Starfield[/size][/center]
+[center][img]https://staticdelivery.nexusmods.com/mods/4187/images/19134/19134-1797321130-1058699115.png[/img][/center]
 
 OSF Locomotion replaces how your character moves in third person. It uses motion matching to pick the animation that best fits your speed, direction and foot placement, so starts, stops and turns flow together.
 
+All animations are included. No other OSF mods are required.
+
 [center][youtube]VIDEO_ID[/youtube][/center]
 
-[size=4][b][color=#ff917e]What it changes[/color][/b][/size]
-
+[center][img]https://staticdelivery.nexusmods.com/mods/4187/images/19134/19134-1797321131-1313195519.png[/img][/center]
 [list]
 [*][b]360 movement[/b] - Your character faces the way they run, including toward the camera. This also works with a lowered weapon.[/*]
 [*][b]Starts, stops and pivots[/b] - Your character plants a foot to change direction and takes braking steps when you let go.[/*]
@@ -19,18 +19,17 @@ OSF Locomotion replaces how your character moves in third person. It uses motion
 
 You can turn each feature off separately. Only your character is affected, not NPCs.
 
-[size=4][b][color=#ff917e]Requirements[/color][/b][/size]
+[center][img]https://staticdelivery.nexusmods.com/mods/4187/images/19134/19134-1797321132-1730100244.png[/img][/center]
 
+[b]Requirements[/b]
 [list]
 [*][url=https://www.nexusmods.com/starfield/mods/106]Starfield Script Extender (SFSE)[/url][/*]
 [*][url=https://www.nexusmods.com/starfield/mods/3256]Address Library for SFSE Plugins[/url][/*]
 [*]Optional: [url=https://www.nexusmods.com/starfield/mods/18326]OSF Settings[/url] for the in-game settings menu[/*]
 [/list]
-
 Tested on Starfield 1.16.244.0 (Steam).
 
-[size=4][b][color=#ff917e]Install[/color][/b][/size]
-
+[b]Install[/b]
 [list=1]
 [*]Install the main file with your mod manager, or copy its [font=Courier New]SFSE[/font] folder into [font=Courier New]Starfield\Data[/font].[/*]
 [*]Launch through SFSE.[/*]
@@ -38,7 +37,9 @@ Tested on Starfield 1.16.244.0 (Steam).
 
 Safe to install, update or uninstall mid-save.
 
-[size=4][b][color=#ff917e]Settings[/color][/b][/size]
+[b]Updating from an older version?[/b] Replace all the files, including the INI, then choose your movement style again. Some old INI names, such as [font=Courier New]Responsive[/font], no longer work.
+
+[center][img]https://staticdelivery.nexusmods.com/mods/4187/images/19134/19134-1797321132-2118371573.png[/img][/center]
 
 With OSF Settings, open [b]Mod Settings -> OSF Locomotion[/b] in game. Without it, edit [font=Courier New]Data\SFSE\Plugins\OSF Locomotion.ini[/font] before launch. Menu settings take priority over the INI.
 
@@ -61,15 +62,13 @@ With OSF Settings, open [b]Mod Settings -> OSF Locomotion[/b] in game. Without i
 
 [b]Show advanced tuning[/b] adds sliders for acceleration, stopping distance, turning, lean, arm spread and more. You can also bind keys to toggle the mod or cycle styles. Both are unbound by default.
 
-[size=4][b][color=#ff917e]Compatibility[/color][/b][/size]
-
+[center][img]https://staticdelivery.nexusmods.com/mods/4187/images/19134/19134-1797321132-1616721424.png[/img][/center]
 [list]
 [*][b][url=https://www.nexusmods.com/starfield/mods/18791]Stride[/url] and other 360 movement mods[/b] - Only one mod should control facing. To use theirs, turn off [b]360 movement[/b] here.[/*]
 [*][b][url=https://www.nexusmods.com/starfield/mods/17457]OSF Animation[/url][/b] - Works alongside it. Locomotion steps aside during scenes.[/*]
 [/list]
 
-[size=4][b][color=#ff917e]Known issues[/color][/b][/size]
-
+[b]Known issues[/b]
 [list]
 [*]Hands and helmets can clip through walls in tight spaces.[/*]
 [*]Feet may slide slightly when stopping at very low speeds.[/*]
@@ -79,8 +78,7 @@ With OSF Settings, open [b]Mod Settings -> OSF Locomotion[/b] in game. Without i
 
 [b]Reporting a bug?[/b] Please include that log, your game version, movement style and speed, any other movement or camera mods, and the steps to trigger it. A short clip helps a lot.
 
-[size=4][b][color=#ff917e]For mod authors[/color][/b][/size]
-
+[center][img]https://staticdelivery.nexusmods.com/mods/4187/images/19134/19134-1797321131-883127303.png[/img][/center]
 [list]
 [*][b]Animation packs[/b] - Replace single animations, or supply sets for specific suits, gravity, weapons and surfaces.[/*]
 [*][b]OSF Locomotion API[/b] - Lets SFSE plugins read movement state, control velocity and facing, and adjust the final pose.[/*]
@@ -88,10 +86,10 @@ With OSF Settings, open [b]Mod Settings -> OSF Locomotion[/b] in game. Without i
 
 [b]OSF Parkour[/b], shown at the end of the video, is a separate work-in-progress mod built on this API. It is not included in this download.
 
-[size=4][b][color=#ff917e]Credits[/color][/b][/size]
+[center][img]https://staticdelivery.nexusmods.com/mods/4187/images/19134/19134-1797321131-982815680.png[/img][/center]
 
 Animations adapted from [url=https://www.fab.com/listings/880e319a-a59e-4ed2-b268-b32dac7fa016]Epic Games' Game Animation Sample[/url] under the [url=https://www.fab.com/eula]Fab Standard License[/url]. Please do not extract, reuse or redistribute them separately.
 
-Thanks to the contributors behind SFSE, Address Library, CommonLibSF, commonlib-shared, ozz-animation, fastgltf and spdlog. The plugin code and tools use GPLv3 with a modding and linking exception.
+Thanks to the contributors behind SFSE, Address Library, CommonLibSF, commonlib-shared, ozz-animation, fastgltf and spdlog. The plugin code and tools use GPLv3 with a modding and linking exception. Third-party libraries keep their own licenses, listed in the included notices.
 
 Video music: 'Discovery' by [url=https://www.scottbuckley.com.au/library/discovery/]Scott Buckley[/url], released under [url=https://creativecommons.org/licenses/by/4.0/]CC-BY 4.0[/url]. Edited for length and mixed with gameplay audio.
