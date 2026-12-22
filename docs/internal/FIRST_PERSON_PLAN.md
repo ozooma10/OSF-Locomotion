@@ -56,7 +56,7 @@ Only bridge a verified first-person ↔ third-person transition. During that int
 
 ## Extend the OSF Locomotion API
 
-Extend [LocomotionAPI.h](../../include/OSF/LocomotionAPI.h), [CharacterBusCore.h](../../src/API/CharacterBusCore.h) and [CharacterBus.cpp](../../src/API/CharacterBus.cpp) together. Keep the existing pose stages, independent drives, leases and blackboard semantics intact. Give the new gameplay snapshot its own type and storage so a late compose cannot overwrite it.
+Version 1 requires an exact table size, so add these functions as a version 2 table and keep serving version 1 unchanged. Extend [LocomotionAPI.h](../../include/OSF/LocomotionAPI.h), [CharacterBusCore.h](../../src/API/CharacterBusCore.h) and [CharacterBus.cpp](../../src/API/CharacterBus.cpp) together. Keep the existing pose stages, independent drives, leases and blackboard semantics intact. Give the new gameplay snapshot its own type and storage so a late compose cannot overwrite it.
 
 | Proposed addition | Contract |
 | --- | --- |
