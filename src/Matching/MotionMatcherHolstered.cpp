@@ -625,7 +625,7 @@ namespace OSF::Locomotion::Matching
 			return true;
 		}
 
-		[[nodiscard]] bool ComputeHolsteredEntryWindow(
+		void ComputeHolsteredEntryWindow(
 			const MotionDatabase&                  db,
 			const ClipEntry&                       clip,
 			bool                                   isCurrent,
@@ -640,15 +640,12 @@ namespace OSF::Locomotion::Matching
 		{
 			MotionMatcher::EntryFrameWindow(clip, isCurrent && !selfStartRewind, w, outStart, outEnd, query.crispStops);
 			if (isCurrent) {
-				return true;
+				return;
 			}
 
 			// The late turn spends less time approaching its plant, then rotates through the push-off.
 			if (query.SprintPlant(clip) && clip.fps > 0.f) {
-				const float approach = clip.turnsAfterPlant ? 0.33f : 0.43f;
-				const float speed = std::clamp(query.smoothedSpeedXY / Movement::kSprintSpeedMps, 0.0f, 1.0f);
-				const float leadSec = g.sprintBrake ? std::lerp(0.15f, approach, speed) : approach;
-				const auto lead = static_cast<std::uint32_t>(std::round(clip.fps * leadSec));
+				const auto lead = static_cast<std::uint32_t>(std::round(clip.fps * (clip.turnsAfterPlant ? 0.33f : 0.43f)));
 				if (clip.apexFrame >= lead) {
 					const auto first = clip.apexFrame - lead;
 					if (first >= outStart && first < outEnd) {
@@ -673,15 +670,6 @@ namespace OSF::Locomotion::Matching
 				const std::uint32_t origEnd = outEnd;
 				StopDistanceMatcher::AdjustStopEntryWindowForDistance(
 					db, clip, query.predictedStopDistM, MotionMatcher::StopSettleFrame(clip), outStart, outEnd);
-				if (MotionMatcher::IsSpringRunStop(clip, query) && query.predictedStopTimeSec > 0.0f &&
-				    outEnd > outStart && clip.stopZeroSpeedFrame > 0u) {
-					const float remaining = query.predictedStopTimeSec * clip.fps;
-					const float zero = static_cast<float>(clip.stopZeroSpeedFrame);
-					const auto first = static_cast<std::uint32_t>(std::max(0.0f, zero - remaining * 1.18f - 0.25f));
-					const auto last = static_cast<std::uint32_t>(std::max(0.0f, zero - remaining * 0.88f + 1.0f));
-					outStart = std::clamp(first, outStart, outEnd - 1u);
-					outEnd = std::clamp(last + 1u, outStart + 1u, outEnd);
-				}
 				if (query.crispStops && clip.gait == ClipGait::kWalk && query.predictedStopTimeSec > 0.0f &&
 				    outEnd > outStart && clip.stopZeroSpeedFrame > 0u) {
 					const float brakeFrames = query.predictedStopTimeSec * clip.fps;
@@ -714,30 +702,17 @@ namespace OSF::Locomotion::Matching
 			if ((g.currentIsIdle || (curClipPtr && curClipPtr->isStop && curClipPtr->stopStyle == StopStyle::kForward)) &&
 			    clip.isStart && clip.turnDir == 0 && !query.inReversal && !query.strafeMode &&
 			    (clip.gait == ClipGait::kWalk || clip.gait == ClipGait::kRunStart) && outStart == 0u) {
-				if (clip.gait == ClipGait::kWalk && curClipPtr->walkLiftFrame &&
-				    g.curFrameU < curClipPtr->stopRecoveryFrame && clip.frameCount > 7) {
-					const bool leftPlant = (curClipPtr->walkSupport == 0) == (g.curFrameU < curClipPtr->walkLiftFrame);
-					const auto& step = db.frames[clip.startFrameIndex + 7];
-					if ((leftPlant ? step.contactL : step.contactR) < 0.42f) {
-						return false;
-					}
-				}
 				outEnd = 1u;
 			}
 			if (clip.RefacingStop() && db.frameRemainingYawCcw.size() == db.frames.size()) {
-				const bool pushedOff = query.stopFacing.SprintPivot() &&
-					query.stopFacing.approachSpeed < 0.f && clip.gait == ClipGait::kRunStop && clip.hasBakedEntryWindow;
-				if (pushedOff) {
-					outEnd = std::min(clip.frameCount, clip.entryEndFrame);
-				} else if ((query.stopFacing.fromTurn || query.crispStops) && clip.hasBakedEntryWindow) {
+				if ((query.stopFacing.fromTurn || query.crispStops) && clip.hasBakedEntryWindow) {
 					outEnd = std::min(outEnd, clip.entryEndFrame);
 				}
 				const auto* yaw = db.frameRemainingYawCcw.data() + clip.startFrameIndex;
 				const float minimum = 0.72f * std::abs(yaw[0]);
 				while (outEnd > 1 && std::abs(yaw[outEnd - 1]) < minimum) --outEnd;
-				if (outEnd) outStart = pushedOff ? outEnd - 1u : std::min(outStart, outEnd - 1u);
+				if (outEnd) outStart = std::min(outStart, outEnd - 1u);
 			}
-			return true;
 		}
 
 		[[nodiscard]] MotionMatcher::ClipScoreParams BuildHolsteredScoreParams(
@@ -1041,10 +1016,8 @@ namespace OSF::Locomotion::Matching
 			const bool isCurrent = (static_cast<std::int32_t>(c) == currentClip);
 			std::uint32_t startInclusive = 0u;
 			std::uint32_t endExclusive = 0u;
-			if (!ComputeHolsteredEntryWindow(db, clip, isCurrent, selfStartRewind, curClipPtr,
-			                                 query, qCtx, guards, w, startInclusive, endExclusive)) {
-				continue;
-			}
+			ComputeHolsteredEntryWindow(db, clip, isCurrent, selfStartRewind, curClipPtr,
+			                            query, qCtx, guards, w, startInclusive, endExclusive);
 
 			const ClipScoreParams sp = BuildHolsteredScoreParams(
 				db, clip, isCurrent, selfStartRewind, query, qCtx, guards, microStepDirPenalty, w);
