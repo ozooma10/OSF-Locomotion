@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1600" height="520" viewBox="0 0 1600 520"
      font-family="Bahnschrift, 'Segoe UI', sans-serif" role="img">
   <title>OSF Locomotion</title>
-  <desc>A runner crosses a planetary horizon inside a coral OSF mission patch. Third-person movement for Starfield.</desc>
+  <desc>A runner crosses a planetary horizon inside a coral OSF mission patch. Player movement overhaul for Starfield.</desc>
   <defs>
     <linearGradient id="steel" x2="0" y2="1">
       <stop stop-color="#e0e6ec"/><stop offset="1" stop-color="#8b959f"/>
@@ -71,6 +71,6 @@
   <g text-anchor="middle">
     <text x="1048" y="270" font-size="99" font-weight="700" letter-spacing="1.5"><tspan fill="url(#steel)">OSF </tspan><tspan fill="url(#coral)">LOCOMOTION</tspan></text>
     <path d="M612 299H1484M612 293V305M1484 293V305" stroke="#df6154" stroke-width="2" opacity=".68"/>
-    <text x="1048" y="339" fill="#b3bcc7" font-size="25" letter-spacing="5.5" font-weight="500">THIRD-PERSON MOVEMENT</text>
+    <text x="1048" y="339" fill="#b3bcc7" font-size="25" letter-spacing="5.5" font-weight="500">PLAYER MOVEMENT OVERHAUL</text>
   </g>
 </svg>
