@@ -138,6 +138,48 @@ namespace
 		}
 	}
 
+	// The lock also holds a boot down against the swing clearance, so letting go in one frame throws the
+	// ankle up. That may not depend on how well the clip happened to match the ground.
+	void TestReleasedFootLetsGoGradually()
+	{
+		const LegChainIndices left{ 0, 1, 2, 3, 4, 5 }, right{ 0, 1, 6, 7, 8, 9 };
+		std::vector<InertialPoseJoint> base(10);  // Knees bent, so reach never limits the pin.
+		for (auto& j : base) j.rot[3] = 1.0f;
+		base[0].pos[2] = 0.84f;
+		for (const int thigh : { 2, 6 }) {
+			base[thigh].pos[0] = thigh == 2 ? -0.1f : 0.1f;
+			base[thigh + 1].pos[1] = 0.24f; base[thigh + 1].pos[2] = -0.36f;
+			base[thigh + 2].pos[1] = -0.24f; base[thigh + 2].pos[2] = -0.36f;
+			base[thigh + 3].pos[1] = 0.15f; base[thigh + 3].pos[2] = -0.08f;
+		}
+		constexpr float kSpeed = 7.5f;
+		for (const int hz : { 30, 60, 120 }) {
+			for (const float slip : { 0.0f, 0.001f, 0.004f, 0.01f, 0.05f }) {  // m the clip's foot misses the pin by
+				const float dt = 1.0f / hz;
+				FootLockController feet;
+				FootLockController::Config cfg{};
+				float previous = 0.0f, peak = 0.0f, fastest = 0.0f;
+				for (int i = 0; i < hz / 2; ++i) {
+					const float t = i * dt, planted = 0.1f;
+					Transform root{};
+					root.pos.y = kSpeed * t;
+					auto pose = base;
+					// The planted foot travels back under the body.
+					pose[left.com].pos[1] -= kSpeed * std::min(t, planted) - slip * std::min(t / planted, 1.0f);
+					const auto ik = feet.Apply(pose, left, right, root, { .contactL = t < planted ? 1.0f : 0.0f, .contactR = 0.0f,
+						.actualSpeedMps = kSpeed, .effectiveClipSpeedMps = kSpeed, .deltaTime = dt, .cfg = &cfg });
+					peak = std::max(peak, ik.lockWeightL);
+					fastest = std::max(fastest, previous - ik.lockWeightL);
+					previous = ik.lockWeightL;
+				}
+				Check(peak > 0.25f, "A sprinting foot locks");
+				Check(fastest <= std::max(15.0f * dt, 1.0f - std::exp2(-dt / cfg.runReleaseHalfLife)) * peak + 0.01f,
+					"A released foot lets go gradually however little it slipped");
+				Check(previous == 0.0f, "A released foot lets go completely");
+			}
+		}
+	}
+
 	void TestBodyControlsOnStairs(
 		const std::vector<InertialPoseJoint>& base, const UpperBodyChainIndices& upper,
 		const ArmClearanceChainIndices& arms, const LegChainIndices& left, const LegChainIndices& right)
@@ -4953,6 +4995,7 @@ int main()
 {
 	TestClipHandoffs();
 	TestHandbackFootIK();
+	TestReleasedFootLetsGoGradually();
 	TestTwoBoneExactReachAndFootLock();
 	TestPelvisDynamicsAndToeArticulation();
 	TestExternalLookTargetAndCascadedAimOffset();
