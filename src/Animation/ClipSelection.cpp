@@ -214,7 +214,7 @@ namespace OSF::Locomotion::Animation
 			std::uint32_t curTurn180LockEnd = 0u;
 			if (curIsTurn180) {
 				std::uint32_t lockStartUnused = 0u;
-				Matching::MotionMatcher::Turn180LockWindow(*sig.curClipPtr, query, lockStartUnused, curTurn180LockEnd);
+				Matching::MotionMatcher::Turn180LockWindow(*sig.curClipPtr, lockStartUnused, curTurn180LockEnd);
 			}
 			if (curIsTurn180 && sig.hasMoveIntent) {
 				OSF_PERF_SCOPE(Telemetry::PerfStage::kDriverTrajectoryPredict);
@@ -1006,7 +1006,7 @@ namespace OSF::Locomotion::Animation
 				self.turnPhase.Reset();
 			}
 			const std::uint32_t turnExitFrame = activeClip.isTurn
-				? Matching::MotionMatcher::TurnExitFrame(activeClip, query)
+				? Matching::MotionMatcher::TurnExitFrame(activeClip)
 				: 44u;
 			const float remDesiredTurnCw = Math::WrapPi(query.crouchPivotHeading.value_or(sig.desiredWorldYaw) - pass.preVisualHeading);
 

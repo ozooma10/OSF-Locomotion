@@ -282,7 +282,7 @@ namespace OSF::Locomotion::Matching
 					}
 				}
 			}
-			const std::uint32_t exitFrame = MotionMatcher::TurnExitFrame(clip, q);
+			const std::uint32_t exitFrame = MotionMatcher::TurnExitFrame(clip);
 			if (ctx.cruisingForward && (!isCurrentClip || curFrame >= exitFrame)) {
 				return false;
 			}
@@ -366,8 +366,8 @@ namespace OSF::Locomotion::Matching
 			if (clip.IsTurn90() && clip.gait == ClipGait::kRunTurn && query.springStops &&
 			    qCtx.cruisingForward && qCtx.wantsJogOrFaster && !qCtx.wantsSprint && !forceImmediateSwitch &&
 			    !query.slopeState && clampedF + w.nonLoopEndMarginFrames < clip.frameCount &&
-			    clampedF >= MotionMatcher::TurnExitFrame(clip, query) &&
-			    clampedF < MotionMatcher::TurnExitFrame(clip, query) + 8u) {
+			    clampedF >= MotionMatcher::TurnExitFrame(clip) &&
+			    clampedF < MotionMatcher::TurnExitFrame(clip) + 8u) {
 				const auto& step = db.frames[clip.startFrameIndex + clampedF];
 				if (std::max(step.contactL, step.contactR) < 0.68f) {
 					outHold = { static_cast<std::uint16_t>(currentClip), static_cast<std::uint16_t>(clampedF),
@@ -488,7 +488,7 @@ namespace OSF::Locomotion::Matching
 			// cleanly without mid-pivot swapping to another Turn_180 variant or aborting at 0 m/s.
 			if (curClipPtr && curClipPtr->IsTurn180() && query.desiredSpeedXY > 0.5f) {
 				std::uint32_t lockStart = 0u, lockEnd = 0u;
-				MotionMatcher::Turn180LockWindow(*curClipPtr, query, lockStart, lockEnd);
+				MotionMatcher::Turn180LockWindow(*curClipPtr, lockStart, lockEnd);
 				g.currentIsLockedTurn180 = (g.curFrameU >= lockStart && g.curFrameU <= lockEnd) &&
 				                           !MotionMatcher::IsTurn180Cancelled(*curClipPtr, query, g.curFrameU);
 			}

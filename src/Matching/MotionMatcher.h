@@ -179,12 +179,11 @@ namespace OSF::Locomotion::Matching
 			std::uint32_t&   entryStart,
 			std::uint32_t&   entryEnd,
 			std::uint32_t&   exitFrame) noexcept;
-		[[nodiscard]] static std::uint32_t TurnExitFrame(const ClipEntry& clip, const QueryFeatures& q) noexcept;
+		[[nodiscard]] static std::uint32_t TurnExitFrame(const ClipEntry& clip) noexcept;
 		static void Turn180LockWindow(
-			const ClipEntry&     clip,
-			const QueryFeatures& q,
-			std::uint32_t&       outStart,
-			std::uint32_t&       outEnd) noexcept;
+			const ClipEntry& clip,
+			std::uint32_t&   outStart,
+			std::uint32_t&   outEnd) noexcept;
 		static void EntryFrameWindow(
 			const ClipEntry&    clip,
 			bool                isCurrentClip,

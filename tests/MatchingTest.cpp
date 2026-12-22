@@ -4747,9 +4747,8 @@ namespace
 			Check(turn180Idx >= 0, "Found Run_Turn_180 clip for Snappy pivot timing check");
 			if (turn180Idx >= 0) {
 				const auto& tc = db.clips[turn180Idx];
-				QueryFeatures dummyQ{};
 				const auto apexF = TurnPhaseMatcher::ApexFrame(db, tc);
-				const auto exitF = MotionMatcher::TurnExitFrame(tc, dummyQ);
+				const auto exitF = MotionMatcher::TurnExitFrame(tc);
 				const float mocapScale = 3.75f / 4.25f;
 				auto simTurn180Frames = [&](FeelPreset preset, float& outAvgRate, float& outFinalYawErrDeg) {
 					const auto prof = FeelProfile::MakePreset(preset);
@@ -5066,7 +5065,7 @@ namespace
 			FootLockController::Config cfg{};
 			BlendStack exiting;
 			auto& slot = exiting.ReplaceWithSingleClip(0, 0.f, false, pivot.DurationSec(), 1.f);
-			slot.localTimeSec = MotionMatcher::TurnExitFrame(pivot, held) / pivot.fps - untilExit;
+			slot.localTimeSec = MotionMatcher::TurnExitFrame(pivot) / pivot.fps - untilExit;
 			ConfigureSteeredPivot(cfg, pair, pair.clips[0], held, exiting);
 			return cfg.pivotToeClearance;
 		};

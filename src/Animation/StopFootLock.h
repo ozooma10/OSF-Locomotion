@@ -46,7 +46,7 @@ namespace OSF::Locomotion::Animation
 			const auto& clip = db.clips[i];
 			if (clip.isTurn && clip.isTurn180 && clip.gait == source.gait && clip.turnDir == source.turnDir &&
 			    !clip.isCrouch && !clip.slopeDir && !clip.RequiresGroundSelector() && clip.fps == source.fps &&
-			    clip.apexFrame == source.apexFrame && clip.frameCount > std::max(source.apexFrame, Matching::MotionMatcher::TurnExitFrame(source, q)) &&
+			    clip.apexFrame == source.apexFrame && clip.frameCount > std::max(source.apexFrame, Matching::MotionMatcher::TurnExitFrame(source)) &&
 			    db.FindPlayableClip(static_cast<int>(i)) && support(clip) <= -.5f)
 				return static_cast<int>(i);
 		}
@@ -100,7 +100,7 @@ namespace OSF::Locomotion::Animation
 			cfg.maxHorizontalDriftM = .85f;
 			// Land the returning toe before the sprint loop takes ownership.
 			// Dropping the full swing clearance on the switch snaps the ankle down.
-			const float untilExit = Matching::MotionMatcher::TurnExitFrame(clip, q) / clip.fps - primary->localTimeSec;
+			const float untilExit = Matching::MotionMatcher::TurnExitFrame(clip) / clip.fps - primary->localTimeSec;
 			cfg.pivotToeClearance = .05f * primary->weight * Math::Smoothstep(0.f, .22f, untilExit);
 			const float sincePlant = primary->localTimeSec - clip.apexFrame / clip.fps;
 			if (sincePlant > 0.f && !(primary->sprintPlant && clip.turnsAfterPlant)) {

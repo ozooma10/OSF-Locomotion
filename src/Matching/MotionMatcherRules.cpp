@@ -196,24 +196,18 @@ namespace OSF::Locomotion::Matching
 		}
 	}
 
-	std::uint32_t MotionMatcher::TurnExitFrame(const ClipEntry& clip, const QueryFeatures& q) noexcept
+	std::uint32_t MotionMatcher::TurnExitFrame(const ClipEntry& clip) noexcept
 	{
 		if (clip.gait == ClipGait::kWalk || clip.gait == ClipGait::kCrouch) {
 			return clip.isTurn180 ? 72u : 56u;
 		}
-		if (clip.gait == ClipGait::kSprint) {
-			return clip.isTurn180 ? 54u : 44u;
-		}
-		const bool sprintExitReady = clip.isTurn180 && q.sprintHeld &&
-		                             q.actualSpeedXY >= 3.80f && q.turnAngleRad < 0.45f;
-		return (clip.isTurn180 && !sprintExitReady) ? 54u : 44u;
+		return clip.isTurn180 ? 54u : 44u;
 	}
 
 	void MotionMatcher::Turn180LockWindow(
-		const ClipEntry&     clip,
-		const QueryFeatures& q,
-		std::uint32_t&       outStart,
-		std::uint32_t&       outEnd) noexcept
+		const ClipEntry& clip,
+		std::uint32_t&   outStart,
+		std::uint32_t&   outEnd) noexcept
 	{
 		const bool slowTurn = (clip.gait == ClipGait::kWalk || clip.gait == ClipGait::kCrouch);
 		outStart = clip.hasBakedEntryWindow
@@ -223,8 +217,6 @@ namespace OSF::Locomotion::Matching
 			outEnd = 68u;
 		} else if (clip.gait == ClipGait::kSprint) {
 			outEnd = 52u;
-		} else if (q.sprintHeld && q.actualSpeedXY >= 3.80f && q.turnAngleRad < 0.45f) {
-			outEnd = 44u;
 		} else {
 			outEnd = 54u;
 		}
