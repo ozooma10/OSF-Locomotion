@@ -5202,6 +5202,43 @@ namespace
 		}
 	}
 
+	// Low steps drag the same way when they blend. Turn a walk or a crouch around, then let go.
+	void TestLowStepClearance(const ResolvedBank& bank)
+	{
+		using namespace OSF::Locomotion::Math;
+		struct Trial { bool crouch; float direction; float turn; int approachMs; };
+		constexpr Trial trials[] = {
+			{ false, 225, 135, 380 }, { false, 135, 180, 540 }, { false, 180, 180, 780 }, { false, 90, 135, 460 },
+			{ false, 270, 90, 620 }, { false, 315, 180, 1100 },
+			{ true, 0, 180, 460 }, { true, 270, 180, 540 }, { true, 90, 135, 1020 }, { true, 180, 135, 1420 },
+			{ true, 45, 90, 1340 }, { true, 90, 90, 380 }
+		};
+		for (int hz : { 30, 60, 75, 120, 144 }) {
+			const float dt = 1.0f / hz;
+			const auto ticks = [hz](int ms) { return (ms * hz + 500) / 1000; };
+			for (const auto& trial : trials) {
+				const int start = ticks(200), change = start + ticks(trial.approachMs), release = change + hz;
+				std::vector<ReplayRow> rows;
+				for (int i = 0; i <= release + 2 * hz; ++i) {
+					const float yaw = (trial.direction + (i < change ? 0.0f : trial.turn)) * kDegToRad;
+					const float held = i < start || i > release ? 0.0f : 1.0f;
+					rows.push_back({ dt, held * std::sin(yaw), held * std::cos(yaw), 0, 0, 0, 0, i * double(dt),
+						false, !trial.crouch, trial.crouch });
+				}
+				std::vector<ReplayFacing> frames;
+				if (ReplayMovement(bank, rows, false, &frames, {}, false, {}) || frames.size() != rows.size()) {
+					Check(false, "Low step returned an incomplete pose trace");
+					continue;
+				}
+				const float drift = LowToeDrift(frames, start, static_cast<int>(frames.size()) - 1, hz);
+				if (drift > 0.13f)
+					std::printf("Low boot drag: %d Hz, crouch %d, %.0f deg then %.0f after %d ms, %.1f cm\n",
+						hz, trial.crouch, trial.direction, trial.turn, trial.approachMs, 100.0f * drift);
+				Check(drift <= 0.13f, "A walking or crouching boot clears the floor through a turn and a stop");
+			}
+		}
+	}
+
 	void TestSprintSteering(const ResolvedBank& bank)
 	{
 		using namespace OSF::Locomotion::Math;
@@ -5812,6 +5849,7 @@ namespace
 		TestConsecutiveSprintReversals(bank);
 		TestSprintPivotClearance(bank);
 		TestMovingBootClearance(bank);
+		TestLowStepClearance(bank);
 		TestWalkCutEntry(bank);
 		TestTurnPoseSelection();
 		TestReversalMomentum(bank);

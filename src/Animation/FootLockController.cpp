@@ -533,8 +533,8 @@ namespace OSF::Locomotion::Animation
 
 		// A carried plant and the first steps after it place both boots themselves.
 		const bool placed = m_restart.active || m_walk.support >= 0 || m_walk.elapsed > 0.0f;
-		ClearMovingBoot(0, swingToeL, effWeightL, flat && !placed, targetFrame, targetL, shouldSolveL);
-		ClearMovingBoot(1, swingToeR, effWeightR, flat && !placed, targetFrame, targetR, shouldSolveR);
+		ClearMovingBoot(0, swingToeL, effWeightL, flat && !placed && cfg.unliftedFoot != 0, targetFrame, targetL, shouldSolveL);
+		ClearMovingBoot(1, swingToeR, effWeightR, flat && !placed && cfg.unliftedFoot != 1, targetFrame, targetR, shouldSolveR);
 
 		// 4. Unified pelvis vertical height (drop + uphill lift).
 		const float footProxL = proxL;

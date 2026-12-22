@@ -78,6 +78,7 @@ namespace OSF::Locomotion::Animation
 
 	// Toe height for a boot that travels while clips blend or the body turns.
 	inline constexpr float kMovingBootClearanceM = 0.07f;
+	inline constexpr float kLowStepClearanceM = 0.05f;  // walking and crouching
 
 	// Keep the plant and the returning toe under control while a held sprint steers through a reversal.
 	inline void ConfigureSteeredPivot(FootLockController::Config& cfg, const Matching::MotionDatabase& db,

@@ -8,6 +8,22 @@
 
 namespace OSF::Locomotion::Animation
 {
+	namespace
+	{
+		// The braking boot of a walk stop already lands where a straight walk swings it. After a
+		// turn or a cancelled clip it has to travel there, like any other boot.
+		[[nodiscard]] bool StoppingFromStraightWalk(const ClipSelectionState& state) noexcept
+		{
+			const auto& db = state.ActiveBank().Motion().Database();
+			return !state.stackInertializer.IsActive() && std::ranges::all_of(state.blendStack.Slots(), [&](const auto& slot) {
+				if (!slot.active || slot.isPrimary) return true;
+				const auto* clip = db.FindPlayableClip(slot.clipIndex);
+				return clip && clip->gait == Matching::ClipGait::kWalk &&
+					(clip->isLoop || (clip->isStart && clip->turnDir == 0));
+			});
+		}
+	}
+
 	void BrakeTracker::Update(float speedMps, float deltaTime) noexcept
 	{
 		if (m_hasPrev && deltaTime > 1e-4f) {
@@ -176,15 +192,15 @@ namespace OSF::Locomotion::Animation
 				ConfigureSteeredPivot(cfg, db, activeClip, query, state.blendStack);
 			}
 		}
-		// Walking steps stay low on purpose, and walk stops place the boots themselves.
 		const bool walking = query.walkMode || query.walkSupport >= 0;
 		const bool blending = state.blendStack.ActiveCount() > 1u || state.stackInertializer.IsActive();
 		// The body rarely faces where a recorded turn or start expects, so its support boot ends up
 		// out of reach during the push-off. Step off early instead of sliding back under the hips.
 		const bool pushingOff = activeClip.isTurn || activeClip.isStart;
-		if ((blending || pushingOff) && !walking && !in.combatMode && !in.lowerBodyOnly && !airStep.ownsPose && !slideStep.isExitingPose &&
-		    !query.slopeState && !in.isSneaking) {
-			cfg.swingClearance = kMovingBootClearanceM;
+		if ((blending || pushingOff) && !in.combatMode && !in.lowerBodyOnly && !airStep.ownsPose && !slideStep.isExitingPose &&
+		    !query.slopeState) {
+			cfg.swingClearance = walking || in.isSneaking ? kLowStepClearanceM : kMovingBootClearanceM;
+			if (walking && !in.isSneaking && StoppingFromStraightWalk(state)) cfg.unliftedFoot = activeClip.walkSupport;
 		}
 		if (!in.combatMode && !in.lowerBodyOnly && !airStep.isLandingPose && !slideStep.isExitingPose && !turningInPlace) {
 			ConfigureWalkStop(cfg, db, activeClip, query, state.localTimeSec);
