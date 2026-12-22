@@ -13,9 +13,9 @@ from __future__ import annotations
 import json
 import math
 import struct
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple
 
 from motion_features import MmdbFrame, TRAJ_OFFSETS_SEC, extract_motion_features
 from motion_math import Quat, Vec3, q_rot, q_yaw_z, v_add, v_sub, wrap_angle
@@ -515,6 +515,45 @@ class RetargetedClip:
     max_foot_z: float
     peak_root_speed: float
     entry_window: Optional[Tuple[int, int]] = None
+
+
+def rebuild_clip(
+    clip: RetargetedClip,
+    sf_rig: StarfieldRig,
+    local_pos: List[List[Vec3]],
+    local_rot: List[List[Quat]],
+    world_pos: Sequence[Sequence[Vec3]],
+    frame_in_air: Optional[Sequence[bool]] = None,
+) -> RetargetedClip:
+    """Copies `clip` with new poses and re-bakes the features that depend on them.
+
+    Root motion, contacts, warp and lean masks and the entry window stay as authored.
+    """
+    l_foot, r_foot, hips = (sf_rig.name_to_idx[name] for name in ("L_Foot", "R_Foot", "C_Hips"))
+    motion = extract_motion_features(
+        fps=clip.fps,
+        is_loop=clip.is_loop,
+        root_pos_world=clip.root_pos_world,
+        root_yaw_world=clip.root_yaw_world,
+        left_foot=[pose[l_foot] for pose in world_pos],
+        right_foot=[pose[r_foot] for pose in world_pos],
+        hips=[pose[hips] for pose in world_pos],
+        ankle_z=0.5 * (sf_rig.world_bind_pos[l_foot][2] + sf_rig.world_bind_pos[r_foot][2]),
+        frame_in_air=frame_in_air,
+        contact_l=[fr.contact_l for fr in clip.features],
+        contact_r=[fr.contact_r for fr in clip.features],
+        enable_warping=[fr.enable_warping for fr in clip.features],
+        disable_additive_leans=[fr.disable_additive_leans for fr in clip.features],
+    )
+    return replace(
+        clip,
+        sf_local_pos=local_pos,
+        sf_local_rot=local_rot,
+        features=motion.frames,
+        min_foot_z=motion.min_foot_z,
+        max_foot_z=motion.max_foot_z,
+        peak_root_speed=motion.peak_root_speed,
+    )
 
 
 def retarget_clip(

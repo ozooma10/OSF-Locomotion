@@ -25,7 +25,6 @@ import math
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Tuple
 
-from motion_features import extract_motion_features
 from motion_math import Quat, Vec3, q_rot, v_add, v_sub
 from retarget_starfield import (
     RetargetedClip,
@@ -36,6 +35,7 @@ from retarget_starfield import (
     q_from_vectors,
     q_nlerp,
     q_signed_twist,
+    rebuild_clip,
     retarget_clip,
     v_cross,
     v_dot,
@@ -542,38 +542,7 @@ def apply_female_style_to_clip(
         fwpos, _ = compute_fk(sf_parents, dst_lpos, dst_lrot)
         new_wpos.append(fwpos)
 
-    # Re-bake motion features so foot local positions & velocities match the female poses exactly.
-    motion = extract_motion_features(
-        fps=clip.fps,
-        is_loop=clip.is_loop,
-        root_pos_world=clip.root_pos_world,
-        root_yaw_world=clip.root_yaw_world,
-        left_foot=[pose[l_foot_idx] for pose in new_wpos],
-        right_foot=[pose[r_foot_idx] for pose in new_wpos],
-        hips=[pose[hips_idx] for pose in new_wpos],
-        ankle_z=sf_ankle_z,
-        frame_in_air=frame_in_air,
-        contact_l=[fr.contact_l for fr in clip.features],
-        contact_r=[fr.contact_r for fr in clip.features],
-        enable_warping=[fr.enable_warping for fr in clip.features],
-        disable_additive_leans=[fr.disable_additive_leans for fr in clip.features],
-    )
-
-    return RetargetedClip(
-        name=clip.name,
-        fps=clip.fps,
-        num_frames=clip.num_frames,
-        is_loop=clip.is_loop,
-        sf_local_pos=new_lpos,
-        sf_local_rot=new_lrot,
-        root_pos_world=clip.root_pos_world,
-        root_yaw_world=clip.root_yaw_world,
-        features=motion.frames,
-        min_foot_z=motion.min_foot_z,
-        max_foot_z=motion.max_foot_z,
-        peak_root_speed=motion.peak_root_speed,
-        entry_window=clip.entry_window,
-    )
+    return rebuild_clip(clip, sf_rig, new_lpos, new_lrot, new_wpos, frame_in_air)
 
 
 def retarget_gasp_female_clip(
