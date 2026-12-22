@@ -32,6 +32,8 @@ The builders check the required sources, generate each library in a temporary di
 
 The release packer checks clip counts, order, names, paths and loop flags against the builders' curated lists before compiling the animations.
 
+[The female builder](../../tools/retarget_gasp/build_female_pack.py) writes the released female pack to `build/female_pack`. Pass `--gait` to build the trial variant `OSF_Locomotion_Female_Gait.ozzpack` instead. [The gait transfer](../../tools/retarget_gasp/female_gait.py) compares Epic's idle, walk, run and sprint loops with the game's own female ones, then gives every clip the difference at its own stride phase. Root motion, contacts and timing stay as authored. The variant contains poses derived from Starfield's animations, so keep it out of commits and releases.
+
 | Library | Clips | Frames | Files besides the GLBs and JSON manifests |
 | --- | ---: | ---: | --- |
 | Holstered | 252 | 29,132 | `holstered.mmdb`, `holstered_leans.mmlp`, `holstered_aimoffset.mmao` |

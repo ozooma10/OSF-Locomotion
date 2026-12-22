@@ -1,7 +1,9 @@
 """Build female animation add-on packs (.ozzpack) for OSF Locomotion.
 
-Builds the female pack from Epic's GASP 5.8 vault. Pass --bandai to also build an experimental
-variant with Bandai Namco Research Motion Dataset 2 (CC BY-NC 4.0) BVH overrides:
+Builds the female pack from Epic's GASP 5.8 vault. Pass --gait to build OSF_Locomotion_Female_Gait.ozzpack
+instead. It gives the same slots the gait of the installed game's own female animations (female_gait.py).
+Pass --bandai to also build an experimental variant with Bandai Namco Research Motion Dataset 2
+(CC BY-NC 4.0) BVH overrides:
 
   1. OSF_Locomotion_Female.ozzpack
      Full 566-slot (Holstered + Combat) female-retargeted GASP set with Bandai-calibrated
@@ -23,9 +25,11 @@ from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-from asset_paths import DEFAULT_RIG, DEFAULT_VAULT
+from asset_paths import DEFAULT_RIG, DEFAULT_VAULT, GAME_ANIMATIONS
+from ba2_reader import Ba2Archive
 from bandai_bvh import extract_relaxed_finger_rots, load_bvh, retarget_bandai_loop
 from base_slots import COMBAT, HOLSTERED, BaseClip
+from female_gait import FemaleGait
 from female_style import apply_female_style_to_clip
 from retarget_starfield import (
     RetargetedClip,
@@ -80,30 +84,38 @@ def _build_pack_with_exe(
 PACK_PRIORITY = -100
 
 
-def _clip_key(spec: BaseClip) -> Tuple[str, bool, bool]:
-    holstered_micro = not spec.slot.startswith("combat.") and "avoid_idle_move_" in spec.source
-    return spec.source, spec.loop, holstered_micro
+def _clip_key(spec: BaseClip, gait: bool = False) -> Tuple[str, bool, bool]:
+    """Both sets share some clips. The last item marks those that the holstered set plays in a version of its own."""
+    differs = "avoid_idle_move_" in spec.source or (gait and "_Neutral_Crouch_Idle_" in spec.source)
+    return spec.source, spec.loop, differs and not spec.slot.startswith("combat.")
 
 
-def _init_worker(vault: Path, rig: Path, work_dir: Path, micro_deltas) -> None:
+def _levels_gaze(source: str) -> bool:
+    return "Stand_Idle_" not in source and "avoid_idle_move_" not in source
+
+
+def _init_worker(vault: Path, rig: Path, work_dir: Path, micro_deltas, gait: Optional[FemaleGait]) -> None:
     global _worker
     skeleton = load_uefn_skeleton(vault / "Meshes" / "SK_UEFN_Mannequin.uasset")
-    _worker = (vault, skeleton, load_starfield_rig(rig), work_dir, micro_deltas)
+    _worker = (vault, skeleton, load_starfield_rig(rig), work_dir, micro_deltas, gait)
 
 
 def _build_clip(spec: BaseClip) -> Optional[RetargetedClip]:
-    vault, uefn_sk, sf_rig, work_dir, micro_deltas = _worker
+    vault, uefn_sk, sf_rig, work_dir, micro_deltas, gait = _worker
     raw = load_gasp_clip(vault / "Animations" / spec.source, uefn_sk)
     # OSFA add-on validation requires >= 2 frames per clip (e.g. skip GASP's 1-frame stub).
     if raw.num_frames < 2:
         return None
-    holstered_micro = _clip_key(spec)[2]
-    level_gaze = "Stand_Idle_" not in spec.source and "avoid_idle_move_" not in spec.source
-    base = retarget_clip(raw, uefn_sk, sf_rig, is_loop=spec.loop, apply_gaze_leveling=level_gaze)
-    if holstered_micro:
-        apply_mesh_space_upper_body_deltas(base, micro_deltas, sf_rig)
-    fem = apply_female_style_to_clip(base, sf_rig)
-    if holstered_micro:
+    holstered_version = _clip_key(spec, gait is not None)[2]
+    base = retarget_clip(raw, uefn_sk, sf_rig, is_loop=spec.loop, apply_gaze_leveling=_levels_gaze(spec.source))
+    if gait is not None:
+        # The crouch idle has to meet the crouch starts and stops of its set.
+        fem = gait.apply(base, "Relaxed" if holstered_version and "_Crouch_" in base.name else None)
+    else:
+        if holstered_version:
+            apply_mesh_space_upper_body_deltas(base, micro_deltas, sf_rig)
+        fem = apply_female_style_to_clip(base, sf_rig)
+    if holstered_version:
         fem.name = f"{fem.name}_holstered"
     write_glb(fem, sf_rig, work_dir / "clips" / f"{fem.name}.glb")
     return fem
@@ -116,6 +128,7 @@ def main() -> int:
     ap.add_argument("--out", type=Path, default=DEFAULT_OUT)
     ap.add_argument("--bandai-dir", type=Path, default=DEFAULT_BANDAI)
     ap.add_argument("--holstered-only", action="store_true", help="Only include the 252 holstered slots")
+    ap.add_argument("--gait", action="store_true", help="Build the variant with the game's own female gait")
     ap.add_argument("--bandai", action="store_true", help="Also build the experimental Bandai-loop variant")
     ap.add_argument("--jobs", type=int, default=min(8, os.cpu_count() or 1), help="Parallel retargeting processes")
     ap.add_argument("--pack-exe", type=Path, default=None, help="Path to osf-locomotion-pack.exe")
@@ -128,6 +141,11 @@ def main() -> int:
     if not args.rig.is_file():
         print(f"ERROR: missing Starfield rig {args.rig}", file=sys.stderr)
         return 1
+    if args.gait and not GAME_ANIMATIONS.is_file():
+        print(f"ERROR: missing {GAME_ANIMATIONS}; set OSF_STARFIELD_DATA to the game's Data folder", file=sys.stderr)
+        return 1
+    if args.gait and args.bandai:
+        ap.error("--gait and --bandai are separate variants")
 
     pack_exe = args.pack_exe or _find_pack_exe()
     if pack_exe is None or not pack_exe.is_file():
@@ -138,41 +156,42 @@ def main() -> int:
     sf_rig = load_starfield_rig(args.rig)
     print(f"Loaded UEFN skeleton ({len(uefn_sk.bones)} bones) and Starfield rig ({len(sf_rig.bones)} bones)")
 
-    work_dir = args.out / "work"
+    pack_name, pack_id = ("OSF_Locomotion_Female_Gait", "osf_locomotion_female_gait") if args.gait else (
+        "OSF_Locomotion_Female", "osf_locomotion_female")
+    work_dir = args.out / ("work_gait" if args.gait else "work")
     clips_dir = work_dir / "clips"
     clips_dir.mkdir(parents=True, exist_ok=True)
 
-    # Compute Neutral -> Relaxed idle upper-body style delta for holstered micro-steps.
-    def _idle_base(style: str) -> RetargetedClip:
-        src = args.vault / f"Animations/Idle/M_{style}_Stand_Idle_Loop.uasset"
-        return retarget_clip(
-            load_gasp_clip(src, uefn_sk),
-            uefn_sk,
-            sf_rig,
-            is_loop=True,
-            apply_gaze_leveling=False,
-        )
+    def _base_loop(source: str) -> RetargetedClip:
+        raw = load_gasp_clip(args.vault / "Animations" / source, uefn_sk)
+        return retarget_clip(raw, uefn_sk, sf_rig, is_loop=True, apply_gaze_leveling=_levels_gaze(source))
 
-    neutral_to_relaxed = compute_mesh_space_lean_deltas(_idle_base("Relaxed"), _idle_base("Neutral"), sf_rig)
+    # Compute Neutral -> Relaxed idle upper-body style delta for holstered micro-steps.
+    neutral_to_relaxed = compute_mesh_space_lean_deltas(
+        *(_base_loop(f"Idle/M_{style}_Stand_Idle_Loop.uasset") for style in ("Relaxed", "Neutral")), sf_rig)
+    gait = None
+    if args.gait:
+        with Ba2Archive(GAME_ANIMATIONS) as archive:
+            gait = FemaleGait(sf_rig, archive, _base_loop)
 
     slot_specs = list(HOLSTERED) if args.holstered_only else (list(HOLSTERED) + list(COMBAT))
     # Holstered micro-steps apply upper-body delta to match Relaxed Idle while combat micro-steps keep Neutral.
-    # Key built clips by (source, loop, is_holstered_micro) so shared clips are built once and stay unique.
+    # Key built clips by _clip_key so shared clips are built once and stay unique.
     built_by_key: Dict[Tuple[str, bool, bool], RetargetedClip] = {}
     built_list: List[Tuple[RetargetedClip, str]] = []
     overrides: Dict[str, str] = {}
 
     unique: Dict[Tuple[str, bool, bool], BaseClip] = {}
     for spec in slot_specs:
-        unique.setdefault(_clip_key(spec), spec)
+        unique.setdefault(_clip_key(spec, args.gait), spec)
     with ProcessPoolExecutor(args.jobs, initializer=_init_worker,
-                             initargs=(args.vault, args.rig, work_dir, neutral_to_relaxed)) as pool:
+                             initargs=(args.vault, args.rig, work_dir, neutral_to_relaxed, gait)) as pool:
         for key, fem in zip(unique, pool.map(_build_clip, unique.values(), chunksize=4)):
             if fem is not None:
                 built_by_key[key] = fem
                 built_list.append((fem, f"clips/{fem.name}.glb"))
     for spec in slot_specs:
-        if (fem := built_by_key.get(_clip_key(spec))) is not None:
+        if (fem := built_by_key.get(_clip_key(spec, args.gait))) is not None:
             overrides[spec.slot] = fem.name
 
     print(f"Retargeted {len(built_list)} unique female GASP clips covering {len(overrides)} slots")
@@ -183,10 +202,10 @@ def main() -> int:
 
     manifest_gasp = work_dir / "female_gasp.manifest.json"
     manifest_gasp.write_text(
-        json.dumps({"id": "osf_locomotion_female", "priority": PACK_PRIORITY, "female": overrides}, indent=2),
+        json.dumps({"id": pack_id, "priority": PACK_PRIORITY, "female": overrides}, indent=2),
         encoding="utf-8",
     )
-    out_gasp_pack = args.out / "OSF_Locomotion_Female.ozzpack"
+    out_gasp_pack = args.out / f"{pack_name}.ozzpack"
     _build_pack_with_exe(pack_exe, manifest_gasp, mmdb_gasp, out_gasp_pack)
 
     if not args.bandai:
