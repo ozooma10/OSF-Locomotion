@@ -104,7 +104,7 @@ For a grounded, full-body camera turn, each clip applies its stride correction t
 
 Natural matches moving turns using the position of one foot relative to the other and the velocity of each foot. The search index measures the spread of each channel across the eligible turn frames for crouch, walk, jog and sprint separately. Both feet share the same velocity scale. This makes stance and lead leg matter even when both feet are offset from the root.
 
-The default turn blend uses the quadratic ease-in and ease-out measured in the 60 Hz Mover traces. The upper and lower body blend over 300 ms. A sprint or a faster-than-jog approach to a half turn uses 250 ms so the incoming foot can take weight. Jogging starts to steer the root sooner, while the legs finish the full blend.
+The default turn blend uses the quadratic ease-in and ease-out measured in the 60 Hz Mover traces. The upper and lower body blend over 300 ms. A sprint or a faster-than-jog approach to a half turn uses 250 ms so the incoming foot can take weight.
 
 Natural recognizes a sustained sharp walk or jog cut after 32 ms. A walking loop holds its heading through that interval so the body can rotate with the planted turn. During a rapid camera sweep, it looks 75 ms ahead before starting a quarter turn. If the sweep will reach the reversal range, it skips the intermediate cut. Once a pivot starts, the character can keep turning toward the target even after the velocity changes direction. Releasing the keys or steering back can still interrupt it.
 

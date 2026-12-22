@@ -165,7 +165,6 @@ namespace OSF::Locomotion::Matching
 		[[nodiscard]] static float         TurnEntryBlendSec(const ClipEntry& clip, const QueryFeatures& query) noexcept;
 		[[nodiscard]] static float         ScaledBlendSec(const ClipEntry& clip, const QueryFeatures& query, float duration, float scale) noexcept;
 		[[nodiscard]] static float         StopEntryBlendSec(const ClipEntry& clip, const QueryFeatures& q) noexcept;
-		[[nodiscard]] static float         RootBlendScale(const ClipEntry& clip, const QueryFeatures& query) noexcept;
 		[[nodiscard]] static bool          IsUprightJogStop(const ClipEntry& clip, const QueryFeatures& q) noexcept;
 		[[nodiscard]] static float         StopToIdleBlendSec(const ClipEntry& clip, const QueryFeatures& q) noexcept;
 		[[nodiscard]] static bool          IsMicroStepStillCommitted(

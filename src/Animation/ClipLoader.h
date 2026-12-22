@@ -130,15 +130,6 @@ namespace OSF::Locomotion::Animation
 		}
 	}
 
-	// Root motion is stripped from the retargeted clips. COM carries the
-	// corresponding body displacement on the Starfield skeleton.
-	inline void SetRootBlendWeight(std::vector<ozz::math::SimdFloat4>& weights, int com, float weight) noexcept
-	{
-		if (com < 0 || static_cast<std::size_t>(com / 4) >= weights.size()) return;
-		auto& lanes = weights[com / 4];
-		lanes = ozz::math::SetI(lanes, ozz::math::simd_float4::Load1(weight), com % 4);
-	}
-
 	// Unpacks ozz SoaTransform output directly into any AoS joint type with pos[3] and rot[4].
 	template <typename JointT>
 	inline void UnpackSoaToAoS(

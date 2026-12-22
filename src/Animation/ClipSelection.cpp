@@ -300,7 +300,6 @@ namespace OSF::Locomotion::Animation
 			BlendCurve   curve = BlendCurve::kQuintic;
 			float        elapsedSec = 0.0f;
 			float        upperBlendScale = 1.0f;
-			float        rootBlendScale = 1.0f;
 
 			// Drop the outgoing clips and carry on from the displayed pose instead of crossfading.
 			// Uses only the blend time and orientation above.
@@ -322,7 +321,7 @@ namespace OSF::Locomotion::Animation
 					next.clipIndex, next.startSec, clip.isLoop, clip.DurationSec(), next.playRate, next.orientWarpCw)
 				: self.blendStack.PushClip(
 					next.clipIndex, next.startSec, clip.isLoop, clip.DurationSec(), next.playRate, next.blendSec,
-					next.orientWarpCw, next.curve, next.elapsedSec, next.upperBlendScale, next.rootBlendScale);
+					next.orientWarpCw, next.curve, next.elapsedSec, next.upperBlendScale);
 			if (next.deadBlend) {
 				self.stackInertializer.TriggerTransition(self.displayedPose, next.blendSec, *next.deadBlend);
 			} else if (self.mode == DriveMode::kActive && !self.inertializer.IsActive() &&
@@ -548,7 +547,6 @@ namespace OSF::Locomotion::Animation
 				.elapsedSec = sig.entering ? 0.0f :
 					Matching::MotionMatcher::InitialBlendElapsed(nextClip, query, pass.deltaTime, blendDur),
 				.upperBlendScale = runningStop ? (4.0f / 3.0f) : upperProfileScale,
-				.rootBlendScale = Matching::MotionMatcher::RootBlendScale(nextClip, query),
 			};
 			if (!sig.entering && sig.curClipPtr) {
 				const auto interrupted = self.blendStack.PrepareInterruption(
@@ -764,7 +762,6 @@ namespace OSF::Locomotion::Animation
 					const float wUp = std::max(0.0f, slot.upperWeight);
 					auto& jw = self.slotJointWeights[slotIdx];
 					FillSplitJointWeights(self.ozzBlendTierFactor, wLow, wUp, jw);
-					SetRootBlendWeight(jw, self.comOzzIndex, slot.rootWeight);
 					outSlots.blendLayers[outSlots.sampledCount].weight = 1.0f;
 					outSlots.blendLayers[outSlots.sampledCount].joint_weights = ozz::make_span(jw);
 				} else {
@@ -1068,11 +1065,8 @@ namespace OSF::Locomotion::Animation
 						slotYawCcw = 0.0f;
 					}
 				}
-				const float yawWeight = (query.matchPivotTiming && activeClip.isTurn && slotsState.useBlendProfile)
-					? slots[slotIdx].rootWeight
-					: w;
-				out.effectiveYawRateCcw += slotYawCcw * yawWeight;
-				outRootYaw.Add(sc, slotsState.useBlendProfile ? slots[slotIdx].rootWeight : w, slotYawCcw,
+				out.effectiveYawRateCcw += slotYawCcw * w;
+				outRootYaw.Add(sc, w, slotYawCcw,
 					slots[slotIdx].localTimeSec, remDesiredTurnCw,
 					pass.feelCfg.mover.smoothCamera && !pass.combatMode);
 			}

@@ -69,8 +69,6 @@ namespace OSF::Locomotion::Animation
 		float         fadeElapsed = 0.0f;
 		float         fadeDuration = 0.20f;
 		float         upperFadeDuration = 0.20f;
-		float         rootFadeDuration = 0.20f;
-		float         rootWeight = 0.0f;
 		float         weight = 0.0f;
 		float         upperWeight = 0.0f;
 		std::uint64_t pushOrder = 0;
@@ -134,8 +132,7 @@ namespace OSF::Locomotion::Animation
 			float        initialOrientWarpCw = 0.0f,
 			BlendCurve   curve = BlendCurve::kQuintic,
 			float        initialElapsedSec = 0.0f,
-			float        upperBlendScale = 1.0f,
-			float        rootBlendScale = 1.0f) noexcept
+			float        upperBlendScale = 1.0f) noexcept
 		{
 			const float blendDur = std::clamp(blendDurationSec, 0.04f, 0.45f);
 			const float upperDur = std::clamp(blendDur * std::clamp(upperBlendScale, 0.5f, 2.0f), 0.04f, 0.65f);
@@ -190,7 +187,6 @@ namespace OSF::Locomotion::Animation
 			dst.curve = curve;
 			dst.fadeElapsed = wasEmpty ? std::max(blendDur, upperDur) : initElapsed;
 			dst.fadeDuration = blendDur;
-			dst.rootFadeDuration = blendDur * std::clamp(rootBlendScale, 0.5f, 1.0f);
 			dst.upperFadeDuration = upperDur;
 			dst.weight = wasEmpty ? 1.0f : 0.0f;
 			dst.upperWeight = wasEmpty ? 1.0f : 0.0f;
@@ -231,8 +227,6 @@ namespace OSF::Locomotion::Animation
 			dst.curve = BlendCurve::kQuintic;
 			dst.fadeElapsed = 0.20f;
 			dst.fadeDuration = 0.20f;
-			dst.rootFadeDuration = 0.20f;
-			dst.rootWeight = 1.0f;
 			dst.upperFadeDuration = 0.20f;
 			dst.weight = 1.0f;
 			dst.upperWeight = 1.0f;
@@ -351,7 +345,7 @@ namespace OSF::Locomotion::Animation
 		[[nodiscard]] bool HasSplitUpperWeights() const noexcept
 		{
 			for (const auto& s : m_slots) {
-				if (s.active && (std::abs(s.weight - s.upperWeight) > 1e-4f || std::abs(s.weight - s.rootWeight) > 1e-4f)) {
+				if (s.active && std::abs(s.weight - s.upperWeight) > 1e-4f) {
 					return true;
 				}
 			}
@@ -505,7 +499,6 @@ namespace OSF::Locomotion::Animation
 				order[j] = key;
 			}
 
-			float remRoot = 1.0f;
 			float remLower = 1.0f;
 			float remUpper = 1.0f;
 			bool prunedAny = false;
@@ -520,7 +513,6 @@ namespace OSF::Locomotion::Animation
 				}
 				const bool isOldest = (r + 1u == nActive);
 				if (isOldest) {
-					s.rootWeight = remRoot;
 					s.weight = remLower;
 					s.upperWeight = remUpper;
 					remLower = 0.0f;
@@ -530,10 +522,6 @@ namespace OSF::Locomotion::Animation
 					const float uUpper = (s.upperFadeDuration > 1e-5f) ? std::clamp(s.fadeElapsed / s.upperFadeDuration, 0.0f, 1.0f) : 1.0f;
 					const float kLower = BlendWeight(s.curve, uLower);
 					const float kUpper = s.upperFadeDuration == s.fadeDuration ? kLower : BlendWeight(s.curve, uUpper);
-					const float kRoot = (s.rootFadeDuration == s.fadeDuration) ? kLower :
-						Math::QuinticSmoothstep(std::clamp(s.fadeElapsed / s.rootFadeDuration, 0.0f, 1.0f));
-					s.rootWeight = remRoot * kRoot;
-					remRoot *= (1.0f - kRoot);
 					s.weight = remLower * kLower;
 					s.upperWeight = remUpper * kUpper;
 					remLower *= (1.0f - kLower);
@@ -543,19 +531,12 @@ namespace OSF::Locomotion::Animation
 
 			// Re-normalize when occluded trailing slots (< 0.001 residual) were pruned so each region sums to exact 1.0.
 			if (prunedAny) {
-				float totalRoot = 0.0f;
 				float totalLower = 0.0f;
 				float totalUpper = 0.0f;
 				for (const auto& s : m_slots) {
 					if (s.active) {
-						totalRoot += s.rootWeight;
 						totalLower += s.weight;
 						totalUpper += s.upperWeight;
-					}
-				}
-				if (totalRoot > 1e-5f) {
-					for (auto& s : m_slots) {
-						if (s.active) s.rootWeight /= totalRoot;
 					}
 				}
 				if (totalLower > 1e-5f) {

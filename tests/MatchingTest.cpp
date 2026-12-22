@@ -3636,9 +3636,8 @@ namespace
 	{
 		std::vector<ozz::math::SimdFloat4> factors;
 		std::array<std::vector<ozz::math::SimdFloat4>, BlendStack::kMaxSlots> weights;
-		int com;
 
-		StopBlendWeights(const std::unordered_map<std::string, int>& joints, std::size_t count) : com(joints.at("com"))
+		StopBlendWeights(const std::unordered_map<std::string, int>& joints, std::size_t count)
 		{
 			std::vector<std::uint8_t> tiers(count * 4);
 			for (const auto& [name, index] : joints) tiers[index] = BlendTier(name);
@@ -3652,7 +3651,6 @@ namespace
 			layer.weight = slot.weight;
 			if (!stack.HasSplitUpperWeights()) return;
 			FillSplitJointWeights(factors, slot.weight, slot.upperWeight, weights[i]);
-			SetRootBlendWeight(weights[i], com, slot.rootWeight);
 			layer.weight = 1.0f;
 			layer.joint_weights = ozz::make_span(weights[i]);
 		}

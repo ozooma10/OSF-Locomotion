@@ -140,16 +140,6 @@ namespace OSF::Locomotion::Matching
 		return 0.25f;
 	}
 
-	float MotionMatcher::RootBlendScale(const ClipEntry& clip, const QueryFeatures& query) noexcept
-	{
-		// Start steering during the approach, leaving the entire
-		// crossfade for the legs to carry through to the next stance.
-		if (query.matchPivotTiming && clip.isTurn && clip.gait == ClipGait::kRunTurn) {
-			return 0.65f;
-		}
-		return !clip.RefacingStop() && IsSpringRunStop(clip, query) ? 0.80f : 1.0f;
-	}
-
 	bool MotionMatcher::IsUprightJogStop(const ClipEntry& clip, const QueryFeatures& q) noexcept
 	{
 		return clip.isStop && !clip.isMicroStep && clip.gait == ClipGait::kWalk &&
