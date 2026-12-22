@@ -238,13 +238,18 @@ namespace OSF::Locomotion::Animation
 				targetDir.x = -targetDir.x;
 				targetDir.y = -targetDir.y;
 			}
-			const float dirAlpha = Math::ExpAlpha(dt, 0.065f);
-			m_strideDirLocal.x += (targetDir.x - m_strideDirLocal.x) * dirAlpha;
-			m_strideDirLocal.y += (targetDir.y - m_strideDirLocal.y) * dirAlpha;
-			const float smLen = RigMath::LengthXY(m_strideDirLocal);
-			if (smLen > 1e-4f) {
-				m_strideDirLocal.x /= smLen;
-				m_strideDirLocal.y /= smLen;
+			if (std::abs(targetDir.x - m_strideDirLocal.x) > 1e-5f ||
+			    std::abs(targetDir.y - m_strideDirLocal.y) > 1e-5f) {
+				const float dirAlpha = Math::ExpAlpha(dt, 0.065f);
+				m_strideDirLocal.x += (targetDir.x - m_strideDirLocal.x) * dirAlpha;
+				m_strideDirLocal.y += (targetDir.y - m_strideDirLocal.y) * dirAlpha;
+				const float smLen = RigMath::LengthXY(m_strideDirLocal);
+				if (smLen > 1e-4f) {
+					m_strideDirLocal.x /= smLen;
+					m_strideDirLocal.y /= smLen;
+				} else {
+					m_strideDirLocal = targetDir;
+				}
 			} else {
 				m_strideDirLocal = targetDir;
 			}
@@ -556,10 +561,12 @@ namespace OSF::Locomotion::Animation
 		const float rawUphillMove = cfg.isCrouching
 			? 0.0f
 			: (moveW * std::max({ effUphillSlopeW, slopeEstUphillW, geomUphillW, highTreadUphillW }));
-		const float uphillHl = (rawUphillMove >= m_uphillMove) ? 0.035f : 0.160f;
-		m_uphillMove += (rawUphillMove - m_uphillMove) * Math::ExpAlpha(dt, uphillHl);
-		if (m_uphillMove < 1e-3f && rawUphillMove < 1e-3f) {
-			m_uphillMove = 0.0f;
+		if (rawUphillMove != m_uphillMove) {
+			const float uphillHl = (rawUphillMove >= m_uphillMove) ? 0.035f : 0.160f;
+			m_uphillMove += (rawUphillMove - m_uphillMove) * Math::ExpAlpha(dt, uphillHl);
+			if (m_uphillMove < 1e-3f && rawUphillMove < 1e-3f) {
+				m_uphillMove = 0.0f;
+			}
 		}
 
 		const float avgLegReach = 0.5f * ((fkL.upperLen + fkL.lowerLen) + (fkR.upperLen + fkR.lowerLen));
@@ -882,69 +889,75 @@ namespace OSF::Locomotion::Animation
 			const auto& jToe = ioPose[static_cast<std::size_t>(chain.toe)];
 			const RigMath::Vec3 toePos = footPos + RigMath::QuatRotate(
 				footWRot, { jToe.pos[0], jToe.pos[1], jToe.pos[2] });
-			float toeWRot[4];
-			Math::QuatMul(footWRot, jToe.rot, toeWRot);
-			const RigMath::Vec3 toeFwd = RigMath::Normalize(
-				RigMath::QuatRotate(toeWRot, { 1.0f, 0.0f, 0.0f }), { 0.0f, 1.0f, 0.0f });
-
-			const RigMath::Vec3 nrm = RigMath::Normalize(st.terrain.terrainNormal, { 0.0f, 0.0f, 1.0f });
+			const RigMath::Vec3 nrm =
+				(st.terrain.terrainNormal.x == 0.0f && st.terrain.terrainNormal.y == 0.0f &&
+				 st.terrain.terrainNormal.z >= 0.99999f)
+					? RigMath::Vec3{ 0.0f, 0.0f, 1.0f }
+					: RigMath::Normalize(st.terrain.terrainNormal, { 0.0f, 0.0f, 1.0f });
 			const RigMath::Vec3 planeOrigin{ footPos.x, footPos.y, st.terrain.terrainZ };
 			const float ballClearance = RigMath::Dot(toePos - planeOrigin, nrm);
-			const float ankleHeight = RigMath::Dot(footPos - planeOrigin, nrm);
-			const float heelLift = ankleHeight - kSfAnkleZ;
-
-			const float sinCur = std::clamp(RigMath::Dot(toeFwd, nrm), -0.999f, 0.999f);
-			const float curPitch = std::asin(sinCur);
-
-			// 1. Floor/Ramp tip-clearance clamp.
 			const float nearGround = 1.0f - Math::Smoothstep(0.055f, 0.115f, ballClearance);
-			float desiredPitch = curPitch;
 			if (nearGround > 1e-3f) {
+				const float ankleHeight = RigMath::Dot(footPos - planeOrigin, nrm);
+				const float heelLift = ankleHeight - kSfAnkleZ;
+
+				float toeWRot[4];
+				Math::QuatMul(footWRot, jToe.rot, toeWRot);
+				const RigMath::Vec3 toeFwd = RigMath::Normalize(
+					RigMath::QuatRotate(toeWRot, { 1.0f, 0.0f, 0.0f }), { 0.0f, 1.0f, 0.0f });
+				const float sinCur = std::clamp(RigMath::Dot(toeFwd, nrm), -0.999f, 0.999f);
 				const float minTipSin = std::clamp((kMinTipClearanceM - ballClearance) / kToeLenM, -0.95f, 0.15f);
-				const float minTipPitch = std::asin(minTipSin);
-				if (curPitch < minTipPitch) {
-					desiredPitch = std::max(desiredPitch, curPitch + (minTipPitch - curPitch) * nearGround);
+				constexpr float kSinPushOffTangentPitch = -0.034992855f; // sin(-0.035f)
+				constexpr float kSinDownhillPitchThresh = 0.059964006f;  // sin(0.06f)
+
+				const bool needTipClamp = (sinCur < minTipSin);
+				const bool needRoll = (heelLift > 0.008f && ballClearance < 0.068f && sinCur < kSinPushOffTangentPitch);
+				const bool needDownhill = (nrm.z < 0.992f && contact >= 0.45f && ballClearance < 0.042f && sinCur > kSinDownhillPitchThresh);
+				if (needTipClamp || needRoll || needDownhill) {
+					const float curPitch = std::asin(sinCur);
+					float desiredPitch = curPitch;
+					if (needTipClamp) {
+						const float minTipPitch = std::asin(minTipSin);
+						desiredPitch = std::max(desiredPitch, curPitch + (minTipPitch - curPitch) * nearGround);
+					}
+					if (needRoll) {
+						const float rollWeight =
+							Math::Smoothstep(0.008f, 0.038f, heelLift) *
+							(1.0f - Math::Smoothstep(0.028f, 0.068f, ballClearance));
+						if (rollWeight > 1e-3f) {
+							const float rollPitch = curPitch + (kPushOffTangentPitch - curPitch) * rollWeight;
+							desiredPitch = std::max(desiredPitch, rollPitch);
+						}
+					}
+					if (needDownhill) {
+						const float slopeWeight =
+							(1.0f - Math::Smoothstep(0.955f, 0.992f, nrm.z)) *
+							(1.0f - Math::Smoothstep(0.024f, 0.042f, ballClearance)) *
+							std::clamp(contact, 0.0f, 1.0f);
+						if (slopeWeight > 1e-3f) {
+							desiredPitch = curPitch + (kNeutralSolePitch - curPitch) * slopeWeight;
+						}
+					}
+					targetBendRad = std::clamp(
+						desiredPitch - curPitch,
+						-cfg.maxToePlantarFlexRad,
+						cfg.maxToeDorsiflexRad);
 				}
 			}
-
-			// 2. Active heel-to-toe roll articulation.
-			if (heelLift > 0.008f && ballClearance < 0.068f && curPitch < kPushOffTangentPitch) {
-				const float rollWeight =
-					Math::Smoothstep(0.008f, 0.038f, heelLift) *
-					(1.0f - Math::Smoothstep(0.028f, 0.068f, ballClearance));
-				if (rollWeight > 1e-3f) {
-					const float rollPitch = curPitch + (kPushOffTangentPitch - curPitch) * rollWeight;
-					desiredPitch = std::max(desiredPitch, rollPitch);
-				}
-			}
-
-			// 3. Downhill / steep-slope planted conformance.
-			if (nrm.z < 0.992f && contact >= 0.45f && ballClearance < 0.042f && curPitch > 0.06f) {
-				const float slopeWeight =
-					(1.0f - Math::Smoothstep(0.955f, 0.992f, nrm.z)) *
-					(1.0f - Math::Smoothstep(0.024f, 0.042f, ballClearance)) *
-					std::clamp(contact, 0.0f, 1.0f);
-				if (slopeWeight > 1e-3f) {
-					desiredPitch = curPitch + (kNeutralSolePitch - curPitch) * slopeWeight;
-				}
-			}
-
-			targetBendRad = std::clamp(
-				desiredPitch - curPitch,
-				-cfg.maxToePlantarFlexRad,
-				cfg.maxToeDorsiflexRad);
 		}
 
 		// Asymmetric attack/release smoother with physiological slew-rate cap.
-		const float toeHl = (targetBendRad > st.toeBendRad) ? 0.024f : 0.026f;
-		const float smoothAlpha = (deltaTime > 1e-5f) ? Math::ExpAlpha(deltaTime, toeHl) : 1.0f;
-		float deltaBend = (targetBendRad - st.toeBendRad) * smoothAlpha;
-		if (deltaTime > 1e-5f) {
-			const float maxUpStep = 7.5f * deltaTime;
-			const float maxDownStep = 9.2f * deltaTime;
-			deltaBend = std::clamp(deltaBend, -maxDownStep, maxUpStep);
+		if (targetBendRad != st.toeBendRad) {
+			const float toeHl = (targetBendRad > st.toeBendRad) ? 0.024f : 0.026f;
+			const float smoothAlpha = (deltaTime > 1e-5f) ? Math::ExpAlpha(deltaTime, toeHl) : 1.0f;
+			float deltaBend = (targetBendRad - st.toeBendRad) * smoothAlpha;
+			if (deltaTime > 1e-5f) {
+				const float maxUpStep = 7.5f * deltaTime;
+				const float maxDownStep = 9.2f * deltaTime;
+				deltaBend = std::clamp(deltaBend, -maxDownStep, maxUpStep);
+			}
+			st.toeBendRad += deltaBend;
 		}
-		st.toeBendRad += deltaBend;
 		if (std::abs(st.toeBendRad) < 0.002f && std::abs(targetBendRad) < 0.002f) {
 			st.toeBendRad = 0.0f;
 			return 0.0f;
@@ -988,6 +1001,9 @@ namespace OSF::Locomotion::Animation
 		}
 		st.prevToeWorld = toeWorld;
 		st.hasPrevToe = true;
+		if (raise <= 0.f && st.swingLift <= 0.f) {
+			return;
+		}
 		// Lift quickly, then set the boot down more gently.
 		st.swingLift += (raise - st.swingLift) * Math::ExpAlpha(dt, raise > st.swingLift ? 0.012f : 0.040f);
 		if (raise <= 0.f && st.swingLift < 0.001f) {
@@ -1278,31 +1294,34 @@ namespace OSF::Locomotion::Animation
 			};
 		}
 
-		const float releaseHalfLife = (!lifted && st.awaitingLift)
-			? cfg.groundedTetherHalfLife
-			: ((actualSpeedMps > 0.80f)
-				? cfg.runReleaseHalfLife
-				: ((!lifted && maxLockW < 0.05f)
-					? std::max(cfg.lockReleaseHalfLife, 0.085f)
-					: cfg.lockReleaseHalfLife));
-		const float halfLife = std::max(st.pivotReleaseHalfLife, releaseHalfLife);
-		const float decay = Math::ExpDecay(deltaTime, halfLife);
-		st.weight *= decay;
-		if (st.hasReleaseOffset) {
-			Math::DecayCriticallyDamped(st.releaseLocalOffset.x, st.releaseLocalVel.x, halfLife, deltaTime);
-			Math::DecayCriticallyDamped(st.releaseLocalOffset.y, st.releaseLocalVel.y, halfLife, deltaTime);
-			st.releaseLocalOffset.z = 0.0f;
-			st.releaseLocalVel.z = 0.0f;
-			const bool resting = !lifted && maxLockW < 0.05f && actualSpeedMps < 0.08f;
-			if (RigMath::LengthXY(st.releaseLocalOffset) < (resting ? 0.0005f : 0.004f) ||
-			    st.weight < (resting ? 0.0005f : 0.005f)) {
-				st.releaseLocalOffset = {};
-				st.releaseLocalVel = {};
-				st.hasReleaseOffset = false;
+		if (st.weight > 0.0f || st.hasReleaseOffset) {
+			const float releaseHalfLife = (!lifted && st.awaitingLift)
+				? cfg.groundedTetherHalfLife
+				: ((actualSpeedMps > 0.80f)
+					? cfg.runReleaseHalfLife
+					: ((!lifted && maxLockW < 0.05f)
+						? std::max(cfg.lockReleaseHalfLife, 0.085f)
+						: cfg.lockReleaseHalfLife));
+			const float halfLife = std::max(st.pivotReleaseHalfLife, releaseHalfLife);
+			const float decay = Math::ExpDecay(deltaTime, halfLife);
+			st.weight *= decay;
+			if (st.hasReleaseOffset) {
+				const auto cRel = Math::CritDampCoeffs::Make(halfLife, deltaTime);
+				Math::ApproachCriticallyDamped(st.releaseLocalOffset.x, st.releaseLocalVel.x, 0.0f, cRel);
+				Math::ApproachCriticallyDamped(st.releaseLocalOffset.y, st.releaseLocalVel.y, 0.0f, cRel);
+				st.releaseLocalOffset.z = 0.0f;
+				st.releaseLocalVel.z = 0.0f;
+				const bool resting = !lifted && maxLockW < 0.05f && actualSpeedMps < 0.08f;
+				if (RigMath::LengthXY(st.releaseLocalOffset) < (resting ? 0.0005f : 0.004f) ||
+				    st.weight < (resting ? 0.0005f : 0.005f)) {
+					st.releaseLocalOffset = {};
+					st.releaseLocalVel = {};
+					st.hasReleaseOffset = false;
+					st.weight = 0.0f;
+				}
+			} else if (st.weight < 0.005f) {
 				st.weight = 0.0f;
 			}
-		} else if (st.weight < 0.005f) {
-			st.weight = 0.0f;
 		}
 
 		const float unlockedLegReach = fk.upperLen + fk.lowerLen;

@@ -83,5 +83,8 @@ namespace OSF::Locomotion::Animation
 		float                        m_z = 0.0f;
 		float                        m_vel = 0.0f;
 		float                        m_stepStrikeGraceSec = 0.0f;
+		float                        m_cachedG = 1.0f;
+		float                        m_cachedGravWeight = 1.0f;
+		float                        m_cachedInvPow15 = 1.0f;
 	};
 }

@@ -132,6 +132,9 @@ namespace OSF::Locomotion::Math
 
 	inline void DecayCriticallyDamped(float& x, float& v, float halfLifeSec, float deltaTime) noexcept
 	{
+		if (x == 0.0f && v == 0.0f) {
+			return;
+		}
 		const float y = (2.0f * kLn2) / std::max(0.01f, halfLifeSec);
 		const float j1 = v + x * y;
 		const float e = std::exp(-y * deltaTime);

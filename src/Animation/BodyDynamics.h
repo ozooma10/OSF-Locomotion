@@ -40,17 +40,29 @@ namespace OSF::Locomotion::Animation
 		float       velY) noexcept
 	{
 		BodySlopeAngles out{};
+		const bool normalTilted =
+			hasGroundNormal &&
+			std::isfinite(groundNormalWorld[0]) &&
+			std::isfinite(groundNormalWorld[1]) &&
+			std::isfinite(groundNormalWorld[2]) &&
+			groundNormalWorld[2] > 0.45f &&
+			(std::abs(groundNormalWorld[0]) > 1e-6f || std::abs(groundNormalWorld[1]) > 1e-6f);
+		const float speedSq = velX * velX + velY * velY;
+		const bool hasStairSlope =
+			std::isfinite(travelSlopeRad) &&
+			std::abs(travelSlopeRad) > 1e-6f &&
+			speedSq > (0.55f * 0.55f);
+		if (!normalTilted && !hasStairSlope) {
+			return out;
+		}
+
 		const float fwdX = std::sin(visualWorldHeadingRad);
 		const float fwdY = std::cos(visualWorldHeadingRad);
 		const float rightX = fwdY;
 		const float rightY = -fwdX;
 
 		float normalFwdSlope = 0.0f;
-		if (hasGroundNormal &&
-		    std::isfinite(groundNormalWorld[0]) &&
-		    std::isfinite(groundNormalWorld[1]) &&
-		    std::isfinite(groundNormalWorld[2]) &&
-		    groundNormalWorld[2] > 0.45f) {
+		if (normalTilted) {
 			const float nz = std::max(0.25f, groundNormalWorld[2]);
 			// Facing uphill: ground normal tilts backward against chest forward -> -(n . fwd) > 0.
 			normalFwdSlope = std::atan2(
@@ -62,8 +74,8 @@ namespace OSF::Locomotion::Animation
 
 		// Fuse with smoothed capsule travel slope (catches flat-tread staircases where normal == +Z).
 		float stairFwdSlope = 0.0f;
-		const float speedXY = Math::FastHypot(velX, velY);
-		if (std::isfinite(travelSlopeRad) && speedXY > 0.55f) {
+		if (hasStairSlope) {
+			const float speedXY = std::sqrt(speedSq);
 			const float fwdProj = (velX * fwdX + velY * fwdY) / speedXY;
 			// Scale by cosine alignment so sideways stair strafing doesn't invert pitch.
 			stairFwdSlope = travelSlopeRad * fwdProj;
@@ -177,9 +189,17 @@ namespace OSF::Locomotion::Animation
 					in.visualWorldHeadingRad, in.travelSlopeRad,
 					in.velX, in.velY)
 				: BodySlopeAngles{};
-			const float slopeAlpha = Math::ExpAlpha(dt, cfg.slopeHalfLifeSec);
-			m_smoothedFwdSlope += (rawSlopes.forwardSlopeRad - m_smoothedFwdSlope) * slopeAlpha;
-			m_smoothedLatSlope += (rawSlopes.lateralSlopeRad - m_smoothedLatSlope) * slopeAlpha;
+			if (rawSlopes.forwardSlopeRad != m_smoothedFwdSlope || rawSlopes.lateralSlopeRad != m_smoothedLatSlope) {
+				const float slopeAlpha = Math::ExpAlpha(dt, cfg.slopeHalfLifeSec);
+				m_smoothedFwdSlope += (rawSlopes.forwardSlopeRad - m_smoothedFwdSlope) * slopeAlpha;
+				m_smoothedLatSlope += (rawSlopes.lateralSlopeRad - m_smoothedLatSlope) * slopeAlpha;
+				if (rawSlopes.forwardSlopeRad == 0.0f && std::abs(m_smoothedFwdSlope) < 1e-6f) {
+					m_smoothedFwdSlope = 0.0f;
+				}
+				if (rawSlopes.lateralSlopeRad == 0.0f && std::abs(m_smoothedLatSlope) < 1e-6f) {
+					m_smoothedLatSlope = 0.0f;
+				}
+			}
 
 			const float speed = std::max(0.0f, std::isfinite(in.speedXY) ? in.speedXY : 0.0f);
 
@@ -224,22 +244,29 @@ namespace OSF::Locomotion::Animation
 				targetCrossRoll = Math::SoftClamp(rawRoll, cfg.maxCrossSlopeRollRad) * slopeScale;
 			}
 
-			const float postAlpha = Math::ExpAlpha(dt, cfg.postureHalfLifeSec);
-			m_postureFwdPitch += (targetSlopePitch - m_postureFwdPitch) * postAlpha;
-			m_crossSlopeRoll += (targetCrossRoll - m_crossSlopeRoll) * postAlpha;
-			if (std::abs(m_postureFwdPitch) < 1e-4f && std::abs(targetSlopePitch) < 1e-4f) {
-				m_postureFwdPitch = 0.0f;
-			}
-			if (std::abs(m_crossSlopeRoll) < 1e-4f && std::abs(targetCrossRoll) < 1e-4f) {
-				m_crossSlopeRoll = 0.0f;
+			if (targetSlopePitch != m_postureFwdPitch || targetCrossRoll != m_crossSlopeRoll) {
+				const float postAlpha = Math::ExpAlpha(dt, cfg.postureHalfLifeSec);
+				m_postureFwdPitch += (targetSlopePitch - m_postureFwdPitch) * postAlpha;
+				m_crossSlopeRoll += (targetCrossRoll - m_crossSlopeRoll) * postAlpha;
+				if (std::abs(m_postureFwdPitch) < 1e-4f && std::abs(targetSlopePitch) < 1e-4f) {
+					m_postureFwdPitch = 0.0f;
+				}
+				if (std::abs(m_crossSlopeRoll) < 1e-4f && std::abs(targetCrossRoll) < 1e-4f) {
+					m_crossSlopeRoll = 0.0f;
+				}
 			}
 
 			// 4. Smooth pose output envelope (fades cleanly to 0 on airborne takeoff or yield).
 			const bool poseActive = in.groundedActive && !in.airbornePose;
-			const float envHl = poseActive ? cfg.envelopeFadeInHalfLifeSec : cfg.envelopeFadeOutHalfLifeSec;
-			m_blendAlpha += ((poseActive ? 1.0f : 0.0f) - m_blendAlpha) * Math::ExpAlpha(dt, envHl);
-			if (!poseActive && m_blendAlpha < 1e-3f) {
-				m_blendAlpha = 0.0f;
+			const float targetBlend = poseActive ? 1.0f : 0.0f;
+			if (m_blendAlpha != targetBlend) {
+				const float envHl = poseActive ? cfg.envelopeFadeInHalfLifeSec : cfg.envelopeFadeOutHalfLifeSec;
+				m_blendAlpha += (targetBlend - m_blendAlpha) * Math::ExpAlpha(dt, envHl);
+				if (!poseActive && m_blendAlpha < 1e-3f) {
+					m_blendAlpha = 0.0f;
+				} else if (poseActive && m_blendAlpha > 1.0f - 1e-4f) {
+					m_blendAlpha = 1.0f;
+				}
 			}
 
 			m_lastOut = {

@@ -17,11 +17,17 @@ namespace OSF::Locomotion::Animation
 		float         enableWeight,
 		const Config& cfg) noexcept
 	{
-		const float speed = Math::FastHypot(actualVelX, actualVelY);
-		const float clipDisp = Math::FastHypot(clipLocalVelX, clipLocalVelY);
-		if (enableWeight <= 0.01f || speed <= cfg.minSpeedMps || clipDisp <= 0.06f) {
+		if (enableWeight <= 0.01f) {
 			return 0.0f;
 		}
+		const float speedSq = actualVelX * actualVelX + actualVelY * actualVelY;
+		if (speedSq <= cfg.minSpeedMps * cfg.minSpeedMps) {
+			return 0.0f;
+		}
+		if ((clipLocalVelX * clipLocalVelX + clipLocalVelY * clipLocalVelY) <= (0.06f * 0.06f)) {
+			return 0.0f;
+		}
+		const float speed = std::sqrt(speedSq);
 		const float speedAlpha = std::clamp(
 			(speed - cfg.minSpeedMps) / std::max(0.05f, cfg.fullSpeedMps - cfg.minSpeedMps),
 			0.0f, 1.0f);
@@ -59,13 +65,17 @@ namespace OSF::Locomotion::Animation
 		const float targetWarpCw = ComputeTargetWarpCw(
 			actualVelX, actualVelY, visualWorldHeading,
 			clipLocalVelX, clipLocalVelY, enableWeight, cfg);
+		const float hipTarget = cameraSteering ? targetWarpCw : 0.0f;
+		const float hipOld = hipWarpCw ? hipWarpCw->value_or(cameraSteering ? ioWarpAngleCw : 0.0f) : 0.0f;
+		if (targetWarpCw == ioWarpAngleCw && (!hipWarpCw || (hipWarpCw->has_value() && hipOld == hipTarget))) {
+			return ioWarpAngleCw;
+		}
 		const float alpha = 1.0f - std::exp(-Math::kLn2 * dt / std::max(0.01f, cfg.interpHalfLifeSec));
 		if (hipWarpCw) {
 			// Split the same filtered correction between the root and hips.
 			// Initialize a new slot from its entry warp. Keep the split smooth
 			// through camera release and an immediate switch to key steering.
-			const float old = hipWarpCw->value_or(cameraSteering ? ioWarpAngleCw : 0.0f);
-			const float hip = old + ((cameraSteering ? targetWarpCw : 0.0f) - old) * alpha;
+			const float hip = hipOld + (hipTarget - hipOld) * alpha;
 			*hipWarpCw = std::abs(hip) < 1e-4f ? 0.0f : hip;
 		}
 		ioWarpAngleCw += (targetWarpCw - ioWarpAngleCw) * alpha;

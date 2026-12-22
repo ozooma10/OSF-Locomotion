@@ -71,9 +71,11 @@ namespace OSF::Locomotion::Animation
 		{
 			if (suppressSlope) {
 				ClearHistory();
-				m_smoothedSlopeRad *= Math::ExpDecay(deltaTime, 0.05f);
-				if (std::abs(m_smoothedSlopeRad) < 0.01f) {
-					m_smoothedSlopeRad = 0.0f;
+				if (m_smoothedSlopeRad != 0.0f) {
+					m_smoothedSlopeRad *= Math::ExpDecay(deltaTime, 0.05f);
+					if (std::abs(m_smoothedSlopeRad) < 0.01f) {
+						m_smoothedSlopeRad = 0.0f;
+					}
 				}
 				m_slopeState = 0;
 				return 0;
@@ -85,7 +87,8 @@ namespace OSF::Locomotion::Animation
 				const float dx = velX / spd;
 				const float dy = velY / spd;
 				float normalSlope = 0.0f;
-				if (hasGroundNormal && groundNormalWorld.z > 0.45f) {
+				if (hasGroundNormal && groundNormalWorld.z > 0.45f &&
+				    (std::abs(groundNormalWorld.x) > 1e-6f || std::abs(groundNormalWorld.y) > 1e-6f)) {
 					normalSlope = std::atan2(
 						-(dx * groundNormalWorld.x + dy * groundNormalWorld.y),
 						std::max(0.25f, groundNormalWorld.z));
@@ -115,8 +118,10 @@ namespace OSF::Locomotion::Animation
 					if (chosen) {
 						const float elDt = static_cast<float>(nowSec - chosen->t);
 						if (elDt > 0.10f && elDt < 0.65f) {
-							const float vz = (capsuleZ - chosen->z) / elDt;
-							capSlope = std::atan2(vz, spd);
+							const float dz = capsuleZ - chosen->z;
+							if (std::abs(dz) > 1e-5f) {
+								capSlope = std::atan2(dz / elDt, spd);
+							}
 						}
 					}
 				}
@@ -128,11 +133,16 @@ namespace OSF::Locomotion::Animation
 			}
 
 			// Asymmetric hysteresis smoothing: brisk 0.16 s entry onto stairs/ramps, steadier 0.26 s release.
-			const bool decayingOutOfSlope = (m_slopeState != 0) &&
-				((m_slopeState > 0 && rawSlopeRad < m_smoothedSlopeRad) ||
-				 (m_slopeState < 0 && rawSlopeRad > m_smoothedSlopeRad));
-			const float slopeHl = decayingOutOfSlope ? 0.26f : 0.16f;
-			m_smoothedSlopeRad += (rawSlopeRad - m_smoothedSlopeRad) * Math::ExpAlpha(deltaTime, slopeHl);
+			if (rawSlopeRad != m_smoothedSlopeRad) {
+				const bool decayingOutOfSlope = (m_slopeState != 0) &&
+					((m_slopeState > 0 && rawSlopeRad < m_smoothedSlopeRad) ||
+					 (m_slopeState < 0 && rawSlopeRad > m_smoothedSlopeRad));
+				const float slopeHl = decayingOutOfSlope ? 0.26f : 0.16f;
+				m_smoothedSlopeRad += (rawSlopeRad - m_smoothedSlopeRad) * Math::ExpAlpha(deltaTime, slopeHl);
+				if (rawSlopeRad == 0.0f && std::abs(m_smoothedSlopeRad) < 1e-5f) {
+					m_smoothedSlopeRad = 0.0f;
+				}
+			}
 
 			if (m_slopeState == 0) {
 				if (m_smoothedSlopeRad >= 0.25f) m_slopeState = 1;

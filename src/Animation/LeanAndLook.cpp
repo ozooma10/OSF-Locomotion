@@ -59,9 +59,17 @@ namespace OSF::Locomotion::Animation
 			const float rawFwdAccel = std::clamp((fwdSpeed - m_prevFwdSpeed) / dt, -14.0f, 14.0f);
 			// Pre-filter raw 1-frame kinematics lightly (~25 ms) so frame-to-frame heading/speed
 			// quantization never kicks the upper-body lean spring.
-			const float derivAlpha = Math::ExpAlpha(dt, 0.025f);
-			m_smoothedAngVelCw += (rawAngVelCw - m_smoothedAngVelCw) * derivAlpha;
-			m_smoothedFwdAccel += (rawFwdAccel - m_smoothedFwdAccel) * derivAlpha;
+			if (rawAngVelCw != m_smoothedAngVelCw || rawFwdAccel != m_smoothedFwdAccel) {
+				const float derivAlpha = Math::ExpAlpha(dt, 0.025f);
+				m_smoothedAngVelCw += (rawAngVelCw - m_smoothedAngVelCw) * derivAlpha;
+				m_smoothedFwdAccel += (rawFwdAccel - m_smoothedFwdAccel) * derivAlpha;
+				if (rawAngVelCw == 0.0f && std::abs(m_smoothedAngVelCw) < 1e-5f) {
+					m_smoothedAngVelCw = 0.0f;
+				}
+				if (rawFwdAccel == 0.0f && std::abs(m_smoothedFwdAccel) < 1e-5f) {
+					m_smoothedFwdAccel = 0.0f;
+				}
+			}
 			const float angVelCw = m_smoothedAngVelCw;
 			const float fwdAccel = m_smoothedFwdAccel;
 
@@ -107,8 +115,13 @@ namespace OSF::Locomotion::Animation
 		// target gaze by 90+ deg in a single frame (idle tests start at m_moveIntentAlpha = 0).
 		if (dt > 1e-5f) {
 			if (hasMoveInput) {
-				m_moveIntentAlpha += (1.0f - m_moveIntentAlpha) * Math::ExpAlpha(dt, 0.035f);
-			} else {
+				if (m_moveIntentAlpha < 1.0f) {
+					m_moveIntentAlpha += (1.0f - m_moveIntentAlpha) * Math::ExpAlpha(dt, 0.035f);
+					if (m_moveIntentAlpha > 1.0f - 1e-4f) {
+						m_moveIntentAlpha = 1.0f;
+					}
+				}
+			} else if (m_moveIntentAlpha > 0.0f) {
 				m_moveIntentAlpha *= Math::ExpDecay(dt, 0.085f);
 				if (m_moveIntentAlpha < 1e-3f) {
 					m_moveIntentAlpha = 0.0f;
@@ -248,50 +261,97 @@ namespace OSF::Locomotion::Animation
 		const float headAoHl = std::clamp(aoHl * cfg.headLeadHalfLifeScale, 0.030f, 0.095f);
 		const float torsoAoHl = std::clamp(aoHl * cfg.torsoLagHalfLifeScale, headAoHl + 0.045f, 0.240f);
 		if (dt > 1e-5f) {
-			// Precompute critically-damped spring exponentials only for the active path
-			// (mocap production path uses only 3 exp calls instead of 5-8).
-			const auto cLean = Math::CritDampCoeffs::Make(leanHl, dt);
-			const auto cTorsoAo = Math::CritDampCoeffs::Make(torsoAoHl, dt);
-			const auto cHeadAo = Math::CritDampCoeffs::Make(headAoHl, dt);
-
-			if (!useMocapLeans) {
-				Math::ApproachCriticallyDamped(m_bankRoll, m_bankRollVel, targetBank, cLean);
-				Math::ApproachCriticallyDamped(m_accelPitch, m_accelPitchVel, targetPitch, cLean);
+			// Precompute critically-damped spring exponentials only when the springs sharing
+			// that half-life are not already settled at target (saves 1-3 exp calls on idle/cruise).
+			const bool needLeanSpring =
+				(!useMocapLeans &&
+				 (m_bankRoll != targetBank || m_bankRollVel != 0.0f ||
+				  m_accelPitch != targetPitch || m_accelPitchVel != 0.0f)) ||
+				(m_mocapLeanX != targetLeanX || m_mocapLeanXVel != 0.0f ||
+				 m_mocapLeanY != targetLeanY || m_mocapLeanYVel != 0.0f);
+			if (needLeanSpring) {
+				const auto cLean = Math::CritDampCoeffs::Make(leanHl, dt);
+				if (!useMocapLeans) {
+					Math::ApproachCriticallyDamped(m_bankRoll, m_bankRollVel, targetBank, cLean);
+					Math::ApproachCriticallyDamped(m_accelPitch, m_accelPitchVel, targetPitch, cLean);
+				}
+				Math::ApproachCriticallyDamped(m_mocapLeanX, m_mocapLeanXVel, targetLeanX, cLean);
+				Math::ApproachCriticallyDamped(m_mocapLeanY, m_mocapLeanYVel, targetLeanY, cLean);
+				if (targetLeanX == 0.0f && std::abs(m_mocapLeanX) < 1e-5f && std::abs(m_mocapLeanXVel) < 1e-4f) {
+					m_mocapLeanX = 0.0f;
+					m_mocapLeanXVel = 0.0f;
+				}
+				if (targetLeanY == 0.0f && std::abs(m_mocapLeanY) < 1e-5f && std::abs(m_mocapLeanYVel) < 1e-4f) {
+					m_mocapLeanY = 0.0f;
+					m_mocapLeanYVel = 0.0f;
+				}
 			}
-			const float prevAoYawDeg = m_aoYawDeg;
-			const float prevAoHeadYawDeg = m_aoHeadYawDeg;
-			Math::ApproachCriticallyDamped(m_mocapLeanX, m_mocapLeanXVel, targetLeanX, cLean);
-			Math::ApproachCriticallyDamped(m_mocapLeanY, m_mocapLeanYVel, targetLeanY, cLean);
-			Math::ApproachCriticallyDamped(m_aoYawDeg, m_aoYawVel, targetAoYawDeg, cTorsoAo);
-			Math::ApproachCriticallyDamped(m_aoPitchDeg, m_aoPitchVel, targetAoPitchDeg, cTorsoAo);
-			Math::ApproachCriticallyDamped(m_aoHeadYawDeg, m_aoHeadYawVel, targetAoYawDeg, cHeadAo);
-			Math::ApproachCriticallyDamped(m_aoHeadPitchDeg, m_aoHeadPitchVel, targetAoPitchDeg, cHeadAo);
 
-			// Physiological angular-velocity caps (360 deg/s torso, 500 deg/s head) prevent
-			// >1,000 deg/s head whips on sudden input/camera reversals while preserving crisp
-			// ~80 ms cascaded Head->Chest lead.
-			const float maxTorsoStep = 360.0f * dt;
-			const float dTorso = m_aoYawDeg - prevAoYawDeg;
-			if (std::abs(dTorso) > maxTorsoStep) {
-				const float clamped = std::copysign(maxTorsoStep, dTorso);
-				m_aoYawDeg = prevAoYawDeg + clamped;
-				m_aoYawVel = clamped / dt;
+			bool hasTorsoAoCoeffs = false;
+			Math::CritDampCoeffs cTorsoAo{};
+			const bool needTorsoAoSpring =
+				m_aoYawDeg != targetAoYawDeg || m_aoYawVel != 0.0f ||
+				m_aoPitchDeg != targetAoPitchDeg || m_aoPitchVel != 0.0f;
+			if (needTorsoAoSpring) {
+				cTorsoAo = Math::CritDampCoeffs::Make(torsoAoHl, dt);
+				hasTorsoAoCoeffs = true;
+				const float prevAoYawDeg = m_aoYawDeg;
+				Math::ApproachCriticallyDamped(m_aoYawDeg, m_aoYawVel, targetAoYawDeg, cTorsoAo);
+				Math::ApproachCriticallyDamped(m_aoPitchDeg, m_aoPitchVel, targetAoPitchDeg, cTorsoAo);
+				// Physiological angular-velocity cap (360 deg/s torso) prevents sudden whips.
+				const float maxTorsoStep = 360.0f * dt;
+				const float dTorso = m_aoYawDeg - prevAoYawDeg;
+				if (std::abs(dTorso) > maxTorsoStep) {
+					const float clamped = std::copysign(maxTorsoStep, dTorso);
+					m_aoYawDeg = prevAoYawDeg + clamped;
+					m_aoYawVel = clamped / dt;
+				}
+				if (std::abs(m_aoYawDeg - targetAoYawDeg) < 1e-4f && std::abs(m_aoYawVel) < 1e-3f) {
+					m_aoYawDeg = targetAoYawDeg;
+					m_aoYawVel = 0.0f;
+				}
+				if (std::abs(m_aoPitchDeg - targetAoPitchDeg) < 1e-4f && std::abs(m_aoPitchVel) < 1e-3f) {
+					m_aoPitchDeg = targetAoPitchDeg;
+					m_aoPitchVel = 0.0f;
+				}
 			}
-			const float maxHeadStep = 500.0f * dt;
-			const float dHead = m_aoHeadYawDeg - prevAoHeadYawDeg;
-			if (std::abs(dHead) > maxHeadStep) {
-				const float clamped = std::copysign(maxHeadStep, dHead);
-				m_aoHeadYawDeg = prevAoHeadYawDeg + clamped;
-				m_aoHeadYawVel = clamped / dt;
+
+			bool hasHeadAoCoeffs = false;
+			Math::CritDampCoeffs cHeadAo{};
+			const bool needHeadAoSpring =
+				m_aoHeadYawDeg != targetAoYawDeg || m_aoHeadYawVel != 0.0f ||
+				m_aoHeadPitchDeg != targetAoPitchDeg || m_aoHeadPitchVel != 0.0f;
+			if (needHeadAoSpring) {
+				cHeadAo = Math::CritDampCoeffs::Make(headAoHl, dt);
+				hasHeadAoCoeffs = true;
+				const float prevAoHeadYawDeg = m_aoHeadYawDeg;
+				Math::ApproachCriticallyDamped(m_aoHeadYawDeg, m_aoHeadYawVel, targetAoYawDeg, cHeadAo);
+				Math::ApproachCriticallyDamped(m_aoHeadPitchDeg, m_aoHeadPitchVel, targetAoPitchDeg, cHeadAo);
+				// Physiological angular-velocity cap (500 deg/s head) preserves ~80 ms Head->Chest lead.
+				const float maxHeadStep = 500.0f * dt;
+				const float dHead = m_aoHeadYawDeg - prevAoHeadYawDeg;
+				if (std::abs(dHead) > maxHeadStep) {
+					const float clamped = std::copysign(maxHeadStep, dHead);
+					m_aoHeadYawDeg = prevAoHeadYawDeg + clamped;
+					m_aoHeadYawVel = clamped / dt;
+				}
+				if (std::abs(m_aoHeadYawDeg - targetAoYawDeg) < 1e-4f && std::abs(m_aoHeadYawVel) < 1e-3f) {
+					m_aoHeadYawDeg = targetAoYawDeg;
+					m_aoHeadYawVel = 0.0f;
+				}
+				if (std::abs(m_aoHeadPitchDeg - targetAoPitchDeg) < 1e-4f && std::abs(m_aoHeadPitchVel) < 1e-3f) {
+					m_aoHeadPitchDeg = targetAoPitchDeg;
+					m_aoHeadPitchVel = 0.0f;
+				}
 			}
 
 			if (!useMocapAimOffset) {
 				const float headLookHl = std::clamp(lookHl * cfg.headLeadHalfLifeScale, 0.028f, 0.085f);
 				const float torsoLookHl = std::clamp(lookHl * cfg.torsoLagHalfLifeScale, headLookHl + 0.045f, 0.220f);
-				const auto cTorsoLook = (torsoLookHl == torsoAoHl)
+				const auto cTorsoLook = (hasTorsoAoCoeffs && torsoLookHl == torsoAoHl)
 					? cTorsoAo
 					: Math::CritDampCoeffs::Make(torsoLookHl, dt);
-				const auto cHeadLook = (headLookHl == headAoHl)
+				const auto cHeadLook = (hasHeadAoCoeffs && headLookHl == headAoHl)
 					? cHeadAo
 					: Math::CritDampCoeffs::Make(headLookHl, dt);
 				Math::ApproachCriticallyDamped(m_lookYawCw, m_lookYawVel, targetLookCw, cTorsoLook);
@@ -310,15 +370,24 @@ namespace OSF::Locomotion::Animation
 		if (std::abs(targetGaitAlpha - m_mocapGaitAlpha) > 1e-6f) {
 			const float leanAlpha = 1.0f - std::exp(-Math::kLn2 * dt / leanHl);
 			m_mocapGaitAlpha += (targetGaitAlpha - m_mocapGaitAlpha) * leanAlpha;
+			if (std::abs(targetGaitAlpha - m_mocapGaitAlpha) <= 1e-5f) {
+				m_mocapGaitAlpha = targetGaitAlpha;
+			}
 		}
 		if (std::abs(targetAoWeight - m_aoWeight) > 1e-6f) {
 			const float aoAlpha = 1.0f - std::exp(-Math::kLn2 * dt / aoHl);
 			m_aoWeight += (targetAoWeight - m_aoWeight) * aoAlpha;
+			if (std::abs(targetAoWeight - m_aoWeight) <= 1e-5f) {
+				m_aoWeight = targetAoWeight;
+			}
 		}
 		const float targetCrouchAlpha = isCrouching ? 1.0f : 0.0f;
 		if (std::abs(targetCrouchAlpha - m_aoCrouchAlpha) > 1e-6f) {
 			const float crouchAlphaStep = 1.0f - std::exp(-Math::kLn2 * dt / 0.14f);
 			m_aoCrouchAlpha += (targetCrouchAlpha - m_aoCrouchAlpha) * crouchAlphaStep;
+			if (std::abs(targetCrouchAlpha - m_aoCrouchAlpha) <= 1e-5f) {
+				m_aoCrouchAlpha = targetCrouchAlpha;
+			}
 		}
 
 		if (!chain.Valid() || static_cast<std::size_t>(chain.com) >= ioPose.size()) {

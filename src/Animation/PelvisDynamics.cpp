@@ -48,12 +48,17 @@ namespace OSF::Locomotion::Animation
 		}
 
 		const float g = std::clamp(std::isfinite(dyn.gravityScaleG) ? dyn.gravityScaleG : 1.0f, 0.10f, 3.0f);
-		const float gravWeight = std::clamp(std::pow(g, 0.30f), 0.70f, 1.38f);
+		if (g != m_cachedG) {
+			m_cachedG = g;
+			m_cachedGravWeight = std::clamp(std::pow(g, 0.30f), 0.70f, 1.38f);
+			m_cachedInvPow15 = 1.0f / std::pow(g, 0.15f);
+		}
+		const float gravWeight = m_cachedGravWeight;
 		const float suitScale = dyn.wearingSpacesuit ? 1.12f : 1.0f;
 		const float stanceScale = (dyn.isCrouching ? 0.50f : 1.0f) *
 		                          (dyn.isCombatLowerOnly ? 0.62f : 1.0f);
 		// Floatier cushioned spring in Low-G (0.138s on Luna), taut athletic spring in 1G/High-G.
-		const float baseSpringHl = std::clamp(0.105f / std::pow(g, 0.15f), 0.088f, 0.140f) *
+		const float baseSpringHl = std::clamp(0.105f * m_cachedInvPow15, 0.088f, 0.140f) *
 		                           (dyn.wearingSpacesuit ? 1.06f : 1.0f);
 
 		constexpr float kEulerE = 2.718281828f;

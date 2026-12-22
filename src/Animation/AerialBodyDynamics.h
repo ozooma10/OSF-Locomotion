@@ -187,6 +187,23 @@ namespace OSF::Locomotion::Animation
 				return m_lastOut;
 			}
 
+			const bool active = (in.mode != AerialDynamicsMode::kOff);
+			if (!active &&
+			    m_blendAlpha == 0.0f && m_thrustKick == 0.0f &&
+			    m_bankRoll == 0.0f && m_bodyPitch == 0.0f &&
+			    m_legTrailPitch == 0.0f && m_legTrailRoll == 0.0f &&
+			    m_headLookYawCw == 0.0f && m_headLookPitch == 0.0f) {
+				m_prevMode = in.mode;
+				m_prevVelX = in.velX;
+				m_prevVelY = in.velY;
+				m_prevVelZ = in.velZ;
+				m_prevHeading = in.headingRad;
+				m_prevLocalValid = false;
+				m_hasPrev = true;
+				m_lastOut = {};
+				return m_lastOut;
+			}
+
 			// Transform world horizontal velocity into actor-local (+X right, +Y forward).
 			float localRight = 0.0f;
 			float localFwd = 0.0f;
@@ -198,6 +215,11 @@ namespace OSF::Locomotion::Animation
 			float vertAccel = 0.0f;
 			float angVelCw = 0.0f;
 			if (m_hasPrev) {
+				if (!m_prevLocalValid) {
+					Math::WorldDeltaToActorLocal(
+						m_prevVelX, m_prevVelY, m_prevHeading, m_prevLocalRight, m_prevLocalFwd);
+					m_prevLocalValid = true;
+				}
 				latAccel = std::clamp((localRight - m_prevLocalRight) / dt, -24.0f, 24.0f);
 				fwdAccel = std::clamp((localFwd - m_prevLocalFwd) / dt, -24.0f, 24.0f);
 				vertAccel = std::clamp((in.velZ - m_prevVelZ) / dt, -30.0f, 30.0f);
@@ -214,12 +236,13 @@ namespace OSF::Locomotion::Animation
 				const float kickDir = (in.mode == AerialDynamicsMode::kGravDash || localFwd > 5.0f) ? 1.0f : -0.65f;
 				m_thrustKick = std::clamp(m_thrustKick + cfg.ignitionKickRad * kickDir, -0.14f, 0.14f);
 			}
-			m_thrustKick *= std::exp(-Math::kLn2 * dt / std::max(0.02f, cfg.ignitionDecayHalfLifeSec));
-			if (std::abs(m_thrustKick) < 1e-4f) {
-				m_thrustKick = 0.0f;
+			if (m_thrustKick != 0.0f) {
+				m_thrustKick *= std::exp(-Math::kLn2 * dt / std::max(0.02f, cfg.ignitionDecayHalfLifeSec));
+				if (std::abs(m_thrustKick) < 1e-4f) {
+					m_thrustKick = 0.0f;
+				}
 			}
 
-			const bool active = (in.mode != AerialDynamicsMode::kOff);
 			const float suitDampScale = in.wearingSpacesuit ? 1.15f : 1.0f;
 
 			float targetBank = 0.0f;
@@ -299,11 +322,14 @@ namespace OSF::Locomotion::Animation
 				}
 			}
 
-			const float envAlpha = Math::ExpAlpha(
-				dt, active ? cfg.fadeInHalfLifeSec : cfg.fadeOutHalfLifeSec);
-			m_blendAlpha += ((active ? 1.0f : 0.0f) - m_blendAlpha) * envAlpha;
-			if (!active && m_blendAlpha < 1e-3f) {
-				m_blendAlpha = 0.0f;
+			const float targetBlend = active ? 1.0f : 0.0f;
+			if (m_blendAlpha != targetBlend) {
+				const float envAlpha = Math::ExpAlpha(
+					dt, active ? cfg.fadeInHalfLifeSec : cfg.fadeOutHalfLifeSec);
+				m_blendAlpha += (targetBlend - m_blendAlpha) * envAlpha;
+				if (!active && m_blendAlpha < 1e-3f) {
+					m_blendAlpha = 0.0f;
+				}
 			}
 
 			const float bankAlpha = Math::ExpAlpha(dt, cfg.bankHalfLifeSec * suitDampScale);
@@ -316,10 +342,21 @@ namespace OSF::Locomotion::Animation
 			m_legTrailRoll += (targetLegRoll - m_legTrailRoll) * legAlpha;
 			m_headLookYawCw += (targetLookYaw - m_headLookYawCw) * bankAlpha;
 			m_headLookPitch += (targetLookPitch - m_headLookPitch) * pitchAlpha;
+			if (!active && m_blendAlpha == 0.0f) {
+				if (std::abs(m_bankRoll) < 1e-4f) m_bankRoll = 0.0f;
+				if (std::abs(m_bodyPitch) < 1e-4f) m_bodyPitch = 0.0f;
+				if (std::abs(m_legTrailPitch) < 1e-4f) m_legTrailPitch = 0.0f;
+				if (std::abs(m_legTrailRoll) < 1e-4f) m_legTrailRoll = 0.0f;
+				if (std::abs(m_headLookYawCw) < 1e-4f) m_headLookYawCw = 0.0f;
+				if (std::abs(m_headLookPitch) < 1e-4f) m_headLookPitch = 0.0f;
+			}
 
 			m_prevMode = in.mode;
+			m_prevVelX = in.velX;
+			m_prevVelY = in.velY;
 			m_prevLocalRight = localRight;
 			m_prevLocalFwd = localFwd;
+			m_prevLocalValid = true;
 			m_prevVelZ = in.velZ;
 			m_prevHeading = in.headingRad;
 			m_hasPrev = true;
@@ -506,10 +543,13 @@ namespace OSF::Locomotion::Animation
 		float                m_headLookYawCw = 0.0f;
 		float                m_headLookPitch = 0.0f;
 		AerialDynamicsMode   m_prevMode = AerialDynamicsMode::kOff;
+		float                m_prevVelX = 0.0f;
+		float                m_prevVelY = 0.0f;
 		float                m_prevLocalRight = 0.0f;
 		float                m_prevLocalFwd = 0.0f;
 		float                m_prevVelZ = 0.0f;
 		float                m_prevHeading = 0.0f;
+		bool                 m_prevLocalValid = false;
 		bool                 m_hasPrev = false;
 		AerialDynamicsOutput m_lastOut{};
 	};

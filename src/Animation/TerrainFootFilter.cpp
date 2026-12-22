@@ -38,7 +38,6 @@ namespace OSF::Locomotion::Animation
 	{
 		const float dt = params.deltaTime;
 		const float rapidDesc = std::clamp(params.rapidDescentBlend, 0.0f, 1.0f);
-		const float nAlpha = Math::ExpAlpha(dt, 0.045f);
 		float targetZ = 0.0f;
 		float cliffSupport = 1.0f;
 		if (sample.valid) {
@@ -73,23 +72,27 @@ namespace OSF::Locomotion::Animation
 		st.rawTerrainZ = targetZ;
 		RigMath::Vec3 targetN{ 0.0f, 0.0f, 1.0f };
 		if (sample.valid && sample.normalLocal.IsFinite() && sample.normalLocal.z > 0.45f) {
-			targetN = RigMath::Normalize(sample.normalLocal, { 0.0f, 0.0f, 1.0f });
-			if (cliffSupport < 0.999f) {
-				targetN = RigMath::Normalize({
-					targetN.x * cliffSupport,
-					targetN.y * cliffSupport,
-					1.0f + (targetN.z - 1.0f) * cliffSupport,
-				}, { 0.0f, 0.0f, 1.0f });
-			}
-			// Clamp surface normal tilt to maxAnkleTiltRad (~32 deg) so ankles stay anatomical.
-			const float cosMax = std::cos(params.maxAnkleTiltRad);
-			if (targetN.z < cosMax) {
-				const float xyLen = std::sqrt(targetN.x * targetN.x + targetN.y * targetN.y);
-				if (xyLen > 1e-5f) {
-					const float sinMax = std::sin(params.maxAnkleTiltRad);
-					targetN.x = (targetN.x / xyLen) * sinMax;
-					targetN.y = (targetN.y / xyLen) * sinMax;
-					targetN.z = cosMax;
+			if (std::abs(sample.normalLocal.x) > 1e-6f || std::abs(sample.normalLocal.y) > 1e-6f) {
+				targetN = RigMath::Normalize(sample.normalLocal, { 0.0f, 0.0f, 1.0f });
+				if (cliffSupport < 0.999f) {
+					targetN = RigMath::Normalize({
+						targetN.x * cliffSupport,
+						targetN.y * cliffSupport,
+						1.0f + (targetN.z - 1.0f) * cliffSupport,
+					}, { 0.0f, 0.0f, 1.0f });
+				}
+				// Clamp surface normal tilt to maxAnkleTiltRad (~32 deg) so ankles stay anatomical.
+				if (targetN.z < 0.9999f) {
+					const float cosMax = std::cos(params.maxAnkleTiltRad);
+					if (targetN.z < cosMax) {
+						const float xyLen = std::sqrt(targetN.x * targetN.x + targetN.y * targetN.y);
+						if (xyLen > 1e-5f) {
+							const float sinMax = std::sin(params.maxAnkleTiltRad);
+							targetN.x = (targetN.x / xyLen) * sinMax;
+							targetN.y = (targetN.y / xyLen) * sinMax;
+							targetN.z = cosMax;
+						}
+					}
 				}
 			}
 		}
@@ -101,7 +104,11 @@ namespace OSF::Locomotion::Animation
 			st.hasTerrain = true;
 		} else {
 			const float cClamp = std::clamp(contact, 0.0f, 1.0f);
-			st.slopeContact += (cClamp - st.slopeContact) * Math::ExpAlpha(dt, 0.016f);
+			if (std::abs(cClamp - st.slopeContact) > 1e-6f) {
+				st.slopeContact += (cClamp - st.slopeContact) * Math::ExpAlpha(dt, 0.016f);
+			} else {
+				st.slopeContact = cClamp;
+			}
 			const float prevTerrZ = st.terrainZ;
 			// Rising onto a walkable stair riser while moving needs responsive yet smooth upward
 			// tracking (30 ms / 3.2 m/s clears 19 cm risers cleanly with zero single-frame
@@ -124,11 +131,22 @@ namespace OSF::Locomotion::Animation
 					st.terrainZVel = clampedDz / dt;
 				}
 			}
-			st.terrainNormal = RigMath::Normalize({
-				st.terrainNormal.x + (targetN.x - st.terrainNormal.x) * nAlpha,
-				st.terrainNormal.y + (targetN.y - st.terrainNormal.y) * nAlpha,
-				st.terrainNormal.z + (targetN.z - st.terrainNormal.z) * nAlpha,
-			}, { 0.0f, 0.0f, 1.0f });
+			if (targetZ == 0.0f && std::abs(st.terrainZ) < 1e-5f && std::abs(st.terrainZVel) < 1e-4f) {
+				st.terrainZ = 0.0f;
+				st.terrainZVel = 0.0f;
+			}
+			if (std::abs(targetN.x - st.terrainNormal.x) > 1e-6f ||
+			    std::abs(targetN.y - st.terrainNormal.y) > 1e-6f ||
+			    std::abs(targetN.z - st.terrainNormal.z) > 1e-6f) {
+				const float nAlpha = Math::ExpAlpha(dt, 0.045f);
+				st.terrainNormal = RigMath::Normalize({
+					st.terrainNormal.x + (targetN.x - st.terrainNormal.x) * nAlpha,
+					st.terrainNormal.y + (targetN.y - st.terrainNormal.y) * nAlpha,
+					st.terrainNormal.z + (targetN.z - st.terrainNormal.z) * nAlpha,
+				}, { 0.0f, 0.0f, 1.0f });
+			} else {
+				st.terrainNormal = targetN;
+			}
 		}
 	}
 }

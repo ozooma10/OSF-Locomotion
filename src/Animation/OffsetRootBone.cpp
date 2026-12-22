@@ -128,6 +128,9 @@ namespace OSF::Locomotion::Animation
 		} else if (dt > 1e-5f) {
 			const float shrinkHl = isIdleOrStopping ? cfg.idleHalfLifeSec : cfg.interpolateHalfLifeSec;
 			m_activeYawLimitRad += (targetLimit - m_activeYawLimitRad) * Math::ExpAlpha(dt, std::max(0.04f, shrinkHl));
+			if (m_activeYawLimitRad - targetLimit < 1e-4f) {
+				m_activeYawLimitRad = targetLimit;
+			}
 		}
 		const float preClampAbs = std::abs(m_visualYawOffsetCw);
 		const float knee = m_activeYawLimitRad * 0.75f;
@@ -183,10 +186,12 @@ namespace OSF::Locomotion::Animation
 		// In vanity / free-orbit camera mode (or lowered weapon while capsule is stationary),
 		// decay feet cleanly square with capsule heading so legs never twist while inspecting.
 		if (freeOrbit) {
-			const float decay = std::exp(-Math::kLn2 * dt / 0.10f);
-			m_visualYawOffsetCw *= decay;
-			if (std::abs(m_visualYawOffsetCw) < 1e-4f) {
-				m_visualYawOffsetCw = 0.0f;
+			if (m_visualYawOffsetCw != 0.0f) {
+				const float decay = std::exp(-Math::kLn2 * dt / 0.10f);
+				m_visualYawOffsetCw *= decay;
+				if (std::abs(m_visualYawOffsetCw) < 1e-4f) {
+					m_visualYawOffsetCw = 0.0f;
+				}
 			}
 			return m_visualYawOffsetCw;
 		}
@@ -197,7 +202,7 @@ namespace OSF::Locomotion::Animation
 
 		// When completely settled in Idle (camera & capsule aligned and still), gently bleed any
 		// tiny residual offset (< 18 deg) back to 0 without ever pulling feet into a capsule wind-up.
-		if (!isStandTurn) {
+		if (!isStandTurn && m_visualYawOffsetCw != 0.0f) {
 			const float camToCap = std::abs(Math::WrapPi(camYawRad - curHeading));
 			if (camToCap < 0.14f && std::abs(camYawRateCw) < 0.25f && std::abs(m_visualYawOffsetCw) < 0.32f) {
 				const float decay = std::exp(-Math::kLn2 * dt / 0.18f);
@@ -341,13 +346,19 @@ namespace OSF::Locomotion::Animation
 				m_worldPosOffY += curDirY * deltaDist;
 			}
 			const float hl = isIdleOrStopping ? cfg.posIdleStopHalfLifeSec : cfg.posAccumulateHalfLifeSec;
-			Math::DecayCriticallyDamped(m_worldPosOffX, m_worldPosVelX, hl, dt);
-			Math::DecayCriticallyDamped(m_worldPosOffY, m_worldPosVelY, hl, dt);
+			if (m_worldPosOffX != 0.0f || m_worldPosVelX != 0.0f || m_worldPosOffY != 0.0f || m_worldPosVelY != 0.0f) {
+				const auto cPos = Math::CritDampCoeffs::Make(hl, dt);
+				Math::ApproachCriticallyDamped(m_worldPosOffX, m_worldPosVelX, 0.0f, cPos);
+				Math::ApproachCriticallyDamped(m_worldPosOffY, m_worldPosVelY, 0.0f, cPos);
+			}
 		} else if (dt > 1e-5f) {
 			// Steady cruise / idle / settled stop (Interpolate mode): bleed any residual offset cleanly to (0, 0).
-			const float hl = isIdleOrStopping ? cfg.posIdleStopHalfLifeSec : cfg.posInterpolateHalfLifeSec;
-			Math::DecayCriticallyDamped(m_worldPosOffX, m_worldPosVelX, hl, dt);
-			Math::DecayCriticallyDamped(m_worldPosOffY, m_worldPosVelY, hl, dt);
+			if (m_worldPosOffX != 0.0f || m_worldPosVelX != 0.0f || m_worldPosOffY != 0.0f || m_worldPosVelY != 0.0f) {
+				const float hl = isIdleOrStopping ? cfg.posIdleStopHalfLifeSec : cfg.posInterpolateHalfLifeSec;
+				const auto cPos = Math::CritDampCoeffs::Make(hl, dt);
+				Math::ApproachCriticallyDamped(m_worldPosOffX, m_worldPosVelX, 0.0f, cPos);
+				Math::ApproachCriticallyDamped(m_worldPosOffY, m_worldPosVelY, 0.0f, cPos);
+			}
 		}
 
 		// Radial C1-continuous soft-knee clamp with smooth downward limit contraction so
@@ -360,9 +371,16 @@ namespace OSF::Locomotion::Animation
 		} else if (dt > 1e-5f) {
 			const float shrinkAlpha = 1.0f - std::exp(-Math::kLn2 * dt / std::max(0.04f, cfg.posIdleStopHalfLifeSec));
 			m_activePosLimitM += (targetLimit - m_activePosLimitM) * shrinkAlpha;
+			if (m_activePosLimitM - targetLimit < 1e-4f) {
+				m_activePosLimitM = targetLimit;
+			}
 		}
 		const float limit = m_activePosLimitM;
-		const float mag = Math::FastHypot(m_worldPosOffX, m_worldPosOffY);
+		if (m_worldPosOffX == 0.0f && m_worldPosOffY == 0.0f &&
+		    m_worldPosVelX == 0.0f && m_worldPosVelY == 0.0f) {
+			return 0.0f;
+		}
+		float mag = Math::FastHypot(m_worldPosOffX, m_worldPosOffY);
 		if (mag > limit * 0.75f && mag > 1e-5f) {
 			const float clamped = Math::SoftClampKnee(mag, limit * 0.75f, limit);
 			const float scale = clamped / mag;
@@ -370,13 +388,15 @@ namespace OSF::Locomotion::Animation
 			m_worldPosOffY *= scale;
 			m_worldPosVelX *= scale;
 			m_worldPosVelY *= scale;
-		} else if (mag < 1e-4f && Math::FastHypot(m_worldPosVelX, m_worldPosVelY) < 1e-3f) {
+			mag = clamped;
+		} else if (mag < 1e-4f && (m_worldPosVelX * m_worldPosVelX + m_worldPosVelY * m_worldPosVelY) < 1e-6f) {
 			m_worldPosOffX = 0.0f;
 			m_worldPosOffY = 0.0f;
 			m_worldPosVelX = 0.0f;
 			m_worldPosVelY = 0.0f;
+			mag = 0.0f;
 		}
-		return Math::FastHypot(m_worldPosOffX, m_worldPosOffY);
+		return mag;
 	}
 
 	void OffsetRootBoneController::ApplyToPose(

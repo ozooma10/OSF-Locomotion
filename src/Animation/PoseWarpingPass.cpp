@@ -565,10 +565,10 @@ namespace OSF::Locomotion::Animation
 			const float wantCombatCrouchLift = (pass.lowerBodyOnly && ctx.isSneaking) ? 1.0f : 0.0f;
 			if (sampled.entering) {
 				self.combatCrouchLiftAlpha = wantCombatCrouchLift;
-			} else {
+			} else if (wantCombatCrouchLift != self.combatCrouchLiftAlpha) {
 				self.combatCrouchLiftAlpha += (wantCombatCrouchLift - self.combatCrouchLiftAlpha) * Math::ExpAlpha(pass.deltaTime, 0.045f);
-				if (self.combatCrouchLiftAlpha < 1e-3f && wantCombatCrouchLift == 0.0f) {
-					self.combatCrouchLiftAlpha = 0.0f;
+				if (std::abs(wantCombatCrouchLift - self.combatCrouchLiftAlpha) < 1e-3f) {
+					self.combatCrouchLiftAlpha = wantCombatCrouchLift;
 				}
 			}
 			if (self.combatCrouchLiftAlpha > 1e-3f && ctx.isSneaking && pass.localBuf &&

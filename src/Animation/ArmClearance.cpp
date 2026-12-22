@@ -26,12 +26,17 @@ namespace OSF::Locomotion::Animation
 			m_smoothedUserDeg = targetUserDeg;
 			m_suitClearanceScale = cfg.suitClearanceScale;
 			m_initialized = true;
-		} else {
+		} else if (m_weight != target ||
+		           m_suitClearanceScale != cfg.suitClearanceScale ||
+		           m_smoothedUserDeg != targetUserDeg) {
 			const float alpha = 1.0f - std::exp(-Math::kLn2 * dt / std::max(0.01f, cfg.blendHalfLifeSec));
 			m_weight += (target - m_weight) * alpha;
 			m_suitClearanceScale += (cfg.suitClearanceScale - m_suitClearanceScale) * alpha;
 			if (std::abs(m_weight - target) < 1e-4f) {
 				m_weight = target;
+			}
+			if (std::abs(m_suitClearanceScale - cfg.suitClearanceScale) < 1e-4f) {
+				m_suitClearanceScale = cfg.suitClearanceScale;
 			}
 			m_smoothedUserDeg += (targetUserDeg - m_smoothedUserDeg) * alpha;
 			if (std::abs(m_smoothedUserDeg - targetUserDeg) < 1e-3f) {
@@ -113,9 +118,8 @@ namespace OSF::Locomotion::Animation
 			return d - 0.5f * smoothSpan;
 		};
 
-		const float armAlpha = (dt > 1e-5f)
-			? (1.0f - std::exp(-Math::kLn2 * dt / std::max(0.01f, cfg.perArmHalfLifeSec)))
-			: 1.0f;
+		bool armAlphaReady = false;
+		float armAlpha = 1.0f;
 		const float maxBoostStepDeg = (dt > 1e-5f)
 			? std::max(0.5f, cfg.maxBoostRateDegS * dt)
 			: 360.0f;
@@ -133,7 +137,8 @@ namespace OSF::Locomotion::Animation
 			// 1. Subtle signed clavicle lift/relax matching user Arm Carriage + spacesuit pauldrons.
 			float newClavW[4]{ clavW[0], clavW[1], clavW[2], clavW[3] };
 			const float liftRad = totalClavLiftDeg * kDegToRad * influence;
-			if (std::abs(liftRad) > 1e-6f) {
+			const bool hasClavLift = std::abs(liftRad) > 1e-6f;
+			if (hasClavLift) {
 				float qLift[4];
 				Math::QuatAxisAngle(cFwd, -sign * liftRad, qLift);
 				Math::QuatMul(qLift, clavW, newClavW);
@@ -156,10 +161,12 @@ namespace OSF::Locomotion::Animation
 			const float dnGate = Math::Smoothstep(0.15f, 0.60f, uDn);
 			const float abdDeg = std::atan2(uOut, std::max(1e-4f, uDn)) * kRadToDeg;
 
-			// Measure elbow flexion once: bent Run/Sprint arms (hands up at chest) bypass hanging-arm
-			// splay tuck and spacesuit hip-pouch clearance so athletic arm swings stay untouched.
+			// Measure elbow flexion only when splay tuck or spacesuit clearance actually uses it.
 			float elbowGate = 1.0f;
-			if (wrIdx >= 0 && static_cast<std::size_t>(wrIdx) < poseSize) {
+			const bool needElbowGate =
+				(splayRatio > 1e-4f) ||
+				(dnGate > 1e-4f && (std::abs(suitExtraDeg) > 1e-4f || m_weight > 0.01f));
+			if (needElbowGate && wrIdx >= 0 && static_cast<std::size_t>(wrIdx) < poseSize) {
 				float faW[4], faRaw[3];
 				Math::QuatMul(biW, ioPose[static_cast<std::size_t>(faIdx)].rot, faW);
 				Math::QuatRotVec(faW, ioPose[static_cast<std::size_t>(wrIdx)].pos, faRaw);
@@ -205,7 +212,13 @@ namespace OSF::Locomotion::Animation
 			if (!m_armInit[sideIdx]) {
 				m_smoothedBoostDeg[sideIdx] = targetBoostDeg;
 				m_armInit[sideIdx] = true;
-			} else {
+			} else if (targetBoostDeg != m_smoothedBoostDeg[sideIdx]) {
+				if (!armAlphaReady) {
+					armAlpha = (dt > 1e-5f)
+						? (1.0f - std::exp(-Math::kLn2 * dt / std::max(0.01f, cfg.perArmHalfLifeSec)))
+						: 1.0f;
+					armAlphaReady = true;
+				}
 				const float rawDelta = (targetBoostDeg - m_smoothedBoostDeg[sideIdx]) * armAlpha;
 				m_smoothedBoostDeg[sideIdx] += std::clamp(rawDelta, -maxBoostStepDeg, maxBoostStepDeg);
 				if (std::abs(m_smoothedBoostDeg[sideIdx]) < 1e-3f && std::abs(targetBoostDeg) < 1e-3f) {
@@ -213,9 +226,13 @@ namespace OSF::Locomotion::Animation
 				}
 			}
 			const float boostRad = m_smoothedBoostDeg[sideIdx] * kDegToRad * influence;
+			const bool hasBoost = std::abs(boostRad) > 1e-6f;
+			if (!hasClavLift && !hasBoost) {
+				return;
+			}
 
 			float newBiW[4]{ biW[0], biW[1], biW[2], biW[3] };
-			if (std::abs(boostRad) > 1e-6f) {
+			if (hasBoost) {
 				float qAbd[4];
 				Math::QuatAxisAngle(cFwd, -sign * boostRad, qAbd);
 				Math::QuatMul(qAbd, biW, newBiW);

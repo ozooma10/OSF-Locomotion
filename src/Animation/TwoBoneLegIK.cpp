@@ -153,17 +153,17 @@ namespace OSF::Locomotion::Animation
 		const RigMath::Vec3 oldHipToAnkle = RigMath::Normalize(fk.footPos - fk.thighPos, { 0.0f, 0.0f, -1.0f });
 		const RigMath::Vec3 kneeOff = fk.calfPos - fk.thighPos;
 		RigMath::Vec3 pole = kneeOff - oldHipToAnkle * RigMath::Dot(kneeOff, oldHipToAnkle);
-		if (RigMath::Length(pole) < 0.025f) {
+		if (RigMath::Dot(pole, pole) < (0.025f * 0.025f)) {
 			// Blend gently toward actor-local forward (+Y) so straight legs always flex forward.
 			const RigMath::Vec3 fwd{ 0.0f, 1.0f, 0.0f };
 			pole = pole + (fwd - dir * RigMath::Dot(fwd, dir)) * 0.08f;
 		}
 		// Project pole perpendicular to the new hip->target axis.
 		RigMath::Vec3 polePerp = pole - dir * RigMath::Dot(pole, dir);
-		if (RigMath::Length(polePerp) < 1e-4f) {
+		if (RigMath::Dot(polePerp, polePerp) < 1e-8f) {
 			const RigMath::Vec3 fwd{ 0.0f, 1.0f, 0.0f };
 			polePerp = fwd - dir * RigMath::Dot(fwd, dir);
-			if (RigMath::Length(polePerp) < 1e-4f) {
+			if (RigMath::Dot(polePerp, polePerp) < 1e-8f) {
 				polePerp = { 1.0f, 0.0f, 0.0f };
 			}
 		}
@@ -172,11 +172,11 @@ namespace OSF::Locomotion::Animation
 		// Law of cosines for hip angle between dir and (hip -> newKnee).
 		const float cosAlpha = std::clamp((l1 * l1 + d * d - l2 * l2) / (2.0f * l1 * d), -1.0f, 1.0f);
 		const float sinAlpha = std::sqrt(std::max(0.0f, 1.0f - cosAlpha * cosAlpha));
-		const RigMath::Vec3 newKneePos = fk.thighPos + dir * (l1 * cosAlpha) + poleDir * (l1 * sinAlpha);
+		const RigMath::Vec3 newThighDir = dir * cosAlpha + poleDir * sinAlpha;
+		const RigMath::Vec3 newKneePos = fk.thighPos + newThighDir * l1;
 
 		// Compute swing rotations for thigh and calf in actor-local space.
-		const RigMath::Vec3 oldThighDir = RigMath::Normalize(fk.calfPos - fk.thighPos);
-		const RigMath::Vec3 newThighDir = RigMath::Normalize(newKneePos - fk.thighPos);
+		const RigMath::Vec3 oldThighDir = kneeOff * (1.0f / l1);
 		float qThighSwing[4];
 		RigMath::QuatFromVectors(oldThighDir, newThighDir, qThighSwing);
 
@@ -184,7 +184,7 @@ namespace OSF::Locomotion::Animation
 		Math::QuatMul(qThighSwing, fk.thighRot, newThighWRot);
 
 		const RigMath::Vec3 oldCalfDirAfterThigh = RigMath::QuatRotate(
-			qThighSwing, RigMath::Normalize(fk.footPos - fk.calfPos));
+			qThighSwing, (fk.footPos - fk.calfPos) * (1.0f / l2));
 		const RigMath::Vec3 newCalfDir = RigMath::Normalize(clampedTarget - newKneePos);
 		float qCalfSwing[4];
 		RigMath::QuatFromVectors(oldCalfDirAfterThigh, newCalfDir, qCalfSwing);
