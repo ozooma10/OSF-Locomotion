@@ -11,6 +11,19 @@
 
 namespace OSF::Locomotion::Telemetry
 {
+	// Ladder.agx's NT_STATE_VARIABLE_CONTROL writes iLadderClimbState as:
+	//   1 on enter / LadderClimb, 2 while stopping a rung, 0 on LadderClimbIdle
+	//   (hanging motionless), and -1 on exit (End Value = -1, persists until reload).
+	// Pairing PlayerCharacter's active traversal pointer with (state > 0) keeps
+	// mid-ladder idle yielded without sticking on the persistent -1 exit sentinel.
+	[[nodiscard]] constexpr bool IsLadderTraversalActive(
+		bool         hasActiveLadderTraversal,
+		bool         hasLadderClimbState,
+		std::int32_t ladderClimbState) noexcept
+	{
+		return hasActiveLadderTraversal || (hasLadderClimbState && ladderClimbState > 0);
+	}
+
 	enum class GraphVarKind : std::uint8_t
 	{
 		kUnknown = 0,

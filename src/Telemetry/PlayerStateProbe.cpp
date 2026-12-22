@@ -263,7 +263,8 @@ namespace OSF::Locomotion::Telemetry
 			const auto& vars = VarNames();
 			const std::uint32_t gvFrame = g_graphVarCache.NextFrame();
 			const bool weaponChanged = g_graphVarCache.WeaponChanged(s.weaponState);
-			const bool actionTrigger = s.input.IsHeld(Input::Action::kActivate) || s.isSittingOrSleeping || weaponChanged;
+			const bool hasActiveLadder = State::HasActiveLadderTraversal(*player);
+			const bool actionTrigger = s.input.IsHeld(Input::Action::kActivate) || s.isSittingOrSleeping || hasActiveLadder || weaponChanged;
 			const bool wasAirborne = g_graphVarCache.PrevAirborneOrLanding();
 			const bool airTrigger = s.input.IsHeld(Input::Action::kJump) || wasAirborne;
 
@@ -350,7 +351,10 @@ namespace OSF::Locomotion::Telemetry
 				s.isSwimming = true;
 			}
 
-			if (g_graphVarCache.ReadInt(kSlotLadderClimbState, *holder, vars.ladderClimbState, iv, gvFrame, forceAll, kAbsentSlowReprobePeriod) && iv != 0) {
+			std::int32_t ladderClimbState = 0;
+			const bool hasLadderClimbState = g_graphVarCache.ReadInt(
+				kSlotLadderClimbState, *holder, vars.ladderClimbState, ladderClimbState, gvFrame, forceAll, kAbsentSlowReprobePeriod);
+			if (IsLadderTraversalActive(hasActiveLadder, hasLadderClimbState, ladderClimbState)) {
 				s.isClimbingLadder = true;
 			}
 			if (g_graphVarCache.ReadFlag(kSlotIsInCover, *holder, vars.isInCover, gvFrame, forceAll, kAbsentSlowReprobePeriod) ||

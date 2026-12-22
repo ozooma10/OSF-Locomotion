@@ -303,6 +303,57 @@ namespace
 		Check(cache.ReadFlag(2, h, 2, 11, /*forceProbe=*/true, 16u), "forceProbe wakes kAbsent slot on frame 0");
 		Check(cache.SlotKind(2) == GraphVarKind::kBool, "Woken slot promoted to kBool");
 	}
+
+	void TestLadderTraversalDetectionLifecycle()
+	{
+		struct LadderHolder
+		{
+			bool         present = true;
+			std::int32_t climbState = 0;
+
+			bool GetGraphVariableImplInt(int, std::int32_t& out) const noexcept
+			{
+				if (!present) return false;
+				out = climbState;
+				return true;
+			}
+		};
+
+		LadderHolder h{};
+		GraphVarCache<1> cache{};
+		auto sample = [&](bool activeTraversal, std::uint32_t frame) {
+			std::int32_t iv = 0;
+			const bool has = cache.ReadInt(0, h, 0, iv, frame, activeTraversal, 64u);
+			return IsLadderTraversalActive(activeTraversal, has, iv);
+		};
+
+		// Before ever climbing a ladder: iLadderClimbState == 0, traversal pointer null.
+		Check(!sample(false, 0u), "Fresh grounded player with iLadderClimbState=0 is not climbing");
+
+		// Mounting, climbing (1), stopping a rung (2), and hanging motionless/idle (0) on the ladder.
+		h.climbState = 0;
+		Check(sample(true, 1u), "Mount frame with active traversal pointer yields immediately");
+		h.climbState = 1;
+		Check(sample(true, 2u), "Active climb (iLadderClimbState=1) yields");
+		h.climbState = 2;
+		Check(sample(true, 3u), "Stopping a rung (iLadderClimbState=2) yields");
+		h.climbState = 0;
+		Check(sample(true, 4u), "Mid-ladder idle (LadderClimbIdle -> 0) stays yielded while traversal is active");
+
+		// Blend-out edge where TraversalFinished clears pointer while graph is still > 0, then writes End Value = -1.
+		h.climbState = 1;
+		Check(sample(false, 5u), "Residual positive iLadderClimbState during blend-out still yields");
+
+		// Exited ladder: Ladder.agx NT_STATE_VARIABLE_CONTROL writes End Value = -1 permanently.
+		h.climbState = -1;
+		Check(!sample(false, 6u), "Persistent -1 exit sentinel after climbing ship ladder does NOT stick climbing state");
+		Check(!sample(false, 7u), "Subsequent grounded frames with iLadderClimbState=-1 stay clear");
+
+		// Missing graph variable still respects the native traversal pointer and does not stick.
+		h.present = false;
+		Check(sample(true, 8u), "Active traversal pointer yields even when iLadderClimbState is absent");
+		Check(!sample(false, 9u), "Absent iLadderClimbState with no traversal pointer is not climbing");
+	}
 }
 
 int main()
@@ -312,6 +363,7 @@ int main()
 	TestInclusiveExclusiveSelfTimeAndAllocations();
 	TestConcurrentLockFreeTraceRecording();
 	TestGraphVarCacheTypeAndBackoff();
+	TestLadderTraversalDetectionLifecycle();
 	if (g_failures == 0) {
 		std::printf("RuntimeProfilerTest: ALL PASSED\n");
 		return 0;

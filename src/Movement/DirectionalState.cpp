@@ -396,7 +396,8 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 			const std::uint32_t gvFrame = g_fpVarCache.NextFrame();
 			const bool seated = State::IsSittingOrSleeping(*player);
 			const bool weaponChanged = g_fpVarCache.WeaponChanged(State::WeaponState(*player));
-			const bool actionTrigger = input.IsHeld(Input::Action::kActivate) || seated || weaponChanged;
+			const bool hasActiveLadder = State::HasActiveLadderTraversal(*player);
+			const bool actionTrigger = input.IsHeld(Input::Action::kActivate) || seated || hasActiveLadder || weaponChanged;
 			const bool wasAirborne = g_fpVarCache.PrevAirborneOrLanding();
 			const bool airTrigger = input.IsHeld(Input::Action::kJump) || wasAirborne;
 
@@ -471,7 +472,10 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 			if (g_fpVarCache.ReadBool(kFpIsMantling, *holder, vars.isMantling, bv, gvFrame, airTrigger || forceAll, kAbsentSlowReprobePeriod)) {
 				isMantling = bv;
 			}
-			if (g_fpVarCache.ReadInt(kFpLadderClimbState, *holder, vars.ladderClimbState, iv, gvFrame, forceAll, kAbsentSlowReprobePeriod) && iv != 0) {
+			std::int32_t ladderClimbState = 0;
+			const bool hasLadderClimbState = g_fpVarCache.ReadInt(
+				kFpLadderClimbState, *holder, vars.ladderClimbState, ladderClimbState, gvFrame, forceAll, kAbsentSlowReprobePeriod);
+			if (Telemetry::IsLadderTraversalActive(hasActiveLadder, hasLadderClimbState, ladderClimbState)) {
 				isClimbingLadder = true;
 			}
 			if (g_fpVarCache.ReadFlag(kFpIsInCover, *holder, vars.isInCover, gvFrame, forceAll, kAbsentSlowReprobePeriod) ||
