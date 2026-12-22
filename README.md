@@ -16,31 +16,27 @@ OSF Locomotion uses motion matching to pick the animation that best fits your ch
 You can turn features on and off independently. You can also [install animation packs](#optional-animation-packs) or [make your own](#for-mod-authors).
 
 ## Install or update
+Safe to Install/Update/Uninstall mid-save
 
 Requires [SFSE](https://www.nexusmods.com/starfield/mods/106) and [Address Library for SFSE Plugins](https://www.nexusmods.com/starfield/mods/3256).
 
 1. Install the ZIP with a mod manager or copy its `SFSE` folder into `Starfield/Data`.
-2. Launch through SFSE, load a save and switch to third person.
+2. Launch through SFSE
 
 [OSF Settings](https://www.nexusmods.com/starfield/mods/18326) adds an optional in-game settings menu.
 
 ## Compatibility
 
-- **Stride and other 360° movement mods** — If another mod controls facing, turn off **360 movement** (`DirectionalMovement = false`). Locomotion leaves it enabled until you change it.
-- **OSF Animation** — Locomotion yields when a scene takes control of your character and resumes when the scene ends.
-- **Camera mods** — If zoom, shoulder swap or lean happens twice, check for overlapping controls and assign each action to one mod.
+- **Stride and other 360 movement mods** - If another mod controls facing, turn off **360 movement** (`DirectionalMovement =false`). Locomotion leaves it enabled until you change it.
+- **OSF Animation** - Locomotion yields when a scene takes control of your character and resumes when the scene ends.
 
 ## Settings
 
-Open **Mod Settings → OSF Locomotion** to make changes in game. Menu values take precedence over `Data/SFSE/Plugins/OSF Locomotion.ini`. Without OSF Settings, edit the INI before launch.
-
-### Shortcuts
-
-**Toggle locomotion** and **Cycle movement style** start unbound. Assign them in **Shortcuts** or **Controls** with OSF Settings. Without it, set `LocomotionToggleKey` and `PresetToggleKey` under `[General]` in the INI. Use Windows virtual-key codes or `0` to leave a shortcut unbound.
+Open **Mod Settings -> OSF Locomotion** to make changes in game. Menu values take precedence over `Data/SFSE/Plugins/OSF Locomotion.ini`.
 
 ### Movement speed and style
 
-**Movement speed** sets your pace with 360° movement and motion matching enabled. With **First-person movement** set to **Adaptive** (default), first person shares these walk, jog, sprint and custom targets with crisp first-person acceleration, strafing and braking, and carries speed cleanly across first/third-person switches. Set **First-person movement** to **Vanilla** to leave ordinary first-person movement to Starfield.
+**Movement speed** sets your pace with 360 movement and motion matching enabled. With **First-person movement** set to **Adaptive** (default), first person shares these walk, jog, sprint and custom targets with crisp first-person acceleration, strafing and braking, and carries speed cleanly across first/third-person switches. Set **First-person movement** to **Vanilla** to leave ordinary first-person movement to Starfield.
 
 | Movement speed | Walk / jog / sprint (m/s) | When to use it |
 | --- | --- | --- |
@@ -57,9 +53,7 @@ Open **Mod Settings → OSF Locomotion** to make changes in game. Menu values ta
 | Natural (default) | Smooth starts, turns and stops follow the timing of the animations from Unreal's Game Animation Sample (GASP). | 0.32 m | 0.97 m | 2.31 m |
 | Weighted | Builds speed gradually, leans into wider turns and carries the most momentum after release. | 0.36 m | 1.22 m | 2.72 m |
 
-The distances come from releasing movement at full **Matched** speed on level ground in a 60 Hz offline test with default tuning. For the closest fit to the source animations, use **Matched + Natural**.
-
-Natural was called Responsive in earlier versions. Your saved selection and existing `Preset = Responsive` INI entry still work.
+The distances come from releasing movement at full **Matched** speed on level ground. For the closest fit to the source animations, use **Matched + Natural**.
 
 During a stop, pivot or landing, speed and style changes take effect once the animation ends.
 
@@ -77,7 +71,6 @@ During a stop, pivot or landing, speed and style changes take effect once the an
 | Combat footwork | `CombatLocomotion` | `true` |
 | Jumps and landings | `JumpAnimations` | `true` |
 | Wall bracing | `WallBracing` | `true` |
-| Walk speed override (INI only, 1.00–2.60 m/s or `0` = auto) | `WalkSpeedMps` | `auto` |
 
 - Turn off **360 movement** for camera-facing movement with the new animations.
 - Turn off **Motion matching** to keep 360° movement with vanilla animations. This hides **Animations** and **Advanced** but preserves your settings.
@@ -92,8 +85,6 @@ Choose **Custom** under **Movement speed** to adjust each speed in steps of 0.01
 | Walk speed | `CustomWalkMps` | 0.70–1.90 | 1.69 |
 | Jog speed | `CustomJogMps` | 3.50–5.40 | 3.83 |
 | Sprint speed | `CustomSprintMps` | 5.75–10.00 | 5.98 |
-
-`WalkSpeedMps` overrides walking speed for all profiles except Custom. Set it to `0` or comment it out to use the profile default.
 
 ### Advanced tuning
 
