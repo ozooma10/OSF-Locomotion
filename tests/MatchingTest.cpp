@@ -1,3 +1,5 @@
+#include "Animation/AnimPacks.h"
+#include "Animation/ArmClearance.h"
 #include "Animation/BlendStack.h"
 #include "Animation/LowerBodyMask.h"
 #include "Animation/ClipLoader.h"
@@ -16,6 +18,7 @@
 #include "Matching/TurnPhaseMatcher.h"
 #include "Movement/DirectionalMath.h"
 #include "Movement/SmoothMover.h"
+#include "Telemetry/BoneTrace.h"
 #include "Telemetry/RigMath.h"
 
 #include "ozz/animation/runtime/blending_job.h"
@@ -3892,13 +3895,98 @@ namespace
 		return out;
 	}
 
+	// Records the replayed pose like an in-game bone capture, for tools/detect_pose_snaps.py.
+	struct BoneRecorder
+	{
+		std::filesystem::path path;
+		bool                  female = false;  // Arm clearance as the driver sets it up for a female player.
+
+		ArmClearanceController   arms;
+		ArmClearanceChainIndices armChain{};
+		std::array<std::int16_t, OSF::Locomotion::Telemetry::kBoneTraceBoneCount> joints{};
+		std::vector<OSF::Locomotion::Telemetry::BoneTraceFrame> frames;
+
+		void Bind(const std::unordered_map<std::string, int>& byName, const ClipLibrary& lib)
+		{
+			namespace Trace = OSF::Locomotion::Telemetry;
+			const auto find = [&](std::string_view name) {
+				const auto it = byName.find(std::string(name));
+				return it == byName.end() ? -1 : it->second;
+			};
+			for (std::size_t i = 0; i < joints.size(); ++i) joints[i] = static_cast<std::int16_t>(find(Trace::kBoneTraceNames[i]));
+			armChain = {
+				.com = find("com"),
+				.spine = { find("c_spine"), find("c_spine1"), find("c_spine2"), find("c_chest") },
+				.lClavicle = find("l_clavicle"), .lBiceps = find("l_biceps"), .lForearm = find("l_forearm"), .lWrist = find("l_wrist"),
+				.rClavicle = find("r_clavicle"), .rBiceps = find("r_biceps"), .rForearm = find("r_forearm"), .rWrist = find("r_wrist"),
+			};
+			Trace::BonePose bind[Trace::kBoneTraceBoneCount]{};
+			std::uint32_t mask = 0;
+			Capture(lib.restPose, lib, bind, mask);
+			std::copy_n(bind[Trace::FindTrackedBoneIndex("c_chest")].rot, 4, armChain.chestBindW);
+		}
+
+		void Capture(const std::vector<InertialPoseJoint>& pose, const ClipLibrary& lib,
+			OSF::Locomotion::Telemetry::BonePose* out, std::uint32_t& mask) const
+		{
+			OSF::Locomotion::Telemetry::CaptureActorSpacePose(pose.data(), lib.skeleton->joint_parents().data(), pose.size(), joints, out, mask);
+		}
+
+		void Capture(const std::vector<InertialPoseJoint>& pose, const ClipLibrary& lib, OSF::Locomotion::Telemetry::BoneTraceStage stage)
+		{
+			const auto i = static_cast<std::size_t>(stage);
+			Capture(pose, lib, frames.back().stages[i], frames.back().validBoneMask[i]);
+			frames.back().flags |= OSF::Locomotion::Telemetry::BoneTraceFlags::kHasStage0 << i;
+		}
+
+		// The game composes the final world pose. Here it is the placed pose at the actor's root.
+		void PlaceInWorld()
+		{
+			using enum OSF::Locomotion::Telemetry::BoneTraceStage;
+			auto& f = frames.back();
+			constexpr auto local = static_cast<std::size_t>(kPostIK), world = static_cast<std::size_t>(kFinalWorld);
+			const auto& root = f.actorRoot;
+			for (std::size_t i = 0; i < joints.size(); ++i) {
+				const auto& from = f.stages[local][i];
+				auto& to = f.stages[world][i];
+				const Vec3 p = OSF::Locomotion::RigMath::QuatRotate(root.rot, { from.pos[0], from.pos[1], from.pos[2] });
+				to.pos[0] = root.pos[0] + p.x;
+				to.pos[1] = root.pos[1] + p.y;
+				to.pos[2] = root.pos[2] + p.z;
+				OSF::Locomotion::Math::QuatMul(root.rot, from.rot, to.rot);
+			}
+			f.validBoneMask[world] = f.validBoneMask[local];
+			f.flags |= OSF::Locomotion::Telemetry::BoneTraceFlags::kHasStage3;
+		}
+	};
+
 	int ReplayMovement(const ResolvedBank& bank, const std::vector<ReplayRow>& rows,
 		bool walk, std::vector<ReplayFacing>* facing, const std::filesystem::path& csvPath,
 		bool verbose, const std::filesystem::path& posePath,
-		const OSF::Locomotion::Config::FeelProfile& feel = OSF::Locomotion::Config::FeelProfile::MakePreset(OSF::Locomotion::Config::FeelPreset::kNatural));
+		const OSF::Locomotion::Config::FeelProfile& feel = OSF::Locomotion::Config::FeelProfile::MakePreset(OSF::Locomotion::Config::FeelPreset::kNatural),
+		BoneRecorder* bones = nullptr);
+
+	// Lay a sex-specific or universal add-on over the base clips.
+	bool ApplyAddon(const std::filesystem::path& path, ResolvedBank& bank, bool& female, std::string& error)
+	{
+		AnimPack addon;
+		if (!addon.Load(path, error)) return false;
+		std::vector<ResolvedBank::Override> items;
+		for (const auto& set : addon.sets) {
+			female |= set.rule.audience == Audience::Female;
+			for (const auto i : set.indices) {
+				if (bank.FindSlot(addon.slots[i])) items.push_back(addon.Item(i));
+			}
+		}
+		ResolvedBank resolved;
+		if (!bank.ApplyOverrides(items, resolved, error)) return false;
+		bank = std::move(resolved);
+		return true;
+	}
 
 	int ReplayCaptureCsv(const std::filesystem::path& csvPath, bool verbose, bool walk,
-		const std::filesystem::path& posePath, const std::filesystem::path& packPath)
+		const std::filesystem::path& posePath, const std::filesystem::path& packPath,
+		const std::filesystem::path& addonPath, const std::filesystem::path& bonesPath)
 	{
 		LocomotionPack pack;
 		auto& db = pack.holsteredDb;
@@ -3980,13 +4068,20 @@ namespace
 		if (rows.empty()) return 1;
 		ResolvedBank bank;
 		bank.BindBase(BankKind::Holstered, std::move(db), std::move(lib));
-		return ReplayMovement(bank, rows, walk, nullptr, csvPath, verbose, posePath);
+		BoneRecorder bones{ .path = bonesPath };
+		if (!addonPath.empty() && !ApplyAddon(addonPath, bank, bones.female, err)) {
+			std::fprintf(stderr, "Failed to load replay add-on: %s\n", err.c_str());
+			return 1;
+		}
+		return ReplayMovement(bank, rows, walk, nullptr, csvPath, verbose, posePath,
+			OSF::Locomotion::Config::FeelProfile::MakePreset(OSF::Locomotion::Config::FeelPreset::kNatural),
+			bonesPath.empty() ? nullptr : &bones);
 	}
 
 	// Drive the shipped mover, clip selection and foot lock through recorded or scripted input.
 	int ReplayMovement(const ResolvedBank& bank, const std::vector<ReplayRow>& rows,
 		bool walk, std::vector<ReplayFacing>* facing, const std::filesystem::path& csvPath,
-		bool verbose, const std::filesystem::path& posePath, const OSF::Locomotion::Config::FeelProfile& feel)
+		bool verbose, const std::filesystem::path& posePath, const OSF::Locomotion::Config::FeelProfile& feel, BoneRecorder* bones)
 	{
 		const auto& db = bank.Database();
 		const auto& lib = bank.Clips();
@@ -4005,6 +4100,7 @@ namespace
 		const LegChainIndices right{ byName["com"], byName["c_hips"], byName["r_thigh"], byName["r_calf"], byName["r_foot"], byName.at("r_toe") };
 		const int leftShoulder = byName.at("l_biceps"), rightShoulder = byName.at("r_biceps");
 		const auto parents = lib.skeleton->joint_parents();
+		if (bones) bones->Bind(byName, lib);
 		JogStopTrace plantTrace;
 		WalkStopTrace walkTrace;
 		WalkRestartTrace restart;
@@ -4160,10 +4256,48 @@ namespace
 			const float cL = sampled.contactL, cR = sampled.contactR;
 			const float effSpd = sampled.effectiveRootSpeed;
 
+			if (bones) {
+				bones->frames.emplace_back();
+				bones->Capture(disp, lib, OSF::Locomotion::Telemetry::BoneTraceStage::kPostBlend);
+				bones->arms.UpdateAndApply(disp, bones->armChain, false, dt,
+					bones->female ? ArmClearanceController::Config::Female() : ArmClearanceController::Config{}, q.actualSpeedXY);
+				bones->Capture(disp, lib, OSF::Locomotion::Telemetry::BoneTraceStage::kPostWarp);
+			}
 			const auto placed = PlaceOnGround(*state, brake, input, q, actClip, sampled);
 			const auto& aw = placed.actorWorld;
 			const auto& ikCfg = placed.footLock;
 			const auto& ikDbg = placed.ik;
+			if (bones) {
+				using namespace OSF::Locomotion::Telemetry;
+				bones->Capture(disp, lib, BoneTraceStage::kPostIK);
+				auto& f = bones->frames.back();
+				f.timeSec = now;
+				f.frameIndex = static_cast<std::uint32_t>(i);
+				f.flags |= BoneTraceFlags::kMmActive | (sampled.SwitchedClip() ? BoneTraceFlags::kSwitchedClip : 0u) |
+					(sampled.entering ? BoneTraceFlags::kEntering : 0u) |
+					(ikDbg.lockedL ? BoneTraceFlags::kFootLockedL : 0u) | (ikDbg.lockedR ? BoneTraceFlags::kFootLockedR : 0u);
+				f.clipIndex = curC;
+				f.wallDtSec = f.simDtSec = f.filterDtSec = dt;
+				f.localFrame = curT * actClip.fps;
+				f.playRate = playR;
+				f.clipRootSpeed = sampled.clipRootSpeed;
+				f.effectiveRootSpeed = sampled.effectiveRootSpeed;
+				f.speedXY = f.cmdSpeedXY = out.speed;
+				f.actorHeadingRad = hdg;
+				f.visualHeadingRad = orb.VisualWorldHeading(hdg);
+				f.cameraYawRad = camYaw;
+				f.offsetRootYawCw = sampled.offsetRootCw;
+				f.orientWarpCw = sampled.orientWarpCw;
+				f.lockWeightL = ikDbg.lockWeightL;
+				f.lockWeightR = ikDbg.lockWeightR;
+				f.actorRoot.pos[0] = capX;
+				f.actorRoot.pos[1] = capY;
+				// Headings turn clockwise.
+				f.actorRoot.rot[2] = -std::sin(0.5f * hdg);
+				f.actorRoot.rot[3] = std::cos(0.5f * hdg);
+				f.activeBlendSlots = static_cast<std::uint8_t>(bs.ActiveCount());
+				bones->PlaceInWorld();
+			}
 
 			const LegFkSnapshot postL = ComputeLegFk(disp, left);
 			const LegFkSnapshot postR = ComputeLegFk(disp, right);
@@ -4313,6 +4447,7 @@ namespace
 		}
 
 		if (facing) return 0;
+		if (bones && !OSF::Locomotion::Telemetry::WriteBoneTraceFile(bones->path, bones->frames)) return 1;
 		if (pose.is_open()) {
 			pose.close();
 			if (!pose) return 1;
@@ -7214,11 +7349,17 @@ int main(int argc, char** argv)
 	}
 	if (argc >= 3 && std::string_view(argv[1]) == "--replay") {
 		bool verbose = false, walk = false;
-		std::filesystem::path posePath, packPath;
+		std::filesystem::path posePath, packPath, addonPath, bonesPath;
 		for (int i = 3; i < argc; ++i) {
 			if (std::string_view(argv[i]) == "--pack") {
 				if (++i == argc || !*argv[i]) return 1;
 				packPath = argv[i];
+				continue;
+			}
+			if (std::string_view(argv[i]) == "--addon" || std::string_view(argv[i]) == "--bones") {
+				if (i + 1 == argc) return 1;
+				(std::string_view(argv[i]) == "--addon" ? addonPath : bonesPath) = argv[i + 1];
+				++i;
 				continue;
 			}
 			if (std::string_view(argv[i]) == "--pose-csv") {
@@ -7229,7 +7370,7 @@ int main(int argc, char** argv)
 			verbose |= std::string_view(argv[i]) == "--verbose";
 			walk |= std::string_view(argv[i]) == "--walk";
 		}
-		return ReplayCaptureCsv(argv[2], verbose, walk, posePath, packPath);
+		return ReplayCaptureCsv(argv[2], verbose, walk, posePath, packPath, addonPath, bonesPath);
 	}
 	TestClipTableBounds();
 	TestClipKindClassification();
