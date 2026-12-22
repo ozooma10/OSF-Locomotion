@@ -172,6 +172,12 @@ namespace OSF::Locomotion::Movement
 			return m_settings.CanDrive(gameplayReady, rigCompatible);
 		}
 
+		[[nodiscard]] bool CanDriveFirstPerson(bool gameplayReady) const
+		{
+			std::scoped_lock lock{ m_lock };
+			return m_settings.CanDriveFirstPerson(gameplayReady);
+		}
+
 		void SelectSettings(const Config::SettingsSnapshot& latest)
 		{
 			std::scoped_lock lock{ m_lock };

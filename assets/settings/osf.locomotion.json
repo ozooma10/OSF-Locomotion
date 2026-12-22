@@ -116,6 +116,25 @@
         }
       },
       {
+        "key": "locomotion.firstPersonMovement",
+        "type": "enum",
+        "label": "First-person movement",
+        "hint": "Adaptive matches third-person walk, jog and sprint speeds with crisp first-person starts, strafes and stops. Vanilla leaves first-person movement to Starfield.",
+        "default": "adaptive",
+        "options": {
+          "vanilla": "Vanilla",
+          "adaptive": "Adaptive"
+        },
+        "visibleWhen": {
+          "locomotion.enabled": true
+        },
+        "enabledWhen": {
+          "locomotion.motionMatching": true,
+          "locomotion.directional": true
+        },
+        "disabledHint": "Requires 360 movement and Motion matching."
+      },
+      {
         "key": "locomotion.directional",
         "type": "bool",
         "label": "360 movement",

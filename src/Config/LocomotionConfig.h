@@ -127,6 +127,17 @@ namespace OSF::Locomotion::Config
 				: Movement::kSprintSpeedMps;
 		}
 
+		[[nodiscard]] static const char* FirstPersonModeName(FirstPersonMode mode) noexcept
+		{
+			switch (mode) {
+			case FirstPersonMode::kAdaptive:
+				return "Adaptive";
+			case FirstPersonMode::kVanilla:
+			default:
+				return "Vanilla";
+			}
+		}
+
 		[[nodiscard]] static const char* PresetName(FeelPreset preset) noexcept
 		{
 			switch (preset) {
@@ -205,6 +216,13 @@ namespace OSF::Locomotion::Config
 		[[nodiscard]] bool CanDrive(bool gameplayReady, bool rigCompatible) const noexcept
 		{
 			return gameplayReady && rigCompatible && m_active && m_active->profile.enabled;
+		}
+
+		[[nodiscard]] bool CanDriveFirstPerson(bool gameplayReady) const noexcept
+		{
+			return gameplayReady && m_active && m_active->profile.enabled &&
+				m_active->profile.enableMotionMatching && m_active->profile.enableDirectional &&
+				m_active->profile.firstPersonMode == FirstPersonMode::kAdaptive;
 		}
 
 		bool Select(SettingsSnapshot latest, bool paused, bool brakingOrPivoting) noexcept
@@ -312,6 +330,7 @@ namespace OSF::Locomotion::Config
 			auto& options = prefs.options;
 			if (update.preset) options.preset = *update.preset;
 			if (update.speedProfile) options.speedProfile = *update.speedProfile;
+			if (update.firstPersonMode) options.firstPersonMode = *update.firstPersonMode;
 			if (update.enabled) options.enabled = *update.enabled;
 			if (update.directional) options.enableDirectional = *update.directional;
 			if (update.loweredWeapon360) options.enableLoweredWeapon360 = *update.loweredWeapon360;

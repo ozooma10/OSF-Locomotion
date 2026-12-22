@@ -44,7 +44,7 @@ namespace
 		if (issues.tuning) REX::WARN("[Config] Ignored invalid [Tuning] values in OSF Locomotion.ini");
 		(void)Config::SettingsBridge::Install();
 		const auto feel = Config::RuntimeConfig::GetSingleton().Snapshot();
-		REX::INFO("[Config] {} '{}' -> Preset={} Speed={} ({:.2f}/{:.2f}/{:.2f}m/s) (stopDebounce={:.0f}ms, yawSmooth={:.0f}ms, jogTurn={:.0f}d/s, latFric={:.1f}, blendScale={:.2f}x, presetVK={:#x}) | MM={} Directional360={} Lowered360={} Combat={} Enabled={}",
+		REX::INFO("[Config] {} '{}' -> Preset={} Speed={} ({:.2f}/{:.2f}/{:.2f}m/s) FP={} (stopDebounce={:.0f}ms, yawSmooth={:.0f}ms, jogTurn={:.0f}d/s, latFric={:.1f}, blendScale={:.2f}x, presetVK={:#x}) | MM={} Directional360={} Lowered360={} Combat={} Enabled={}",
 			iniLoaded ? "Loaded" : "Defaulted (file not found)",
 			iniPath.filename().string(),
 			Config::FeelProfile::PresetName(feel.preset),
@@ -52,6 +52,7 @@ namespace
 			feel.mover.walkSpeedMps,
 			feel.mover.jogSpeedMps,
 			feel.mover.sprintSpeedMps,
+			Config::FeelProfile::FirstPersonModeName(feel.firstPersonMode),
 			feel.stopDebounceSec * 1000.0f,
 			feel.mover.yawSmoothHalfLifeSec * 1000.0f,
 			feel.mover.jogTurnRateRadS * Math::kRadToDeg,

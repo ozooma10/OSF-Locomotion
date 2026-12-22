@@ -109,6 +109,14 @@ namespace OSF::Locomotion::Config
 					} else {
 						issues.general = true;
 					}
+				} else if (key == "firstpersonmovement") {
+					if (value == "adaptive" || value == "1") {
+						options.firstPersonMode = FirstPersonMode::kAdaptive;
+					} else if (value == "vanilla" || value == "0") {
+						options.firstPersonMode = FirstPersonMode::kVanilla;
+					} else {
+						issues.general = true;
+					}
 				} else if (key == "motionmatching") {
 					if (!ReadBool(value, options.enableMotionMatching)) issues.general = true;
 				} else if (key == "directionalmovement") {

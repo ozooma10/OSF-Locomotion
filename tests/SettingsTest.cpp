@@ -49,7 +49,7 @@ namespace
 				m.straightLaunch ? m.straightLaunch->jogAccel : -1.f });
 		};
 		Check(motion(p.mover) == motion(p.trajectory.mover), "Predictor tracks the resolved mover");
-		return Json::array({ p.preset, p.speedProfile, p.walkSpeedMps, p.walkSpeedOverrideMps.value_or(-1.f),
+		return Json::array({ p.preset, p.speedProfile, p.firstPersonMode, p.walkSpeedMps, p.walkSpeedOverrideMps.value_or(-1.f),
 			p.enableDirectional, p.enableCombatLocomotion, p.enableLoweredWeapon360, p.enableMotionMatching,
 			p.locomotionToggleVk, p.presetToggleVk, p.recordToggleVk, p.markerVk, p.armCarriageDeg,
 			p.stopDebounceSec, p.trajectory.startTapDebounceSec, p.mover.stopMinDecelMps2,
@@ -122,6 +122,7 @@ namespace
 		checkRow("locomotion.feelPreset", "General", enabled, matching);
 		checkRow("locomotion.speedProfile", "General", enabled, movement);
 		for (const auto& setting : kSpeedSettings) checkRow(setting.key, "General", customSpeeds);
+		checkRow("locomotion.firstPersonMovement", "General", enabled, movement);
 		checkRow("locomotion.directional", "General", enabled);
 		checkRow("locomotion.loweredWeapon360", "General", enabled, directional);
 		checkRow("locomotion.motionMatching", "General", enabled);
@@ -159,7 +160,7 @@ namespace
 		Check(values.at("locomotion.enabled") == true, "Master defaults on");
 		const auto defaults = values;
 		const auto& arm = entries.at("locomotion.armCarriageDeg");
-		Check(entries.size() == 24 && arm.at("min") == -6 && arm.at("max") == 6 && arm.at("step") == .5,
+		Check(entries.size() == 25 && arm.at("min") == -6 && arm.at("max") == 6 && arm.at("step") == .5,
 			"Only the qualified controls, menu toggle and arm range are published");
 
 		auto& rt = RuntimeConfig::GetSingleton();
@@ -320,13 +321,21 @@ namespace
 		const auto& speeds = entries.at("locomotion.speedProfile");
 		Check(speeds.at("default") == "fastSprint" && speeds.at("options").size() == 4 &&
 			speeds.at("options").at("fastSprint") == "Fast Sprint", "Movement speed defaults to Fast Sprint with four menu choices");
-		for (const auto key : { "locomotion.feelPreset", "locomotion.speedProfile" }) {
+		const auto& firstPerson = entries.at("locomotion.firstPersonMovement");
+		Check(firstPerson.at("default") == "adaptive" && firstPerson.at("options").size() == 2 &&
+			firstPerson.at("options").at("adaptive") == "Adaptive" &&
+			firstPerson.at("options").at("vanilla") == "Vanilla",
+			"First-person movement defaults to Adaptive with Vanilla and Adaptive choices");
+		for (const auto key : { "locomotion.feelPreset", "locomotion.speedProfile", "locomotion.firstPersonMovement" }) {
 			for (const auto& [id, label] : entries.at(key).at("options").items()) {
 				values[key] = id;
 				refresh(key);
 				const auto profile = rt.Snapshot();
-				const auto name = std::string_view(key) == "locomotion.feelPreset" ?
-					FeelProfile::PresetName(profile.preset) : FeelProfile::SpeedProfileName(profile.speedProfile);
+				const auto name = std::string_view(key) == "locomotion.feelPreset"
+					? FeelProfile::PresetName(profile.preset)
+					: (std::string_view(key) == "locomotion.speedProfile"
+						? FeelProfile::SpeedProfileName(profile.speedProfile)
+						: FeelProfile::FirstPersonModeName(profile.firstPersonMode));
 				Check(reads == (id == "custom" ? 4u : 1u) && !rejected && label == name, "Stored enum ID selects its displayed label");
 			}
 		}
@@ -413,6 +422,23 @@ namespace
 		Check(movement.Select(rt.Latest(), false, false), "First sample selects startup settings");
 		Check(!movement.CanDrive(false, true) && !movement.CanDrive(true, false) && movement.CanDrive(true, true),
 			"Enabling cannot bypass a failed pack, hook or missing rig");
+		Check(!movement.CanDriveFirstPerson(false) && movement.CanDriveFirstPerson(true),
+			"Direct first-person startup requires gameplay readiness without waiting for third-person rig binding");
+		rt.Apply({ .firstPersonMode = FirstPersonMode::kVanilla });
+		Check(movement.Select(rt.Latest(), false, false) && !movement.CanDriveFirstPerson(true),
+			"Vanilla first-person mode disables Adaptive first-person movement");
+		rt.Apply({ .firstPersonMode = FirstPersonMode::kAdaptive });
+		Check(movement.Select(rt.Latest(), false, false) && movement.CanDriveFirstPerson(true),
+			"Adaptive first-person mode re-enables immediately");
+		rt.Apply({ .motionMatching = false });
+		Check(movement.Select(rt.Latest(), false, false) && !movement.CanDriveFirstPerson(true),
+			"Adaptive first-person requires Motion matching");
+		rt.Apply({ .directional = false, .motionMatching = true });
+		Check(movement.Select(rt.Latest(), false, false) && !movement.CanDriveFirstPerson(true),
+			"Adaptive first-person requires 360 movement");
+		rt.Apply({ .directional = true });
+		Check(movement.Select(rt.Latest(), false, false) && movement.CanDriveFirstPerson(true),
+			"Restoring Motion matching and 360 movement restores Adaptive first-person");
 		const auto sample = movement.Active();
 		rt.Apply({ .preset = FeelPreset::kSnappy, .body = BodyPercentages{ .turnLean = 0 } });
 		Check(sample->profile.preset == FeelPreset::kNatural && movement.Active() == sample,
@@ -555,6 +581,7 @@ namespace
 		const auto invalid = std::numeric_limits<float>::quiet_NaN();
 		Check(!rt.Apply({ .preset = static_cast<FeelPreset>(99) }) &&
 			!rt.Apply({ .speedProfile = static_cast<SpeedProfile>(99) }) &&
+			!rt.Apply({ .firstPersonMode = static_cast<FirstPersonMode>(99) }) &&
 			!rt.Apply({ .armCarriageDeg = invalid }) && Fields(rt.Snapshot()) == start, "Reject invalid typed edits");
 		rt.LoadIniText("[Tuning]\nSlopePostureScale=0\nPelvisDynamicsScale=2.0\n");
 		rt.Apply({ .body = BodyPercentages{ 105, 125 } });
@@ -569,11 +596,19 @@ namespace
 			!rt.Apply({ .body = BodyPercentages{ 105.1f, 100 } }) && !rt.Apply({ .body = BodyPercentages{ 0, -1 } }) &&
 			Fields(rt.Snapshot()) == half && rt.Snapshot().pelvisDynamicsScale == 1, "Invalid group keeps the last complete set");
 		IniIssues issues{};
-		const auto parsed = ParsePreferences("Preset=unknown\nSpeedProfile=unknown\nWalkSpeedMps=nan\nPresetToggleKey=999\n"
+		const auto parsed = ParsePreferences("Preset=unknown\nSpeedProfile=unknown\nFirstPersonMovement=unknown\nWalkSpeedMps=nan\nPresetToggleKey=999\n"
 			"[Tuning]\nAccelRate=8\nAccelRate=inf\nUnsupported=invalid\n", issues).Resolve();
 		Check(issues.general && issues.tuning && parsed.preset == FeelPreset::kNatural &&
 			parsed.speedProfile == SpeedProfile::kFastSprint &&
+			parsed.firstPersonMode == FirstPersonMode::kAdaptive &&
 			!parsed.walkSpeedOverrideMps && parsed.mover.accelRate == 8, "Invalid INI groups fall back once to valid inputs");
+		IniIssues fpIssues{};
+		const auto fpVanilla = ParsePreferences("FirstPersonMovement=Vanilla\n", fpIssues).Resolve();
+		Check(!fpIssues.general && fpVanilla.firstPersonMode == FirstPersonMode::kVanilla,
+			"INI parses FirstPersonMovement=Vanilla");
+		const auto fpAdaptive = ParsePreferences("FirstPersonMovement=Adaptive\n", fpIssues).Resolve();
+		Check(!fpIssues.general && fpAdaptive.firstPersonMode == FirstPersonMode::kAdaptive,
+			"INI parses FirstPersonMovement=Adaptive");
 	}
 
 	void PresetPolicies()

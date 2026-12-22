@@ -27,6 +27,15 @@ namespace OSF::Locomotion::Config
 			else reject(kSpeed);
 		}
 
+		constexpr auto kFirstPerson = "locomotion.firstPersonMovement";
+		if (selected(kFirstPerson)) {
+			std::string value;
+			if (!read(kFirstPerson, value)) reject(kFirstPerson);
+			else if (value == "vanilla") update.firstPersonMode = FirstPersonMode::kVanilla;
+			else if (value == "adaptive") update.firstPersonMode = FirstPersonMode::kAdaptive;
+			else reject(kFirstPerson);
+		}
+
 		constexpr auto kStyle = "locomotion.feelPreset";
 		if (selected(kStyle)) {
 			std::string value;

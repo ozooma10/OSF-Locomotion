@@ -10,7 +10,7 @@ OSF Locomotion uses motion matching to pick the animation that best fits your ch
 - **360° movement** in any direction relative to the camera, including with a lowered weapon.
 - **Combat footwork** while moving with a drawn weapon.
 - **Jumps, landings and wall bracing** that carry your momentum.
-- **[Movement styles and speeds](#movement-speed-and-style).** Choose Natural, Snappy or Weighted, with matched, vanilla, fast-sprint or custom speeds.
+- **[Movement styles and speeds](#movement-speed-and-style).** Choose Natural, Snappy or Weighted, with matched, vanilla, fast-sprint or custom speeds, plus adaptive first-person speed parity.
 - **[Body tuning](#body-movement)** for turn lean, weight transfer, slope posture, head tracking and spacesuit arm clearance.
 
 You can turn features on and off independently. You can also [install animation packs](#optional-animation-packs) or [make your own](#for-mod-authors).
@@ -40,7 +40,7 @@ Open **Mod Settings → OSF Locomotion** to make changes in game. Menu values ta
 
 ### Movement speed and style
 
-**Movement speed** sets your pace with 360° movement and motion matching enabled.
+**Movement speed** sets your pace with 360° movement and motion matching enabled. With **First-person movement** set to **Adaptive** (default), first person shares these walk, jog, sprint and custom targets with crisp first-person acceleration, strafing and braking, and carries speed cleanly across first/third-person switches. Set **First-person movement** to **Vanilla** to leave ordinary first-person movement to Starfield.
 
 | Movement speed | Walk / jog / sprint (m/s) | When to use it |
 | --- | --- | --- |
@@ -70,6 +70,7 @@ During a stop, pivot or landing, speed and style changes take effect once the an
 | Enable OSF Locomotion | `Enabled` | `true` |
 | Movement style | `Preset` | `Natural` |
 | Movement speed | `SpeedProfile` | `FastSprint` |
+| First-person movement | `FirstPersonMovement` | `Adaptive` |
 | 360 movement | `DirectionalMovement` | `true` |
 | 360 with lowered weapon | `LoweredWeapon360` | `true` |
 | Motion matching | `MotionMatching` | `true` |

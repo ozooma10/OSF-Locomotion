@@ -30,6 +30,12 @@ namespace OSF::Locomotion::Config
 		kCustom = 3,
 	};
 
+	enum class FirstPersonMode : std::uint8_t
+	{
+		kVanilla = 0,  // Leave ordinary first-person movement to Starfield
+		kAdaptive = 1, // Share travel speeds with crisp first-person steering and braking
+	};
+
 	struct CustomSpeeds
 	{
 		float walk = Movement::kWalkSpeedMps;
@@ -52,6 +58,7 @@ namespace OSF::Locomotion::Config
 	{
 		FeelPreset              preset = FeelPreset::kNatural;
 		SpeedProfile            speedProfile = SpeedProfile::kFastSprint;
+		FirstPersonMode         firstPersonMode = FirstPersonMode::kAdaptive;
 		bool                    enabled = true;
 		bool                    enableDirectional = true; // OSF 360° directional + SmoothMover (pose remains independent)
 		bool                    enableLoweredWeapon360 = true; // Free 360° exploration while carrying a relaxed/lowered weapon
@@ -136,6 +143,7 @@ namespace OSF::Locomotion::Config
 	{
 		std::optional<FeelPreset>          preset;
 		std::optional<SpeedProfile>        speedProfile;
+		std::optional<FirstPersonMode>     firstPersonMode;
 		std::optional<bool>                enabled;
 		std::optional<bool>                directional;
 		std::optional<bool>                loweredWeapon360;
@@ -163,6 +171,7 @@ namespace OSF::Locomotion::Config
 			};
 			return (!preset || *preset <= FeelPreset::kSnappy) &&
 				(!speedProfile || *speedProfile <= SpeedProfile::kCustom) &&
+				(!firstPersonMode || *firstPersonMode <= FirstPersonMode::kAdaptive) &&
 				(!armCarriageDeg || ValidArm(*armCarriageDeg)) &&
 				valid(kBodySettings, body) && valid(kMovementSettings, movement) && valid(kSpeedSettings, customSpeeds);
 		}
