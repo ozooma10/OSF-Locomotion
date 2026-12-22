@@ -1,1 +1,1 @@
-Overhaul Starfield’s third-person movement with 360° controls, real-time motion matching and 566 animation slots. Plant a foot to turn, brace at walls and transition smoothly into combat. Choose your pace and movement style. No other OSF mods required.
+Motion-matched third-person movement for Starfield. Run in any direction relative to the camera, with new starts, stops, pivots, jumps, landings and combat footwork. Pick from three movement styles and turn off anything you don't want. Safe to install or remove mid-save.
