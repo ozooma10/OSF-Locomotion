@@ -177,12 +177,7 @@ namespace OSF::Locomotion::Animation
 			}
 		}
 		const bool walking = query.walkMode || query.walkSupport >= 0;
-		const bool blending = state.blendStack.ActiveCount() > 1u || state.stackInertializer.IsActive();
-		// The body rarely faces where a recorded turn or start expects, so its support boot ends up
-		// out of reach during the push-off. Step off early instead of sliding back under the hips.
-		const bool pushingOff = activeClip.isTurn || activeClip.isStart;
-		if ((blending || pushingOff) && !in.combatMode && !in.lowerBodyOnly && !airStep.ownsPose && !slideStep.isExitingPose &&
-		    !query.slopeState) {
+		if (!airStep.ownsPose && !slideStep.isExitingPose) {
 			cfg.swingClearance = walking || in.isSneaking ? kLowStepClearanceM : kMovingBootClearanceM;
 		}
 		if (!in.combatMode && !in.lowerBodyOnly && !airStep.isLandingPose && !slideStep.isExitingPose && !turningInPlace) {

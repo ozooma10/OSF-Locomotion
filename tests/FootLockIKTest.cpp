@@ -246,15 +246,13 @@ namespace
 			}
 			return std::array{ height - floorAnkle, peakStep };
 		};
-		FootLockController moving, slow, fresh, off, slope, plainSlope;
+		FootLockController moving, slow, fresh, off;
 		const auto [lift, step] = run(moving, 4.0f, 0.07f, 0.0f, 0.0f, 12);
 		Check(lift > 0.04f && lift < 0.08f, "A boot swinging along the floor lifts to its clearance");
 		Check(step < 0.05f, "The lift eases in");
 		Check(std::abs(run(slow, 0.5f, 0.07f, 0.0f, 0.0f, 12)[0]) < 0.001f, "A slow boot stays down");
 		Check(run(fresh, 4.0f, 0.07f, 0.0f, 0.0f, 1)[0] < 0.001f, "The first frame has no speed to act on");
 		Check(std::abs(run(off, 4.0f, 0.0f, 0.0f, 0.0f, 12)[0]) < 0.001f, "Ordinary strides keep their authored height");
-		Check(std::abs(run(slope, 4.0f, 0.07f, 0.0f, 0.10f, 12)[0] - run(plainSlope, 4.0f, 0.0f, 0.0f, 0.10f, 12)[0]) < 0.001f,
-			"Terrain owns foot height off the flat");
 		float previous = lift;
 		for (int i = 0; i < 20; ++i) {
 			auto pose = base;
@@ -264,6 +262,45 @@ namespace
 			previous = now;
 		}
 		Check(previous < 0.001f, "No lift remains in the air");
+	}
+
+	// A boot swinging along a ramp needs the same room above it as on the flat.
+	void TestSwingLiftOnSlopes(const std::vector<InertialPoseJoint>& base, const LegChainIndices& left, const LegChainIndices& right)
+	{
+		constexpr float dt = 1.0f / 60.0f;
+		constexpr float speed = 3.0f;
+		const auto toeHeight = [&](float degrees, float clearance) {
+			const float radians = degrees * OSF::Locomotion::Math::kPi / 180.0f;
+			const float grade = std::tan(radians), up = std::cos(radians);
+			FootLockController::Config cfg{};
+			cfg.swingClearance = clearance;
+			FootLockController feet;
+			float height = 0.0f;
+			for (int i = 0; i < 40; ++i) {
+				Transform root{};
+				root.pos.y = speed * i * dt;
+				root.pos.z = grade * root.pos.y;
+				// The probes sit under the animated ankles.
+				const auto probe = [&](const LegChainIndices& leg) {
+					return TerrainFootSample{ true, grade * ComputeLegFk(base, leg).footPos.y, { 0, -grade * up, up } };
+				};
+				const TerrainInput ground{ .left = probe(left), .right = probe(right) };
+				auto pose = base;
+				feet.Apply(pose, left, right, root, { .actualSpeedMps = speed, .deltaTime = dt, .cfg = &cfg, .terrain = &ground });
+				const auto fk = ComputeLegFk(pose, left);
+				const auto& toe = pose[left.toe];
+				const auto toePos = fk.footPos + OSF::Locomotion::RigMath::QuatRotate(fk.footRot, { toe.pos[0], toe.pos[1], toe.pos[2] });
+				height = (toePos.z - grade * toePos.y) * up;
+			}
+			return height;
+		};
+		const float flat = toeHeight(0.0f, 0.07f);
+		Check(flat > 0.05f && toeHeight(0.0f, 0.0f) < 0.04f, "The flat swing needs the lift");
+		for (const float degrees : { -20.0f, -10.0f, 10.0f, 20.0f }) {
+			const float height = toeHeight(degrees, 0.07f);
+			std::printf("  Swing height on a %.0f degree ramp: %.1f cm, flat %.1f cm\n", degrees, height * 100.0f, flat * 100.0f);
+			Check(std::abs(height - flat) < 0.015f, "A boot swinging along a ramp clears it as it does the flat");
+		}
 	}
 
 	void TestTwoBoneExactReachAndFootLock()
@@ -1453,6 +1490,7 @@ namespace
 				TestBodyControlsOnStairs(basePose, upper, armChain, left, right);
 				const auto withToe = [&](LegChainIndices leg, const char* toe) { leg.toe = byName.at(toe); return leg; };
 				TestBlendedSwingLift(basePose, withToe(left, "l_toe"), withToe(right, "r_toe"));
+				TestSwingLiftOnSlopes(basePose, withToe(left, "l_toe"), withToe(right, "r_toe"));
 
 				for (float user : { -6.0f, 0.0f, 6.0f }) {
 					float first = 0, last = 0, clothing = 0;

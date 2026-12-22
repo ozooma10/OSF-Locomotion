@@ -58,7 +58,7 @@ namespace OSF::Locomotion::Animation
 			bool  isCrouching = false;           // true while sneaking/crouching (protects kneeling knee headroom & toe idle pose)
 			bool  clampAnkleFloor = false;       // true during landing blends so boots never sink below the floor plane (0.108m)
 			float minAnkleFloorZ = 0.0f;         // optional general grounded floor-clearance guard (e.g. 0.095m against SLERP dip)
-			float swingClearance = 0.f;          // toe height a fast-moving boot must keep over flat ground, in metres
+			float swingClearance = 0.f;          // toe height a fast-moving boot must keep over the ground, in metres
 			float pivotProjection = 0.f;          // 1 - cosine of the residual sprint turn, weighted by phase
 			float pivotToeClearance = 0.f;        // swing clearance for a pitched boot during a steered plant
 			float crossoverContact[2]{};          // near-term primary contact through a sprint crossover

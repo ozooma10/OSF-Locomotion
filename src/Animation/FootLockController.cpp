@@ -288,13 +288,14 @@ namespace OSF::Locomotion::Animation
 
 		// 3. Update each foot's world-space lock pin + terrain Z placement and compute desired local target.
 		const auto toeOffset = [&](const LegChainIndices& leg, const LegFkSnapshot& fk) -> RigMath::Vec3 {
-			if (terrainActive || !leg.HasToe() || static_cast<std::size_t>(leg.toe) >= ioPose.size()) return {};
+			if (!leg.HasToe() || static_cast<std::size_t>(leg.toe) >= ioPose.size()) return {};
 			const auto& toe = ioPose[leg.toe];
 			return RigMath::QuatRotate(fk.footRot, { toe.pos[0], toe.pos[1], toe.pos[2] });
 		};
 		const auto swingToeL = toeOffset(left, fkL);
 		const auto swingToeR = toeOffset(right, fkR);
-		const bool usesToes = cfg.walkStop.rollToe || cfg.followToeRoll || cfg.pinForefoot || cfg.pivotToeClearance != 0.f;
+		const bool usesToes = !terrainActive &&
+			(cfg.walkStop.rollToe || cfg.followToeRoll || cfg.pinForefoot || cfg.pivotToeClearance != 0.f);
 		const auto toeL = usesToes ? swingToeL : RigMath::Vec3{};
 		const auto toeR = usesToes ? swingToeR : RigMath::Vec3{};
 		const FootTargetFrame targetFrame{
@@ -535,8 +536,8 @@ namespace OSF::Locomotion::Animation
 
 		// A carried plant and the first steps after it place both boots themselves.
 		const bool placed = m_restart.active || m_walk.support >= 0 || m_walk.elapsed > 0.0f;
-		ClearMovingBoot(0, swingToeL, effWeightL, flat && !placed, targetFrame, targetL, shouldSolveL);
-		ClearMovingBoot(1, swingToeR, effWeightR, flat && !placed, targetFrame, targetR, shouldSolveR);
+		ClearMovingBoot(0, RigMath::QuatRotate(ankleTiltQL, swingToeL), effWeightL, !placed, targetFrame, targetL, shouldSolveL);
+		ClearMovingBoot(1, RigMath::QuatRotate(ankleTiltQR, swingToeR), effWeightR, !placed, targetFrame, targetR, shouldSolveR);
 
 		// 4. Unified pelvis vertical height (drop + uphill lift).
 		const float footProxL = proxL;
@@ -955,8 +956,8 @@ namespace OSF::Locomotion::Animation
 		return st.toeBendRad * Math::kRadToDeg;
 	}
 
-	// Blending two strides, or losing a pin, can carry a boot along the floor. Measure how
-	// fast the toe really travels and keep a moving one clear, whichever clips are involved.
+	// Blending two strides, losing a pin or following a slope can carry a boot along the ground. Measure
+	// how fast the toe really travels and keep a moving one clear, whichever clips are involved.
 	void FootLockController::ClearMovingBoot(
 		std::size_t            idx,
 		const RigMath::Vec3&   toeOffset,
@@ -969,6 +970,13 @@ namespace OSF::Locomotion::Animation
 		auto& st = m_feet[idx];
 		const float dt = frame.deltaTime;
 		const auto toe = target + toeOffset;
+		// The smoothed height trails a boot that swings up or down a slope. Take the fresh probe as far as
+		// the slope explains the difference; the rest is a stair edge, which the smoothing should absorb.
+		const auto& ground = st.terrain;
+		const RigMath::Vec3 slope = ground.terrainNormal * (-1.f / std::max(ground.terrainNormal.z, 0.45f));
+		const float catchUp = 0.4f * RigMath::LengthXY(slope);
+		const float groundZ = std::clamp(ground.rawTerrainZ, ground.terrainZ - catchUp, ground.terrainZ + catchUp) +
+			slope.x * toeOffset.x + slope.y * toeOffset.y;
 		const auto toeWorld = RigMath::TransformPoint(frame.actorWorld, toe);
 		const float step = RigMath::LengthXY(toeWorld - st.prevToeWorld);
 		float raise = 0.f;
@@ -976,7 +984,7 @@ namespace OSF::Locomotion::Animation
 		if (mayLift && st.hasPrevToe && dt > 0.f && step < 1.f) {
 			const float moving = Math::Smoothstep(1.f, 3.f, step / dt) * (1.f - lockWeight);
 			if (frame.cfg.swingClearance * moving > 0.f)
-				raise = std::clamp(frame.cfg.swingClearance * moving - toe.z, 0.f, 0.12f);
+				raise = std::clamp(frame.cfg.swingClearance * moving - (toe.z - groundZ), 0.f, 0.12f);
 		}
 		st.prevToeWorld = toeWorld;
 		st.hasPrevToe = true;
