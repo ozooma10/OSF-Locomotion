@@ -2,13 +2,13 @@
 
 OSF Locomotion replaces how your character moves in third person. It uses motion matching to pick the animation that best fits your speed, direction and foot placement, so starts, stops and turns flow together.
 
-All animations are included. No other OSF mods are required.
+It is also a framework for other movement mods. Dodges, vaults, climbs and similar moves can be built on top of it.
 
 [center][youtube]VIDEO_ID[/youtube][/center]
 
 [center][img]https://staticdelivery.nexusmods.com/mods/4187/images/19134/19134-1797321131-1313195519.png[/img][/center]
 [list]
-[*][b]360 movement[/b] - Your character faces the way they run, including toward the camera. This also works with a lowered weapon.[/*]
+[*][b]360 movement[/b] - Your character faces the way they run. This also works with a lowered weapon.[/*]
 [*][b]Starts, stops and pivots[/b] - Your character plants a foot to change direction and takes braking steps when you let go.[/*]
 [*][b]Combat footwork[/b] - New leg animations while your weapon is drawn. Starfield still handles aiming, reloading and recoil.[/*]
 [*][b]Jumps and landings[/b] - Directional takeoffs and landings that carry your momentum.[/*]
@@ -27,7 +27,6 @@ You can turn each feature off separately. Only your character is affected, not N
 [*][url=https://www.nexusmods.com/starfield/mods/3256]Address Library for SFSE Plugins[/url][/*]
 [*]Optional: [url=https://www.nexusmods.com/starfield/mods/18326]OSF Settings[/url] for the in-game settings menu[/*]
 [/list]
-Tested on Starfield 1.16.244.0 (Steam).
 
 [b]Install[/b]
 [list=1]
@@ -58,33 +57,35 @@ With OSF Settings, open [b]Mod Settings -> OSF Locomotion[/b] in game. Without i
 [*][b]Custom[/b] - Set your own.[/*]
 [/list]
 
-[b]The default jog is slower than vanilla.[/b] If it feels slow, switch Movement speed to [b]Vanilla[/b]. You keep the new animations.
+[b]The default jog is slower than vanilla.[/b] If it feels slow, switch Movement speed to [b]Vanilla[/b]. 
 
-[b]Show advanced tuning[/b] adds sliders for acceleration, stopping distance, turning, lean, arm spread and more. You can also bind keys to toggle the mod or cycle styles. Both are unbound by default.
+[b]Show advanced tuning[/b] adds sliders for acceleration, stopping distance, turning, lean, arm spread and more. 
 
 [center][img]https://staticdelivery.nexusmods.com/mods/4187/images/19134/19134-1797321132-1616721424.png[/img][/center]
 [list]
 [*][b][url=https://www.nexusmods.com/starfield/mods/18791]Stride[/url] and other 360 movement mods[/b] - Only one mod should control facing. To use theirs, turn off [b]360 movement[/b] here.[/*]
-[*][b][url=https://www.nexusmods.com/starfield/mods/17457]OSF Animation[/url][/b] - Works alongside it. Locomotion steps aside during scenes.[/*]
+[*][b][url=https://www.nexusmods.com/starfield/mods/17457]OSF Animation[/url][/b] - Works alongside it.[/*]
 [/list]
 
-[b]Known issues[/b]
-[list]
-[*]Hands and helmets can clip through walls in tight spaces.[/*]
-[*]Feet may slide slightly when stopping at very low speeds.[/*]
-[/list]
+[b]Nothing changed in game?[/b] 
+Load a save, then open [font=Courier New]Documents\My Games\Starfield\SFSE\Logs\OSF Locomotion.log[/font]. If there's no log, make sure the mod is enabled and you launched through SFSE. If it says pack verification failed, reinstall the main file.
 
-[b]Nothing changed in game?[/b] Load a save, then open [font=Courier New]Documents\My Games\Starfield\SFSE\Logs\OSF Locomotion.log[/font]. If there's no log, make sure the mod is enabled and you launched through SFSE. If it says pack verification failed, reinstall the main file.
-
-[b]Reporting a bug?[/b] Please include that log, your game version, movement style and speed, any other movement or camera mods, and the steps to trigger it. A short clip helps a lot.
+[b]Reporting a bug?[/b] 
+Please include that log, your game version, movement style and speed, any other movement or camera mods, and the steps to trigger it. 
 
 [center][img]https://staticdelivery.nexusmods.com/mods/4187/images/19134/19134-1797321131-883127303.png[/img][/center]
+[b]Build your own movement mod[/b]
+The OSF Locomotion API lets an SFSE plugin add new moves without writing its own movement hooks. When a move ends, Locomotion blends back into normal movement and can carry its momentum into the next step.
 [list]
-[*][b]Animation packs[/b] - Replace single animations, or supply sets for specific suits, gravity, weapons and surfaces.[/*]
-[*][b]OSF Locomotion API[/b] - Lets SFSE plugins read movement state, control velocity and facing, and adjust the final pose.[/*]
+[*][b]Read the player[/b] - Input, speed, gait, weapon state and whether they are in the air.[/*]
+[*][b]Check the surroundings[/b] - Find walls, ledges and clear landing spots.[/*]
+[*][b]Move the character[/b] - Set velocity and facing. Starfield still handles collision.[/*]
+[*][b]Animate the body[/b] - Take over the full pose or only part of it.[/*]
+[*][b]Share control[/b] - Priorities decide which mod is in charge when two want to move the player.[/*]
 [/list]
 
-[b]OSF Parkour[/b], shown at the end of the video, is a separate work-in-progress mod built on this API. It is not included in this download.
+[b]Add animations without code[/b]
+Animation packs can replace single animations, or supply sets for specific suits, gravity, weapons and surfaces.
 
 [center][img]https://staticdelivery.nexusmods.com/mods/4187/images/19134/19134-1797321131-982815680.png[/img][/center]
 
