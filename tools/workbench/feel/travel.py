@@ -200,12 +200,12 @@ def check(data):
     for key in ("release", "pack"):
         require(len({data[m][key] for m in MODES[1:]}) == 1 and data["Snappy"][key], f"mismatched {key}")
     speed = data["Snappy"]["speed"]
-    require(speed and all(data[m]["speed"] == speed for m in MODES[1:]), "mismatched speed settings")
+    require(speed and speed.get("targets") and all(data[m]["speed"] == speed for m in MODES[1:]), "mismatched speed settings")
     errors = []
     for index, gait in enumerate(GAITS):
         baseline = data["Vanilla"]["stats"][gait]
-        target = speed["targets"][index] if speed["targets"] else baseline["mps"]
-        native = speed["profile"] == "Legacy" or target == PROFILES["Vanilla"][index]
+        target = speed["targets"][index]
+        native = target == PROFILES["Vanilla"][index]
         cadence_ref = baseline["spm"] if native else np.median([data[m]["stats"][gait]["spm"] for m in MODES[1:]])
         for m in MODES[1:]:
             v = data[m]["stats"][gait]
@@ -226,8 +226,10 @@ def check(data):
 
 def report(data, errors):
     profile = next((c["speed"] for c in data.values() if c["speed"]), None)
-    reference = "measured vanilla" if not profile or not profile["targets"] else (
-        profile["profile"] + " · " + " / ".join(f"{v:g}" for v in profile["targets"]) + " m/s")
+    reference = (
+        profile["profile"] + " · " + " / ".join(f"{v:g}" for v in profile["targets"]) + " m/s"
+        if profile and profile.get("targets") else "measured vanilla"
+    )
     lines = ["# Third-person travel speeds", "",
              f"Speed reference · {reference}. Percentages show deviation from this reference.", "",
              "Three forward runs per gait in the same flat cell. Each speed is the median of three "

@@ -552,7 +552,7 @@ namespace OSF::Locomotion::Telemetry
 		std::ofstream out(path, std::ios::binary | std::ios::trunc);
 		if (!out) return false;
 		out << "{\n";
-		out << "  \"schema_version\": 2,\n";
+		out << "  \"schema_version\": 1,\n";
 		out << "  \"kind\": \"ingame_runtime_profile\",\n";
 		out << "  \"metadata\": {\n";
 		out << "    \"plugin\": \"" << profiler_detail::EscapeJson(snap.meta.plugin) << "\",\n";

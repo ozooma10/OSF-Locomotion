@@ -58,7 +58,7 @@ def clip_names(db):
         data = db.read_bytes()
     need(len(data) >= 24, 'Truncated motion database')
     magic, version, count = struct.unpack_from('<4sII', data)
-    need(magic == b'MMDB' and version == 3 and 0 < count <= 4096, 'Unsupported motion database')
+    need(magic == b'MMDB' and version == 1 and 0 < count <= 4096, 'Unsupported motion database')
     need(len(data) >= 24 + count*144, 'Truncated clip table')
     return [data[i:i+64].split(b'\0')[0].decode() for i in range(24, 24+144*count, 144)]
 
@@ -190,7 +190,6 @@ def lock_position(rows, enabled):
 
 def controller_lock(rows):
     # A steady approach to the lock gives an independent expected offset.
-    # Older workbench captures used native velocity projection.
     onset = next((i for i, r in enumerate(rows) if r['movement_locked']), None)
     need(onset is not None and onset > 0, 'Missing controller lock boundary')
     prev, r = rows[onset-1:onset+1]
@@ -211,10 +210,8 @@ def controller_lock(rows):
     actor, before, after = (xy(r, key) for key in ('actor_before', 'ctrl_before', 'ctrl_after'))
     need(abs(actor - xy(prev, 'log')) <= .001, 'Actor position changed before the sampled move')
     lead = actor - before
-    remaining = prev['world_remainder_s']
-    if 'ctrl_interpolated' in prev:
-        need(prev['ctrl_interpolated'] and r['ctrl_interpolated'], 'Missing ground interpolation at lock')
-        remaining -= prev['world_step_dt']
+    need(prev.get('ctrl_interpolated') and r.get('ctrl_interpolated'), 'Missing ground interpolation at lock')
+    remaining = prev['world_remainder_s'] - prev['world_step_dt']
     predicted = xy(prev, 'cmd_vel') * remaining
     error = max(abs(lead - predicted), abs(after - before), abs(xy(r, 'log') - after),
                 abs(xy(r, 'cap') - after))
@@ -470,12 +467,9 @@ def validate_capture_count(perf, count):
     return total - count
 
 
-def workbench_profile(folder, current):
+def workbench_profile(folder):
     ini = folder / 'OSF Locomotion.ini'
     log = folder / 'speed-profile.log'
-    if not current and not ini.exists() and not log.exists():
-        # Before wall telemetry the workbench always pinned Matched.
-        return 'Legacy', PROFILES['Matched'][2]
     need(ini.is_file() and log.is_file(), 'Missing captured INI or speed-profile.log')
     speed = read_profile(ini, log, 'Natural')
     need(speed['targets'], 'Missing workbench speed selector')
@@ -496,7 +490,7 @@ def analyze(path, dll, stress=False, sprint_curves=False, combat=False, combat_a
                  for k,v in r.items()} for r in csv.DictReader(stream)]
     replays = validate_capture_count(perf, len(rows))
     need(rows, 'Empty capture')
-    profile, sprint_mps = workbench_profile(path.parent, 'wall_brace' in rows[0])
+    profile, sprint_mps = workbench_profile(path.parent)
     need(all(r['frame'] == i and (not i or r['time_s'] > rows[i-1]['time_s']) and
              all(math.isfinite(v) for v in r.values() if isinstance(v,float)) for i,r in enumerate(rows)),
          'Invalid timeline')

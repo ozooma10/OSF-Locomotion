@@ -16,7 +16,7 @@ ANALYZER = REPO_ROOT / "tools" / "analyze_perf_bench.py"
 
 def make_offline_bench(p50_search: float, allocs_search: float = 0.0, e2e_p50: float = 120.0) -> dict:
     return {
-        "schema_version": 2,
+        "schema_version": 1,
         "kind": "offline_perf_bench",
         "budget_us": 300.0,
         "metadata": {
@@ -134,7 +134,7 @@ def make_offline_bench(p50_search: float, allocs_search: float = 0.0, e2e_p50: f
 
 def make_ingame_profile(player_mean: float, ray_mean: float, self_allocs: float = 0.0) -> dict:
     return {
-        "schema_version": 2,
+        "schema_version": 1,
         "kind": "ingame_runtime_profile",
         "metadata": {
             "plugin": "OSF Locomotion",

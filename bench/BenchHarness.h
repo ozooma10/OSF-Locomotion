@@ -3,7 +3,7 @@
 // Engine-free high-resolution statistical micro/macro benchmark harness for OSF Locomotion.
 // Uses Windows QPC + RDTSC with compiler barriers, adaptive batching, exact per-op heap
 // allocation counting, percentile reporting, frame-budget accounting, memory footprint
-// telemetry, inline baseline diffing + regression gating, and schema v2 JSON/CSV export.
+// telemetry, inline baseline diffing + regression gating, and schema v1 JSON/CSV export.
 
 #include "Telemetry/AllocationHooks.h"
 
@@ -646,7 +646,7 @@ namespace OSF::Locomotion::Bench
 			if (!out) return false;
 
 			out << "{\n";
-			out << "  \"schema_version\": 2,\n";
+			out << "  \"schema_version\": 1,\n";
 			out << "  \"kind\": \"offline_perf_bench\",\n";
 			out << "  \"budget_us\": " << std::fixed << std::setprecision(2) << m_opts.budgetUs << ",\n";
 			out << "  \"metadata\": {\n";

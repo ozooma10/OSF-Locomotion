@@ -119,9 +119,12 @@ class TravelTest(unittest.TestCase):
             cruise(rows, feet, 1000000, leg)
 
     def captures(self):
+        targets = list(PROFILES["Vanilla"])
         data = {m: dict(game="runtime", fixture="save", probe="observer", harness="h",
-                        driver="d", release="a", pack="p", stats={g: dict(mps=2., spm=180.) for g in GAITS},
-                        speed=dict(profile="Legacy", targets=None, settings=settings_hash(f"Preset = {m}\nWalkSpeedMps = 1.09", m)),
+                        driver="d", release="a", pack="p",
+                        stats={g: dict(mps=targets[j], spm=180.) for j, g in enumerate(GAITS)},
+                        speed=dict(profile="Vanilla", targets=targets,
+                                   settings=settings_hash(f"Preset = {m}\nSpeedProfile = Vanilla", m)),
                         momentum=dict(start90_ms=i, stop_ms=rest, stop_cm=dist))
                 for i, (m, rest, dist) in enumerate(zip(MODES, (0, 200, 520, 650), (0, 38, 137, 171)))}
         return data
@@ -142,12 +145,14 @@ class TravelTest(unittest.TestCase):
         data["Natural"]["companion_pause_requested"] = "Starfield.esm:00005986"
         self.assertIn("keep the turn clear in Natural.", report(data, None))
 
-    def test_natural_accepts_older_settings_and_capture_banners(self):
-        ini = "[General]\nPreset = Responsive\nSpeedProfile = Matched\n"
+    def test_rejects_removed_preset_names_and_duplicate_preset_lines(self):
+        ini = "[General]\nPreset = Natural\nSpeedProfile = Matched\n"
         banner = "[Config] Loaded -> Preset=Natural Speed=Matched (1.69/3.83/5.98m/s) | MM=ON Directional360=ON"
-        expected = validate_profile(ini.replace("Responsive", "Natural"), banner, "Natural")
-        self.assertEqual(validate_profile(ini, banner, "Natural"), expected)
-        self.assertEqual(validate_profile(ini, banner.replace("Natural", "Responsive"), "Natural"), expected)
+        self.assertEqual(validate_profile(ini, banner, "Natural")["profile"], "Matched")
+        with self.assertRaisesRegex(ValueError, "wrong preset"):
+            validate_profile(ini.replace("Natural", "Responsive"), banner, "Natural")
+        with self.assertRaisesRegex(ValueError, "preset or speed profile mismatch"):
+            validate_profile(ini, banner.replace("Natural", "Responsive"), "Natural")
         with self.assertRaisesRegex(ValueError, "wrong preset"):
             settings_hash(ini + "Preset = Natural\n", "Natural")
 
@@ -155,8 +160,9 @@ class TravelTest(unittest.TestCase):
         ini = "[General]\nPreset = Natural\n"
         prefix = "[I] [Config] Loaded 'OSF Locomotion.ini' -> Preset=Natural "
         suffix = "(stopDebounce=45ms) | MM=ON Directional360=ON"
-        self.assertEqual(validate_profile(ini, prefix + suffix, "Natural")["profile"], "Legacy")
-        custom = ini + "SpeedProfile = Custom\nWalkSpeedMps = 2.1\nCustomWalkMps = 1.35\nCustomJogMps = 4.5\n"
+        with self.assertRaisesRegex(ValueError, "preset or speed profile mismatch"):
+            validate_profile(ini, prefix + suffix, "Natural")
+        custom = ini + "SpeedProfile = Custom\nCustomWalkMps = 1.35\nCustomJogMps = 4.5\n"
         log = prefix + "Speed=Custom (1.35/4.50/5.98m/s) " + suffix
         self.assertEqual(validate_profile(custom, log, "Natural")["targets"], [1.35, 4.50, 5.98])
         for bad in ("nan", "5.4001", "3.4999"):
@@ -179,8 +185,6 @@ class TravelTest(unittest.TestCase):
             for key in ("Enabled", "MotionMatching", "DirectionalMovement"):
                 with self.assertRaisesRegex(ValueError, "disabled"):
                     validate_profile(text + f"{key} = false\n", log, "Natural")
-            custom = text + "WalkSpeedMps = 0\n[Tuning]\nWalkSpeedMps = 1.85\n"
-            self.assertEqual(validate_profile(custom, log.replace(speeds[:4], "1.85"), "Natural")["targets"][0], 1.85)
             for bad in (prefix + suffix, log.replace("Natural", "Weighted"), log.replace(speeds, "1.00/2.00/3.00"),
                         log.replace("MM=ON", "MM=OFF"), log + " Enabled=OFF", log + "\n" + log, log.replace(label, "Unknown")):
                 with self.assertRaises(ValueError):
@@ -215,10 +219,10 @@ class TravelTest(unittest.TestCase):
         data = self.captures()
         self.assertEqual(check(copy.deepcopy(data)), [])
         mixed = copy.deepcopy(data)
-        mixed["Snappy"]["speed"]["settings"] = settings_hash("Preset = Snappy\nWalkSpeedMps = 1.70", "Snappy")
+        mixed["Snappy"]["speed"]["settings"] = settings_hash("Preset = Snappy\nSpeedProfile = Matched", "Snappy")
         with self.assertRaisesRegex(ValueError, "settings"):
             check(mixed)
-        data["Weighted"]["stats"]["sprint"]["mps"] = 1.97
+        data["Weighted"]["stats"]["sprint"]["mps"] = 7.50
         data["Snappy"]["stats"]["jog"]["spm"] = 213.
         data["Natural"]["momentum"]["stop_cm"] = 175
         self.assertEqual(len(check(data)), 3)

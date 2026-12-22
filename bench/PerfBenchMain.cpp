@@ -65,7 +65,7 @@ namespace
 			"  --include-startup     Include full 198+296 GLB bank load benchmarks in startup suite\n"
 			"  --budget-us=<num>     Frame budget in microseconds (default: 300.0 us = 0.30 ms)\n"
 			"  --label=<text>        Optional run label saved in report metadata\n"
-			"  --json=<path>         Export structured schema v2 JSON report\n"
+			"  --json=<path>         Export structured schema v1 JSON report\n"
 			"  --csv=<path>          Export flat CSV report\n"
 			"  --baseline=<json>     Compare live results inline against a saved JSON baseline\n"
 			"  --threshold=<pct>     Significance/regression threshold percent (default: 5.0)\n"
@@ -153,7 +153,7 @@ int main(int argc, char** argv)
 
 	BenchFixture fx;
 	if (!opts.listOnly) {
-		std::printf("OSF Locomotion Performance Profiling Bench (Schema v2 — Timing + Allocations + Memory)\n");
+		std::printf("OSF Locomotion Performance Profiling Bench (Schema v1 — Timing + Allocations + Memory)\n");
 		std::printf("Loading real assets (holstered.mmdb, combat.mmdb, GLB clips, .mmlp, .mmao)...\n");
 	}
 	if (!fx.Load(needsCombatClips)) {
