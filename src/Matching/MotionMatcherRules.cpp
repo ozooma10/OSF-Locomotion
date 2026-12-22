@@ -129,13 +129,7 @@ namespace OSF::Locomotion::Matching
 		    !q.walkMode && !q.brakingFromSprint && q.predictedStopTimeSec > 0.0f &&
 		    q.predictedStopTimeSec < 0.18f && q.actualSpeedXY >= lightJogMin * q.speedScale) {
 			const float descent = -q.hipsVel[2];
-			const float blend = 0.22f + 0.04f * Math::Smoothstep(0.0f, 0.9f, descent);
-			// A fast jog can still be dropping steeply at the match. Ease that
-			// plant without relying on the secondary pelvis dip to mask the jerk.
-			if (!q.earlyJogStop) {
-				return blend + 0.012f * Movement::JogSpeedFraction(q.profileJogSpeedMps) * Math::Smoothstep(0.8f, 0.9f, descent);
-			}
-			return blend;
+			return 0.22f + 0.04f * Math::Smoothstep(0.0f, 0.9f, descent);
 		}
 		return 0.25f;
 	}

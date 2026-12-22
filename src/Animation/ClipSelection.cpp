@@ -531,7 +531,6 @@ namespace OSF::Locomotion::Animation
 			const bool fullBodyTravel = !pass.combatMode && !pass.lowerBodyOnly;
 			const bool naturalPlant =
 				nextClip.isPivot || nextClip.isBoxCut || nextClip.isStandTurn || nextClip.isMicroStep;
-			const bool runningStop = fullBodyTravel && Matching::MotionMatcher::IsSpringRunStop(nextClip, query);
 			const float upperProfileScale = (!fullBodyTravel || matchedTurn)
 				? 1.0f
 				: ((nextClip.isTurn && nextClip.isTurn180) ? 1.22f : 1.38f);
@@ -546,7 +545,7 @@ namespace OSF::Locomotion::Animation
 				.curve = matchedTurn ? BlendCurve::kQuadraticInOut : (naturalPlant ? BlendCurve::kNatural : BlendCurve::kQuintic),
 				.elapsedSec = sig.entering ? 0.0f :
 					Matching::MotionMatcher::InitialBlendElapsed(nextClip, query, pass.deltaTime, blendDur),
-				.upperBlendScale = runningStop ? (4.0f / 3.0f) : upperProfileScale,
+				.upperBlendScale = upperProfileScale,
 			};
 			if (!sig.entering && sig.curClipPtr) {
 				const auto interrupted = self.blendStack.PrepareInterruption(
