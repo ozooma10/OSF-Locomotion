@@ -8,7 +8,7 @@ from ba2_reader import Ba2Archive
 from build_female_pack import _levels_gaze
 from female_gait import (
     ARM, IDLE, LEG, SPINE, TWIST_SHARES, WALK, FemaleGait, Motion, Skeleton, _foot_phase, _solve_leg, _travel,
-    _without_flickers, q_exp, q_log, q_mul, q_unit, read_game_clip, smooth, turn, wrap)
+    _without_flickers, q_conj, q_exp, q_log, q_mul, q_unit, read_game_clip, smooth, turn, unit, wrap)
 from retarget_starfield import SfBone, StarfieldRig, compute_fk, load_starfield_rig, retarget_clip
 from uasset_reader import load_gasp_clip, load_uefn_skeleton
 
@@ -93,7 +93,28 @@ class PoseTests(unittest.TestCase):
         solved_pos, solved_rot = skeleton.world(self.pos, rot)
         np.testing.assert_allclose(solved_pos[:, foot], target, atol=1e-6)
         np.testing.assert_allclose(np.abs((solved_rot[:, foot] * flat).sum(1)), 1, atol=1e-9)
-        self.assertGreater(skeleton.knee(solved_pos, 0)[:, 1].min(), 0.95)
+        self.assertGreater(skeleton.knee(solved_pos, solved_rot, 0)[:, 1].min(), 0.95)
+
+    def test_a_straight_leg_cannot_swing_the_knee_sideways(self):
+        """Epic's nearly straight legs sometimes bend across the hinge for a frame, while the thigh stays put."""
+        skeleton = self.skeleton
+        thigh, calf, foot, _ = skeleton.legs[0]
+        rot = np.repeat(skeleton.bind_rot[None], 3, 0)
+        for frame, bend in enumerate(([-0.15, 0, 0], [0.075, 0.15, 0], [-0.15, 0, 0])):
+            rot[frame, calf] = q_exp(np.array(bend, float))
+        pos = self.pos[:3]
+        world_pos, world_rot = skeleton.world(pos, rot)
+        sideways = unit(np.cross(world_pos[:, calf] - world_pos[:, thigh], world_pos[:, foot] - world_pos[:, calf]))
+        self.assertLess(abs(sideways[1] @ sideways[0]), 0.3)
+        knee = skeleton.knee(world_pos, world_rot, 0)
+        self.assertGreater(knee[:, 1].min(), 0.95)
+        # Bending the leg further must neither move the knee aside nor twist the thigh.
+        target = world_pos[:, thigh] + [0.0, 0.0, -0.7]
+        _solve_leg(skeleton, world_pos, world_rot, rot, 0, target, world_rot[:, foot], knee)
+        solved = skeleton.world(pos, rot)[0]
+        self.assertLess(np.ptp(solved[:, calf], axis=0).max(), 0.03)
+        turned = q_log(q_mul(q_conj(rot[:1, thigh]), rot[:, thigh]))
+        self.assertLess(np.degrees(np.abs(turned)).max(), 12)
 
     def test_mirroring_twice_restores_the_pose(self):
         motion = Motion(self.pos, self.rot, np.zeros((6, 2)), np.zeros(6), 30.0)
@@ -160,7 +181,7 @@ class TransferTests(unittest.TestCase):
     def test_feet_hold_and_bodies_stay_as_smooth_as_the_source(self):
         ix = self.rig.name_to_idx
         for name, clip in self.epic.items():
-            slides, jerks = [], []
+            slides, jerks, knees = [], [], []
             for version in (clip, self.hers[name]):
                 world = self.world(version)[0]
                 root, yaw = np.array(clip.root_pos_world)[:, :2], np.array(clip.root_yaw_world)
@@ -173,9 +194,12 @@ class TransferTests(unittest.TestCase):
                 slides.append(np.concatenate(slide).mean() * clip.fps if np.concatenate(slide).size else 0.0)
                 jerk = np.linalg.norm(np.diff(world[:, [ix["C_Head"], ix["C_Hips"]]], 3, axis=0), axis=2) * clip.fps ** 3
                 jerks.append(np.percentile(jerk, 95))
+                knees.append(np.linalg.norm(np.diff(world[:, [ix["L_Calf"], ix["R_Calf"]]], 2, axis=0), axis=2) * clip.fps ** 2)
             with self.subTest(name):
                 self.assertLess(slides[1], slides[0] + 0.02)
                 self.assertLess(jerks[1], 1.35 * jerks[0])
+                # No knee may pop where the source moves evenly.
+                self.assertFalse(((knees[1] > 60) & (knees[1] > 2 * knees[0])).any())
                 if clip.is_loop:
                     self.assertEqual(self.hers[name].sf_local_rot[0], self.hers[name].sf_local_rot[-1])
 

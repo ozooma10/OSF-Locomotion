@@ -37,6 +37,10 @@ CALM = 0.65               # share of the variation between strides that is taken
 POSTURE_EASE_SEC = 0.12   # how quickly posture may move between gaits
 PHASE_EASE_SEC = 0.10
 MAX_PLANTED_REACH = 0.9965  # as straight as a planted leg gets in the game's own walks
+# Share of a leg's length over which it eases into full reach. A foot in the air can give way sooner.
+PLANTED_EASE = 0.006
+SWING_EASE = 0.035
+EASE_CHANGE_SEC = 0.07  # how gradually one takes over from the other
 HAND_CLEARANCE = 0.125    # m from hip joint to wrist. The game's own walk stays just outside it.
 MAX_PIN_M = 0.03          # largest correction that keeps a planted foot still
 
@@ -200,12 +204,18 @@ class Skeleton:
         self.spine = [index[name] for name in SPINE]
         self.arms = [[index[f"{side}_{bone}"] for bone in ARM] for side in "LR"]
         self.styled = [self.hips, *self.spine, *self.arms[0], *self.arms[1]]
+        self.hinges = [self._hinge(leg) for leg in self.legs]
         self.leg_length = [np.linalg.norm(self.bind_pos[leg[1:3]], axis=1).sum() for leg in self.legs]
         self.twists = [(index[helper], index[bone], share)
                        for bone, helpers in TWIST_SHARES.items() for helper, share in helpers.items()]
         swap = {"L_": "R_", "R_": "L_"}
         self.twin = [index.get(swap.get(bone.name[:2], bone.name[:2]) + bone.name[2:], i)
                      for i, bone in enumerate(rig.bones)]
+
+    def _hinge(self, leg):
+        """The knee's axis in the thigh's own frame, from the slight bend of the bind pose."""
+        _, calf, foot, _ = leg
+        return unit(np.cross(self.bind_pos[calf], q_rotate(self.bind_rot[calf], self.bind_pos[foot])))
 
     def world(self, pos, rot):
         world_pos, world_rot = np.empty_like(pos), np.empty_like(rot)
@@ -221,12 +231,19 @@ class Skeleton:
         world_pos = self.world(pos, rot)[0]
         return np.stack([world_pos[:, leg[2]] for leg in self.legs], 1)
 
-    def knee(self, world_pos, foot):
-        """Unit direction the knee points, square to the line from hip to ankle."""
+    def knee(self, world_pos, world_rot, foot):
+        """Unit direction the knee points, square to the line from hip to ankle.
+
+        A nearly straight leg can bend far off its hinge without showing it. The thigh does not turn along, so
+        the knee would swing sideways once the leg bends more. The hinge decides in those frames.
+        """
         hip, knee, ankle = (world_pos[:, bone] for bone in self.legs[foot][:3])
         along = unit(ankle - hip)
-        out = knee - hip
-        return unit(out - along * (out * along).sum(-1, keepdims=True))
+        hinged = unit(np.cross(along, q_rotate(world_rot[:, self.legs[foot][0]], self.hinges[foot])))
+        beside = np.cross(along, hinged)
+        off = np.arctan2(((knee - hip) * beside).sum(-1), ((knee - hip) * hinged).sum(-1))
+        off *= 1 - ramp(0.2, 0.5, np.abs(off))
+        return scale(np.cos(off), hinged) + scale(np.sin(off), beside)
 
     def foot_heading(self, world_rot, foot):
         return heading(q_mul(world_rot, q_conj(self.world_bind[self.legs[foot][2]])))
@@ -340,7 +357,7 @@ class Stride:
         self.com = _average_stride(phase, motion.pos[:, skeleton.com])
         self.feet = _average_stride(phase, world_pos[:, ankles])
         self.foot_rot = _average_stride(phase, world_rot[:, ankles], True)
-        self.knees = unit(_average_stride(phase, np.stack([skeleton.knee(world_pos, i) for i in (0, 1)], 1)))
+        self.knees = unit(_average_stride(phase, np.stack([skeleton.knee(world_pos, world_rot, i) for i in (0, 1)], 1)))
 
     def _derive(self, track: Callable[[str], np.ndarray]) -> "Stride":
         out = object.__new__(Stride)
@@ -403,7 +420,7 @@ def _compare_idle(epic: Motion, game: Motion, skeleton: Skeleton) -> Posture:
         ankles = [leg[2] for leg in skeleton.legs]
         return (np.stack([world_pos[:, ankle, :2].mean(0) for ankle in ankles]),
                 np.array([skeleton.foot_heading(world_rot[:, ankle], i).mean() for i, ankle in enumerate(ankles)]),
-                np.array([np.median(_knee_yaw(skeleton.knee(world_pos, i))) for i in (0, 1)]))
+                np.array([np.median(_knee_yaw(skeleton.knee(world_pos, world_rot, i))) for i in (0, 1)]))
 
     (feet, foot_yaw, knee_yaw), (new_feet, new_foot_yaw, new_knee_yaw) = measure(epic), measure(game)
     return Posture(rot=q_log(q_mul(q_conj(q_mean(epic.rot)), q_mean(game.rot))),
@@ -597,15 +614,16 @@ def _foot_phase(contact, down, up, strides, rests):
     return np.interp(frames, times, phases) - np.clip(first - strides, 0, before) + np.clip(strides - last, 0, after)
 
 
-def _solve_leg(skeleton, world_pos, world_rot, rot, foot, ankle, foot_rot, knee):
-    """Two-bone solve with a soft stop at full reach. The knee stays a hinge and the thigh takes the roll."""
+def _solve_leg(skeleton, world_pos, world_rot, rot, foot, ankle, foot_rot, knee, give=PLANTED_EASE):
+    """Two-bone solve that eases into full reach over a share `give` of the leg. The knee stays a hinge and the
+    thigh takes the roll."""
     thigh, calf, end, _ = skeleton.legs[foot]
     hip = world_pos[:, thigh]
     upper, lower = world_pos[:, calf] - hip, world_pos[:, end] - world_pos[:, calf]
     a, b = np.linalg.norm(upper, axis=1), np.linalg.norm(lower, axis=1)
     distance = np.linalg.norm(ankle - hip, axis=1)
     along = unit(ankle - hip)
-    margin = 0.006 * (a + b)
+    margin = give * (a + b)
     straight = 0.9985 * (a + b) - margin
     distance = np.where(distance > straight, straight + margin * (1 - np.exp((straight - distance) / margin)), distance)
     knee = unit(knee - along * (knee * along).sum(1, keepdims=True))
@@ -616,7 +634,8 @@ def _solve_leg(skeleton, world_pos, world_rot, rot, foot, ankle, foot_rot, knee)
     # Aim the thigh, then roll it until its hinge lies square to the new bend.
     axis = unit(new_upper)
     aim = q_between(unit(upper), axis)
-    hinge, bend = q_rotate(aim, unit(np.cross(upper, lower))), unit(np.cross(new_upper, new_lower))
+    hinge = np.cross(skeleton.knee(world_pos, world_rot, foot), unit(world_pos[:, end] - hip))
+    hinge, bend = q_rotate(aim, hinge), unit(np.cross(new_upper, new_lower))
     hinge, bend = (unit(v - axis * (v * axis).sum(1, keepdims=True)) for v in (hinge, bend))
     angle = np.arctan2((np.cross(hinge, bend) * axis).sum(1), (hinge * bend).sum(1))
     aim = q_mul(q_exp(scale(angle, axis)), aim)
@@ -723,7 +742,7 @@ class FemaleGait:
 
         world_pos, world_rot = skeleton.world(pos, rot)
         foot_rot = np.stack([world_rot[:, leg[2]] for leg in skeleton.legs], 1)
-        knees = [skeleton.knee(world_pos, i) for i in (0, 1)]
+        knees = [skeleton.knee(world_pos, world_rot, i) for i in (0, 1)]
         moving = 1 - blend.idle_share
         amount = self._step_amount(contact, feet, direction, blend, fps) * moving
         loop = q_unit(sum(scale(share * lead[i], q_near(_lookup(gait.epic.rot, phase[i], True), rot))
@@ -753,7 +772,9 @@ class FemaleGait:
         knee_yaw = blend.posture("knee_yaw")
         for i in (0, 1):
             knee = np.concatenate([turn(-knee_yaw[:, i], knees[i][:, :2]), knees[i][:, 2:]], 1)
-            _solve_leg(skeleton, world_pos, world_rot, rot, i, ankles[:, i], foot_rot[:, i], knee)
+            planted = smooth(self._planted_share(contact[i], fps), EASE_CHANGE_SEC * fps, keep_ends=True).clip(0, 1)
+            give = SWING_EASE + (PLANTED_EASE - SWING_EASE) * planted
+            _solve_leg(skeleton, world_pos, world_rot, rot, i, ankles[:, i], foot_rot[:, i], knee, give)
         for helper, bone, share in skeleton.twists:
             roll = share * wrap(skeleton.roll(rot, bone) - skeleton.roll(motion.rot, bone))
             rot[:, helper] = q_unit(q_mul(rot[:, helper], q_exp(roll[:, None] * [1.0, 0.0, 0.0])))
@@ -841,6 +862,11 @@ class FemaleGait:
             swing = q_mul(q_exp(angle[:, None] * [0.0, -out, 0.0]), world_rot[:, shoulder])
             rot[:, shoulder] = q_unit(q_mul(q_conj(world_rot[:, skeleton.parents[shoulder]]), swing))
 
+    @staticmethod
+    def _planted_share(contact, fps):
+        """1 while the foot is down, easing to 0 just outside the step."""
+        return np.clip(1.6 * smooth((contact >= 0.5).astype(float), 0.03 * fps), 0, 1)
+
     def _reach_floor(self, pos, rot, contact, ankles, fps) -> None:
         """Lower the hips only as far as a planted leg needs."""
         skeleton = self.skeleton
@@ -850,6 +876,5 @@ class FemaleGait:
             hip = world_pos[:, leg[0]]
             across = ((ankles[:, i, :2] - hip[:, :2]) ** 2).sum(1)
             highest = ankles[:, i, 2] + np.sqrt(np.maximum(0, (MAX_PLANTED_REACH * skeleton.leg_length[i]) ** 2 - across))
-            planted = np.clip(1.6 * smooth((contact[i] >= 0.5).astype(float), 0.03 * fps), 0, 1)
-            need = np.maximum(need, planted * (hip[:, 2] - highest))
+            need = np.maximum(need, self._planted_share(contact[i], fps) * (hip[:, 2] - highest))
         pos[:, skeleton.com, 2] -= smooth(running_max(need, int(0.05 * fps)), 0.05 * fps)
