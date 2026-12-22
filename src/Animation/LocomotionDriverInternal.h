@@ -171,6 +171,7 @@ namespace OSF::Locomotion::Animation
 		std::atomic_bool                   loaded{ false };
 		AnimPacks                          packs;
 		bool                               selectByState = false;
+		Audience                           playerAudience = Audience::Universal;
 		const PackEquipment::TypeKeywords* weaponTypes = nullptr;
 		BankMode                           releaseBankMode = BankMode::kNone;
 		bool                               lastStampedUpperBody = true;
@@ -263,6 +264,7 @@ namespace OSF::Locomotion::Animation
 			bool                       combatMode = false;
 			bool                       combatSnapAlign = false;
 			bool                       lowerBodyOnly = false;
+			bool                       isFemalePlayer = false;
 		};
 
 		// RigBinding.cpp

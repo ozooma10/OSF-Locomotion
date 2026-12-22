@@ -424,14 +424,8 @@ namespace OSF::Locomotion::Animation
 	bool LocomotionDriver::SelectPlayerPacks(const FrameContext& ctx, bool combat, std::string_view surface)
 	{
 		PackState state;
-		if (m_impl->packs.HasSexOverrides() && ctx.player) {
-			const auto base = ctx.player->GetBaseObject();
-			const auto* npc = base ? base->As<RE::TESNPC>() : nullptr;
-			if (npc) {
-				const auto sex = npc->GetSex();
-				if (sex == RE::SEX::kFemale) state.player = Audience::Female;
-				else if (sex == RE::SEX::kMale) state.player = Audience::Male;
-			}
+		if (m_impl->packs.HasSexOverrides()) {
+			state.player = m_impl->playerAudience;
 		}
 		state.spacesuit = ctx.isWearingSpacesuit;
 		state.weaponDrawn = ctx.weaponState != 0;

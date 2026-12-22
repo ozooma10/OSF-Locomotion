@@ -59,9 +59,11 @@ namespace OSF::Locomotion::Animation
 		const float walkSpeedGate = 1.0f - Math::Smoothstep(2.1f, 3.2f, std::max(0.0f, speedMps));
 		const float suitSpeedGate = 1.0f - 0.70f * Math::Smoothstep(3.0f, 5.2f, std::max(0.0f, speedMps));
 		const float splayRatio = std::clamp(cfg.splayTuckRatio, 0.0f, 0.90f) * walkSpeedGate;
+		const float clothWeight = 1.0f - m_weight;
+		const float athleticRatio = std::clamp(cfg.athleticSplayRatio, 0.0f, 0.85f) * clothWeight;
 
 		if (!chain.Valid() ||
-		    (splayRatio <= 1e-4f && std::abs(suitExtraDeg) < 1e-3f &&
+		    (splayRatio <= 1e-4f && athleticRatio <= 1e-4f && std::abs(suitExtraDeg) < 1e-3f &&
 		     std::abs(m_smoothedUserDeg) < 1e-3f && std::abs(totalClavLiftDeg) < 1e-3f &&
 		     std::abs(m_smoothedBoostDeg[0]) < 1e-3f && std::abs(m_smoothedBoostDeg[1]) < 1e-3f)) {
 			return;
@@ -161,10 +163,11 @@ namespace OSF::Locomotion::Animation
 			const float dnGate = Math::Smoothstep(0.15f, 0.60f, uDn);
 			const float abdDeg = std::atan2(uOut, std::max(1e-4f, uDn)) * kRadToDeg;
 
-			// Measure elbow flexion only when splay tuck or spacesuit clearance actually uses it.
+			// Measure elbow flexion when splay tuck, athletic carriage, or spacesuit clearance uses it.
 			float elbowGate = 1.0f;
 			const bool needElbowGate =
 				(splayRatio > 1e-4f) ||
+				(athleticRatio > 1e-4f && dnGate > 1e-4f) ||
 				(dnGate > 1e-4f && (std::abs(suitExtraDeg) > 1e-4f || m_weight > 0.01f));
 			if (needElbowGate && wrIdx >= 0 && static_cast<std::size_t>(wrIdx) < poseSize) {
 				float faW[4], faRaw[3];
@@ -185,13 +188,18 @@ namespace OSF::Locomotion::Animation
 			const float suitTaper = 1.0f - Math::Smoothstep(cfg.suitTaperLoDeg, cfg.suitTaperHiDeg, abdDeg);
 			const float suitBoostDeg = suitExtraDeg * suitTaper * dnGate * elbowGate * suitSpeedGate;
 
-			// 2b. Hanging-arm wide-splay soft compression (gates to 0 on bent Run/Sprint arms & raised gestures).
+			// 2b. Hanging-arm wide-splay soft compression (gates to 0 on bent Run/Sprint arms & raised gestures),
+			//     complemented smoothly by optional clothing-only athletic carriage compression on bent/running arms.
+			const float hangDnGate = Math::Smoothstep(cfg.hangUdnLo, cfg.hangUdnHi, uDn);
+			const float hangGate = hangDnGate * elbowGate;
 			float splayTuckDeg = 0.0f;
-			if (splayRatio > 1e-4f && elbowGate > 1e-4f) {
-				const float hangDnGate = Math::Smoothstep(cfg.hangUdnLo, cfg.hangUdnHi, uDn);
-				if (hangDnGate > 1e-4f) {
-					const float hangGate = hangDnGate * elbowGate;
-					splayTuckDeg = -splayRatio * softExcess(abdDeg + suitBoostDeg, splayKneeDeg) * hangGate;
+			if (splayRatio > 1e-4f && hangGate > 1e-4f) {
+				splayTuckDeg = -splayRatio * softExcess(abdDeg + suitBoostDeg, splayKneeDeg) * hangGate;
+			}
+			if (athleticRatio > 1e-4f && dnGate > 1e-4f) {
+				const float athleticGate = dnGate * (1.0f - walkSpeedGate * hangGate);
+				if (athleticGate > 1e-4f) {
+					splayTuckDeg -= athleticRatio * softExcess(abdDeg, cfg.athleticSplayKneeDeg) * athleticGate;
 				}
 			}
 

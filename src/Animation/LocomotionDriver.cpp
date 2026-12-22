@@ -562,6 +562,7 @@ namespace OSF::Locomotion::Animation
 		m_impl->footRayCache = {};
 		m_impl->heightScaleComputed = false;
 		m_impl->liveHeightScale = 1.0f;
+		m_impl->playerAudience = Audience::Universal;
 		m_impl->handback.Reset();
 	}
 
@@ -700,6 +701,17 @@ namespace OSF::Locomotion::Animation
 			const bool lowerBodyOnly = bankGate.lowerBodyOnly;
 			const DriveMode prevMode = m_impl->mode;
 			const bool prevStampedUpper = m_impl->lastStampedUpperBody;
+
+			if (ctx.player) {
+				const auto base = ctx.player->GetBaseObject();
+				const auto* npc = base ? base->As<RE::TESNPC>() : nullptr;
+				if (npc) {
+					const auto sex = npc->GetSex();
+					if (sex == RE::SEX::kFemale) m_impl->playerAudience = Audience::Female;
+					else if (sex == RE::SEX::kMale) m_impl->playerAudience = Audience::Male;
+					else m_impl->playerAudience = Audience::Universal;
+				}
+			}
 
 			const auto surface = API::CharacterBus::GetSingleton().QuerySurfaceModifier();
 			const bool packChanged = targetBankMode != BankMode::kNone && m_impl->selectByState &&
@@ -944,6 +956,7 @@ namespace OSF::Locomotion::Animation
 					.combatMode = combatMode,
 					.combatSnapAlign = camera.combatSnapAlign && !gate.interactionFacingBlocked,
 					.lowerBodyOnly = lowerBodyOnly,
+					.isFemalePlayer = (m_impl->playerAudience == Audience::Female),
 				};
 				SampledFrame sampled{};
 				sampledClip = m_impl->SelectClip(pass, query, sampled);

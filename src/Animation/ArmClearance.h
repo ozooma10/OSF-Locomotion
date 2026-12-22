@@ -58,6 +58,8 @@ namespace OSF::Locomotion::Animation
 			float splayKneeSuitDeg = 20.5f;     // spacesuit splay knee: zero inward tuck in Idle, gentle tuck on wide Walk flare
 			float splaySmoothSpanDeg = 4.0f;    // C1 quadratic-to-linear onset span above splay knee
 			float splayTuckRatio = 0.72f;       // fraction of excess hanging-arm splay tucked toward natural carriage
+			float athleticSplayKneeDeg = 13.0f; // soft splay knee for bent/running female arms in clothing (0 ratio = off)
+			float athleticSplayRatio = 0.0f;    // fraction of excess bent-arm flare tucked in clothing (female default: 0.55)
 			float hangUdnLo = 0.62f;            // downward arm gate (~52 deg from vertical; 0 for raised/airborne arms)
 			float hangUdnHi = 0.84f;            // full hanging gate (~33 deg from vertical; 1.0 across Idle & Walk)
 			float hangElbowFlexLoDeg = 56.0f;   // full hanging-arm clearance/tuck below 56 deg elbow bend (covers Idle & Walk)
