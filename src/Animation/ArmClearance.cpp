@@ -25,9 +25,11 @@ namespace OSF::Locomotion::Animation
 			m_weight = target;
 			m_smoothedUserDeg = targetUserDeg;
 			m_suitClearanceScale = cfg.suitClearanceScale;
+			m_bodyBulk = cfg.bodyBulk;
 			m_initialized = true;
 		} else if (m_weight != target ||
 		           m_suitClearanceScale != cfg.suitClearanceScale ||
+		           m_bodyBulk != cfg.bodyBulk ||
 		           m_smoothedUserDeg != targetUserDeg) {
 			const float alpha = 1.0f - std::exp(-Math::kLn2 * dt / std::max(0.01f, cfg.blendHalfLifeSec));
 			m_weight += (target - m_weight) * alpha;
@@ -37,6 +39,10 @@ namespace OSF::Locomotion::Animation
 			}
 			if (std::abs(m_suitClearanceScale - cfg.suitClearanceScale) < 1e-4f) {
 				m_suitClearanceScale = cfg.suitClearanceScale;
+			}
+			m_bodyBulk += (cfg.bodyBulk - m_bodyBulk) * alpha;
+			if (std::abs(m_bodyBulk - cfg.bodyBulk) < 1e-4f) {
+				m_bodyBulk = cfg.bodyBulk;
 			}
 			m_smoothedUserDeg += (targetUserDeg - m_smoothedUserDeg) * alpha;
 			if (std::abs(m_smoothedUserDeg - targetUserDeg) < 1e-3f) {
@@ -49,21 +55,24 @@ namespace OSF::Locomotion::Animation
 			m_handbackElapsed += dt;
 			influence = Math::QuinticSmoothstep(std::min(m_handbackElapsed / m_handbackDuration, 1.0f));
 		}
-		// Keep the safety floor and splay knee tied to the outfit alone.
+		// Keep the safety floor and splay knee tied to the outfit and body alone.
 		const float clearance = m_weight * m_suitClearanceScale;
-		const float suitExtraDeg = cfg.extraAbductDeg * clearance;
+		// Hanging arms already clear a heavy body in a spacesuit, so there bulk only widens bent arms.
+		const float clothBulk = (1.0f - m_weight) * m_bodyBulk;
+		const float bulk = m_weight + clothBulk;
+		const float bulkExtraDeg = cfg.extraAbductDeg * (clearance + clothBulk);
+		const float bentExtraDeg = cfg.bulkBentAbductDeg * m_bodyBulk;
 		const float totalClavLiftDeg = std::clamp(m_smoothedUserDeg * 0.25f, -1.5f, 1.5f) +
 		                               cfg.clavicleLiftDeg * clearance;
 		// Hanging-arm inward splay compression applies only at Idle/Walk speeds:
 		// fade cleanly to 0 above walk speed so a sprinting arm's brief downward backswing never snaps!
 		const float walkSpeedGate = 1.0f - Math::Smoothstep(2.1f, 3.2f, std::max(0.0f, speedMps));
-		const float suitSpeedGate = 1.0f - 0.70f * Math::Smoothstep(3.0f, 5.2f, std::max(0.0f, speedMps));
+		const float bulkSpeedGate = 1.0f - 0.70f * Math::Smoothstep(3.0f, 5.2f, std::max(0.0f, speedMps));
 		const float splayRatio = std::clamp(cfg.splayTuckRatio, 0.0f, 0.90f) * walkSpeedGate;
-		const float clothWeight = 1.0f - m_weight;
-		const float athleticRatio = std::clamp(cfg.athleticSplayRatio, 0.0f, 0.85f) * clothWeight;
+		const float athleticRatio = std::clamp(cfg.athleticSplayRatio, 0.0f, 0.85f) * (1.0f - bulk);
 
 		if (!chain.Valid() ||
-		    (splayRatio <= 1e-4f && athleticRatio <= 1e-4f && std::abs(suitExtraDeg) < 1e-3f &&
+		    (splayRatio <= 1e-4f && athleticRatio <= 1e-4f && std::abs(bulkExtraDeg) < 1e-3f &&
 		     std::abs(m_smoothedUserDeg) < 1e-3f && std::abs(totalClavLiftDeg) < 1e-3f &&
 		     std::abs(m_smoothedBoostDeg[0]) < 1e-3f && std::abs(m_smoothedBoostDeg[1]) < 1e-3f)) {
 			return;
@@ -105,9 +114,9 @@ namespace OSF::Locomotion::Animation
 		constexpr float kRadToDeg = 180.0f / Math::kPi;
 
 		const float splayKneeDeg = cfg.splayKneeClothDeg +
-		                           (cfg.splayKneeSuitDeg - cfg.splayKneeClothDeg) * m_weight;
+		                           (cfg.splayKneeSuitDeg - cfg.splayKneeClothDeg) * bulk;
 		const float minSafeDeg = cfg.minSafeAbductDeg +
-		                         (cfg.minSafeAbductSuitDeg - cfg.minSafeAbductDeg) * m_weight;
+		                         (cfg.minSafeAbductSuitDeg - cfg.minSafeAbductDeg) * bulk;
 		const float smoothSpan = std::max(0.5f, cfg.splaySmoothSpanDeg);
 		auto softExcess = [smoothSpan](float x, float knee) noexcept {
 			if (x <= knee) {
@@ -168,7 +177,7 @@ namespace OSF::Locomotion::Animation
 			const bool needElbowGate =
 				(splayRatio > 1e-4f) ||
 				(athleticRatio > 1e-4f && dnGate > 1e-4f) ||
-				(dnGate > 1e-4f && (std::abs(suitExtraDeg) > 1e-4f || m_weight > 0.01f));
+				(dnGate > 1e-4f && (std::abs(bulkExtraDeg) > 1e-4f || bulk > 0.01f));
 			if (needElbowGate && wrIdx >= 0 && static_cast<std::size_t>(wrIdx) < poseSize) {
 				float faW[4], faRaw[3];
 				Math::QuatMul(biW, ioPose[static_cast<std::size_t>(faIdx)].rot, faW);
@@ -184,9 +193,9 @@ namespace OSF::Locomotion::Animation
 				}
 			}
 
-			// 2a. Spacesuit hip-pouch clearance (fades out cleanly by 25 deg and on bent Run/Sprint elbows).
-			const float suitTaper = 1.0f - Math::Smoothstep(cfg.suitTaperLoDeg, cfg.suitTaperHiDeg, abdDeg);
-			const float suitBoostDeg = suitExtraDeg * suitTaper * dnGate * elbowGate * suitSpeedGate;
+			// 2a. Spacesuit and heavy-body hip clearance (fades out cleanly by 27 deg and on bent Run/Sprint elbows).
+			const float bulkTaper = 1.0f - Math::Smoothstep(cfg.suitTaperLoDeg, cfg.suitTaperHiDeg, abdDeg);
+			const float bulkBoostDeg = bulkExtraDeg * bulkTaper * dnGate * elbowGate * bulkSpeedGate;
 
 			// 2b. Hanging-arm wide-splay soft compression (gates to 0 on bent Run/Sprint arms & raised gestures),
 			//     complemented smoothly by optional clothing-only athletic carriage compression on bent/running arms.
@@ -194,7 +203,7 @@ namespace OSF::Locomotion::Animation
 			const float hangGate = hangDnGate * elbowGate;
 			float splayTuckDeg = 0.0f;
 			if (splayRatio > 1e-4f && hangGate > 1e-4f) {
-				splayTuckDeg = -splayRatio * softExcess(abdDeg + suitBoostDeg, splayKneeDeg) * hangGate;
+				splayTuckDeg = -splayRatio * softExcess(abdDeg + bulkBoostDeg, splayKneeDeg) * hangGate;
 			}
 			if (athleticRatio > 1e-4f && dnGate > 1e-4f) {
 				const float athleticGate = dnGate * (1.0f - walkSpeedGate * hangGate);
@@ -203,19 +212,22 @@ namespace OSF::Locomotion::Animation
 				}
 			}
 
-			// 2c. Signed user ArmCarriageDeg adjustment.
+			// 2c. Bent arms swing in front of the belly, so a heavy body needs them wider at any angle.
+			const float bentBoostDeg = bentExtraDeg * dnGate * (1.0f - elbowGate);
+
+			// 2d. Signed user ArmCarriageDeg adjustment.
 			const float userTaper = 1.0f - Math::Smoothstep(cfg.taperLoDeg, cfg.taperHiDeg, abdDeg);
 			const float userBoostDeg = m_smoothedUserDeg * userTaper * dnGate;
 
-			float targetBoostDeg = suitBoostDeg + splayTuckDeg + userBoostDeg;
+			float targetBoostDeg = bulkBoostDeg + bentBoostDeg + splayTuckDeg + userBoostDeg;
 			if (targetBoostDeg < 0.0f) {
 				const float maxInward = std::max(0.0f, abdDeg - minSafeDeg);
 				targetBoostDeg = -std::min(-targetBoostDeg, maxInward);
 			}
-			if (m_weight > 0.01f && dnGate > 1e-4f && elbowGate > 1e-4f) {
-				// Ensure narrow hanging arms in bulky spacesuits stay at/above minSafeAbductSuitDeg.
-				const float suitFloorDeficit = std::max(0.0f, cfg.minSafeAbductSuitDeg - (abdDeg + targetBoostDeg));
-				targetBoostDeg += suitFloorDeficit * m_weight * dnGate * elbowGate * suitSpeedGate;
+			if (bulk > 0.01f && dnGate > 1e-4f && elbowGate > 1e-4f) {
+				// Ensure narrow hanging arms in bulky spacesuits and on heavy bodies stay at/above minSafeAbductSuitDeg.
+				const float floorDeficit = std::max(0.0f, cfg.minSafeAbductSuitDeg - (abdDeg + targetBoostDeg));
+				targetBoostDeg += floorDeficit * bulk * dnGate * elbowGate * bulkSpeedGate;
 			}
 			if (!m_armInit[sideIdx]) {
 				m_smoothedBoostDeg[sideIdx] = targetBoostDeg;

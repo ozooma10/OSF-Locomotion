@@ -1994,6 +1994,55 @@ namespace
 			Check(Near(measureRightAbductDeg(pIdle), 14.7f, 0.05f) && measureRightAbductDeg(pIdleDefault) < 11.0f,
 				"Female idle arms keep clear of the hips in clothing");
 		}
+		// 8. Heavy bodies in clothing get spacesuit-like room. Average bodies and spacesuits stay as they were.
+		{
+			auto settle = [&](float abductDeg, float flexDeg, bool suit, ArmClearanceController::Config cfg, float bulk, float speed = 0.0f) {
+				cfg.bodyBulk = bulk;
+				auto p = makePose(abductDeg, flexDeg);
+				ArmClearanceController ctrl;
+				ctrl.UpdateAndApply(p, chain, suit, 1.0f / 60.0f, cfg, speed);
+				return measureRightAbductDeg(p);
+			};
+			const ArmClearanceController::Config male{};
+			const auto female = ArmClearanceController::Config::Female();
+			for (const auto& cfg : { male, female }) {
+				const float average = settle(15.4f, 20.0f, false, cfg, 0.0f);
+				const float half = settle(15.4f, 20.0f, false, cfg, 0.5f);
+				const float heavy = settle(15.4f, 20.0f, false, cfg, 1.0f);
+				Check(average + 1.0f < half && half + 1.0f < heavy, "Hanging arms widen steadily with body bulk");
+				Check(heavy > 19.0f && heavy < 22.0f, "Hanging arms clear the hips of the heaviest body (~20.5 deg)");
+				Check(Near(settle(15.4f, 20.0f, true, cfg, 1.0f), settle(15.4f, 20.0f, true, cfg, 0.0f), 0.01f),
+					"Hanging spacesuit clearance does not stack with body bulk");
+			}
+			for (const bool suit : { false, true }) {
+				Check(Near(settle(26.0f, 90.0f, suit, male, 1.0f, 4.0f), 32.0f, 0.05f),
+					"Bent running arms widen by 6 deg around the heaviest body");
+			}
+			auto narrow = male;
+			narrow.userAbductDeg = -6.0f;
+			Check(settle(10.0f, 20.0f, false, narrow, 1.0f) >= 14.4f, "The narrowest arm spread keeps out of a heavy body");
+
+			Check(ArmClearanceController::BodyBulk(0.0f, 0.0f) == 0.0f && ArmClearanceController::BodyBulk(0.0f, 1.0f) == 1.0f &&
+				Near(ArmClearanceController::BodyBulk(1.0f, 0.0f), 0.5f, 1e-6f) && ArmClearanceController::BodyBulk(1.0f, 1.0f) == 1.0f &&
+				ArmClearanceController::BodyBulk(std::numeric_limits<float>::quiet_NaN(), 0.0f) == 0.0f,
+				"Body bulk follows fat, counts muscle at half and stays between 0 and 1");
+
+			// Changing the body in game eases the arms over.
+			auto cfg = male;
+			ArmClearanceController ctrl;
+			auto p = makePose(15.4f);
+			ctrl.UpdateAndApply(p, chain, false, 1.0f / 60.0f, cfg);
+			float last = measureRightAbductDeg(p);
+			cfg.bodyBulk = 1.0f;
+			for (int i = 0; i < 90; ++i) {
+				p = makePose(15.4f);
+				ctrl.UpdateAndApply(p, chain, false, 1.0f / 60.0f, cfg);
+				const float deg = measureRightAbductDeg(p);
+				Check(deg >= last - 0.001f && deg - last < 1.0f, "Arms ease to a changed body without a jump");
+				last = deg;
+			}
+			Check(Near(last, settle(15.4f, 20.0f, false, male, 1.0f), 0.05f), "Arms settle at the clearance of the changed body");
+		}
 	}
 
 	void TestMovementRestrictions()

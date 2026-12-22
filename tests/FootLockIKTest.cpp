@@ -4433,11 +4433,20 @@ namespace
 			const std::vector<int> lWrChain{ armChain.spine[0], armChain.spine[1], armChain.spine[2], armChain.spine[3], armChain.lClavicle, armChain.lBiceps, armChain.lForearm, armChain.lWrist };
 			const std::vector<int> rWrChain{ armChain.spine[0], armChain.spine[1], armChain.spine[2], armChain.spine[3], armChain.rClavicle, armChain.rBiceps, armChain.rForearm, armChain.rWrist };
 
-			// 8a. Sprint arm-swing smoothness (both clothing & spacesuit at 5.98 m/s):
+			// 8a. Sprint arm-swing smoothness (clothing, spacesuit and heavy body at 5.98 m/s):
+			struct SprintOutfit
+			{
+				const char* name;
+				bool        suit;
+				float       bodyBulk;
+			};
 			const auto& spClip = db.clips[static_cast<std::size_t>(sprintIdx)];
 			const float spDur = std::max(0.1f, spClip.DurationSec());
-			for (bool suit : { false, true }) {
+			for (const auto& [name, suit, bodyBulk] : { SprintOutfit{ "cloth", false, 0.0f }, SprintOutfit{ "suit", true, 0.0f },
+			                                           SprintOutfit{ "heavy body", false, 1.0f }, SprintOutfit{ "heavy body in suit", true, 1.0f } }) {
 				ArmClearanceController ac;
+				ArmClearanceController::Config cfg{};
+				cfg.bodyBulk = bodyBulk;
 				float prevDeltaL = 0.0f, prevDeltaR = 0.0f;
 				Vec3 prevWrRaw[2]{}, prev2WrRaw[2]{}, prevWrOut[2]{}, prev2WrOut[2]{};
 				float maxAddedBicepsStepDeg = 0.0f;
@@ -4446,7 +4455,7 @@ namespace
 					const float tSec = std::fmod(s * dt, spDur);
 					const auto raw = samplePose(2, tSec / spDur);
 					auto out = raw;
-					ac.UpdateAndApply(out, armChain, suit, dt, {}, 5.98f);
+					ac.UpdateAndApply(out, armChain, suit, dt, cfg, 5.98f);
 					const float dL = qAngDeg(raw[static_cast<std::size_t>(armChain.lBiceps)].rot, out[static_cast<std::size_t>(armChain.lBiceps)].rot);
 					const float dR = qAngDeg(raw[static_cast<std::size_t>(armChain.rBiceps)].rot, out[static_cast<std::size_t>(armChain.rBiceps)].rot);
 					if (s >= 1) {
@@ -4470,7 +4479,7 @@ namespace
 					}
 				}
 				std::printf("  SprintArmClearance (%s): maxAddedBicepsStep=%.2f deg/f maxAddedWristKink=%.2f cm\n",
-					suit ? "suit" : "cloth", maxAddedBicepsStepDeg, maxAddedWristKinkCm);
+					name, maxAddedBicepsStepDeg, maxAddedWristKinkCm);
 				Check(maxAddedBicepsStepDeg < 2.5f && maxAddedWristKinkCm < 1.5f,
 					"Sprint arm swing has zero +10.6 deg shoulder / 7.6 cm wrist ArmClearance snap");
 			}

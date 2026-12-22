@@ -323,6 +323,7 @@ namespace OSF::Locomotion::Animation
 				auto armCfg = pass.isFemalePlayer ? ArmClearanceController::Config::Female() : ArmClearanceController::Config{};
 				armCfg.userAbductDeg = feelCfg.armCarriageDeg;
 				armCfg.suitClearanceScale = feelCfg.suitClearanceScale;
+				armCfg.bodyBulk = pass.bodyBulk;
 				self.armClearance.UpdateAndApply(self.displayedPose, self.armClearanceChain, ctx.isWearingSpacesuit, pass.deltaTime, armCfg, query.actualSpeedXY);
 				if (!airStep.ownsPose) {
 					self.wall.ApplyArms(self.displayedPose, self.armClearanceChain, ctx.headingRad, ctx.isWearingSpacesuit);

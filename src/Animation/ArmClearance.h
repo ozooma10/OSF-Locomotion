@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <vector>
 
 namespace OSF::Locomotion::Animation
@@ -38,7 +39,9 @@ namespace OSF::Locomotion::Animation
 	//      gating cleanly to 0 at running/sprinting speeds, bent elbows, and raised gestures.
 	//   2. Applies spacesuit hip/torso clearance (+5.6 deg tapering over 14..27 deg) and subtle
 	//      pauldron clavicle lift (+1.1 deg) so idle/walk hands clear bulky suit hip pouches & plates.
-	//   3. Smooths per-arm abduction corrections over time (zero single-frame shoulder snaps on sprint swing)
+	//   3. Gives hanging arms of heavy bodies in clothing the same room as a spacesuit and widens their bent
+	//      running arms in any outfit, so the arms stay out of the belly and hips.
+	//   4. Smooths per-arm abduction corrections over time (zero single-frame shoulder snaps on sprint swing)
 	//      and supports signed user ArmCarriageDeg (-6..+6 deg) with an outfit-aware anti-clipping floor.
 	// Elbow/forearm/wrist/finger local rotations remain unchanged (0.0 deg elbow varus).
 	class ArmClearanceController
@@ -48,6 +51,8 @@ namespace OSF::Locomotion::Animation
 		{
 			float userAbductDeg = 0.0f;         // signed user Arm Carriage offset (-6..+6 deg; negative = narrower, positive = wider)
 			float suitClearanceScale = 1.0f;
+			float bodyBulk = 0.0f;              // 0 = average or slim body, 1 = needs as much room as a spacesuit (see BodyBulk)
+			float bulkBentAbductDeg = 6.0f;     // widening of bent Run/Sprint arms at full body bulk
 			float extraAbductDeg = 5.6f;        // spacesuit clearance lift so hands clear bulky hip armor & pouches in idle/walk
 			float clavicleLiftDeg = 1.1f;       // subtle upward pauldron lift in spacesuits
 			float minSafeAbductDeg = 3.5f;      // anti-clipping floor for clothing
@@ -81,6 +86,13 @@ namespace OSF::Locomotion::Animation
 			}
 		};
 
+		// The game's body weights run from 0 to 1. Muscle takes up about half as much arm room as fat.
+		[[nodiscard]] static float BodyBulk(float muscular, float fat) noexcept
+		{
+			const float bulk = fat + 0.5f * muscular;
+			return std::isfinite(bulk) ? std::clamp(bulk, 0.0f, 1.0f) : 0.0f;
+		}
+
 		void Reset() noexcept
 		{
 			*this = {};
@@ -109,6 +121,7 @@ namespace OSF::Locomotion::Animation
 		float m_weight = 0.0f;
 		float m_smoothedUserDeg = 0.0f;
 		float m_suitClearanceScale = 1.0f;
+		float m_bodyBulk = 0.0f;
 		float m_smoothedBoostDeg[2]{ 0.0f, 0.0f };
 		bool  m_armInit[2]{ false, false };
 		float m_handbackElapsed = 0.0f;

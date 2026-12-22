@@ -563,6 +563,7 @@ namespace OSF::Locomotion::Animation
 		m_impl->heightScaleComputed = false;
 		m_impl->liveHeightScale = 1.0f;
 		m_impl->playerAudience = Audience::Universal;
+		m_impl->playerBodyBulk = 0.0f;
 		m_impl->handback.Reset();
 	}
 
@@ -719,6 +720,7 @@ namespace OSF::Locomotion::Animation
 					if (sex == RE::SEX::kFemale) m_impl->playerAudience = Audience::Female;
 					else if (sex == RE::SEX::kMale) m_impl->playerAudience = Audience::Male;
 					else m_impl->playerAudience = Audience::Universal;
+					m_impl->playerBodyBulk = ArmClearanceController::BodyBulk(npc->morphWeight.muscular, npc->morphWeight.fat);
 				}
 			}
 
@@ -966,6 +968,7 @@ namespace OSF::Locomotion::Animation
 					.combatSnapAlign = camera.combatSnapAlign && !gate.interactionFacingBlocked,
 					.lowerBodyOnly = lowerBodyOnly,
 					.isFemalePlayer = (m_impl->playerAudience == Audience::Female),
+					.bodyBulk = m_impl->playerBodyBulk,
 				};
 				SampledFrame sampled{};
 				sampledClip = m_impl->SelectClip(pass, query, sampled);

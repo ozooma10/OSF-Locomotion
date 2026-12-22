@@ -172,6 +172,7 @@ namespace OSF::Locomotion::Animation
 		AnimPacks                          packs;
 		bool                               selectByState = false;
 		Audience                           playerAudience = Audience::Universal;
+		float                              playerBodyBulk = 0.0f;
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 		AnimPacks                          comparePacks;  // Read-only after loading, like packs.
 		std::string                        packNames;
@@ -271,6 +272,7 @@ namespace OSF::Locomotion::Animation
 			bool                       combatSnapAlign = false;
 			bool                       lowerBodyOnly = false;
 			bool                       isFemalePlayer = false;
+			float                      bodyBulk = 0.0f;
 		};
 
 		// RigBinding.cpp

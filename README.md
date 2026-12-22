@@ -105,7 +105,7 @@ These sliders adjust the selected style during grounded 360° movement.
 
 #### Body movement
 
-Lower **Arm spread** to bring the arms closer to the body. Setting a slider to 0% removes the added motion without affecting foot placement or the base animation.
+Lower **Arm spread** to bring the arms closer to the body. Setting a slider to 0% removes the added motion without affecting foot placement or the base animation. Heavy and muscular characters hold their arms farther out automatically.
 
 | Control | INI key under `[General]` | Range | What changes |
 | --- | --- | --- | --- |
