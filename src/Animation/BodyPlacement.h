@@ -21,19 +21,22 @@ namespace OSF::Locomotion::Animation
 		return moveY > 0.0f && std::abs(moveX) <= moveY * kMaxSideRatio;
 	}
 
-	// Keeps the neck at a fixed place behind and below the eye. Works in the view frame so a
-	// turn carries the offset with it, and smooths so gait sway stays visible.
+	// Keeps the neck at a fixed place behind and below the eye. The eye is followed at once. The
+	// neck is smoothed in the view frame, so gait sway stays visible and a turn carries it along.
 	class BodyPlacement
 	{
 	public:
 		static constexpr float kNeckBehindEyeM = 0.20f;
 		static constexpr float kNeckBelowEyeM = 0.19f;
 		static constexpr float kMaxOffsetM = 0.60f;
-		static constexpr float kSmoothingSec = 0.15f;
-		// The feet should stay near the floor, so only an airborne body follows the camera far.
-		static constexpr float kMaxGroundedLiftM = 0.10f;
-		static constexpr float kMaxAirborneLiftM = 0.40f;
-		static constexpr float kLiftSmoothingSec = 0.06f;
+		static constexpr float kNeckSmoothingSec = 0.15f;
+		static constexpr float kNeckHeightSmoothingSec = 0.03f;
+		// Start clips dip the neck by up to 0.45 m. The feet should stay near the floor, so on the
+		// ground the spine takes most of the lift. The chest hides the stretched waist.
+		static constexpr float kMaxGroundedBodyLiftM = 0.10f;
+		static constexpr float kMaxAirborneBodyLiftM = 0.40f;
+		static constexpr float kMaxSpineLiftM = 0.35f;
+		static constexpr float kBodyLiftSmoothingSec = 0.06f;
 
 		struct Vec3
 		{
@@ -42,48 +45,64 @@ namespace OSF::Locomotion::Animation
 			float z = 0.0f;
 		};
 
+		// World axes.
+		struct Offset
+		{
+			Vec3  body{};
+			float spineLift = 0.0f;
+		};
+
 		void Reset() noexcept { *this = {}; }
 
-		// Positions are world offsets from the actor root. The neck excludes the current offset.
-		void Update(const Vec3& eye, const Vec3& neck, float yawRad, bool airborne, float deltaTime) noexcept
+		// Positions are world offsets from the actor root. The neck excludes the applied offset.
+		void ObserveNeck(const Vec3& neck, float yawRad, float deltaTime) noexcept
 		{
-			const float s = std::sin(yawRad);
-			const float c = std::cos(yawRad);
-			const float dx = eye.x - neck.x;
-			const float dy = eye.y - neck.y;
-			float forward = dx * s + dy * c - kNeckBehindEyeM;
-			float right = dx * c - dy * s;
-			float lift = eye.z - neck.z - kNeckBelowEyeM;
-			if (!std::isfinite(forward) || !std::isfinite(right) || !std::isfinite(lift)) return;
+			if (!std::isfinite(neck.x) || !std::isfinite(neck.y) || !std::isfinite(neck.z)) return;
+			const auto  view = ToView(neck, yawRad);
+			const float planar = m_ready ? Blend(deltaTime, kNeckSmoothingSec) : 1.0f;
+			m_neck.x += (view.x - m_neck.x) * planar;
+			m_neck.y += (view.y - m_neck.y) * planar;
+			m_neck.z += (view.z - m_neck.z) * (m_ready ? Blend(deltaTime, kNeckHeightSmoothingSec) : 1.0f);
+			m_ready = true;
+		}
+
+		[[nodiscard]] Offset Place(const Vec3& eye, float yawRad, bool airborne, float deltaTime) noexcept
+		{
+			if (!m_ready || !std::isfinite(eye.x) || !std::isfinite(eye.y) || !std::isfinite(eye.z)) return {};
+			const auto view = ToView(eye, yawRad);
+			float right = view.x - m_neck.x;
+			float forward = view.y - m_neck.y - kNeckBehindEyeM;
 			if (const float length = std::hypot(forward, right); length > kMaxOffsetM) {
 				forward *= kMaxOffsetM / length;
 				right *= kMaxOffsetM / length;
 			}
-			const float maxLift = airborne ? kMaxAirborneLiftM : kMaxGroundedLiftM;
-			lift = std::clamp(lift, -maxLift, maxLift);
 
-			const auto blend = [&](float seconds) {
-				return m_ready ? 1.0f - std::exp(-std::max(deltaTime, 0.0f) / seconds) : 1.0f;
-			};
-			const float planar = blend(kSmoothingSec);
-			m_forward += (forward - m_forward) * planar;
-			m_right += (right - m_right) * planar;
-			m_lift += (lift - m_lift) * blend(kLiftSmoothingSec);
-			m_ready = true;
+			const float lift = view.z - m_neck.z - kNeckBelowEyeM;
+			const float maxBodyLift = airborne ? kMaxAirborneBodyLiftM : kMaxGroundedBodyLiftM;
+			m_bodyLift += (std::clamp(lift, -maxBodyLift, maxBodyLift) - m_bodyLift) * Blend(deltaTime, kBodyLiftSmoothingSec);
+
+			const float s = std::sin(yawRad);
+			const float c = std::cos(yawRad);
+			return { .body = { forward * s + right * c, forward * c - right * s, m_bodyLift },
+				.spineLift = std::clamp(lift - m_bodyLift, -kMaxSpineLiftM, kMaxSpineLiftM) };
 		}
 
-		// World offset. Heading is clockwise from +Y.
-		[[nodiscard]] Vec3 Offset(float yawRad) const noexcept
+		// Right, forward, up. Heading is clockwise from +Y.
+		[[nodiscard]] static Vec3 ToView(const Vec3& world, float yawRad) noexcept
 		{
 			const float s = std::sin(yawRad);
 			const float c = std::cos(yawRad);
-			return { m_forward * s + m_right * c, m_forward * c - m_right * s, m_lift };
+			return { world.x * c - world.y * s, world.x * s + world.y * c, world.z };
 		}
 
 	private:
-		float m_forward = 0.0f;
-		float m_right = 0.0f;
-		float m_lift = 0.0f;
+		[[nodiscard]] static float Blend(float deltaTime, float seconds) noexcept
+		{
+			return 1.0f - std::exp(-std::max(deltaTime, 0.0f) / seconds);
+		}
+
+		Vec3  m_neck{};  // View frame.
+		float m_bodyLift = 0.0f;
 		bool  m_ready = false;
 	};
 }

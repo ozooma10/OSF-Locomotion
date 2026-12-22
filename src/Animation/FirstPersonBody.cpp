@@ -1,17 +1,12 @@
 #include "Animation/FirstPersonBody.h"
 
-#include "Animation/BodyPlacement.h"
 #include "BuildConfig.h"
 #include "Math/LocomotionMath.h"
 #include "Telemetry/RigMath.h"
 
-#include <Windows.h>
-
 #include <algorithm>
-#include <array>
 #include <atomic>
 #include <cmath>
-#include <cstddef>
 #include <mutex>
 #include <string_view>
 #include <utility>
@@ -29,12 +24,15 @@ namespace OSF::Locomotion::Animation::FirstPersonBody
 			RigMath::RigIdentity         identity{};
 			std::uint16_t                com = kNoBone;
 			std::uint16_t                neck = kNoBone;
+			std::uint16_t                spine = kNoBone;
 			std::uint16_t                head = kNoBone;
-			std::array<std::uint16_t, 2> arms{ kNoBone, kNoBone };
+			// The weapon bones hang from the chest, so hiding the arms leaves the weapon in view.
+			std::array<std::uint16_t, 4> armsAndWeapons{ kNoBone, kNoBone, kNoBone, kNoBone };
 
 			[[nodiscard]] bool Complete() const noexcept
 			{
-				return com != kNoBone && neck != kNoBone && head != kNoBone && arms[0] != kNoBone && arms[1] != kNoBone;
+				return com != kNoBone && neck != kNoBone && spine != kNoBone && head != kNoBone &&
+					std::ranges::find(armsAndWeapons, kNoBone) == armsAndWeapons.end();
 			}
 		};
 
@@ -49,18 +47,12 @@ namespace OSF::Locomotion::Animation::FirstPersonBody
 		std::atomic_bool g_driverActive{ false };
 		std::atomic_bool g_hideArms{ false };
 		std::atomic_bool g_airborne{ false };
-#if OSF_LOCOMOTION_DEV_TELEMETRY
-		// F13 compares following the sampled camera with standing on the actor root. Live runner only.
-		std::atomic_bool g_followEye{ true };
-#else
-		constexpr bool   g_followEye = true;
-#endif
 
 		std::mutex    g_lock;  // Guards everything below. Never held across an engine call.
 		View          g_view{};
 		Bones         g_bones{};
 		BodyPlacement g_placement{};
-		std::uint64_t g_lastUpdateNs = 0;
+		std::uint64_t g_lastComposeNs = 0;
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 		std::uint64_t g_lastReportNs = 0;
 #endif
@@ -82,12 +74,15 @@ namespace OSF::Locomotion::Animation::FirstPersonBody
 		[[nodiscard]] Bones Bind(const RE::BGSModelNode& model, const RigMath::RigIdentity& identity)
 		{
 			Bones bones{ .identity = identity };
-			const std::array<std::pair<std::string_view, std::uint16_t*>, 5> wanted{ {
+			const std::array<std::pair<std::string_view, std::uint16_t*>, 8> wanted{ {
 				{ "COM", &bones.com },
 				{ "C_Neck", &bones.neck },
+				{ "C_Spine", &bones.spine },
 				{ "C_Head", &bones.head },
-				{ "L_Biceps", &bones.arms[0] },
-				{ "R_Biceps", &bones.arms[1] },
+				{ "L_Biceps", &bones.armsAndWeapons[0] },
+				{ "R_Biceps", &bones.armsAndWeapons[1] },
+				{ "Weapon", &bones.armsAndWeapons[2] },
+				{ "WeaponLeft", &bones.armsAndWeapons[3] },
 			} };
 			for (const auto& entry : model.nodes) {
 				if (!entry.node || entry.rigIndex >= model.rigBoneCount) continue;
@@ -98,8 +93,9 @@ namespace OSF::Locomotion::Animation::FirstPersonBody
 				}
 			}
 			if (!bones.Complete()) {
-				REX::WARN("[FirstPersonBody] Player rig lacks a required bone (com={}, neck={}, head={}, arms={}/{})",
-					bones.com, bones.neck, bones.head, bones.arms[0], bones.arms[1]);
+				for (const auto& [bone, index] : wanted) {
+					if (*index == kNoBone) REX::WARN("[FirstPersonBody] Player rig has no {} bone", bone);
+				}
 			}
 			return bones;
 		}
@@ -134,15 +130,6 @@ namespace OSF::Locomotion::Animation::FirstPersonBody
 			g_view = { .eye = { eye.x - feet.x, eye.y - feet.y, eye.z - feet.z }, .yaw = player->data.angle.z, .valid = true };
 		}
 		g_inFirstPerson = true;
-#if OSF_LOCOMOTION_DEV_TELEMETRY
-		static bool wasDown = false;
-		const bool  down = (::GetAsyncKeyState(VK_F13) & 0x8000) != 0;
-		if (down && !wasDown) {
-			g_followEye = !g_followEye.load();
-			REX::INFO("[FirstPersonBody] Placement follows the {}", g_followEye.load() ? "camera" : "actor root");
-		}
-		wasDown = down;
-#endif
 
 		const bool hide = !g_driverActive.load();
 		if (((root->flags & kAppCulled) != 0) != hide) {
@@ -175,29 +162,36 @@ namespace OSF::Locomotion::Animation::FirstPersonBody
 		m_root = root;
 		m_locals = reinterpret_cast<float*>(rig->local->data);
 		m_hidArms = g_hideArms.load();
+		const auto nowNs = Math::NowSteadyNs();
+		m_deltaTime = std::min(static_cast<float>(nowNs - std::exchange(g_lastComposeNs, nowNs)) * 1e-9f, 0.1f);
 
-		m_headScale = std::exchange(Slot(m_locals, g_bones.head)[15], kHiddenScale);
+		Set(Slot(m_locals, g_bones.head)[15], kHiddenScale);
 		if (m_hidArms) {
-			for (std::size_t i = 0; i < g_bones.arms.size(); ++i) {
-				m_armScales[i] = std::exchange(Slot(m_locals, g_bones.arms[i])[15], kHiddenScale);
-			}
+			for (const auto bone : g_bones.armsAndWeapons) Set(Slot(m_locals, bone)[15], kHiddenScale);
 		}
+		m_offset = g_placement.Place(g_view.eye, g_view.yaw, g_airborne.load(), m_deltaTime);
+		Move(g_bones.com, m_offset.body);
+		Move(g_bones.spine, { .z = m_offset.spineLift });
+	}
 
-		// Express the world offset in the COM's parent space. The parent's world transform is from
-		// the previous compose, one frame of turn behind at most.
-		const auto offset = g_placement.Offset(g_view.yaw);
-		m_shift[0] = offset.x;
-		m_shift[1] = offset.y;
-		m_shift[2] = offset.z;
-		const std::uint16_t parentBone = rig->parents ? rig->parents[g_bones.com] : kNoBone;
-		const float* parent = parentBone < model->rigBoneCount
-			? Slot(reinterpret_cast<float*>(rig->world->data), parentBone) : root;
+	void ComposeEdits::Set(float& slot, float value) noexcept
+	{
+		m_edits[m_editCount++] = { &slot, std::exchange(slot, value) };
+	}
+
+	// Expresses a world offset in the bone's parent space. The parent's world transform is from the
+	// previous compose, one frame of turn behind at most.
+	void ComposeEdits::Move(std::uint16_t bone, const BodyPlacement::Vec3& offset) noexcept
+	{
+		const auto* rig = m_model->rig;
+		const std::uint16_t parentBone = rig->parents ? rig->parents[bone] : kNoBone;
+		const float* parent = parentBone < m_model->rigBoneCount
+			? Slot(reinterpret_cast<float*>(rig->world->data), parentBone) : m_root;
 		const float scale = std::abs(parent[15]) > 1e-3f ? parent[15] : 1.0f;
-		float* com = Slot(m_locals, g_bones.com);
+		float* local = Slot(m_locals, bone);
 		for (std::size_t axis = 0; axis < 3; ++axis) {
 			const float* row = parent + axis * 4u;
-			m_comTranslation[axis] = com[12 + axis];
-			com[12 + axis] += (offset.x * row[0] + offset.y * row[1] + offset.z * row[2]) / scale;
+			Set(local[12 + axis], local[12 + axis] + (offset.x * row[0] + offset.y * row[1] + offset.z * row[2]) / scale);
 		}
 	}
 
@@ -208,42 +202,26 @@ namespace OSF::Locomotion::Animation::FirstPersonBody
 		const auto* rig = m_model->rig;
 		if (!rig || !rig->local || reinterpret_cast<float*>(rig->local->data) != m_locals) return;  // Rebuilt mid-compose.
 
-		float* com = Slot(m_locals, g_bones.com);
-		for (std::size_t axis = 0; axis < 3; ++axis) com[12 + axis] = m_comTranslation[axis];
-		Slot(m_locals, g_bones.head)[15] = m_headScale;
-		if (m_hidArms) {
-			for (std::size_t i = 0; i < g_bones.arms.size(); ++i) Slot(m_locals, g_bones.arms[i])[15] = m_armScales[i];
+		while (m_editCount > 0) {
+			const auto& edit = m_edits[--m_editCount];
+			*edit.slot = edit.original;
 		}
 
 		if (!g_view.valid || !rig->world || !rig->world->data) return;
 		const float* neck = Slot(reinterpret_cast<float*>(rig->world->data), g_bones.neck);
-		const BodyPlacement::Vec3 neckFromRoot{ neck[12] - m_root[12] - m_shift[0], neck[13] - m_root[13] - m_shift[1],
-			neck[14] - m_root[14] - m_shift[2] };
-		auto eye = g_view.eye;
-		if (!g_followEye) eye.x = eye.y = 0.0f;  // At rest the camera stands on the actor root.
-		const auto  nowNs = Math::NowSteadyNs();
-		const float deltaTime = std::min(static_cast<float>(nowNs - g_lastUpdateNs) * 1e-9f, 0.1f);
-		g_lastUpdateNs = nowNs;
-		g_placement.Update(eye, neckFromRoot, g_view.yaw, g_airborne.load(), deltaTime);
+		const BodyPlacement::Vec3 placed{ neck[12] - m_root[12], neck[13] - m_root[13], neck[14] - m_root[14] };
+		const auto& body = m_offset.body;
+		g_placement.ObserveNeck({ placed.x - body.x, placed.y - body.y, placed.z - body.z - m_offset.spineLift }, g_view.yaw, m_deltaTime);
 #if OSF_LOCOMOTION_DEV_TELEMETRY
-		if (nowNs - g_lastReportNs > 200'000'000ull) {
+		if (const auto nowNs = Math::NowSteadyNs(); nowNs - g_lastReportNs > 100'000'000ull) {
 			g_lastReportNs = nowNs;
-			// The camera again, against this compose's root, to expose any lag in the main-thread sample.
-			BodyPlacement::Vec3 now{};
-			if (const auto* camera = RE::PlayerCamera::GetSingleton(); camera && camera->cameraRoot) {
-				const auto& at = camera->cameraRoot->world.translate;
-				now = { at.x - m_root[12], at.y - m_root[13], at.z - m_root[14] };
-			}
-			const float s = std::sin(g_view.yaw);
-			const float c = std::cos(g_view.yaw);
-			// Forward, right, up in the view frame.
-			REX::INFO("[FirstPersonBody] shift=({:.3f}, {:.3f}, {:.3f}) eye=({:.3f}, {:.3f}, {:.3f}) eyeAtCompose=({:.3f}, {:.3f}, {:.3f}) "
-				"neck=({:.3f}, {:.3f}, {:.3f}) root=({:.2f}, {:.2f}, {:.2f}) follow={} air={} arms={}",
-				m_shift[0] * s + m_shift[1] * c, m_shift[0] * c - m_shift[1] * s, m_shift[2],
-				g_view.eye.x * s + g_view.eye.y * c, g_view.eye.x * c - g_view.eye.y * s, g_view.eye.z,
-				now.x * s + now.y * c, now.x * c - now.y * s, now.z,
-				neckFromRoot.x * s + neckFromRoot.y * c, neckFromRoot.x * c - neckFromRoot.y * s, neckFromRoot.z,
-				m_root[12], m_root[13], m_root[14], g_followEye ? "camera" : "root", g_airborne.load(), m_hidArms ? "hidden" : "shown");
+			const auto eye = BodyPlacement::ToView(g_view.eye, g_view.yaw);
+			const auto at = BodyPlacement::ToView(placed, g_view.yaw);
+			// The live runner scores this line.
+			REX::INFO("[FirstPersonBody] behind={:.3f} right={:.3f} below={:.3f} bodyLift={:.3f} spineLift={:.3f} "
+				"eye=({:.3f}, {:.3f}, {:.3f}) root=({:.2f}, {:.2f}, {:.2f}) air={} arms={}",
+				eye.y - at.y, at.x - eye.x, eye.z - at.z, body.z, m_offset.spineLift, eye.x, eye.y, eye.z,
+				m_root[12], m_root[13], m_root[14], g_airborne.load(), m_hidArms ? "hidden" : "shown");
 		}
 #endif
 	}

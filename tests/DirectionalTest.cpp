@@ -2735,27 +2735,46 @@ namespace
 		in.isScannerOpen = true;
 		Check(EvaluateBankGate(in).targetBankMode == BankMode::kNone, "Scanner hides the first-person body");
 
-		// After placement the neck sits behind the eye along the view, whatever the heading.
+		// After placement the neck sits behind and below the eye along the view, whatever the heading.
+		constexpr float dt = 0.016f;
+		using Vec3 = BodyPlacement::Vec3;
+		const Vec3 eye{ 0.10f, 0.25f, 1.65f };
 		for (const float yaw : { 0.0f, 1.2f, 4.0f }) {
 			BodyPlacement placement;
-			const BodyPlacement::Vec3 eye{ 0.10f, 0.25f, 1.65f };
-			const BodyPlacement::Vec3 neck{ -0.05f, 0.08f, 1.40f };
-			placement.Update(eye, neck, yaw, false, 0.016f);
-			const auto offset = placement.Offset(yaw);
-			const float dx = eye.x - (neck.x + offset.x);
-			const float dy = eye.y - (neck.y + offset.y);
-			Check(std::abs(dx - std::sin(yaw) * BodyPlacement::kNeckBehindEyeM) < 1e-4f &&
-			      std::abs(dy - std::cos(yaw) * BodyPlacement::kNeckBehindEyeM) < 1e-4f,
-				"Body placement keeps the neck behind the eye");
-			Check(std::abs(eye.z - neck.z - offset.z - BodyPlacement::kNeckBelowEyeM) < 1e-4f, "Body placement keeps the neck below the eye");
-			const auto turned = placement.Offset(yaw + 1.0f);
-			Check(std::abs(std::hypot(turned.x, turned.y) - std::hypot(offset.x, offset.y)) < 1e-4f,
-				"A turn carries the offset without changing its length");
+			Check(placement.Place(eye, yaw, false, dt).body.x == 0.0f, "Body placement waits for a composed neck");
+			const Vec3 neck{ -0.05f, 0.08f, 1.40f };
+			placement.ObserveNeck(neck, yaw, dt);
+			const auto offset = placement.Place(eye, yaw, false, dt);
+			Check(Near(eye.x - neck.x - offset.body.x, std::sin(yaw) * BodyPlacement::kNeckBehindEyeM, 1e-4f) &&
+			      Near(eye.y - neck.y - offset.body.y, std::cos(yaw) * BodyPlacement::kNeckBehindEyeM, 1e-4f) &&
+			      Near(eye.z - neck.z - offset.body.z - offset.spineLift, BodyPlacement::kNeckBelowEyeM, 1e-4f),
+				"Body placement keeps the neck behind and below the eye");
+		}
+		{
+			BodyPlacement placement;
+			placement.ObserveNeck({ 0.0f, 0.0f, 1.47f }, 0.0f, dt);
+			(void)placement.Place({ 0.0f, 0.0f, 1.67f }, 0.0f, false, dt);
+			const auto moving = placement.Place({ 0.0f, -0.23f, 1.67f }, 0.0f, false, dt);
+			Check(Near(moving.body.y, -0.23f - BodyPlacement::kNeckBehindEyeM, 1e-4f), "The body follows the camera in the same frame");
+
+			// Weapon-ready start: the neck drops 0.45 m in 0.2 s.
+			float worst = 0.0f;
+			float bodyLift = 0.0f;
+			for (int i = 1; i <= 24; ++i) {
+				const float neckZ = 1.47f - 0.45f * std::min(static_cast<float>(i) / 24.0f, 1.0f);
+				placement.ObserveNeck({ 0.0f, 0.0f, neckZ }, 0.0f, 1.0f / 120.0f);
+				const auto offset = placement.Place({ 0.0f, 0.0f, 1.67f }, 0.0f, false, 1.0f / 120.0f);
+				worst = std::max(worst, std::abs(1.67f - neckZ - offset.body.z - offset.spineLift - BodyPlacement::kNeckBelowEyeM));
+				bodyLift = std::max(bodyLift, offset.body.z);
+			}
+			Check(worst < 0.09f && bodyLift <= BodyPlacement::kMaxGroundedBodyLiftM + 1e-4f,
+				"A starting dip stays under the camera without lifting the feet far");
 		}
 		BodyPlacement far;
-		far.Update({ 5.0f, 0.0f, 3.0f }, {}, 0.0f, false, 0.016f);
-		const auto clamped = far.Offset(0.0f);
-		Check(std::hypot(clamped.x, clamped.y) <= BodyPlacement::kMaxOffsetM + 1e-4f && clamped.z <= BodyPlacement::kMaxGroundedLiftM + 1e-4f,
+		far.ObserveNeck({}, 0.0f, dt);
+		const auto clamped = far.Place({ 5.0f, 0.0f, 3.0f }, 0.0f, false, dt);
+		Check(std::hypot(clamped.body.x, clamped.body.y) <= BodyPlacement::kMaxOffsetM + 1e-4f &&
+		      clamped.body.z <= BodyPlacement::kMaxGroundedBodyLiftM + 1e-4f && clamped.spineLift <= BodyPlacement::kMaxSpineLiftM + 1e-4f,
 			"Body placement is bounded");
 	}
 
