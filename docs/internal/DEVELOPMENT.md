@@ -24,7 +24,7 @@ python tools/retarget_gasp/build_holstered_set.py --vault $vault --rig $rig
 python tools/retarget_gasp/build_combat_set.py --vault $vault --rig $rig
 ```
 
-The builders and retargeting tests share the [default paths](../../tools/retarget_gasp/asset_paths.py). Set `OSF_GASP_VAULT` and `OSF_STARFIELD_RIG` to use other locations for both. Explicit `--vault` and `--rig` arguments take precedence.
+The builders and retargeting tests share the [default paths](../../tools/retarget_gasp/asset_paths.py). Set `OSF_GASP_VAULT` and `OSF_STARFIELD_RIG` to use other locations for both. Explicit `--vault` and `--rig` arguments take precedence. If no extracted skeleton is found, they read it from the installed game. Set `OSF_STARFIELD_DATA` if the game's `Data` folder is outside the default Steam library.
 
 [Motion feature extraction](../../tools/retarget_gasp/motion_features.py) takes sampled tracks independently of the source format. Supply actor-local feet and hips, world root travel and yaw, the rest ankle height, sample rate and loop flag. Use metres, radians, +Z up and +Y forward. Preserve root travel before stripping it from playback. The baker estimates missing foot contacts from ankle height and accepts authored contacts, airborne flags and warp and lean masks. Source importers still handle rig conversion, calibration and entry windows.
 
