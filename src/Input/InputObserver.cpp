@@ -7,6 +7,7 @@
 #include "Movement/DirectionalController.h"
 #include "State/InterOp.h"
 #include "Telemetry/DiagLog.h"
+#include "Telemetry/MovementOverlay.h"
 #include "Telemetry/ProfilerHost.h"
 #include "Telemetry/RuntimeProfiler.h"
 #include "Telemetry/TelemetryObserver.h"
@@ -47,6 +48,10 @@ namespace OSF::Locomotion::Input
 		{
 			std::int32_t locomotion;
 			std::int32_t preset;
+#if OSF_LOCOMOTION_VISUALS
+			std::int32_t movementView;
+			std::int32_t freezeView;
+#endif
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 			std::int32_t record;
 			std::int32_t marker;
@@ -78,6 +83,10 @@ namespace OSF::Locomotion::Input
 			unsigned fallback = 0;
 			bool blocked = false;
 			std::uint32_t marker = 0;
+#if OSF_LOCOMOTION_VISUALS
+			bool cycleView = false;
+			bool freezeView = false;
+#endif
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 			bool toggleRecord = false;
 			bool saveRecent = false;
@@ -88,6 +97,10 @@ namespace OSF::Locomotion::Input
 			{
 				if (key <= 0) return;
 				if (key == g_hotkeys.locomotion) fallback |= Config::SettingsBridge::kToggle;
+#if OSF_LOCOMOTION_VISUALS
+				if (key == g_hotkeys.movementView) cycleView = true;
+				if (key == g_hotkeys.freezeView) freezeView = true;
+#endif
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 				if (key == g_hotkeys.recent) saveRecent = true;
 				if (key == g_hotkeys.record) toggleRecord = true;
@@ -104,6 +117,9 @@ namespace OSF::Locomotion::Input
 			[[nodiscard]] bool HasAny() const noexcept
 			{
 				if (fallback != 0u || marker != 0u) return true;
+#if OSF_LOCOMOTION_VISUALS
+				if (cycleView || freezeView) return true;
+#endif
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 				if (toggleRecord || saveRecent || comparePacks) return true;
 #endif
@@ -113,6 +129,10 @@ namespace OSF::Locomotion::Input
 			void Dispatch() const
 			{
 				Config::SettingsBridge::Dispatch(fallback, blocked, marker != 0);
+#if OSF_LOCOMOTION_VISUALS
+				if (cycleView && !blocked) Telemetry::MovementView::Cycle();
+				if (freezeView && !blocked) Telemetry::MovementView::Freeze();
+#endif
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 				if (saveRecent && !blocked) Telemetry::Observer::SaveRecent();
 				if (comparePacks && !blocked) {
@@ -365,6 +385,9 @@ namespace OSF::Locomotion::Input
 					REX::ERROR("[Input] Hotkey action failed: {}", error.what());
 				}
 			}
+#if OSF_LOCOMOTION_VISUALS
+			Telemetry::MovementView::Update(keys.blocked);
+#endif
 		}
 
 		bool PerformInputProcessing::Install()
@@ -376,6 +399,10 @@ namespace OSF::Locomotion::Input
 			g_hotkeys = {
 				.locomotion = profile.locomotionToggleVk,
 				.preset = profile.presetToggleVk,
+#if OSF_LOCOMOTION_VISUALS
+				.movementView = profile.movementViewVk,
+				.freezeView = profile.freezeViewVk,
+#endif
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 				.record = profile.recordToggleVk,
 				.marker = profile.markerVk,

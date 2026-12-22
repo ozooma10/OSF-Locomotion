@@ -28,6 +28,9 @@
 #define OSF_LOCOMOTION_DIAGNOSTIC 0
 #endif
 
+// Both daily and packed Debug DLLs can show the movement HUD.
+#define OSF_LOCOMOTION_VISUALS (OSF_LOCOMOTION_DEV_TELEMETRY || OSF_LOCOMOTION_DIAGNOSTIC)
+
 namespace OSF::Locomotion::Build
 {
 	inline constexpr bool kDevTelemetry = (OSF_LOCOMOTION_DEV_TELEMETRY != 0);

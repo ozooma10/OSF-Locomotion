@@ -7,6 +7,7 @@
 #include "Movement/DirectionalController.h"
 #include "State/InterOp.h"
 #include "Telemetry/DiagLog.h"
+#include "Telemetry/MovementOverlay.h"
 #include "Telemetry/RuntimeProfiler.h"
 
 #include <algorithm>
@@ -513,6 +514,9 @@ namespace OSF::Locomotion::Animation
 		m_impl->binding.Invalidate();
 		m_impl->sampleCache.Clear();
 		m_impl->trajectory.Reset();
+#if OSF_LOCOMOTION_VISUALS
+		Telemetry::MovementView::Reset();
+#endif
 		m_impl->stopRotation = {};
 		m_impl->wall.Reset();
 		m_impl->jumpHandoff = {};
@@ -1031,6 +1035,10 @@ namespace OSF::Locomotion::Animation
 			Movement::Directional::PublishAnimation(feedback);
 			Movement::Directional::EndSettingsCompose(
 				ctx.movement.settings, HoldsMovementSettings(sampledClip, airStep.isLandingPose));
+#if OSF_LOCOMOTION_VISUALS
+			Telemetry::MovementView::Capture(*m_impl, rawCtx, status, query, sampledClip,
+				gate.wantsActive ? "no sample" : gate.yieldReason);
+#endif
 #if OSF_LOCOMOTION_DIAGNOSTIC
 			{
 				auto& diag = Telemetry::DiagLog::Get();

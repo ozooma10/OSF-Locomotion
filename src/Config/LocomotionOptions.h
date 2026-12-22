@@ -77,6 +77,10 @@ namespace OSF::Locomotion::Config
 		std::int32_t            markerVk = kDefaultMarkerVk;
 		std::int32_t            recentVk = 0; // Only buffer when enabled by the development INI.
 		std::int32_t            comparePacksVk = 0; // Swaps Packs and ComparePacks when bound by the development INI.
+#if OSF_LOCOMOTION_VISUALS
+		std::int32_t            movementViewVk = 0x72;
+		std::int32_t            freezeViewVk = 0x71;
+#endif
 		std::int32_t            presetToggleVk = kDefaultPresetToggleVk;
 
 		bool operator==(const UserOptions&) const = default;

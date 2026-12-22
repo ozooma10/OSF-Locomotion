@@ -1,3 +1,4 @@
+#include "Config/LocomotionConfig.h"
 #include "Telemetry/MovementView.h"
 
 #include <cmath>
@@ -19,6 +20,12 @@ namespace
 
 int main()
 {
+	Config::FeelProfile settings{};
+	Config::ParseIniText("[General]\nPreset=Natural\n", settings);
+	Check(settings.movementViewVk == 0x72 && settings.freezeViewVk == 0x71, "existing INIs get the debug keys");
+	Config::ParseIniText("[General]\nMovementViewKey=0x74\nFreezeViewKey=0\n", settings);
+	Check(settings.movementViewVk == 0x74 && !settings.freezeViewVk, "keys can be rebound or disabled");
+
 	// A fast sprint at right angles to world north should use the physical
 	// speed even when the selected animation travels much less per second.
 	Matching::TrajectoryPredictor predictor;
@@ -60,6 +67,19 @@ int main()
 	const auto strafe = Predict(predictor, query);
 	Check(strafe.back().offset.x < -2 && std::abs(strafe.back().offset.y) < 0.01f &&
 		strafe.back().facing.y > 0.99f, "strafe travel and facing are independent");
+
+	Snapshot display{};
+	display.Publish({ .player = { 1.0, { 2 } }, .prediction = sprint });
+	display.ToggleFreeze(1.01);
+	display.Publish({ .player = { 2.0, { 4 } }, .prediction = strafe });
+	Check(display.Visible(5) && display.frame.player.position.x == 2 && display.frame.prediction->back().offset.x > 7,
+		"freeze retains both the world anchor and forecast");
+	display.ToggleFreeze(5);
+	display.Publish({ .player = { 5.1, { 4 } }, .prediction = strafe });
+	Check(display.Visible(5.11) && display.frame.player.position.x == 4 && display.trail.Points().size() == 1,
+		"resume does not connect the frozen pose to the new location");
+	display.ToggleFreeze(6);
+	Check(!display.Visible(6), "stale data cannot be frozen");
 
 	for (const int hz : { 30, 60, 120, 144 }) {
 		Trail trail;

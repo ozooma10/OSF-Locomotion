@@ -7,6 +7,8 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
+#include <optional>
 #include <span>
 
 namespace OSF::Locomotion::Telemetry::MovementView
@@ -95,5 +97,61 @@ namespace OSF::Locomotion::Telemetry::MovementView
 		Sample m_latest{};
 		std::array<Sample, 61> m_points{};
 		std::size_t m_count = 0;
+	};
+
+	enum class Mode { kOff, kMovement, kMatching };
+
+	struct Leg
+	{
+		Vec3 hip, knee, ankle;
+		std::optional<Vec3> pin;
+	};
+
+	struct Frame
+	{
+		Sample player;
+		Vec3 input;
+		float heading = 0;
+		float visualHeading = 0;
+		float stopDistance = -1;
+		float stopTime = -1;
+		float localFrame = 0;
+		float playRate = 1;
+		float verticalSpeed = 0;
+		bool strafe = false;
+		bool reversal = false;
+		bool blocked = false;
+		bool hasClip = false;
+		std::uint8_t gait = 0;
+		std::uint8_t air = 0;
+		std::array<char, 64> animation{};
+		std::optional<Path> prediction;
+		std::optional<Path> clip;
+		std::array<std::optional<Leg>, 2> legs;
+	};
+
+	struct Snapshot
+	{
+		Frame frame;
+		Trail trail;
+		bool frozen = false;
+
+		void Publish(const Frame& next) noexcept
+		{
+			if (frozen) return;
+			frame = next;
+			trail.Push(next.player);
+		}
+
+		[[nodiscard]] bool Visible(double now) const noexcept
+		{
+			return !trail.Points().empty() && (frozen || now - frame.player.time < 0.25);
+		}
+
+		void ToggleFreeze(double now) noexcept
+		{
+			if (frozen) *this = {};
+			else frozen = Visible(now);
+		}
 	};
 }

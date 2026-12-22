@@ -128,6 +128,12 @@ namespace OSF::Locomotion::Config
 					if (!ReadKey(value, options.recentVk)) issues.general = true;
 				} else if (key == "comparepackskey") {
 					if (!ReadKey(value, options.comparePacksVk)) issues.general = true;
+#if OSF_LOCOMOTION_VISUALS
+				} else if (key == "movementviewkey") {
+					if (!ReadKey(value, options.movementViewVk)) issues.general = true;
+				} else if (key == "freezeviewkey") {
+					if (!ReadKey(value, options.freezeViewVk)) issues.general = true;
+#endif
 				} else if (key == "presettogglekey") {
 					if (!ReadKey(value, options.presetToggleVk)) issues.general = true;
 				} else if (key == "jumpanimations") {

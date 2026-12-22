@@ -29,7 +29,7 @@ target("OSF Locomotion Release")
 target_end()
 
 -- Packed diagnostic DLL for end-user troubleshooting (same Locomotion.ozzpack as Release,
--- no dev hotkeys or profiler, bounded [Diag] heartbeats in OSF Locomotion.log).
+-- movement HUD and bounded [Diag] heartbeats, no recorder or profiler).
 target("OSF Locomotion Debug")
     add_locomotion_plugin("debug-diag")
     use_packed_assets()
