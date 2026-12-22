@@ -48,6 +48,7 @@ namespace OSF::Locomotion::Animation
 			m_feet[0].locked || m_feet[1].locked ||
 			m_feet[0].hasReleaseOffset || m_feet[1].hasReleaseOffset ||
 			m_feet[0].pivotOffset != 0.f || m_feet[1].pivotOffset != 0.f ||
+			m_feet[0].swingLift != 0.f || m_feet[1].swingLift != 0.f ||
 			m_feet[0].weight > 0.005f || m_feet[1].weight > 0.005f ||
 			m_feet[0].terrain.HasResidual() || m_feet[1].terrain.HasResidual() ||
 			std::abs(m_feet[0].toeBendRad) > 0.002f || std::abs(m_feet[1].toeBendRad) > 0.002f;
@@ -95,6 +96,8 @@ namespace OSF::Locomotion::Animation
 			st.softReleasePending = false;
 			st.awaitingLift = false;
 			st.releaseLocalVel = {};
+			st.hasPrevToe = false;
+			st.swingLift = st.swingLift > 0.0015f ? st.swingLift * decay : 0.f;
 
 			st.weight *= decay;
 			if (st.weight < 0.005f) st.weight = 0.0f;
@@ -145,7 +148,7 @@ namespace OSF::Locomotion::Animation
 			const auto& st = m_feet[i];
 			const bool hasTilt = (st.terrain.terrainNormal.z < 0.9995f);
 			const bool solveFoot = m_restart.active || walkWeight > 0.0f || st.hasReleaseOffset ||
-			                       std::abs(st.terrain.terrainZ) > 0.0015f ||
+			                       st.swingLift > 0.f || std::abs(st.terrain.terrainZ) > 0.0015f ||
 			                       hasTilt || (std::abs(totalComShiftZ) > 0.002f && st.weight > 0.05f);
 			float finalFootRot[4]{ fks[i]->footRot[0], fks[i]->footRot[1], fks[i]->footRot[2], fks[i]->footRot[3] };
 			if (solveFoot) {
@@ -162,7 +165,7 @@ namespace OSF::Locomotion::Animation
 				const RigMath::Vec3 tgt{
 					fks[i]->footPos.x + st.releaseLocalOffset.x,
 					fks[i]->footPos.y + st.releaseLocalOffset.y,
-					fks[i]->footPos.z + st.terrain.terrainZ,
+					fks[i]->footPos.z + st.terrain.terrainZ + st.swingLift,
 				};
 				float ankleTiltQ[4]{ 0.0f, 0.0f, 0.0f, 1.0f };
 				if (hasTilt) {
@@ -284,16 +287,16 @@ namespace OSF::Locomotion::Animation
 		const bool terrainActive = hasTerrainZ || hasTerrainTilt;
 
 		// 3. Update each foot's world-space lock pin + terrain Z placement and compute desired local target.
-		const auto toeOffset = [&](int foot, const LegChainIndices& leg, const LegFkSnapshot& fk) -> RigMath::Vec3 {
-			if ((!cfg.walkStop.rollToe && !cfg.followToeRoll && !cfg.pinForefoot &&
-			     cfg.pivotSupport[foot] == 0.f && cfg.pivotToeClearance == 0.f) ||
-			    terrainActive || !leg.HasToe() ||
-			    static_cast<std::size_t>(leg.toe) >= ioPose.size()) return {};
+		const auto toeOffset = [&](const LegChainIndices& leg, const LegFkSnapshot& fk) -> RigMath::Vec3 {
+			if (terrainActive || !leg.HasToe() || static_cast<std::size_t>(leg.toe) >= ioPose.size()) return {};
 			const auto& toe = ioPose[leg.toe];
 			return RigMath::QuatRotate(fk.footRot, { toe.pos[0], toe.pos[1], toe.pos[2] });
 		};
-		const auto toeL = toeOffset(0, left, fkL);
-		const auto toeR = toeOffset(1, right, fkR);
+		const auto swingToeL = toeOffset(left, fkL);
+		const auto swingToeR = toeOffset(right, fkR);
+		const bool usesToes = cfg.walkStop.rollToe || cfg.followToeRoll || cfg.pinForefoot || cfg.pivotToeClearance != 0.f;
+		const auto toeL = usesToes ? swingToeL : RigMath::Vec3{};
+		const auto toeR = usesToes ? swingToeR : RigMath::Vec3{};
 		const FootTargetFrame targetFrame{
 			.actorWorld = actorWorld,
 			.cfg = cfg,
@@ -511,17 +514,13 @@ namespace OSF::Locomotion::Animation
 		const float solidFloorL = m_feet[0].terrain.terrainZ;
 		const float solidFloorR = m_feet[1].terrain.terrainZ;
 		if (minFloorZ > 0.0f) {
-			const auto pivotLift = [&](int foot, float weight, float toeZ, float ankleZ) {
-				if (!flat) return 0.f;
-				const float support = cfg.pivotSupport[foot] * std::max(0.f, .012f - toeZ - minFloorZ);
-				const float swing = cfg.pivotClearance[foot] * (1.f - weight);
-				if (cfg.pivotToeClearance <= 0.f) return std::max(support, swing);
+			const auto pivotLift = [&](float weight, float toeZ, float ankleZ) {
+				if (!flat || cfg.pivotToeClearance <= 0.f) return 0.f;
 				const float free = 1.f - Math::Smoothstep(.35f, 1.f, weight);
-				const float roll = std::lerp(ankleZ, cfg.pivotToeClearance - toeZ, free);
-				return std::max({ support, swing, roll - minFloorZ });
+				return std::max(0.f, std::lerp(ankleZ, cfg.pivotToeClearance - toeZ, free) - minFloorZ);
 			};
-			const float minZL = minFloorZ + solidFloorL + pivotLift(0, effWeightL, toeL.z, targetL.z - solidFloorL);
-			const float minZR = minFloorZ + solidFloorR + pivotLift(1, effWeightR, toeR.z, targetR.z - solidFloorR);
+			const float minZL = minFloorZ + solidFloorL + pivotLift(effWeightL, toeL.z, targetL.z - solidFloorL);
+			const float minZR = minFloorZ + solidFloorR + pivotLift(effWeightR, toeR.z, targetR.z - solidFloorR);
 			if (targetL.z < minZL) {
 				targetL.z = minZL;
 				shouldSolveL = true;
@@ -531,6 +530,11 @@ namespace OSF::Locomotion::Animation
 				shouldSolveR = true;
 			}
 		}
+
+		// A carried plant and the first steps after it place both boots themselves.
+		const bool placed = m_restart.active || m_walk.support >= 0 || m_walk.elapsed > 0.0f;
+		ClearBlendedSwing(0, swingToeL, effWeightL, flat && !placed, targetFrame, targetL, shouldSolveL);
+		ClearBlendedSwing(1, swingToeR, effWeightR, flat && !placed, targetFrame, targetR, shouldSolveR);
 
 		// 4. Unified pelvis vertical height (drop + uphill lift).
 		const float footProxL = proxL;
@@ -949,6 +953,41 @@ namespace OSF::Locomotion::Animation
 		return st.toeBendRad * Math::kRadToDeg;
 	}
 
+	// Blending two strides can carry a boot along the floor where neither clip would. Measure how
+	// fast the toe really travels and keep a moving one clear, whichever clips are involved.
+	void FootLockController::ClearBlendedSwing(
+		std::size_t            idx,
+		const RigMath::Vec3&   toeOffset,
+		float                  lockWeight,
+		bool                   mayLift,
+		const FootTargetFrame& frame,
+		RigMath::Vec3&         target,
+		bool&                  shouldSolve) noexcept
+	{
+		auto& st = m_feet[idx];
+		const float dt = frame.deltaTime;
+		const auto toe = target + toeOffset;
+		const auto toeWorld = RigMath::TransformPoint(frame.actorWorld, toe);
+		const float step = RigMath::LengthXY(toeWorld - st.prevToeWorld);
+		float raise = 0.f;
+		// More than a metre in one frame is a teleport.
+		if (mayLift && st.hasPrevToe && dt > 0.f && step < 1.f) {
+			const float moving = Math::Smoothstep(1.f, 3.f, step / dt) * (1.f - lockWeight);
+			if (frame.cfg.swingClearance * moving > 0.f)
+				raise = std::clamp(frame.cfg.swingClearance * moving - toe.z, 0.f, 0.12f);
+		}
+		st.prevToeWorld = toeWorld;
+		st.hasPrevToe = true;
+		// Lift quickly, then set the boot down more gently.
+		st.swingLift += (raise - st.swingLift) * Math::ExpAlpha(dt, raise > st.swingLift ? 0.012f : 0.040f);
+		if (raise <= 0.f && st.swingLift < 0.001f) {
+			st.swingLift = 0.f;
+			return;
+		}
+		target.z += st.swingLift;
+		shouldSolve = true;
+	}
+
 	FootLockController::FootTargetResult FootLockController::UpdateFootTarget(
 		std::size_t            idx,
 		const LegFkSnapshot&   fk,
@@ -1045,8 +1084,7 @@ namespace OSF::Locomotion::Animation
 			}
 		};
 
-		const float strength = std::max(cfg.lockStrength, cfg.pivotSupport[idx]);
-		const float maxLockW = std::clamp(stopSupport ? cfg.stopSupportStrength : strength, 0.0f, 1.0f);
+		const float maxLockW = std::clamp(stopSupport ? cfg.stopSupportStrength : cfg.lockStrength, 0.0f, 1.0f);
 		if (!stopSupport || !st.hasReleaseOffset) st.stopReturnDistance = 0.0f;
 		const float driftStart = std::min(cfg.maxHorizontalDriftM * 0.76f, cfg.maxHorizontalDriftM - 0.04f);
 		if (!st.locked && !st.awaitingLift && !st.softReleasePending && st.weight <= 0.05f &&

@@ -58,8 +58,7 @@ namespace OSF::Locomotion::Animation
 			bool  isCrouching = false;           // true while sneaking/crouching (protects kneeling knee headroom & toe idle pose)
 			bool  clampAnkleFloor = false;       // true during landing blends so boots never sink below the floor plane (0.108m)
 			float minAnkleFloorZ = 0.0f;         // optional general grounded floor-clearance guard (e.g. 0.095m against SLERP dip)
-			float pivotClearance[2]{};           // extra swing clearance above the ankle floor, in metres
-			float pivotSupport[2]{};             // outgoing stride support during a sprint-to-jog reversal
+			float swingClearance = 0.f;          // toe height a fast-moving boot must keep over flat ground, in metres
 			float pivotProjection = 0.f;          // 1 - cosine of the residual sprint turn, weighted by phase
 			float pivotToeClearance = 0.f;        // swing clearance for a pitched boot during a steered plant
 			float crossoverContact[2]{};          // near-term primary contact through a sprint crossover
@@ -194,6 +193,9 @@ namespace OSF::Locomotion::Animation
 			float            pivotOffset = 0.f;
 			float            pivotReleaseHalfLife = 0.f;
 			float            stopReturnDistance = 0.0f;
+			RigMath::Vec3    prevToeWorld{};
+			bool             hasPrevToe = false;
+			float            swingLift = 0.f;       // smoothed ankle raise that clears a blended swing
 			RigMath::Vec3    releaseLocalOffset{};  // actor-local offset frozen at unlock
 			RigMath::Vec3    releaseLocalVel{};     // C1 critically-damped release velocity
 		};
@@ -234,6 +236,15 @@ namespace OSF::Locomotion::Animation
 			float                  contact,
 			const RigMath::Vec3&   toeOffset,
 			const FootTargetFrame& frame) noexcept;
+
+		void ClearBlendedSwing(
+			std::size_t            idx,
+			const RigMath::Vec3&   toeOffset,
+			float                  lockWeight,
+			bool                   mayLift,
+			const FootTargetFrame& frame,
+			RigMath::Vec3&         target,
+			bool&                  shouldSolve) noexcept;
 
 		StrideRestart            m_restart{};
 		WalkPlant                m_walk{};

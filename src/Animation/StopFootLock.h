@@ -76,10 +76,11 @@ namespace OSF::Locomotion::Animation
 		}
 	}
 
-	// While the outgoing sprint is still advancing, the two sampled poses
-	// can put the incoming braking foot on the floor well before its plant.
-	// Use the apex contact from this provider's clip, independent of turn side.
-	inline void ConfigureSprintPivotClearance(FootLockController::Config& cfg, const Matching::MotionDatabase& db,
+	// Toe height for a boot that travels while clips blend.
+	inline constexpr float kBlendedSwingClearanceM = 0.07f;
+
+	// Keep the plant and the returning toe under control while a held sprint steers through a reversal.
+	inline void ConfigureSteeredPivot(FootLockController::Config& cfg, const Matching::MotionDatabase& db,
 		const Matching::ClipEntry& drive, const Matching::QueryFeatures& q, const BlendStack& stack) noexcept
 	{
 		using Matching::ClipGait;
@@ -118,45 +119,6 @@ namespace OSF::Locomotion::Animation
 					cfg.lockStrength = std::max(cfg.lockStrength, Math::Smoothstep(.1f, .4f, cfg.pivotProjection));
 				}
 			}
-		}
-		if (primary->weight >= 1.f) return;
-		const float weight = primary->weight;
-		float outgoing = 1.f - weight;
-		auto plant = clip.apexFrame;
-		if (clip.gait == ClipGait::kRunTurn) {
-			// Releasing sprint one tick before reversing can insert a stop
-			// between the fading sprint and the new jog pivot. Account only
-			// for the sprint pose still present in the lower-body blend.
-			float sprintWeight = 0.f;
-			for (const auto& slot : stack.Slots()) {
-				if (slot.active && !slot.isPrimary && slot.weight > 0.f &&
-				    static_cast<std::size_t>(slot.clipIndex) < db.clips.size() &&
-				    db.clips[slot.clipIndex].gait == ClipGait::kSprint)
-					sprintWeight += slot.weight;
-			}
-			if (sprintWeight <= 0.f) return;
-			outgoing = std::min(outgoing, sprintWeight);
-			// The jog can reach double support exactly at minimum speed.
-			// Read the braking foot just before that second foot comes down.
-			if (plant > 0) --plant;
-		} else if (clip.gait != ClipGait::kSprint) {
-			return;
-		}
-		const auto& contact = db.frames[clip.startFrameIndex + plant];
-		if (std::abs(contact.contactL - contact.contactR) < 0.5f) return;
-		// The quintic blend starts and ends flat. Ease through one swing arc
-		// and give control back to the authored ankle as the blend completes.
-		const float arc = 2.0f * std::sqrt(weight * outgoing);
-		const int brakeFoot = contact.contactL > contact.contactR ? 0 : 1;
-		// The shorter jog swing needs less lift before the next footfall.
-		const float lift = clip.gait == ClipGait::kRunTurn ? .075f : .105f;
-		cfg.pivotClearance[brakeFoot] = lift * arc;
-		if (clip.gait == ClipGait::kSprint && q.steerSprint)
-			cfg.pivotClearance[1 - brakeFoot] = .14f * arc;
-		if (clip.gait == ClipGait::kRunTurn) {
-			// Only the outgoing foot may keep support at sprint speed.
-			// The incoming foot must still swing free until the pivot.
-			cfg.pivotSupport[1 - brakeFoot] = Math::Smoothstep(0.f, .50f, outgoing);
 		}
 	}
 

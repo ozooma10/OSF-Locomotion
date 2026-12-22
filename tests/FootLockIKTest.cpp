@@ -77,9 +77,9 @@ namespace
 			primary.poseIndex = bad;
 			Check(!primary.ResolveClips(db), "A valid movement clip never licenses an invalid pose");
 			FootLockController::Config cfg{};
-			ConfigureSprintPivotClearance(cfg, db, db.clips[0], {}, stack);
-			Check(cfg.pivotClearance[0] == 0.f && cfg.pivotClearance[1] == 0.f,
-				"An unavailable pivot pose leaves foot clearance alone");
+			ConfigureSteeredPivot(cfg, db, db.clips[0], { .steerSprint = true }, stack);
+			Check(cfg.pivotToeClearance == 0.f && cfg.pivotProjection == 0.f,
+				"An unavailable pivot pose leaves the feet alone");
 		}
 		primary.poseIndex = 1;
 		db.clips[1].startFrameIndex = UINT32_MAX;
@@ -221,6 +221,49 @@ namespace
 			}
 		}
 		std::printf("  Body controls on split stairs: worst boot height error %.3f mm\n", worstError * 1000);
+	}
+
+	// A blend can carry a boot along the floor at swing speed.
+	void TestBlendedSwingLift(const std::vector<InertialPoseJoint>& base, const LegChainIndices& left, const LegChainIndices& right)
+	{
+		constexpr float dt = 1.0f / 60.0f;
+		const float floorAnkle = ComputeLegFk(base, left).footPos.z;
+		const auto run = [&](FootLockController& feet, float speed, float clearance, float contact, float groundZ, int frames) {
+			FootLockController::Config cfg{};
+			cfg.swingClearance = clearance;
+			TerrainInput ground{};
+			ground.left = ground.right = { true, groundZ, { 0, 0, 1 } };
+			float peakStep = 0.0f, height = floorAnkle;
+			for (int i = 0; i < frames; ++i) {
+				Transform root{};
+				root.pos.y = speed * i * dt;
+				auto pose = base;
+				feet.Apply(pose, left, right, root, { .contactL = contact, .contactR = contact, .actualSpeedMps = speed,
+					.deltaTime = dt, .cfg = &cfg, .terrain = &ground });
+				const float now = ComputeLegFk(pose, left).footPos.z;
+				peakStep = std::max(peakStep, std::abs(now - height));
+				height = now;
+			}
+			return std::array{ height - floorAnkle, peakStep };
+		};
+		FootLockController moving, slow, fresh, off, slope, plainSlope;
+		const auto [lift, step] = run(moving, 4.0f, 0.07f, 0.0f, 0.0f, 12);
+		Check(lift > 0.04f && lift < 0.08f, "A boot swinging along the floor lifts to its clearance");
+		Check(step < 0.05f, "The lift eases in");
+		Check(std::abs(run(slow, 0.5f, 0.07f, 0.0f, 0.0f, 12)[0]) < 0.001f, "A slow boot stays down");
+		Check(run(fresh, 4.0f, 0.07f, 0.0f, 0.0f, 1)[0] < 0.001f, "The first frame has no speed to act on");
+		Check(std::abs(run(off, 4.0f, 0.0f, 0.0f, 0.0f, 12)[0]) < 0.001f, "Ordinary strides keep their authored height");
+		Check(std::abs(run(slope, 4.0f, 0.07f, 0.0f, 0.10f, 12)[0] - run(plainSlope, 4.0f, 0.0f, 0.0f, 0.10f, 12)[0]) < 0.001f,
+			"Terrain owns foot height off the flat");
+		float previous = lift;
+		for (int i = 0; i < 20; ++i) {
+			auto pose = base;
+			moving.ApplyAirborneRelease(pose, left, right, Transform{}, dt);
+			const float now = ComputeLegFk(pose, left).footPos.z - floorAnkle;
+			Check(now <= previous + 1e-4f && previous - now < 0.03f, "A jump lets the lifted boot down smoothly");
+			previous = now;
+		}
+		Check(previous < 0.001f, "No lift remains in the air");
 	}
 
 	void TestTwoBoneExactReachAndFootLock()
@@ -1408,6 +1451,8 @@ namespace
 				const UpperBodyChainIndices upper{ armChain.com, left.hips, armChain.spine,
 					{ findJoint("C_Neck"), findJoint("C_Neck1"), findJoint("C_Head") } };
 				TestBodyControlsOnStairs(basePose, upper, armChain, left, right);
+				const auto withToe = [&](LegChainIndices leg, const char* toe) { leg.toe = byName.at(toe); return leg; };
+				TestBlendedSwingLift(basePose, withToe(left, "l_toe"), withToe(right, "r_toe"));
 
 				for (float user : { -6.0f, 0.0f, 6.0f }) {
 					float first = 0, last = 0, clothing = 0;

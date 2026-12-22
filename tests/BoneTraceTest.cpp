@@ -254,10 +254,11 @@ namespace
 			q.steerSprint = true;
 			FootLockController::Config cfg{};
 			cfg.minAnkleFloorZ = .095f;
+			if (active.weight < 1.f) cfg.swingClearance = kBlendedSwingClearanceM;
 			if (clip.isTurn) ConfigurePivotFootLock(cfg, clip, q);
 			if (clip.isTurn180) {
 				cfg.minStrideScale = cfg.maxStrideScale = 1.f;
-				ConfigureSprintPivotClearance(cfg, db, clip, q, stack);
+				ConfigureSteeredPivot(cfg, db, clip, q, stack);
 			}
 			const auto i = static_cast<unsigned>(frame.localFrame);
 			const auto& a = db.frames[clip.startFrameIndex + i];

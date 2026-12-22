@@ -5030,43 +5030,24 @@ namespace
 		}
 	}
 
+	// How far a toe travels in 50 ms while the boot stays on the floor.
+	float LowToeDrift(const std::vector<ReplayFacing>& frames, int from, int to, int hz)
+	{
+		float drift = 0.0f;
+		const int window = (hz + 19) / 20;
+		for (int foot : { 0, 1 }) {
+			int low = 0;
+			for (int i = from; i <= to; ++i) {
+				const auto& toe = frames[i].toe[foot];
+				low = toe.z < 0.015f && frames[i].ankle[foot].z < 0.125f ? low + 1 : 0;
+				if (low > window) drift = std::max(drift, LengthXY(toe - frames[i - window].toe[foot]));
+			}
+		}
+		return drift;
+	}
+
 	void TestSprintPivotClearance(const ResolvedBank& bank)
 	{
-		// Support comes from the provider's braking pose. A replacement may
-		// reverse the lead foot or have no unambiguous single-foot support.
-		MotionDatabase sample;
-		sample.frames.resize(1);
-		ClipEntry turn{};
-		turn.isTurn = turn.isTurn180 = true;
-		turn.frameCount = 1;
-		turn.gait = ClipGait::kSprint;
-		QueryFeatures query{};
-		BlendStack stack;
-		auto& slots = stack.MutableSlots();
-		slots[0].active = slots[0].isPrimary = true;
-		auto clearance = [&](float weight) {
-			FootLockController::Config cfg{};
-			slots[0].weight = weight;
-			ConfigureSprintPivotClearance(cfg, sample, turn, query, stack);
-			return std::array{ cfg.pivotClearance[0], cfg.pivotClearance[1] };
-		};
-		constexpr std::array<float, 2> none{};
-		sample.frames[0].contactL = 1.0f;
-		Check(clearance(0.0f) == none && clearance(1.0f) == none, "Both endpoint poses keep authored clearance");
-		Check(clearance(0.5f)[0] > 0.0f && clearance(0.5f)[1] == 0.0f, "Only the incoming left foot clears the floor");
-		sample.frames[0].contactR = 1.0f;
-		Check(clearance(0.5f) == none, "Double support does not lift either foot");
-		sample.frames[0].contactL = 0.0f;
-		Check(clearance(0.5f)[0] == 0.0f && clearance(0.5f)[1] > 0.0f, "Support can change independently of turn side");
-		query.slopeState = 1;
-		Check(clearance(0.5f) == none, "Terrain owns slope placement");
-		query.slopeState = 0;
-		turn.isTurn180 = false;
-		Check(clearance(0.5f) == none, "Sprint cuts keep authored clearance");
-		turn.isTurn180 = true;
-		turn.gait = ClipGait::kRunTurn;
-		Check(clearance(0.5f) == none, "Jog reversals keep authored clearance");
-
 		MotionDatabase pair;
 		pair.frames.resize(120);
 		ClipEntry pivot{};
@@ -5086,7 +5067,7 @@ namespace
 			BlendStack exiting;
 			auto& slot = exiting.ReplaceWithSingleClip(0, 0.f, false, pivot.DurationSec(), 1.f);
 			slot.localTimeSec = MotionMatcher::TurnExitFrame(pivot, held) / pivot.fps - untilExit;
-			ConfigureSprintPivotClearance(cfg, pair, pair.clips[0], held, exiting);
+			ConfigureSteeredPivot(cfg, pair, pair.clips[0], held, exiting);
 			return cfg.pivotToeClearance;
 		};
 		Check(toeLift(.25f) > .049f && toeLift(.11f) > .02f && toeLift(.11f) < .03f &&
@@ -5100,27 +5081,6 @@ namespace
 		pair.clips[1].apexFrame++;
 		pair.frames[92].contactR = 1.f;
 		Check(SprintPivotPose(pair, 0, held) == 0, "Ambiguous replacement contacts preserve the original clip");
-		sample.clips.resize(2);
-		sample.clips[0].gait = ClipGait::kRunStop;
-		sample.clips[1].gait = ClipGait::kSprint;
-		slots[1].active = slots[2].active = true;
-		slots[1].clipIndex = 0;
-		slots[2].clipIndex = 1;
-		slots[1].weight = 0.1f;
-		slots[2].weight = 0.4f;
-		sample.frames.resize(2);
-		sample.frames[1].contactL = sample.frames[1].contactR = 1.f;
-		turn.frameCount = 2;
-		turn.apexFrame = 1;
-		const auto jogBlend = clearance(.5f);
-		Check(jogBlend[1] > 0.f && jogBlend[0] == 0.f, "Fading sprint clears the jog brake foot across a stop");
-		FootLockController::Config mixed{};
-		ConfigureSprintPivotClearance(mixed, sample, turn, query, stack);
-		Check(mixed.pivotSupport[0] > 0.f && mixed.pivotSupport[1] == 0.f, "Only the departing leg can retain support");
-		slots[2].weight = .1f;
-		Check(std::abs(clearance(.5f)[1] - .5f * jogBlend[1]) < .00001f, "Jog lift follows the remaining sprint contribution");
-		slots[2].weight = 0.f;
-		Check(clearance(.5f) == none, "A sprint contributing only to the upper body cannot lift a boot");
 
 		// Exercise the complete pose after blending and IK. A fast ankle above
 		// the floor is a swing. Count drift only while the toe stays low.
@@ -5156,17 +5116,7 @@ namespace
 						continue;
 					}
 					Check(frames[change + ticks(30)].turn, "Sprint reversal enters the turn promptly");
-					float drift = 0.0f;
-					const int window = (hz + 19) / 20;
-					for (int foot : { 0, 1 }) {
-						int low = 0;
-						for (int i = change; i <= change + ticks(350); ++i) {
-							const auto& toe = frames[i].toe[foot];
-							low = toe.z < 0.015f && frames[i].ankle[foot].z < 0.125f ? low + 1 : 0;
-							if (low > window)
-								drift = std::max(drift, LengthXY(toe - frames[i - window].toe[foot]));
-						}
-					}
+					const float drift = LowToeDrift(frames, change, change + ticks(350), hz);
 					constexpr float limit = 0.15f;
 					if (drift > limit)
 						std::printf("Sprint scrape: %d Hz, %d ms approach, %d ms gap, side %.0f, %.2f cm\n",
@@ -5202,6 +5152,50 @@ namespace
 							hz, approach, gap, axial ? 'Y' : 'X', side, 100.f * slide);
 					Check(slide <= .08f, "Held sprint keeps the support foot planted through rotation");
 				}
+			}
+		}
+	}
+
+	// Starts, stops, small steps and cuts all blend into each other here. No clip pair is special.
+	void TestBlendedSwingClearance(const ResolvedBank& bank)
+	{
+		using namespace OSF::Locomotion::Math;
+		// Degrees are clockwise from the camera. A turn of zero just keeps going.
+		struct Trial { float direction; float turn; int approachMs; int gapMs; bool sprint; bool dropSprint; int windowMs = 700; };
+		constexpr Trial trials[] = {
+			// Reversing a sprint in its first half second. The window covers the braking swing. The
+			// support boot can still slip later, when the body pushes off.
+			{ 135, 180, 340, 80, true, true, 350 }, { 135, 180, 380, 24, true, true, 350 }, { 135, 180, 340, 48, true, true, 350 },
+			{ 135, 180, 300, 48, true, true, 350 }, { 315, 180, 300, 80, true, true, 350 }, { 315, 180, 340, 80, true, true, 350 },
+			{ 90, 180, 300, 48, true, false, 350 }, { 270, 180, 300, 48, true, false, 350 },
+			// Changing direction from a jog, then from a sprint.
+			{ 225, 180, 940, 0, false, false }, { 270, 180, 860, 0, false, false }, { 270, 135, 860, 0, false, false },
+			{ 0, 135, 1260, 0, false, false }, { 180, 90, 780, 0, true, false },
+			// Setting off sideways or diagonally and carrying on.
+			{ 90, 0, 300, 0, true, false }, { 135, 0, 300, 0, true, false }, { 315, 0, 300, 0, true, false }
+		};
+		for (int hz : { 30, 60, 75, 120, 144 }) {
+			const float dt = 1.0f / hz;
+			const auto ticks = [hz](int ms) { return (ms * hz + 500) / 1000; };
+			for (const auto& trial : trials) {
+				const int start = ticks(200), release = start + ticks(trial.approachMs), change = release + ticks(trial.gapMs);
+				std::vector<ReplayRow> rows;
+				for (int i = 0; i <= change + hz; ++i) {
+					const float yaw = (trial.direction + (i < change ? 0.0f : trial.turn)) * kDegToRad;
+					const float held = i < start || (i >= release && i < change) ? 0.0f : 1.0f;
+					rows.push_back({ dt, held * std::sin(yaw), held * std::cos(yaw), 0, 0, 0, 0, i * double(dt),
+						trial.sprint && i >= start && (!trial.dropSprint || i < release) });
+				}
+				std::vector<ReplayFacing> frames;
+				if (ReplayMovement(bank, rows, false, &frames, {}, false, {}) || frames.size() != rows.size()) {
+					Check(false, "Early direction change returned an incomplete pose trace");
+					continue;
+				}
+				const float drift = LowToeDrift(frames, change, change + ticks(trial.windowMs), hz);
+				if (drift > 0.15f)
+					std::printf("Boot drag: %d Hz, %.0f deg then %.0f after %d ms, %d ms gap, sprint %d/%d, %.1f cm\n",
+						hz, trial.direction, trial.turn, trial.approachMs, trial.gapMs, trial.sprint, trial.dropSprint, 100.0f * drift);
+				Check(drift <= 0.15f, "A boot that travels during a blend clears the floor");
 			}
 		}
 	}
@@ -5812,6 +5806,7 @@ namespace
 		TestSprintTurns(bank);
 		TestConsecutiveSprintReversals(bank);
 		TestSprintPivotClearance(bank);
+		TestBlendedSwingClearance(bank);
 		TestWalkCutEntry(bank);
 		TestTurnPoseSelection();
 		TestReversalMomentum(bank);
