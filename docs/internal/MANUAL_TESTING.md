@@ -33,7 +33,7 @@ Use the [standard development build](DEVELOPMENT.md#generate-the-motion-librarie
 
 F11 saves the previous three seconds of movement and bone poses, including the wall and footstep columns. F4 starts and stops a longer recording. Both shortcuts are development features.
 
-With a female player, F7 switches between the female animations (female packs and arm tuning) and the universal set. The choice lasts until the game closes. Put a female `.ozzpack` in `SFSE/Plugins/OSF/Locomotion/Packs` first, otherwise only the arm tuning changes.
+F7 compares two sets of animation packs in the development build. Put one version in `SFSE/Plugins/OSF/Locomotion/Packs` and the other in `ComparePacks` beside it, then restart. Each press switches the whole set and names the loaded pack IDs on the HUD. An empty folder plays the built-in animations. Every launch starts on `Packs`. The release ignores `ComparePacks`.
 
 For the first pass use third person, holstered, on flat ground. Try sprinting into a wall on either stride and leaving immediately. Reverse A ↔ D while sprinting, steer into a sustained curve, then jump laterally and change direction before landing. Test short walk and run changes separately with a weapon drawn.
 

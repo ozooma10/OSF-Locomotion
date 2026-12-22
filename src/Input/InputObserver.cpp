@@ -50,7 +50,7 @@ namespace OSF::Locomotion::Input
 			std::int32_t record;
 			std::int32_t marker;
 			std::int32_t recent;
-			std::int32_t femaleAnimations;
+			std::int32_t comparePacks;
 #endif
 		};
 		Hotkeys g_hotkeys{};
@@ -80,7 +80,7 @@ namespace OSF::Locomotion::Input
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 			bool toggleRecord = false;
 			bool saveRecent = false;
-			bool toggleFemaleAnimations = false;
+			bool comparePacks = false;
 #endif
 
 			void Press(std::int32_t key)
@@ -90,7 +90,7 @@ namespace OSF::Locomotion::Input
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 				if (key == g_hotkeys.recent) saveRecent = true;
 				if (key == g_hotkeys.record) toggleRecord = true;
-				if (key == g_hotkeys.femaleAnimations) toggleFemaleAnimations = true;
+				if (key == g_hotkeys.comparePacks) comparePacks = true;
 				if (key == g_hotkeys.marker && Telemetry::Observer::IsRecording()) {
 					marker = ++g_markerId;
 				}
@@ -104,7 +104,7 @@ namespace OSF::Locomotion::Input
 			{
 				if (fallback != 0u || marker != 0u) return true;
 #if OSF_LOCOMOTION_DEV_TELEMETRY
-				if (toggleRecord || saveRecent || toggleFemaleAnimations) return true;
+				if (toggleRecord || saveRecent || comparePacks) return true;
 #endif
 				return false;
 			}
@@ -114,10 +114,10 @@ namespace OSF::Locomotion::Input
 				Config::SettingsBridge::Dispatch(fallback, blocked, marker != 0);
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 				if (saveRecent && !blocked) Telemetry::Observer::SaveRecent();
-				if (toggleFemaleAnimations && !blocked) {
-					const bool enabled = Animation::LocomotionDriver::GetSingleton().ToggleFemaleAnimations();
-					REX::INFO("[Input] Female animations {}", enabled ? "on" : "off");
-					State::InterOp::ShowHudNotice(enabled ? "OSF Locomotion: Female animations ON" : "OSF Locomotion: Female animations OFF");
+				if (comparePacks && !blocked) {
+					const auto name = Animation::LocomotionDriver::GetSingleton().SwitchComparePacks();
+					REX::INFO("[Input] Animation packs switched to {}", name);
+					State::InterOp::ShowHudNotice(std::format("OSF Locomotion: Animations {}", name));
 				}
 				if (toggleRecord) {
 					Telemetry::Observer::ToggleRecording();
@@ -353,7 +353,7 @@ namespace OSF::Locomotion::Input
 				.record = profile.recordToggleVk,
 				.marker = profile.markerVk,
 				.recent = profile.recentVk,
-				.femaleAnimations = profile.femaleAnimationsVk,
+				.comparePacks = profile.comparePacksVk,
 #endif
 			};
 			SyncBindingsFromControlMap();

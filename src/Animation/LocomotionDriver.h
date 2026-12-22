@@ -160,9 +160,9 @@ namespace OSF::Locomotion::Animation
 		void CaptureExternalHandbackPose(RE::BGSModelNode* modelNode, double nowSec, float deltaTime) noexcept;
 
 #if OSF_LOCOMOTION_DEV_TELEMETRY
-		// Compares female packs and arm tuning with the universal set for the rest of the session.
-		// Safe from any thread. Returns the new state and blends on the next composed frame.
-		bool ToggleFemaleAnimations() noexcept;
+		// Swaps Packs with ComparePacks for the rest of the session and returns the new set's pack IDs.
+		// Call from the input callback only. The next composed frame blends to the new set.
+		[[nodiscard]] std::string_view SwitchComparePacks() noexcept;
 #endif
 
 		struct Impl;

@@ -212,9 +212,9 @@ def main() -> int:
         hybrid_overrides["walk.forward"] = bandai_walk.name
         hybrid_overrides["run.forward"] = bandai_run.name
         manifest_hybrid = work_dir / "female_bandai_hybrid.manifest.json"
-        # Use same pack ID so the user can swap either file into Packs/ cleanly without ID conflicts.
+        # A distinct ID names the active version when comparing Packs with ComparePacks.
         manifest_hybrid.write_text(
-            json.dumps({"id": "osf_locomotion_female", "female": hybrid_overrides}, indent=2),
+            json.dumps({"id": "osf_locomotion_female_bandai", "female": hybrid_overrides}, indent=2),
             encoding="utf-8",
         )
         out_hybrid_pack = args.out / "OSF_Locomotion_Female_BandaiLoops.ozzpack"

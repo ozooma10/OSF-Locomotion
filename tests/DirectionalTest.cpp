@@ -609,7 +609,7 @@ namespace
 			"Shipped release INI defaults to Fast Sprint speed profile");
 		Check(shipped.locomotionToggleVk == 0 &&
 		      shipped.recordToggleVk == 0 &&
-		      shipped.markerVk == 0 && shipped.recentVk == 0 && shipped.femaleAnimationsVk == 0 &&
+		      shipped.markerVk == 0 && shipped.recentVk == 0 && shipped.comparePacksVk == 0 &&
 		      shipped.presetToggleVk == 0,
 			"Shipped release INI leaves dev/telemetry and toggle hotkeys unbound by default");
 		Check(shipped.enableMotionMatching &&
@@ -630,10 +630,10 @@ namespace
 			"Development and release builds use the same speed profile and walking pace");
 		Check(devIni.preset == FeelPreset::kNatural &&
 		      devIni.locomotionToggleVk == 0x75 &&
-		      devIni.recordToggleVk == 0x73 && devIni.femaleAnimationsVk == 0x76 &&
+		      devIni.recordToggleVk == 0x73 && devIni.comparePacksVk == 0x76 &&
 		      devIni.markerVk == 0x77 && devIni.recentVk == 0x7A &&
 		      devIni.presetToggleVk == 0x77,
-			"Dev INI binds F4 (record), F6 (toggle), F7 (female animations), F8 (marker / preset toggle) and F11 (recent history)");
+			"Dev INI binds F4 (record), F6 (toggle), F7 (compare packs), F8 (marker / preset toggle) and F11 (recent history)");
 		const auto smoothPresetCheck = FeelProfile::MakePreset(FeelPreset::kWeighted);
 		Check(smoothPresetCheck.mover.yawSmoothHalfLifeSec > 0.04f && Near(smoothPresetCheck.blendScale, 1.15f),
 			"Weighted keeps slower steering with a 15 percent longer blend");

@@ -96,6 +96,9 @@ namespace OSF::Locomotion::Animation
 		m_impl->combatBank.SelectVariant(nullptr);
 		m_impl->selectByState = false;
 		m_impl->packs = {};
+#if OSF_LOCOMOTION_DEV_TELEMETRY
+		m_impl->comparePacks = {};
+#endif
 		LocomotionPack assets;
 		std::string error;
 #if OSF_LOCOMOTION_PACKED
@@ -150,17 +153,37 @@ namespace OSF::Locomotion::Animation
 		// first compose, including the unknown-sex (universal) fallback.
 		try {
 			const ResolvedBank empty;
-			const auto report = m_impl->packs.Load(root / "Packs", m_impl->holsteredBank.Base(),
-				m_impl->combatBank.loaded ? m_impl->combatBank.Base() : empty, PackEquipment::Resolve);
-			for (const auto& message : report.warnings)
-				REX::WARN("[Locomotion] Animation packs: {}", message);
-			for (const auto& id : report.loaded)
-				REX::INFO("[Locomotion] Loaded animation pack '{}'", id);
+			const auto load = [&](AnimPacks& packs, const char* folder) {
+				auto report = packs.Load(root / folder, m_impl->holsteredBank.Base(),
+					m_impl->combatBank.loaded ? m_impl->combatBank.Base() : empty, PackEquipment::Resolve);
+				for (const auto& message : report.warnings)
+					REX::WARN("[Locomotion] Animation packs ({}): {}", folder, message);
+				for (const auto& id : report.loaded)
+					REX::INFO("[Locomotion] Loaded animation pack '{}' from {}", id, folder);
+				return std::move(report.loaded);
+			};
+			[[maybe_unused]] const auto loaded = load(m_impl->packs, "Packs");
 			m_impl->selectByState = m_impl->packs.HasSexOverrides() || m_impl->packs.HasConditions();
-			if (m_impl->packs.NeedsEquipment() && !PackEquipment::Available())
+			bool needsEquipment = m_impl->packs.NeedsEquipment();
+			bool needsWeaponType = m_impl->packs.NeedsWeaponType();
+#if OSF_LOCOMOTION_DEV_TELEMETRY
+			const auto compared = load(m_impl->comparePacks, "ComparePacks");
+			const auto join = [](const std::vector<std::string>& ids) {
+				std::string names;
+				for (const auto& id : ids) names += (names.empty() ? "" : ", ") + id;
+				return names.empty() ? std::string("built-in") : names;
+			};
+			m_impl->packNames = join(loaded);
+			m_impl->comparePackNames = join(compared);
+			// Switching needs per-frame selection even when neither set has conditions.
+			m_impl->selectByState |= !loaded.empty() || !compared.empty();
+			needsEquipment |= m_impl->comparePacks.NeedsEquipment();
+			needsWeaponType |= m_impl->comparePacks.NeedsWeaponType();
+#endif
+			if (needsEquipment && !PackEquipment::Available())
 				REX::WARN("[Locomotion] Primary equipment unavailable, ignoring equippedWeapon and weaponType conditions");
 			m_impl->weaponTypes = nullptr;
-			if (m_impl->packs.NeedsWeaponType() && PackEquipment::Available()) {
+			if (needsWeaponType && PackEquipment::Available()) {
 				// Immutable session IDs only. Queued reads may outlive the current world.
 				static const auto types = []() -> std::optional<PackEquipment::TypeKeywords> {
 					PackEquipment::TypeKeywords keys;
@@ -182,6 +205,9 @@ namespace OSF::Locomotion::Animation
 			m_impl->combatBank.SelectVariant(nullptr);
 			m_impl->selectByState = false;
 			m_impl->packs = {};
+#if OSF_LOCOMOTION_DEV_TELEMETRY
+			m_impl->comparePacks = {};
+#endif
 			REX::WARN("[Locomotion] Using built-in animations after pack error: {}", ex.what());
 		}
 		m_impl->loaded.store(true, std::memory_order_release);
@@ -423,20 +449,25 @@ namespace OSF::Locomotion::Animation
 
 	bool LocomotionDriver::SelectPlayerPacks(const FrameContext& ctx, bool combat, std::string_view surface)
 	{
+#if OSF_LOCOMOTION_DEV_TELEMETRY
+		const auto& packs = m_impl->comparing.load() ? m_impl->comparePacks : m_impl->packs;
+#else
+		const auto& packs = m_impl->packs;
+#endif
 		PackState state;
-		if (m_impl->packs.HasSexOverrides()) {
+		if (packs.HasSexOverrides()) {
 			state.player = m_impl->playerAudience;
 		}
 		state.spacesuit = ctx.isWearingSpacesuit;
 		state.weaponDrawn = ctx.weaponState != 0;
 		state.lowGravity = PackState::LowGravity(ctx.hasGravityScale, ctx.nativeGravityScale, ctx.isZeroG);
-		if (m_impl->packs.NeedsEquipment()) {
+		if (packs.NeedsEquipment()) {
 			const auto primary = PackEquipment::Sample(ctx.nowSec, m_impl->weaponTypes);
 			state.weapon = primary.id;
 			state.weaponType = primary.type;
 		}
 		state.surface = surface;
-		const auto selected = m_impl->packs.Select(state);
+		const auto selected = packs.Select(state);
 		auto& bank = combat ? m_impl->combatBank : m_impl->holsteredBank;
 		const auto* next = combat ? selected.combat : selected.holstered;
 		if (!bank.SelectVariant(next)) return false;

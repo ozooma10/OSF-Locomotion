@@ -76,7 +76,7 @@ namespace OSF::Locomotion::Config
 		std::int32_t            recordToggleVk = kDefaultRecordToggleVk;
 		std::int32_t            markerVk = kDefaultMarkerVk;
 		std::int32_t            recentVk = 0; // Only buffer when enabled by the development INI.
-		std::int32_t            femaleAnimationsVk = 0; // Development comparison key, bound by the development INI.
+		std::int32_t            comparePacksVk = 0; // Swaps Packs and ComparePacks when bound by the development INI.
 		std::int32_t            presetToggleVk = kDefaultPresetToggleVk;
 
 		bool operator==(const UserOptions&) const = default;
