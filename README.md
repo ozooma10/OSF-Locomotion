@@ -29,6 +29,7 @@ Requires [SFSE](https://www.nexusmods.com/starfield/mods/106) and [Address Libra
 ## Compatibility
 
 - **Stride and other 360 movement mods** - If another mod controls facing, disable **360 movement** in the FOMOD installer or turn it off later (`DirectionalMovement = false`). Locomotion leaves it enabled until you change it.
+- **SFHeels** - Use its SFSE version. Its lift and foot adjustments are applied on top of Locomotion's movement. The Creations version raises the vanilla animations, which Locomotion replaces, so heels sink into the ground.
 - **OSF Animation** - Locomotion yields when a scene takes control of your character and resumes when the scene ends.
 
 ## Settings

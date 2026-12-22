@@ -2,6 +2,7 @@
 
 #include "API/CharacterBus.h"
 #include "API/ComposeCallbacks.h"
+#include "API/ComposeRelay.h"
 #include "Animation/LocomotionDriver.h"
 #include "Audio/FootstepAudioBridge.h"
 #include "Math/LocomotionMath.h"
@@ -18,6 +19,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <utility>
 
 namespace OSF::Locomotion::Telemetry
 {
@@ -479,25 +481,56 @@ namespace OSF::Locomotion::Telemetry
 #endif
 		}
 
-		struct ModelNodeUpdate
+		// The compose owner's driver. A model already driven above a pose layer only
+		// needs its final stage and the engine update.
+		std::uint64_t DriveOrRelay(RE::BGSModelNode* model, void* parent,
+			void* data, void* output, Compose::ComposeModel compose)
 		{
-			static auto& Original()
-			{
-				static REL::THookVFT hook{ "[Compose] BGSModelNode::Update", kBGSModelNodeVtbl, 2, Modified };
-				return hook;
+			if (const auto layer = Compose::Relay::Take(model)) {
+				return compose(model, parent, data, output, *layer);
 			}
+			return DriveModel(model, parent, data, output, compose);
+		}
 
-			static std::uint64_t Standalone(RE::BGSModelNode* model, void* parent, void* data, void* output,
+		template <auto Modified>
+		auto& ModelNodeUpdate()
+		{
+			static REL::THookVFT hook{ "[Compose] BGSModelNode::Update", kBGSModelNodeVtbl, 2, Modified };
+			return hook;
+		}
+
+		struct StandaloneOwner
+		{
+			static std::uint64_t Next(RE::BGSModelNode* model, void* parent, void* data, void* output,
 				const Compose::FinalLayer* layer)
 			{
 				return g_compose.Compose(model, nullptr, parent, layer, [&] {
-					return Original()(model, parent, data, output);
+					return ModelNodeUpdate<&Modified>()(model, parent, data, output);
 				});
 			}
 
 			static std::uint64_t Modified(RE::BGSModelNode* model, void* parent, void* data, void* output)
 			{
-				return DriveModel(model, parent, data, output, &Standalone);
+				return DriveOrRelay(model, parent, data, output, &Next);
+			}
+		};
+
+		// SFHeels raises COM and adjusts the feet, then calls the previous hook. It
+		// installs after Locomotion and Animation, so the locomotion pose would erase
+		// those edits. Drive the pose above it and let the owner below finish.
+		struct AboveHeels
+		{
+			static std::uint64_t Next(RE::BGSModelNode* model, void* parent, void* data, void* output,
+				const Compose::FinalLayer* layer)
+			{
+				return Compose::Relay::Forward(model, layer, [&] {
+					return ModelNodeUpdate<&Modified>()(model, parent, data, output);
+				});
+			}
+
+			static std::uint64_t Modified(RE::BGSModelNode* model, void* parent, void* data, void* output)
+			{
+				return DriveModel(model, parent, data, output, &Next);
 			}
 		};
 	}
@@ -511,13 +544,13 @@ namespace OSF::Locomotion::Telemetry
 		const auto attach = animation ? reinterpret_cast<Compose::Attach>(
 			REX::W32::GetProcAddress(animation, Compose::kAttach)) : nullptr;
 		if (attach) {
-			if (!attach(&DriveModel)) {
+			if (!attach(&DriveOrRelay)) {
 				REX::ERROR("[Compose] Animation refused shared hook registration");
 				return false;
 			}
 			REX::INFO("[Compose] BGSModelNode::Update owner: Animation (shared)");
 		} else {
-			auto& hook = ModelNodeUpdate::Original();
+			auto& hook = ModelNodeUpdate<&StandaloneOwner::Modified>();
 			if (!hook.Init() || !hook.Enable()) {
 				REX::ERROR("[Compose] Failed to install BGSModelNode::Update hook");
 				return false;
@@ -535,6 +568,28 @@ namespace OSF::Locomotion::Telemetry
 		}
 		g_hookInstalled = true;
 		return true;
+	}
+
+	void Observer::JoinPoseLayers()
+	{
+		static bool settled = false;
+		if (settled || !g_hookInstalled) return;
+		const auto heels = REX::W32::GetModuleHandleW(L"SFHeels.dll");
+		if (heels) {
+			// Wait until SFHeels owns the slot. Hooking earlier would leave it on top again.
+			static const void* checked = nullptr;
+			const void* current = reinterpret_cast<void* const*>(kBGSModelNodeVtbl.address())[2];
+			if (std::exchange(checked, current) == current) return;
+			REX::W32::MEMORY_BASIC_INFORMATION region{};
+			if (!REX::W32::VirtualQuery(current, &region, sizeof(region)) || region.allocationBase != heels) return;
+			auto& hook = ModelNodeUpdate<&AboveHeels::Modified>();
+			if (hook.Init() && hook.Enable()) {
+				REX::INFO("[Compose] Applying locomotion before SFHeels");
+			} else {
+				REX::WARN("[Compose] Could not order the pose before SFHeels. Heel height may be lost while moving.");
+			}
+		}
+		settled = true;
 	}
 
 	bool Observer::IsRecording() noexcept { return CaptureRecorder::IsRecording(); }

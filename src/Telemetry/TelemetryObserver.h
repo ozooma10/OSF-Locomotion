@@ -4,6 +4,9 @@ namespace OSF::Locomotion::Telemetry::Observer
 {
 	[[nodiscard]] bool InstallHook();
 
+	// Moves the pose write above SFHeels once its model hook is in place. Main thread only.
+	void JoinPoseLayers();
+
 	void ToggleRecording();
 	void StopAndFlush(const char* reason);
 	bool IsRecording() noexcept;

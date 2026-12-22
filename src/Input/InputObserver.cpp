@@ -322,6 +322,7 @@ namespace OSF::Locomotion::Input
 			Original()(self, queueHead);
 			Telemetry::ProfilerHost::OnMainThreadFrame();
 			OSF_PERF_SCOPE(Telemetry::PerfStage::kHookInputPerformProcessing);
+			Telemetry::Observer::JoinPoseLayers();
 			Telemetry::Observer::RefreshPlayerModelCache();
 			Movement::Directional::SyncMenuAndCameraState();
 

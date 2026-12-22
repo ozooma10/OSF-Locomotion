@@ -1,4 +1,5 @@
 #include "API/ComposeCallbacks.h"
+#include "API/ComposeRelay.h"
 
 #include <cstdio>
 #include <string>
@@ -59,6 +60,65 @@ namespace
 		order += 'T';
 		return result;
 	}
+
+	// Hook chain with a heel layer installed above the compose owner:
+	// AboveHeels -> Heels -> owner -> engine.
+	std::uint64_t OwnerHook(RE::BGSModelNode* model, void* root, void* data, void* output)
+	{
+		if (const auto layer = Compose::Relay::Take(model)) return ComposeModel(model, root, data, output, *layer);
+		return Drive(model, root, data, output, &ComposeModel);
+	}
+
+	std::uint64_t HeelsHook(RE::BGSModelNode* model, void* root, void* data, void* output)
+	{
+		static_cast<Owner*>(data)->order += 'H';
+		model->rig->local->data[12] += 1.0f;
+		return OwnerHook(model, root, data, output);
+	}
+
+	std::uint64_t AboveHeels(RE::BGSModelNode* model, void* root, void* data, void* output, const Compose::FinalLayer* layer)
+	{
+		return Compose::Relay::Forward(model, layer, [&] { return HeelsHook(model, root, data, output); });
+	}
+
+	void TestHeelLayer(RE::BGSModelNode& model, float* locals, float* world)
+	{
+		RE::BGSModelNode other{ model };
+		for (bool shared : { false, true }) {
+			Owner owner{ {}, {}, shared };
+			// Before Locomotion moves above the layer, its pose is written after the lift.
+			CHECK(HeelsHook(&model, nullptr, &owner, world) == 17);
+			CHECK(owner.order == (shared ? "HLSFINCT" : "HLFINT"));
+
+			// Afterward it is driven once, lifted, then finished by the owner.
+			for (int replay = 0; replay < 2; ++replay) {
+				owner.order.clear();
+				locals[12] = 5;
+				CHECK(Drive(&model, nullptr, &owner, world, &AboveHeels) == 17);
+				CHECK(owner.order == (shared ? "LHSFINCT" : "LHFINT"));
+				CHECK(world[12] == 6.0f);
+				CHECK(!Compose::Relay::Take(&model));
+			}
+
+			// A rejected model still counts as driven, without final callbacks.
+			owner.order.clear();
+			CHECK(AboveHeels(&model, nullptr, &owner, world, nullptr) == 17);
+			CHECK(owner.order == (shared ? "HSNC" : "HN"));
+		}
+
+		// Another model composed inside the chain neither takes nor clears the relay.
+		const Compose::FinalLayer layer{};
+		CHECK(Compose::Relay::Forward(&model, &layer, [&] {
+			CHECK(!Compose::Relay::Take(&other));
+			CHECK(Compose::Relay::Forward(&other, nullptr, [&] {
+				CHECK(!Compose::Relay::Take(&model));
+				return 3ULL;
+			}) == 3);
+			const auto taken = Compose::Relay::Take(&model);
+			CHECK(taken && *taken == &layer);
+			return 4ULL;
+		}) == 4);
+	}
 }
 
 int main()
@@ -106,6 +166,8 @@ int main()
 			CHECK(errors == 2u * (replay + 1));
 		}
 	}
+	TestHeelLayer(model, locals, world);
+
 	// A post-only subscriber must get a closing callback even on rig replacement.
 	Compose::Callbacks callbacks;
 	int closed{};
