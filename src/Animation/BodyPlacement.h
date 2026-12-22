@@ -37,6 +37,11 @@ namespace OSF::Locomotion::Animation
 		static constexpr float kMaxAirborneBodyLiftM = 0.40f;
 		static constexpr float kMaxSpineLiftM = 0.35f;
 		static constexpr float kBodyLiftSmoothingSec = 0.06f;
+		// Crouched travel leans the torso about 60 degrees, which puts the chest behind the neck and
+		// out of view. Standing travel stays under this limit.
+		static constexpr float kMaxLeanRad = 0.35f;
+		static constexpr float kMaxStraightenRad = 0.90f;
+		static constexpr float kLeanSmoothingSec = 0.05f;
 
 		struct Vec3
 		{
@@ -64,6 +69,30 @@ namespace OSF::Locomotion::Animation
 			m_neck.y += (view.y - m_neck.y) * planar;
 			m_neck.z += (view.z - m_neck.z) * (m_ready ? Blend(deltaTime, kNeckHeightSmoothingSec) : 1.0f);
 			m_ready = true;
+		}
+
+		// spineToNeck is as composed, so it already includes the straightening applied to that compose.
+		void ObserveLean(const Vec3& spineToNeck, float appliedRad, float yawRad, float deltaTime) noexcept
+		{
+			const auto  view = ToView(spineToNeck, yawRad);
+			const float lean = std::atan2(view.y, view.z) + appliedRad;
+			if (std::isfinite(lean)) m_lean += (lean - m_lean) * Blend(deltaTime, kLeanSmoothingSec);
+		}
+
+		[[nodiscard]] float StraightenRad() const noexcept
+		{
+			return std::clamp(m_lean - kMaxLeanRad, 0.0f, kMaxStraightenRad);
+		}
+
+		// Turns a world vector backwards about the view's right axis.
+		[[nodiscard]] static Vec3 PitchBack(const Vec3& world, float yawRad, float angleRad) noexcept
+		{
+			const float s = std::sin(yawRad);
+			const float c = std::cos(yawRad);
+			const auto  view = ToView(world, yawRad);
+			const float forward = view.y * std::cos(angleRad) - view.z * std::sin(angleRad);
+			const float up = view.y * std::sin(angleRad) + view.z * std::cos(angleRad);
+			return { forward * s + view.x * c, forward * c - view.x * s, up };
 		}
 
 		[[nodiscard]] Offset Place(const Vec3& eye, float yawRad, bool airborne, float deltaTime) noexcept
@@ -103,6 +132,7 @@ namespace OSF::Locomotion::Animation
 
 		Vec3  m_neck{};  // View frame.
 		float m_bodyLift = 0.0f;
+		float m_lean = 0.0f;
 		bool  m_ready = false;
 	};
 }

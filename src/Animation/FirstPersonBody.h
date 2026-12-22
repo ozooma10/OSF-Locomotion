@@ -39,13 +39,16 @@ namespace OSF::Locomotion::Animation::FirstPersonBody
 
 		void Set(float& slot, float value) noexcept;
 		void Move(std::uint16_t bone, const BodyPlacement::Vec3& offset) noexcept;
+		void PitchBack(std::uint16_t bone, float yawRad, float angleRad) noexcept;
+		[[nodiscard]] const float* ParentWorld(std::uint16_t bone) const noexcept;
 
 		RE::BGSModelNode*     m_model = nullptr;  // Null when nothing was edited.
 		const float*          m_root = nullptr;
 		float*                m_locals = nullptr;
-		std::array<Edit, 11>  m_edits{};  // Head, arm and weapon scales, then two bone positions.
+		std::array<Edit, 20>  m_edits{};  // Head, arm and weapon scales, two bone positions, one rotation.
 		std::size_t           m_editCount = 0;
 		BodyPlacement::Offset m_offset{};
+		float                 m_straightenRad = 0.0f;
 		float                 m_deltaTime = 0.0f;
 		bool                  m_hidArms = false;
 	};

@@ -2770,6 +2770,24 @@ namespace
 			Check(worst < 0.09f && bodyLift <= BodyPlacement::kMaxGroundedBodyLiftM + 1e-4f,
 				"A starting dip stays under the camera without lifting the feet far");
 		}
+		{
+			// A 57 degree crouched lean settles at the limit without oscillating. Upright poses are left alone.
+			constexpr float yaw = 1.2f;
+			const auto leaning = [](float rad) {
+				return Vec3{ 0.4f * std::sin(rad) * std::sin(yaw), 0.4f * std::sin(rad) * std::cos(yaw), 0.4f * std::cos(rad) };
+			};
+			BodyPlacement placement;
+			for (int i = 0; i < 60; ++i) {
+				const float applied = placement.StraightenRad();
+				placement.ObserveLean(BodyPlacement::PitchBack(leaning(1.0f), yaw, applied), applied, yaw, dt);
+			}
+			const auto view = BodyPlacement::ToView(BodyPlacement::PitchBack(leaning(1.0f), yaw, placement.StraightenRad()), yaw);
+			Check(Near(std::atan2(view.y, view.z), BodyPlacement::kMaxLeanRad, 1e-3f) && Near(view.x, 0.0f, 1e-4f),
+				"A crouched lean is straightened to the limit");
+			BodyPlacement upright;
+			for (int i = 0; i < 60; ++i) upright.ObserveLean(leaning(0.30f), 0.0f, yaw, dt);
+			Check(upright.StraightenRad() == 0.0f, "Standing travel keeps its lean");
+		}
 		BodyPlacement far;
 		far.ObserveNeck({}, 0.0f, dt);
 		const auto clamped = far.Place({ 5.0f, 0.0f, 3.0f }, 0.0f, false, dt);

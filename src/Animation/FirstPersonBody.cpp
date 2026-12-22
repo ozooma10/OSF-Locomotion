@@ -172,6 +172,8 @@ namespace OSF::Locomotion::Animation::FirstPersonBody
 		m_offset = g_placement.Place(g_view.eye, g_view.yaw, g_airborne.load(), m_deltaTime);
 		Move(g_bones.com, m_offset.body);
 		Move(g_bones.spine, { .z = m_offset.spineLift });
+		m_straightenRad = g_placement.StraightenRad();
+		if (m_straightenRad > 0.0f) PitchBack(g_bones.spine, g_view.yaw, m_straightenRad);
 	}
 
 	void ComposeEdits::Set(float& slot, float value) noexcept
@@ -179,19 +181,40 @@ namespace OSF::Locomotion::Animation::FirstPersonBody
 		m_edits[m_editCount++] = { &slot, std::exchange(slot, value) };
 	}
 
-	// Expresses a world offset in the bone's parent space. The parent's world transform is from the
-	// previous compose, one frame of turn behind at most.
-	void ComposeEdits::Move(std::uint16_t bone, const BodyPlacement::Vec3& offset) noexcept
+	// From the previous compose, one frame of turn behind at most.
+	const float* ComposeEdits::ParentWorld(std::uint16_t bone) const noexcept
 	{
 		const auto* rig = m_model->rig;
-		const std::uint16_t parentBone = rig->parents ? rig->parents[bone] : kNoBone;
-		const float* parent = parentBone < m_model->rigBoneCount
-			? Slot(reinterpret_cast<float*>(rig->world->data), parentBone) : m_root;
+		const std::uint16_t parent = rig->parents ? rig->parents[bone] : kNoBone;
+		return parent < m_model->rigBoneCount ? Slot(reinterpret_cast<float*>(rig->world->data), parent) : m_root;
+	}
+
+	void ComposeEdits::Move(std::uint16_t bone, const BodyPlacement::Vec3& offset) noexcept
+	{
+		const float* parent = ParentWorld(bone);
 		const float scale = std::abs(parent[15]) > 1e-3f ? parent[15] : 1.0f;
 		float* local = Slot(m_locals, bone);
 		for (std::size_t axis = 0; axis < 3; ++axis) {
 			const float* row = parent + axis * 4u;
 			Set(local[12 + axis], local[12 + axis] + (offset.x * row[0] + offset.y * row[1] + offset.z * row[2]) / scale);
+		}
+	}
+
+	void ComposeEdits::PitchBack(std::uint16_t bone, float yawRad, float angleRad) noexcept
+	{
+		// Rotation rows are the bone's axes in its parent's frame.
+		const float* parent = ParentWorld(bone);
+		float* local = Slot(m_locals, bone);
+		for (std::size_t axis = 0; axis < 3; ++axis) {
+			float* row = local + axis * 4u;
+			const auto turned = BodyPlacement::PitchBack({
+				row[0] * parent[0] + row[1] * parent[4] + row[2] * parent[8],
+				row[0] * parent[1] + row[1] * parent[5] + row[2] * parent[9],
+				row[0] * parent[2] + row[1] * parent[6] + row[2] * parent[10] }, yawRad, angleRad);
+			for (std::size_t i = 0; i < 3; ++i) {
+				const float* parentRow = parent + i * 4u;
+				Set(row[i], turned.x * parentRow[0] + turned.y * parentRow[1] + turned.z * parentRow[2]);
+			}
 		}
 	}
 
@@ -212,15 +235,17 @@ namespace OSF::Locomotion::Animation::FirstPersonBody
 		const BodyPlacement::Vec3 placed{ neck[12] - m_root[12], neck[13] - m_root[13], neck[14] - m_root[14] };
 		const auto& body = m_offset.body;
 		g_placement.ObserveNeck({ placed.x - body.x, placed.y - body.y, placed.z - body.z - m_offset.spineLift }, g_view.yaw, m_deltaTime);
+		const float* spine = Slot(reinterpret_cast<float*>(rig->world->data), g_bones.spine);
+		g_placement.ObserveLean({ neck[12] - spine[12], neck[13] - spine[13], neck[14] - spine[14] }, m_straightenRad, g_view.yaw, m_deltaTime);
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 		if (const auto nowNs = Math::NowSteadyNs(); nowNs - g_lastReportNs > 100'000'000ull) {
 			g_lastReportNs = nowNs;
 			const auto eye = BodyPlacement::ToView(g_view.eye, g_view.yaw);
 			const auto at = BodyPlacement::ToView(placed, g_view.yaw);
 			// The live runner scores this line.
-			REX::INFO("[FirstPersonBody] behind={:.3f} right={:.3f} below={:.3f} bodyLift={:.3f} spineLift={:.3f} "
+			REX::INFO("[FirstPersonBody] behind={:.3f} right={:.3f} below={:.3f} bodyLift={:.3f} spineLift={:.3f} straighten={:.3f} "
 				"eye=({:.3f}, {:.3f}, {:.3f}) root=({:.2f}, {:.2f}, {:.2f}) air={} arms={}",
-				eye.y - at.y, at.x - eye.x, eye.z - at.z, body.z, m_offset.spineLift, eye.x, eye.y, eye.z,
+				eye.y - at.y, at.x - eye.x, eye.z - at.z, body.z, m_offset.spineLift, m_straightenRad, eye.x, eye.y, eye.z,
 				m_root[12], m_root[13], m_root[14], g_airborne.load(), m_hidArms ? "hidden" : "shown");
 		}
 #endif
