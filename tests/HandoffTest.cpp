@@ -257,6 +257,8 @@ namespace
 	{
 		constexpr int kMinFrames = 200'000;
 		constexpr int kMaxFrames = 16'000'000;
+		// One fixed time, so a stalled thread cannot expire root motion and look like a mixed frame.
+		const auto now = AnimationHandoff::Clock::now();
 		AnimationHandoff animation;
 		std::atomic_bool done{ false };
 		std::atomic_int torn{ 0 };
@@ -264,7 +266,7 @@ namespace
 		std::thread reader{ [&] {
 			float last = 0.0f;
 			while (!done) {
-				const auto frame = animation.Read();
+				const auto frame = animation.Read(now);
 				const float n = frame.capsuleVelX;
 				if (n == 0.0f) continue;
 				const bool even = static_cast<int>(n) % 2 == 0;
@@ -283,7 +285,7 @@ namespace
 				.capsuleVelX = n,
 				.capsuleVelY = -n,
 				.rootMotion = { .mode = even ? RootMotionMode::kTurn180 : RootMotionMode::kNone },
-			});
+			}, now);
 		}
 		done = true;
 		reader.join();
