@@ -266,7 +266,7 @@ namespace OSF::Locomotion::Movement
 			float pivotBrakeSec = 0.0f;
 		};
 
-		// Loop-invariant exponential factors for fixed-dt rollouts (eliminates ~240 exp() calls per rollout).
+		// Loop-invariant exponential & trig factors for fixed-dt rollouts (eliminates ~240 exp/trig calls per rollout).
 		struct StepExpFactors
 		{
 			float dt = 0.0f;
@@ -274,40 +274,118 @@ namespace OSF::Locomotion::Movement
 			float latExpNormal = 0.0f;
 			float latExpSprint = 0.0f;
 			float latExpCurve = 0.0f;
+			float latExpNormalTurn = 0.0f;
+			float latExpSprintTurn = 0.0f;
+			float latExpCurveTurn = 0.0f;
 			float yawAlphaCurve = 1.0f;
+			float yawAlphaCurveTurn = 1.0f;
 			float accExp = 0.0f;
+			float accExpResp = 0.0f;
+			float accExpTurn = 0.0f;
+			float accExpSprintTurn = 0.0f;
 			float accSmoothAlpha = 1.0f;
 			float launchAlpha = 1.0f;
+			float launchAlphaResp = 1.0f;
 			float yawSmoothAlpha = 1.0f;
+			float yawSmoothAlphaTurn = 1.0f;
+			float yawSmoothAlphaSprintTurn = 1.0f;
+			float responseTurn = 1.0f;
+			float responseSprintTurn = 1.0f;
+			float responseAccel = 1.0f;
+			float inputMag = 0.0f;
+			float inputLocalYaw = 0.0f;
+			float fixedDesYaw = 0.0f;
+			float fixedDesSin = 0.0f;
+			float fixedDesCos = 1.0f;
+			bool  crouchMode = false;
+			bool  hasInputTrig = false;
+			bool  hasFixedDesTrig = false;
 			bool  valid = false;
 
-			[[nodiscard]] static StepExpFactors Make(float deltaTime, const Config& cfg) noexcept
+			[[nodiscard]] static StepExpFactors Make(
+				float         deltaTime,
+				const Config& cfg,
+				bool          crouch = false,
+				bool          withInput = false,
+				float         moveX = 0.0f,
+				float         moveY = 0.0f,
+				bool          fixedCam = false,
+				float         camYawRad = 0.0f) noexcept
 			{
 				StepExpFactors f{};
 				f.dt = std::clamp(deltaTime, 0.0f, 0.1f);
 				if (f.dt <= 1e-5f) {
 					return f;
 				}
+				f.crouchMode = crouch;
+				const auto resp = crouch ? Response{} : cfg.response;
+				f.responseTurn = resp.turn;
+				f.responseSprintTurn = resp.sprintTurn;
+				f.responseAccel = resp.acceleration;
 				f.dirAlpha = (cfg.inputDirHalfLifeSec > 1e-4f)
 					? Math::ExpAlpha(f.dt, cfg.inputDirHalfLifeSec, 1e-4f)
 					: 1.0f;
 				f.latExpNormal = 1.0f - std::exp(-cfg.lateralFrictionRate * f.dt);
 				f.latExpSprint = 1.0f - std::exp(-cfg.sprintLateralFrictionRate * f.dt);
+				f.latExpNormalTurn = (resp.turn == 1.0f)
+					? f.latExpNormal
+					: (1.0f - std::exp(-cfg.lateralFrictionRate * resp.turn * f.dt));
+				f.latExpSprintTurn = (resp.sprintTurn == 1.0f)
+					? f.latExpSprint
+					: (1.0f - std::exp(-cfg.sprintLateralFrictionRate * resp.sprintTurn * f.dt));
 				if (const auto& curve = cfg.jogCurve) {
 					f.latExpCurve = 1.0f - std::exp(-curve->lateralFrictionRate * f.dt);
+					f.latExpCurveTurn = (resp.turn == 1.0f)
+						? f.latExpCurve
+						: (1.0f - std::exp(-curve->lateralFrictionRate * resp.turn * f.dt));
 					if (curve->yawSmoothHalfLifeSec > 1e-4f) {
 						f.yawAlphaCurve = Math::ExpAlpha(f.dt, curve->yawSmoothHalfLifeSec, 1e-4f);
+						f.yawAlphaCurveTurn = (resp.turn == 1.0f)
+							? f.yawAlphaCurve
+							: Math::ExpAlpha(f.dt, curve->yawSmoothHalfLifeSec / resp.turn, 1e-4f);
 					}
 				}
 				f.accExp = 1.0f - std::exp(-cfg.accelRate * f.dt);
-				if (cfg.straightLaunch)
+				f.accExpResp = (resp.acceleration == 1.0f)
+					? f.accExp
+					: (1.0f - std::exp(-cfg.accelRate * resp.acceleration * f.dt));
+				f.accExpTurn = (resp.turn == 1.0f)
+					? f.accExp
+					: (1.0f - std::exp(-cfg.accelRate * resp.turn * f.dt));
+				f.accExpSprintTurn = (resp.sprintTurn == 1.0f)
+					? f.accExp
+					: (resp.sprintTurn == resp.turn ? f.accExpTurn : (1.0f - std::exp(-cfg.accelRate * resp.sprintTurn * f.dt)));
+				if (cfg.straightLaunch) {
 					f.launchAlpha = Math::ExpAlpha(f.dt, cfg.straightLaunch->halfLifeSec, 1e-4f);
+					f.launchAlphaResp = (resp.acceleration == 1.0f)
+						? f.launchAlpha
+						: Math::ExpAlpha(f.dt, cfg.straightLaunch->halfLifeSec / resp.acceleration, 1e-4f);
+				}
 				f.accSmoothAlpha = (cfg.accelSmoothHalfLifeSec > 1e-4f)
 					? Math::ExpAlpha(f.dt, cfg.accelSmoothHalfLifeSec, 1e-4f)
 					: 1.0f;
-				f.yawSmoothAlpha = (cfg.yawSmoothHalfLifeSec > 1e-4f)
-					? Math::ExpAlpha(f.dt, cfg.yawSmoothHalfLifeSec, 1e-4f)
-					: 1.0f;
+				if (cfg.yawSmoothHalfLifeSec > 1e-4f) {
+					f.yawSmoothAlpha = Math::ExpAlpha(f.dt, cfg.yawSmoothHalfLifeSec, 1e-4f);
+					f.yawSmoothAlphaTurn = (resp.turn == 1.0f)
+						? f.yawSmoothAlpha
+						: Math::ExpAlpha(f.dt, cfg.yawSmoothHalfLifeSec / resp.turn, 1e-4f);
+					f.yawSmoothAlphaSprintTurn = (resp.sprintTurn == 1.0f)
+						? f.yawSmoothAlpha
+						: (resp.sprintTurn == resp.turn
+							? f.yawSmoothAlphaTurn
+							: Math::ExpAlpha(f.dt, cfg.yawSmoothHalfLifeSec / resp.sprintTurn, 1e-4f));
+				}
+				if (withInput) {
+					f.inputMag = std::min(1.0f, FastHypot2D(moveX, moveY));
+					f.inputLocalYaw = HasActiveMoveInput(f.inputMag) ? std::atan2(moveX, moveY) : 0.0f;
+					f.hasInputTrig = true;
+					if (fixedCam && HasActiveMoveInput(f.inputMag)) {
+						f.fixedDesYaw = Wrap2Pi(camYawRad + f.inputLocalYaw);
+						f.fixedDesSin = std::sin(f.fixedDesYaw);
+						f.fixedDesCos = std::cos(f.fixedDesYaw);
+						f.hasFixedDesTrig = true;
+					}
+				}
 				f.valid = true;
 				return f;
 			}
@@ -512,14 +590,17 @@ namespace OSF::Locomotion::Movement
 		{
 			StepOutput out{};
 			const float dt = std::clamp(deltaTime, 0.0f, 0.1f);
-			const float inputMag = std::min(1.0f, FastHypot2D(moveX, moveY));
+			const bool usePreExp = (preExp != nullptr) && preExp->valid && (std::abs(preExp->dt - dt) < 1e-5f) &&
+			                       (preExp->crouchMode == crouchMode);
+			const float inputMag = (preExp != nullptr && preExp->hasInputTrig)
+				? preExp->inputMag
+				: std::min(1.0f, FastHypot2D(moveX, moveY));
 			// A zero target with input means the engine denied the move. A release still brakes.
 			const bool zeroTarget = targetSpeedOverrideMps >= 0.0f && targetSpeedOverrideMps <= 0.01f;
 			if ((zeroTarget && HasActiveMoveInput(inputMag)) || speedScale <= 0.01f) {
 				Reset();
 				return out;
 			}
-			const bool usePreExp = (preExp != nullptr) && preExp->valid && (std::abs(preExp->dt - dt) < 1e-5f);
 			const auto response = crouchMode ? Response{} : cfg.response;
 			const float brakeRate = 1.0f / response.stopDistance;
 			const float speedBefore = FastHypot2D(m_vx, m_vy);
@@ -640,7 +721,9 @@ namespace OSF::Locomotion::Movement
 			// Desired world direction & target gait speed.
 			// Optional subtle keyboard WASD slew softens binary 45/90-deg key jumps
 			// into analog-like arcs while bypassing standstill launches and >115-deg 180-reversals for 0ms snap.
-			const float rawDesiredYaw = Wrap2Pi(camWorldYawRad + std::atan2(moveX, moveY));
+			const float rawDesiredYaw = (preExp != nullptr && preExp->hasFixedDesTrig)
+				? preExp->fixedDesYaw
+				: Wrap2Pi(camWorldYawRad + ((preExp != nullptr && preExp->hasInputTrig) ? preExp->inputLocalYaw : std::atan2(moveX, moveY)));
 			const float desiredStep = WrapPi(rawDesiredYaw - m_previousDesiredYaw);
 			const bool freshReverse = cfg.resolveReversalSide && m_hasSmoothedDir &&
 				!sprintHeld && !crouchMode && rm.mode == RootMotionMode::kNone &&
@@ -686,8 +769,9 @@ namespace OSF::Locomotion::Movement
 				m_smoothedDirYaw = desiredWorldYaw;
 				m_hasSmoothedDir = true;
 			}
-			const float desX = std::sin(desiredWorldYaw);
-			const float desY = std::cos(desiredWorldYaw);
+			const bool useFixedDesSinCos = (preExp != nullptr && preExp->hasFixedDesTrig && desiredWorldYaw == preExp->fixedDesYaw);
+			const float desX = useFixedDesSinCos ? preExp->fixedDesSin : std::sin(desiredWorldYaw);
+			const float desY = useFixedDesSinCos ? preExp->fixedDesCos : std::cos(desiredWorldYaw);
 			const float maxGaitSpeed = (crouchMode
 				? (walkMode ? cfg.crouchWalkSpeedMps : cfg.crouchSpeedMps)
 				: (sprintHeld
@@ -809,10 +893,17 @@ namespace OSF::Locomotion::Movement
 					: cfg.maxLateralDecelMps2);
 				const float latRate = landHoldActive ? 14.0f : ((rmTurnCoupled && !rm.postApex) ? 11.5f : baseLatRate * steering);
 				const float latMaxDecel = landHoldActive ? 22.0f : ((rmTurnCoupled && !rm.postApex) ? 20.0f : baseLatMax * steering);
-				const bool usePreLat = usePreExp && steering == 1.0f && !landHoldActive && !(rmTurnCoupled && !rm.postApex);
-				const float latExp = usePreLat
-					? (curve ? preExp->latExpCurve : (useSprintLat ? preExp->latExpSprint : preExp->latExpNormal))
-					: (1.0f - std::exp(-latRate * dt));
+				const bool canUsePreLat = usePreExp && !landHoldActive && !(rmTurnCoupled && !rm.postApex);
+				float latExp = 0.0f;
+				if (canUsePreLat && steering == 1.0f) {
+					latExp = curve ? preExp->latExpCurve : (useSprintLat ? preExp->latExpSprint : preExp->latExpNormal);
+				} else if (canUsePreLat && !useSprintLat && steering == preExp->responseTurn) {
+					latExp = curve ? preExp->latExpCurveTurn : preExp->latExpNormalTurn;
+				} else if (canUsePreLat && useSprintLat && steering == preExp->responseSprintTurn) {
+					latExp = preExp->latExpSprintTurn;
+				} else {
+					latExp = 1.0f - std::exp(-latRate * dt);
+				}
 				const float expDrop = vLatMag * latExp;
 				const float maxDrop = latMaxDecel * dt;
 				const float newLat = std::max(0.0f, vLatMag - std::min(expDrop, maxDrop));
@@ -906,7 +997,18 @@ namespace OSF::Locomotion::Movement
 				vFwd = std::min(0.0f, vFwd + brakeDecel * dt);
 			} else if (vFwd < targetSpeed) {
 				const float gain = m_inReversalPivot ? 1.0f : (vLatMag > 0.5f ? steering : response.acceleration);
-				const float accExp = usePreExp && gain == 1.0f ? preExp->accExp : (1.0f - std::exp(-cfg.accelRate * gain * dt));
+				float accExp = 0.0f;
+				if (usePreExp && gain == 1.0f) {
+					accExp = preExp->accExp;
+				} else if (usePreExp && gain == preExp->responseAccel) {
+					accExp = preExp->accExpResp;
+				} else if (usePreExp && gain == preExp->responseTurn) {
+					accExp = preExp->accExpTurn;
+				} else if (usePreExp && gain == preExp->responseSprintTurn) {
+					accExp = preExp->accExpSprintTurn;
+				} else {
+					accExp = 1.0f - std::exp(-cfg.accelRate * gain * dt);
+				}
 				float rawDv = (targetSpeed - vFwd) * accExp;
 				float maxAccel = cfg.maxStartAccelMps2 * accelScale;
 				if (m_inReversalPivot || vLatMag > 0.5f) {
@@ -952,8 +1054,8 @@ namespace OSF::Locomotion::Movement
 				// steps at keyboard start edges, gait changes, and curve transitions while preserving zero-drift 180s.
 				const float rawAx = (nextVx - m_vx) / dt;
 				const float rawAy = (nextVy - m_vy) / dt;
-				const float accAlpha = usePreExp && (!launch || response.acceleration == 1.0f)
-					? (launch ? preExp->launchAlpha : preExp->accSmoothAlpha)
+				const float accAlpha = usePreExp
+					? (launch ? preExp->launchAlphaResp : preExp->accSmoothAlpha)
 					: Math::ExpAlpha(dt, launch ? launch->halfLifeSec / response.acceleration : cfg.accelSmoothHalfLifeSec, 1e-4f);
 				if (restarting && (launch || !cfg.straightLaunch)) {
 					// Keep current velocity, but don't integrate the previous
@@ -980,12 +1082,17 @@ namespace OSF::Locomotion::Movement
 			const bool steerSprint = cfg.smoothCamera && !crouchMode && !walkMode &&
 				(sprintHeld || rm.SteeredTurn());
 			if (!m_inReversalPivot && speedAfter > 1.2f && (vFwd > 0.1f || steerSprint)) {
-				const float velYaw = Wrap2Pi(std::atan2(m_vx, m_vy));
-				const float velToDes = WrapPi(desiredWorldYaw - velYaw);
-				// Follow actual velocity arc cleanly like UE 5.8 bOrientRotationToMovement (default 75% actual
-				// velocity + 25% desired anticipation; raised on Snappy for immediate input-aligned facing).
-				const float desBias = std::clamp(cfg.aimDesiredBias, 0.0f, 1.0f);
-				aimWorldYaw = Wrap2Pi(velYaw + velToDes * desBias);
+				// Skip atan2 when velocity is already collinear with desiredWorldYaw (straight cruise).
+				const float crossVelDes = m_vx * desY - m_vy * desX;
+				const float dotVelDes = m_vx * desX + m_vy * desY;
+				if (std::abs(crossVelDes) > 1e-5f * speedAfter || dotVelDes <= 0.0f) {
+					const float velYaw = Wrap2Pi(std::atan2(m_vx, m_vy));
+					const float velToDes = WrapPi(desiredWorldYaw - velYaw);
+					// Follow actual velocity arc cleanly like UE 5.8 bOrientRotationToMovement (default 75% actual
+					// velocity + 25% desired anticipation; raised on Snappy for immediate input-aligned facing).
+					const float desBias = std::clamp(cfg.aimDesiredBias, 0.0f, 1.0f);
+					aimWorldYaw = Wrap2Pi(velYaw + velToDes * desBias);
+				}
 			}
 
 			if (!m_inReversalPivot && m_camera.facingLag != 0.0f) {
@@ -1084,9 +1191,16 @@ namespace OSF::Locomotion::Movement
 			if (!useRmYaw && yawHalfLife > 1e-4f) {
 				// C1 angular acceleration inertia (UE 5.8 Smooth feel): prevents 1-frame 0 -> 355 deg/s
 				// snaps on keyboard WASD edges while clamping arrival so heading never overshoots.
-				const float yawAlpha = usePreExp && steering == 1.0f
-					? (curve ? preExp->yawAlphaCurve : preExp->yawSmoothAlpha)
-					: Math::ExpAlpha(dt, yawHalfLife, 1e-4f);
+				float yawAlpha = 1.0f;
+				if (usePreExp && steering == 1.0f) {
+					yawAlpha = curve ? preExp->yawAlphaCurve : preExp->yawSmoothAlpha;
+				} else if (usePreExp && steering == preExp->responseTurn) {
+					yawAlpha = curve ? preExp->yawAlphaCurveTurn : preExp->yawSmoothAlphaTurn;
+				} else if (usePreExp && !curve && steering == preExp->responseSprintTurn) {
+					yawAlpha = preExp->yawSmoothAlphaSprintTurn;
+				} else {
+					yawAlpha = Math::ExpAlpha(dt, yawHalfLife, 1e-4f);
+				}
 				m_smoothedYawVel += (rawYawVel - m_smoothedYawVel) * yawAlpha;
 				if (absAimErr < 0.20f) {
 					const float maxArrive = absAimErr / std::max(dt, 0.016f);
@@ -1294,6 +1408,43 @@ namespace OSF::Locomotion::Movement
 		[[nodiscard]] float VelY() const noexcept { return m_vy; }
 		[[nodiscard]] float Speed() const noexcept { return FastHypot2D(m_vx, m_vy); }
 		[[nodiscard]] float CommittedTurnSign() const noexcept { return m_inReversalPivot ? m_turnSign : 0.0f; }
+
+		// True when a zero-input rollout has reached complete rest and will remain motionless.
+		[[nodiscard]] bool IsStoppedSteady() const noexcept
+		{
+			return m_vx == 0.0f && m_vy == 0.0f && m_brake.tau == 0.0f;
+		}
+
+		// True when a fixed-direction rollout has converged to constant-velocity, aligned straight cruise
+		// so remaining trajectory samples can be extrapolated analytically with zero substeps.
+		[[nodiscard]] bool IsCruiseSteady(
+			float         fixedDesYaw,
+			float         fixedDesSin,
+			float         fixedDesCos,
+			float         headingRad,
+			float         targetSpeedMps) const noexcept
+		{
+			if (!m_hasSmoothedDir || m_inReversalPivot || m_launching || m_jogCurveActive ||
+			    m_brake.tau != 0.0f || targetSpeedMps <= 0.01f) {
+				return false;
+			}
+			if (std::abs(m_camera.travelLag) > 1e-6f || std::abs(m_camera.facingLag) > 1e-6f) {
+				return false;
+			}
+			if (std::abs(WrapPi(fixedDesYaw - m_previousDesiredYaw)) > 1e-5f ||
+			    std::abs(WrapPi(fixedDesYaw - m_smoothedDirYaw)) > 1e-5f ||
+			    std::abs(WrapPi(fixedDesYaw - headingRad)) >= 0.005f) {
+				return false;
+			}
+			if (std::abs(m_smoothedYawVel) > 1e-4f || std::abs(m_prevYawVel) > 1e-4f ||
+			    std::abs(m_smoothedAccelX) > 1e-4f || std::abs(m_smoothedAccelY) > 1e-4f) {
+				return false;
+			}
+			const float vFwd = m_vx * fixedDesSin + m_vy * fixedDesCos;
+			const float vLatX = m_vx - fixedDesSin * vFwd;
+			const float vLatY = m_vy - fixedDesCos * vFwd;
+			return (vLatX * vLatX + vLatY * vLatY) < 1e-8f && std::abs(vFwd - targetSpeedMps) < 1e-4f;
+		}
 
 	private:
 		void ClearTransientMotion() noexcept

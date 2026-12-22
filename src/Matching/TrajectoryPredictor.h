@@ -749,43 +749,81 @@ namespace OSF::Locomotion::Matching
 			if (!p.effSprint && std::abs(p.moverState.camera.travelLag) < 1e-5f &&
 			    std::abs(p.moverState.camera.facingLag) < 1e-5f)
 				moverCfg.smoothCamera = false;
+			const bool  extrapCurve = p.isMoving && !p.reversingNow && (std::abs(p.extrapSteerRateCw) > 0.12f);
+			const float simMoveX = p.isMoving ? p.moveX : 0.0f;
+			const float simMoveY = p.isMoving ? p.moveY : 0.0f;
 			const Movement::SmoothMover::StepExpFactors preExp =
-				Movement::SmoothMover::StepExpFactors::Make(kStep, moverCfg);
+				Movement::SmoothMover::StepExpFactors::Make(
+					kStep, moverCfg, p.isCrouching, /*withInput=*/true, simMoveX, simMoveY,
+					/*fixedCam=*/!extrapCurve, p.camYawRad);
 
 			Movement::SmoothMover sim;
 			sim.RestorePredictionState(m_velX, m_velY, p.moverState);
 
-			const bool  extrapCurve = p.isMoving && !p.reversingNow && (std::abs(p.extrapSteerRateCw) > 0.12f);
 			const float steerDecayStep = extrapCurve ? Math::ExpDecay(kStep, p.steerHalfLifeSec) : 1.0f;
 			float       curSteerRate = extrapCurve ? p.extrapSteerRateCw : 0.0f;
+
+			// Target steady speed for analytical fast-forward on fixed-heading straight cruise.
+			float steadyTargetSpeed = 0.0f;
+			if (preExp.hasFixedDesTrig && p.speedScale > 0.01f) {
+				const float effScale = std::isfinite(p.speedScale) ? std::clamp(p.speedScale, 0.0f, 2.25f) : 1.0f;
+				const float maxGaitSpeed = (p.isCrouching
+					? (p.walkMode ? moverCfg.crouchWalkSpeedMps : moverCfg.crouchSpeedMps)
+					: (p.effSprint
+						? moverCfg.sprintSpeedMps
+						: (p.walkMode ? moverCfg.walkSpeedMps : moverCfg.jogSpeedMps))) * effScale;
+				steadyTargetSpeed = (p.desiredPhysSpeedMps >= 0.0f && std::isfinite(p.desiredPhysSpeedMps))
+					? std::clamp(p.desiredPhysSpeedMps, 0.0f, std::max(16.0f, moverCfg.sprintSpeedMps * 2.25f))
+					: (maxGaitSpeed * preExp.inputMag);
+			}
 
 			float simX = 0.0f;
 			float simY = 0.0f;
 			float simHeading = p.headingRad;
 			float simCamYaw = p.camYawRad;
-			const float simMoveX = p.isMoving ? p.moveX : 0.0f;
-			const float simMoveY = p.isMoving ? p.moveY : 0.0f;
+			bool  steadyFastForward = false;
 
 			float simT = 0.0f;
 			for (std::uint32_t s = 1; s < kMmdbTrajSamples; ++s) {
 				const float targetT = kTrajOffsetsSec[s];
-				while (simT + 1e-4f < targetT) {
-					const float dt = std::min(kStep, targetT - simT);
-					if (extrapCurve) {
-						simCamYaw = Math::Wrap2Pi(simCamYaw + curSteerRate * dt);
-						curSteerRate *= steerDecayStep;
+				if (steadyFastForward) {
+					const float rem = targetT - simT;
+					simX += sim.VelX() * rem;
+					simY += sim.VelY() * rem;
+					simT = targetT;
+				} else {
+					while (simT + 1e-4f < targetT) {
+						if (!p.isMoving && sim.IsStoppedSteady()) {
+							steadyFastForward = true;
+							simT = targetT;
+							break;
+						}
+						if (preExp.hasFixedDesTrig &&
+						    sim.IsCruiseSteady(preExp.fixedDesYaw, preExp.fixedDesSin, preExp.fixedDesCos, simHeading, steadyTargetSpeed)) {
+							steadyFastForward = true;
+							const float rem = targetT - simT;
+							simX += sim.VelX() * rem;
+							simY += sim.VelY() * rem;
+							simT = targetT;
+							break;
+						}
+						const float dt = std::min(kStep, targetT - simT);
+						if (extrapCurve) {
+							simCamYaw = Math::Wrap2Pi(simCamYaw + curSteerRate * dt);
+							curSteerRate *= steerDecayStep;
+						}
+						const auto stepOut = sim.StepPrecomputed(
+							simMoveX, simMoveY,
+							p.effSprint, p.walkMode,
+							simCamYaw, simHeading,
+							dt, &preExp, moverCfg,
+							p.isCrouching, {},
+							p.speedScale, p.desiredPhysSpeedMps);
+						simX += stepOut.velX * dt;
+						simY += stepOut.velY * dt;
+						simHeading = Math::Wrap2Pi(simHeading + stepOut.yawVelRadS * dt);
+						simT += dt;
 					}
-					const auto stepOut = sim.StepPrecomputed(
-						simMoveX, simMoveY,
-						p.effSprint, p.walkMode,
-						simCamYaw, simHeading,
-						dt, &preExp, moverCfg,
-						p.isCrouching, {},
-						p.speedScale, p.desiredPhysSpeedMps);
-					simX += stepOut.velX * dt;
-					simY += stepOut.velY * dt;
-					simHeading = Math::Wrap2Pi(simHeading + stepOut.yawVelRadS * dt);
-					simT += dt;
 				}
 				Math::WorldDeltaToActorLocal(
 					simX * p.mocapScale, simY * p.mocapScale,
@@ -1109,56 +1147,80 @@ namespace OSF::Locomotion::Matching
 			float simVx = m_velX * p.mocapScale;
 			float simVy = m_velY * p.mocapScale;
 			float simT = 0.0f;
+			bool  steadyFastForward = false;
 
 			for (std::uint32_t s = 1; s < kMmdbTrajSamples; ++s) {
 				const float targetT = kTrajOffsetsSec[s];
-				while (simT + 1e-4f < targetT) {
-					const float dt = std::min(kStep, targetT - simT);
-					const bool fullStep = (std::abs(dt - kStep) < 1e-5f);
-					if (p.targetClipSpeed <= 0.10f) {
-						const float sp = FastHypot(simVx, simVy);
-						if (sp > 0.05f) {
-							const float decel = sp * stopDrag + stopLinDecel;
-							const float newSp = std::max(0.0f, sp - decel * dt);
-							const float sc = newSp / sp;
-							simVx *= sc;
-							simVy *= sc;
+				if (steadyFastForward) {
+					const float rem = targetT - simT;
+					simX += simVx * rem;
+					simY += simVy * rem;
+					simT = targetT;
+				} else {
+					while (simT + 1e-4f < targetT) {
+						if (p.targetClipSpeed <= 0.10f) {
+							if (simVx == 0.0f && simVy == 0.0f) {
+								steadyFastForward = true;
+								simT = targetT;
+								break;
+							}
+							const float dt = std::min(kStep, targetT - simT);
+							const float sp = FastHypot(simVx, simVy);
+							if (sp > 0.05f) {
+								const float decel = sp * stopDrag + stopLinDecel;
+								const float newSp = std::max(0.0f, sp - decel * dt);
+								const float sc = newSp / sp;
+								simVx *= sc;
+								simVy *= sc;
+							} else {
+								simVx = 0.0f;
+								simVy = 0.0f;
+							}
+							simX += simVx * dt;
+							simY += simVy * dt;
+							simT += dt;
 						} else {
-							simVx = 0.0f;
-							simVy = 0.0f;
-						}
-					} else {
-						float vFwd = simVx * p.desDirX + simVy * p.desDirY;
-						float vLatX = simVx - p.desDirX * vFwd;
-						float vLatY = simVy - p.desDirY * vFwd;
-						const float vLatMag = FastHypot(vLatX, vLatY);
-						if (vLatMag > 1e-4f) {
-							const float latExp = fullStep ? latExpFull : (1.0f - std::exp(-latFriction * dt));
-							const float newLat = std::max(0.0f, vLatMag * (1.0f - latExp));
-							const float sc = newLat / vLatMag;
-							vLatX *= sc;
-							vLatY *= sc;
-						} else {
-							vLatX = 0.0f;
-							vLatY = 0.0f;
-						}
+							float vFwd = simVx * p.desDirX + simVy * p.desDirY;
+							float vLatX = simVx - p.desDirX * vFwd;
+							float vLatY = simVy - p.desDirY * vFwd;
+							const float vLatSq = vLatX * vLatX + vLatY * vLatY;
+							if (vLatSq <= 1e-8f && std::abs(vFwd - p.targetClipSpeed) <= 1e-4f) {
+								steadyFastForward = true;
+								const float rem = targetT - simT;
+								simX += simVx * rem;
+								simY += simVy * rem;
+								simT = targetT;
+								break;
+							}
+							const float dt = std::min(kStep, targetT - simT);
+							const bool fullStep = (std::abs(dt - kStep) < 1e-5f);
+							if (vLatSq > 1e-8f) {
+								const float latExp = fullStep ? latExpFull : (1.0f - std::exp(-latFriction * dt));
+								const float keep = std::max(0.0f, 1.0f - latExp);
+								vLatX *= keep;
+								vLatY *= keep;
+							} else {
+								vLatX = 0.0f;
+								vLatY = 0.0f;
+							}
 
-						if (vFwd < -0.05f) {
-							vFwd = std::min(0.0f, vFwd + revBrakeDecel * dt);
-						} else if (vFwd < p.targetClipSpeed) {
-							const float accExp = fullStep ? accExpFull : (1.0f - std::exp(-accRate * dt));
-							const float dv = std::min((p.targetClipSpeed - vFwd) * accExp, accelMax * dt);
-							vFwd = std::min(p.targetClipSpeed, vFwd + dv);
-						} else if (vFwd > p.targetClipSpeed) {
-							const float decel = (vFwd - p.targetClipSpeed) * 2.0f + gaitDecel;
-							vFwd = std::max(p.targetClipSpeed, vFwd - decel * dt);
+							if (vFwd < -0.05f) {
+								vFwd = std::min(0.0f, vFwd + revBrakeDecel * dt);
+							} else if (vFwd < p.targetClipSpeed) {
+								const float accExp = fullStep ? accExpFull : (1.0f - std::exp(-accRate * dt));
+								const float dv = std::min((p.targetClipSpeed - vFwd) * accExp, accelMax * dt);
+								vFwd = std::min(p.targetClipSpeed, vFwd + dv);
+							} else if (vFwd > p.targetClipSpeed) {
+								const float decel = (vFwd - p.targetClipSpeed) * 2.0f + gaitDecel;
+								vFwd = std::max(p.targetClipSpeed, vFwd - decel * dt);
+							}
+							simVx = p.desDirX * vFwd + vLatX;
+							simVy = p.desDirY * vFwd + vLatY;
+							simX += simVx * dt;
+							simY += simVy * dt;
+							simT += dt;
 						}
-						simVx = p.desDirX * vFwd + vLatX;
-						simVy = p.desDirY * vFwd + vLatY;
 					}
-					simX += simVx * dt;
-					simY += simVy * dt;
-					simT += dt;
 				}
 				Math::WorldDeltaToActorLocal(simX, simY, cosH, sinH,
 					ioQuery.trajPosXY[s][0], ioQuery.trajPosXY[s][1]);
