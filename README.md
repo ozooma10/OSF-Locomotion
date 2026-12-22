@@ -46,8 +46,8 @@ Open **Mod Settings → OSF Locomotion** to make changes in game. Menu values ta
 
 | Movement speed | Walk / jog / sprint (m/s) | When to use it |
 | --- | --- | --- |
-| Matched (default) | 1.69 / 3.83 / 5.98 | Use the natural pace of the animations. |
-| FastSprint | 1.69 / 3.83 / 7.75 | Keep the Matched walk and jog with a faster sprint for open terrain. |
+| Matched | 1.69 / 3.83 / 5.98 | Use the natural pace of the animations. |
+| FastSprint (default) | 1.69 / 3.83 / 7.75 | Keep the Matched walk and jog with a faster sprint for open terrain. |
 | Vanilla | 1.09 / 5.00 / 7.75 | Keep Starfield's original travel speeds. |
 | Custom | Set Walk, Jog, and Sprint below | Mix speeds. Switching profiles keeps your custom values for later. |
 
@@ -71,7 +71,7 @@ During a stop, pivot or landing, speed and style changes take effect once the an
 | --- | --- | --- |
 | Enable OSF Locomotion | `Enabled` | `true` |
 | Movement style | `Preset` | `Natural` |
-| Movement speed | `SpeedProfile` | `Matched` |
+| Movement speed | `SpeedProfile` | `FastSprint` |
 | 360 movement | `DirectionalMovement` | `true` |
 | 360 with lowered weapon | `LoweredWeapon360` | `true` |
 | Motion matching | `MotionMatching` | `true` |

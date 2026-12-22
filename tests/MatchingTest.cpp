@@ -5270,6 +5270,8 @@ namespace
 			const float prior = WrapPi(at(now - span) - at(now - 2 * span));
 			return std::abs(WrapPi(step - prior)) * 30.0f * 30.0f;
 		};
+		const auto matched = OSF::Locomotion::Config::FeelProfile::MakePreset(
+			OSF::Locomotion::Config::FeelPreset::kNatural, OSF::Locomotion::Config::SpeedProfile::kMatched);
 		for (int hz : { 30, 60, 75, 120, 144 }) {
 			const float dt = 1.0f / hz;
 			const int start = 3 * hz;
@@ -5282,7 +5284,7 @@ namespace
 						0, 0, 0, (i + start) * double(dt), i > -2 * hz && i * dt < sprintUntil });
 				}
 				std::vector<ReplayFacing> facing;
-				if (ReplayMovement(bank, rows, false, &facing, {}, false, {}) || facing.size() != rows.size()) {
+				if (ReplayMovement(bank, rows, false, &facing, {}, false, {}, matched) || facing.size() != rows.size()) {
 					Check(false, "Sprint sweep returned an incomplete pose trace");
 					continue;
 				}
@@ -5491,6 +5493,8 @@ namespace
 		constexpr float early[] = { 30, 104, 175, 180, 180, 180 };
 		constexpr float late[] = { 0, 1, 20, 87, 171, 179 };
 		constexpr float low[] = { 16, 59, 108, 151, 177, 180 };
+		const auto matched = OSF::Locomotion::Config::FeelProfile::MakePreset(
+			OSF::Locomotion::Config::FeelPreset::kNatural, OSF::Locomotion::Config::SpeedProfile::kMatched);
 		const auto replay = [&](bool crouch, int approach, float direction, int hold, int gap = 0) {
 			const int change = 89 + approach + gap;
 			const float startYaw = direction < 0.f ? kPi : 0.f;
@@ -5503,7 +5507,7 @@ namespace
 					!crouch && i >= 75, false, crouch && i >= 23 });
 			}
 			std::vector<ReplayFacing> frames;
-			if (ReplayMovement(bank, rows, false, &frames, {}, false, {}) || frames.size() != rows.size()) {
+			if (ReplayMovement(bank, rows, false, &frames, {}, false, {}, matched) || frames.size() != rows.size()) {
 				Check(false, "Mover half-turn replay returned an incomplete trace");
 				frames.clear();
 			}

@@ -196,15 +196,17 @@ namespace
 			const auto profile = FeelProfile::MakePreset(preset);
 			Check(profile.trajectory.mover.walkSpeedMps == kWalkSpeedMps &&
 			      profile.trajectory.mover.jogSpeedMps == kJogSpeedMps &&
-			      profile.trajectory.mover.sprintSpeedMps == kSprintSpeedMps, "Prediction follows shared travel speeds");
+			      profile.trajectory.mover.sprintSpeedMps == kVanillaSprintSpeedMps, "Prediction follows shared travel speeds");
 			for (const bool pad : { false, true }) {
 				for (const float scale : { 0.5f, 1.0f, 1.35f, 2.25f }) {
-					for (const float speed : { kWalkSpeedMps, kJogSpeedMps, kSprintSpeedMps }) {
+					for (const float speed : { kWalkSpeedMps, kJogSpeedMps, kVanillaSprintSpeedMps }) {
 						GaitSpeedResolver resolver;
 						const bool walk = speed == kWalkSpeedMps;
+						const bool sprint = speed == kVanillaSprintSpeedMps;
 						const auto gait = resolver.Resolve({ .inputMag = 1.0f, .usingGamepadStick = pad,
-							.sprinting = speed == kSprintSpeedMps, .vanillaOutSpeed = (walk ? 1.5f : 5.0f) * scale,
-							.speedScale = scale });
+							.sprinting = sprint, .vanillaOutSpeed = (walk ? 1.5f : 5.0f) * scale,
+							.speedScale = scale, .walkSpeedMps = profile.mover.walkSpeedMps,
+							.jogSpeedMps = profile.mover.jogSpeedMps, .sprintSpeedMps = profile.mover.sprintSpeedMps });
 						SmoothMover mover;
 						for (int i = 0; i < 240; ++i) {
 							(void)mover.Step(0, 1, gait.sprinting, gait.walkMode, 0, 0, 1.0f / 60,
@@ -602,9 +604,9 @@ namespace
 		FeelProfile shipped{};
 		Check(LoadFromFile("assets/OSF Locomotion.ini", shipped), "Loads shipped release assets/OSF Locomotion.ini");
 		Check(shipped.preset == FeelPreset::kNatural, "Shipped release INI defaults to Natural preset");
-		Check(shipped.speedProfile == SpeedProfile::kMatched &&
+		Check(shipped.speedProfile == SpeedProfile::kFastSprint &&
 		      !shipped.walkSpeedOverrideMps.has_value(),
-			"Shipped release INI defaults to Matched speed profile with auto-driven walk speed");
+			"Shipped release INI defaults to Fast Sprint speed profile with auto-driven walk speed");
 		Check(shipped.locomotionToggleVk == 0 &&
 		      shipped.recordToggleVk == 0 &&
 		      shipped.markerVk == 0 && shipped.recentVk == 0 &&
@@ -615,16 +617,17 @@ namespace
 		      shipped.enableCombatLocomotion &&
 		      Near(shipped.walkSpeedMps, kWalkSpeedMps, 1e-3f) &&
 		      Near(shipped.mover.jogSpeedMps, kJogSpeedMps, 1e-3f) &&
-		      Near(shipped.mover.sprintSpeedMps, kSprintSpeedMps, 1e-3f) &&
+		      Near(shipped.mover.sprintSpeedMps, kVanillaSprintSpeedMps, 1e-3f) &&
 		      Near(shipped.armCarriageDeg, 0.0f, 1e-3f),
-			"Shipped INI enables decoupled locomotion defaults with neutral arm carriage and matched speeds");
+			"Shipped INI enables decoupled locomotion defaults with neutral arm carriage and Fast Sprint speeds");
 
 		// 1b. Dev INI (assets/dev/OSF Locomotion.ini) keeps F6/F7/F8/F11 bound for day-to-day live debugging & telemetry.
 		FeelProfile devIni{};
 		Check(LoadFromFile("assets/dev/OSF Locomotion.ini", devIni), "Loads dev INI assets/dev/OSF Locomotion.ini");
-		Check(devIni.speedProfile == SpeedProfile::kMatched &&
+		Check(devIni.speedProfile == SpeedProfile::kFastSprint &&
 		      !devIni.walkSpeedOverrideMps.has_value() &&
-		      Near(devIni.mover.walkSpeedMps, kWalkSpeedMps, 1e-3f),
+		      Near(devIni.mover.walkSpeedMps, kWalkSpeedMps, 1e-3f) &&
+		      Near(devIni.mover.sprintSpeedMps, kVanillaSprintSpeedMps, 1e-3f),
 			"Development and release builds use the same speed profile and auto-driven walking pace");
 		Check(devIni.preset == FeelPreset::kNatural &&
 		      devIni.locomotionToggleVk == 0x75 &&
@@ -650,7 +653,7 @@ namespace
 		Check(ParseIniText(sampleIni, custom), "Parses custom INI text cleanly");
 		Check(custom.preset == FeelPreset::kNatural, "Parses Preset = Natural");
 		Check(Near(custom.mover.walkSpeedMps, 1.70f) && Near(custom.trajectory.mover.walkSpeedMps, 1.70f) &&
-		      Near(custom.mover.jogSpeedMps, kJogSpeedMps) && Near(custom.mover.sprintSpeedMps, kSprintSpeedMps),
+		      Near(custom.mover.jogSpeedMps, kJogSpeedMps) && Near(custom.mover.sprintSpeedMps, kVanillaSprintSpeedMps),
 			"An older INI preserves its walk override without changing jog or sprint");
 		Check(custom.presetToggleVk == 0x79, "Parses hex PresetToggleKey");
 		Check(std::abs(custom.mover.yawSmoothHalfLifeSec - 0.030f) < 1e-4f, "Applies TurnSmoothHalfLifeSec override");

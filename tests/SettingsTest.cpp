@@ -343,6 +343,9 @@ namespace
 		const auto& styles = entries.at("locomotion.feelPreset");
 		Check(styles.at("default") == "responsive" && styles.at("options").size() == 3 &&
 			styles.at("options").at("responsive") == "Natural", "Natural retains the saved default ID and three menu choices");
+		const auto& speeds = entries.at("locomotion.speedProfile");
+		Check(speeds.at("default") == "fastSprint" && speeds.at("options").size() == 4 &&
+			speeds.at("options").at("fastSprint") == "Fast Sprint", "Movement speed defaults to Fast Sprint with four menu choices");
 		for (const auto key : { "locomotion.feelPreset", "locomotion.speedProfile" }) {
 			for (const auto& [id, label] : entries.at(key).at("options").items()) {
 				values[key] = id;
@@ -592,9 +595,10 @@ namespace
 			!rt.Apply({ .body = BodyPercentages{ 105.1f, 100 } }) && !rt.Apply({ .body = BodyPercentages{ 0, -1 } }) &&
 			Fields(rt.Snapshot()) == half && rt.Snapshot().pelvisDynamicsScale == 1, "Invalid group keeps the last complete set");
 		IniIssues issues{};
-		const auto parsed = ParsePreferences("Preset=unknown\nWalkSpeedMps=nan\nPresetToggleKey=999\n"
+		const auto parsed = ParsePreferences("Preset=unknown\nSpeedProfile=unknown\nWalkSpeedMps=nan\nPresetToggleKey=999\n"
 			"[Tuning]\nAccelRate=8\nAccelRate=inf\nUnsupported=invalid\n", issues).Resolve();
 		Check(issues.general && issues.tuning && parsed.preset == FeelPreset::kNatural &&
+			parsed.speedProfile == SpeedProfile::kFastSprint &&
 			!parsed.walkSpeedOverrideMps && parsed.mover.accelRate == 8, "Invalid INI groups fall back once to valid inputs");
 	}
 

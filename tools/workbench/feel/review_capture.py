@@ -204,7 +204,7 @@ def inspect(folder):
         require(cell == 2876329 and style_name(run["feel"]["preset"]) == "Natural" and run.get("packSha256"),
                 "wrong settings fixture")
         out["speed"] = read_profile(folder / "OSF Locomotion.ini", folder / "logs/OSF Locomotion.log", "Natural")
-        require(out["speed"]["profile"] == "Matched", "wrong settings speed")
+        require(out["speed"]["profile"] in ("FastSprint", "Matched"), "wrong settings speed")
         out["clips"] = settings_video(folder, rows, hz, run["captureId"])
     elif route == "recovery" and "cameraVersion" in run["feel"]:
         require(run["feel"]["cameraVersion"] == 1, "unknown camera version")

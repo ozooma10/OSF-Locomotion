@@ -24,8 +24,8 @@ namespace OSF::Locomotion::Config
 
 	enum class SpeedProfile : std::uint8_t
 	{
-		kMatched = 0,    // 1.69 / 3.83 / 5.98 m/s (UE 5.8 GASP mocap authored, default)
-		kFastSprint = 1, // 1.69 / 3.83 / 7.75 m/s (matched walk & jog, vanilla sprint)
+		kMatched = 0,    // 1.69 / 3.83 / 5.98 m/s (UE 5.8 GASP mocap authored)
+		kFastSprint = 1, // 1.69 / 3.83 / 7.75 m/s (matched walk & jog, vanilla sprint, default)
 		kVanilla = 2,    // 1.09 / 5.00 / 7.75 m/s (vanilla Starfield travel speeds)
 		kCustom = 3,
 	};
@@ -51,7 +51,7 @@ namespace OSF::Locomotion::Config
 	struct UserOptions
 	{
 		FeelPreset              preset = FeelPreset::kNatural;
-		SpeedProfile            speedProfile = SpeedProfile::kMatched;
+		SpeedProfile            speedProfile = SpeedProfile::kFastSprint;
 		bool                    enabled = true;
 		bool                    enableDirectional = true; // OSF 360° directional + SmoothMover (pose remains independent)
 		bool                    enableLoweredWeapon360 = true; // Free 360° exploration while carrying a relaxed/lowered weapon

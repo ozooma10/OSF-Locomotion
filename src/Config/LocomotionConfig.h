@@ -142,7 +142,7 @@ namespace OSF::Locomotion::Config
 
 		[[nodiscard]] static FeelProfile MakePreset(
 			FeelPreset preset,
-			SpeedProfile speed = SpeedProfile::kMatched) noexcept;
+			SpeedProfile speed = SpeedProfile::kFastSprint) noexcept;
 
 	private:
 		friend struct Preferences;

@@ -54,7 +54,7 @@
         "type": "enum",
         "label": "Movement speed",
         "hint": "Matched fits the animations. Fast Sprint uses vanilla sprint speed. Vanilla keeps Starfield's speeds. Custom unlocks sliders below.",
-        "default": "matched",
+        "default": "fastSprint",
         "options": {
           "matched": "Matched",
           "fastSprint": "Fast Sprint",
