@@ -5,6 +5,8 @@
 #include "Math/LocomotionMath.h"
 #include "Telemetry/RigMath.h"
 
+#include <Windows.h>
+
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -38,7 +40,7 @@ namespace OSF::Locomotion::Animation::FirstPersonBody
 
 		struct View
 		{
-			BodyPlacement::Vec2 eye{};  // Camera relative to the actor root, world XY.
+			BodyPlacement::Vec3 eye{};  // Camera relative to the actor root, world axes.
 			float               yaw = 0.0f;
 			bool                valid = false;
 		};
@@ -46,6 +48,13 @@ namespace OSF::Locomotion::Animation::FirstPersonBody
 		std::atomic_bool g_inFirstPerson{ false };
 		std::atomic_bool g_driverActive{ false };
 		std::atomic_bool g_hideArms{ false };
+		std::atomic_bool g_airborne{ false };
+#if OSF_LOCOMOTION_DEV_TELEMETRY
+		// F13 compares following the sampled camera with standing on the actor root. Live runner only.
+		std::atomic_bool g_followEye{ true };
+#else
+		constexpr bool   g_followEye = true;
+#endif
 
 		std::mutex    g_lock;  // Guards everything below. Never held across an engine call.
 		View          g_view{};
@@ -122,9 +131,18 @@ namespace OSF::Locomotion::Animation::FirstPersonBody
 			const auto& eye = camera->cameraRoot->world.translate;
 			const auto& feet = root->world.translate;
 			std::scoped_lock lock{ g_lock };
-			g_view = { .eye = { eye.x - feet.x, eye.y - feet.y }, .yaw = player->data.angle.z, .valid = true };
+			g_view = { .eye = { eye.x - feet.x, eye.y - feet.y, eye.z - feet.z }, .yaw = player->data.angle.z, .valid = true };
 		}
 		g_inFirstPerson = true;
+#if OSF_LOCOMOTION_DEV_TELEMETRY
+		static bool wasDown = false;
+		const bool  down = (::GetAsyncKeyState(VK_F13) & 0x8000) != 0;
+		if (down && !wasDown) {
+			g_followEye = !g_followEye.load();
+			REX::INFO("[FirstPersonBody] Placement follows the {}", g_followEye.load() ? "camera" : "actor root");
+		}
+		wasDown = down;
+#endif
 
 		const bool hide = !g_driverActive.load();
 		if (((root->flags & kAppCulled) != 0) != hide) {
@@ -133,8 +151,9 @@ namespace OSF::Locomotion::Animation::FirstPersonBody
 		}
 	}
 
-	void ReportDriver(bool active, bool hideArms) noexcept
+	void ReportDriver(bool active, bool hideArms, bool airborne) noexcept
 	{
+		g_airborne = airborne;
 		g_driverActive = active;
 		g_hideArms = hideArms;
 	}
@@ -169,6 +188,7 @@ namespace OSF::Locomotion::Animation::FirstPersonBody
 		const auto offset = g_placement.Offset(g_view.yaw);
 		m_shift[0] = offset.x;
 		m_shift[1] = offset.y;
+		m_shift[2] = offset.z;
 		const std::uint16_t parentBone = rig->parents ? rig->parents[g_bones.com] : kNoBone;
 		const float* parent = parentBone < model->rigBoneCount
 			? Slot(reinterpret_cast<float*>(rig->world->data), parentBone) : root;
@@ -177,7 +197,7 @@ namespace OSF::Locomotion::Animation::FirstPersonBody
 		for (std::size_t axis = 0; axis < 3; ++axis) {
 			const float* row = parent + axis * 4u;
 			m_comTranslation[axis] = com[12 + axis];
-			com[12 + axis] += (offset.x * row[0] + offset.y * row[1]) / scale;
+			com[12 + axis] += (offset.x * row[0] + offset.y * row[1] + offset.z * row[2]) / scale;
 		}
 	}
 
@@ -197,17 +217,33 @@ namespace OSF::Locomotion::Animation::FirstPersonBody
 
 		if (!g_view.valid || !rig->world || !rig->world->data) return;
 		const float* neck = Slot(reinterpret_cast<float*>(rig->world->data), g_bones.neck);
-		const BodyPlacement::Vec2 neckFromRoot{ neck[12] - m_root[12] - m_shift[0], neck[13] - m_root[13] - m_shift[1] };
+		const BodyPlacement::Vec3 neckFromRoot{ neck[12] - m_root[12] - m_shift[0], neck[13] - m_root[13] - m_shift[1],
+			neck[14] - m_root[14] - m_shift[2] };
+		auto eye = g_view.eye;
+		if (!g_followEye) eye.x = eye.y = 0.0f;  // At rest the camera stands on the actor root.
 		const auto  nowNs = Math::NowSteadyNs();
 		const float deltaTime = std::min(static_cast<float>(nowNs - g_lastUpdateNs) * 1e-9f, 0.1f);
 		g_lastUpdateNs = nowNs;
-		g_placement.Update(g_view.eye, neckFromRoot, g_view.yaw, deltaTime);
+		g_placement.Update(eye, neckFromRoot, g_view.yaw, g_airborne.load(), deltaTime);
 #if OSF_LOCOMOTION_DEV_TELEMETRY
-		if (nowNs - g_lastReportNs > 1'000'000'000ull) {
+		if (nowNs - g_lastReportNs > 200'000'000ull) {
 			g_lastReportNs = nowNs;
-			REX::INFO("[FirstPersonBody] offset=({:.3f}, {:.3f}) eye=({:.3f}, {:.3f}) neck=({:.3f}, {:.3f}) yaw={:.2f} arms={}",
-				m_shift[0], m_shift[1], g_view.eye.x, g_view.eye.y, neckFromRoot.x, neckFromRoot.y, g_view.yaw,
-				m_hidArms ? "hidden" : "shown");
+			// The camera again, against this compose's root, to expose any lag in the main-thread sample.
+			BodyPlacement::Vec3 now{};
+			if (const auto* camera = RE::PlayerCamera::GetSingleton(); camera && camera->cameraRoot) {
+				const auto& at = camera->cameraRoot->world.translate;
+				now = { at.x - m_root[12], at.y - m_root[13], at.z - m_root[14] };
+			}
+			const float s = std::sin(g_view.yaw);
+			const float c = std::cos(g_view.yaw);
+			// Forward, right, up in the view frame.
+			REX::INFO("[FirstPersonBody] shift=({:.3f}, {:.3f}, {:.3f}) eye=({:.3f}, {:.3f}, {:.3f}) eyeAtCompose=({:.3f}, {:.3f}, {:.3f}) "
+				"neck=({:.3f}, {:.3f}, {:.3f}) root=({:.2f}, {:.2f}, {:.2f}) follow={} air={} arms={}",
+				m_shift[0] * s + m_shift[1] * c, m_shift[0] * c - m_shift[1] * s, m_shift[2],
+				g_view.eye.x * s + g_view.eye.y * c, g_view.eye.x * c - g_view.eye.y * s, g_view.eye.z,
+				now.x * s + now.y * c, now.x * c - now.y * s, now.z,
+				neckFromRoot.x * s + neckFromRoot.y * c, neckFromRoot.x * c - neckFromRoot.y * s, neckFromRoot.z,
+				m_root[12], m_root[13], m_root[14], g_followEye ? "camera" : "root", g_airborne.load(), m_hidArms ? "hidden" : "shown");
 		}
 #endif
 	}

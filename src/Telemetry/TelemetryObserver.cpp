@@ -2,6 +2,7 @@
 
 #include "API/CharacterBus.h"
 #include "API/ComposeCallbacks.h"
+#include "Animation/AirborneController.h"
 #include "Animation/FirstPersonBody.h"
 #include "Animation/LocomotionDriver.h"
 #include "Audio/FootstepAudioBridge.h"
@@ -422,7 +423,9 @@ namespace OSF::Locomotion::Telemetry
 				}
 				mmStatus = driver.PreComposeUpdate(self, ctx);
 				if constexpr (Build::kFirstPersonBody) {
-					Animation::FirstPersonBody::ReportDriver(mmStatus.active, sample.weaponState != 0 || sample.isPowerCasting);
+					const auto air = static_cast<Animation::AirbornePhase>(mmStatus.airbornePhase);
+					Animation::FirstPersonBody::ReportDriver(mmStatus.active, sample.weaponState != 0 || sample.isPowerCasting,
+						air != Animation::AirbornePhase::kGrounded && air != Animation::AirbornePhase::kLanding);
 				}
 			}
 

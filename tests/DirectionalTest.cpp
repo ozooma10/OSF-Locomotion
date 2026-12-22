@@ -2716,29 +2716,47 @@ namespace
 			Check(!gate.allow360Smooth && !gate.allowCombatSmooth && !gate.allowDirectionalStops,
 				"First-person body never authorizes third-person movement");
 		}
+		in.weaponState = 0;
+		in.hasAuthVelocity = in.firstPersonRelaxed = true;
+		{
+			const auto bank = EvaluateBankGate(in);
+			const auto gate = EvaluateLocomotionGate(in, bank, {}, false, true);
+			Check(gate.wantsActive && bank.targetBankMode == BankMode::kHolsteredFullBody && !gate.allow360Smooth &&
+			      !gate.allowDirectionalStops && !EvaluateWallProbeAllowed(in, bank, false),
+				"Relaxed first-person body poses only, without 360 movement or wall reactions");
+		}
+		Check(UseRelaxedFirstPersonStance(false, 0.0f, 1.0f, 3.0f, false) && UseRelaxedFirstPersonStance(false, 0.0f, 0.0f, 0.0f, false),
+			"Relaxed stance covers standing and forward travel");
+		Check(!UseRelaxedFirstPersonStance(true, 0.0f, 1.0f, 3.0f, true) && !UseRelaxedFirstPersonStance(false, 1.0f, 1.0f, 3.0f, true) &&
+		      !UseRelaxedFirstPersonStance(false, 0.0f, -1.0f, 3.0f, true),
+			"Weapons, diagonals and backpedalling use the strafe stance");
+		Check(!UseRelaxedFirstPersonStance(false, 0.0f, 0.0f, 2.0f, false), "A strafe stop finishes before relaxing");
+
 		in.isScannerOpen = true;
 		Check(EvaluateBankGate(in).targetBankMode == BankMode::kNone, "Scanner hides the first-person body");
 
 		// After placement the neck sits behind the eye along the view, whatever the heading.
 		for (const float yaw : { 0.0f, 1.2f, 4.0f }) {
 			BodyPlacement placement;
-			const BodyPlacement::Vec2 eye{ 0.10f, 0.25f };
-			const BodyPlacement::Vec2 neck{ -0.05f, 0.08f };
-			placement.Update(eye, neck, yaw, 0.016f);
+			const BodyPlacement::Vec3 eye{ 0.10f, 0.25f, 1.65f };
+			const BodyPlacement::Vec3 neck{ -0.05f, 0.08f, 1.40f };
+			placement.Update(eye, neck, yaw, false, 0.016f);
 			const auto offset = placement.Offset(yaw);
 			const float dx = eye.x - (neck.x + offset.x);
 			const float dy = eye.y - (neck.y + offset.y);
 			Check(std::abs(dx - std::sin(yaw) * BodyPlacement::kNeckBehindEyeM) < 1e-4f &&
 			      std::abs(dy - std::cos(yaw) * BodyPlacement::kNeckBehindEyeM) < 1e-4f,
 				"Body placement keeps the neck behind the eye");
+			Check(std::abs(eye.z - neck.z - offset.z - BodyPlacement::kNeckBelowEyeM) < 1e-4f, "Body placement keeps the neck below the eye");
 			const auto turned = placement.Offset(yaw + 1.0f);
 			Check(std::abs(std::hypot(turned.x, turned.y) - std::hypot(offset.x, offset.y)) < 1e-4f,
 				"A turn carries the offset without changing its length");
 		}
 		BodyPlacement far;
-		far.Update({ 5.0f, 0.0f }, {}, 0.0f, 0.016f);
+		far.Update({ 5.0f, 0.0f, 3.0f }, {}, 0.0f, false, 0.016f);
 		const auto clamped = far.Offset(0.0f);
-		Check(std::hypot(clamped.x, clamped.y) <= BodyPlacement::kMaxOffsetM + 1e-4f, "Body placement is bounded");
+		Check(std::hypot(clamped.x, clamped.y) <= BodyPlacement::kMaxOffsetM + 1e-4f && clamped.z <= BodyPlacement::kMaxGroundedLiftM + 1e-4f,
+			"Body placement is bounded");
 	}
 
 	void TestLocomotionGate()

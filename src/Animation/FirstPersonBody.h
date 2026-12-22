@@ -14,7 +14,7 @@ namespace OSF::Locomotion::Animation::FirstPersonBody
 	void SyncVisibility() noexcept;
 
 	// Compose thread, once per driver update.
-	void ReportDriver(bool active, bool hideArms) noexcept;
+	void ReportDriver(bool active, bool hideArms, bool airborne) noexcept;
 
 	// Hides the head and arms and moves the body behind the camera for one compose call.
 	// Compose only reads locals, so they are restored afterwards. Does nothing outside first person.
@@ -33,7 +33,7 @@ namespace OSF::Locomotion::Animation::FirstPersonBody
 		float             m_comTranslation[3]{};
 		float             m_headScale = 1.0f;
 		float             m_armScales[2]{ 1.0f, 1.0f };
-		float             m_shift[2]{};
+		float             m_shift[3]{};
 		bool              m_hidArms = false;
 	};
 }
