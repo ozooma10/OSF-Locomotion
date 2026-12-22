@@ -1,4 +1,6 @@
 #include "Input/InputObserver.h"
+#include "Animation/FirstPersonBody.h"
+#include "BuildConfig.h"
 #include "Config/SettingsBridge.h"
 #include <Windows.h>
 #include "Config/LocomotionConfig.h"
@@ -315,6 +317,7 @@ namespace OSF::Locomotion::Input
 			OSF_PERF_SCOPE(Telemetry::PerfStage::kHookInputPerformProcessing);
 			Telemetry::Observer::RefreshPlayerModelCache();
 			Movement::Directional::SyncMenuAndCameraState();
+			if constexpr (Build::kFirstPersonBody) Animation::FirstPersonBody::SyncVisibility();
 
 			// Defer the Win32 GetForegroundWindow syscall until a hotkey or Settings shortcut is actually pending.
 			if (keys.HasAny() || Config::SettingsBridge::HasPendingWork()) {

@@ -1,4 +1,5 @@
 #include "Animation/ArmClearance.h"
+#include "Animation/BodyPlacement.h"
 #include "Animation/LocomotionGate.h"
 #include "Config/LocomotionConfig.h"
 #include "Input/InputBindings.h"
@@ -2696,6 +2697,50 @@ namespace
 			Check(!tracker.IsHeld(Action::kSecondaryAttack), "Releasing SecondaryAttack clears held state cleanly");
 		}
 	}
+	void TestFirstPersonBody()
+	{
+		using namespace OSF::Locomotion::Animation;
+		LocomotionGateInput in{};
+		in.driverEnabled = in.enableMotionMatching = in.enableCombatLocomotion = in.directionalEnabled = true;
+		in.holsteredBankLoaded = in.combatBankLoaded = in.hasPlayer = true;
+		in.isFirstPerson = true;
+		Check(EvaluateBankGate(in).targetBankMode == BankMode::kNone, "First person stays native without the body prototype");
+
+		in.firstPersonBody = true;
+		for (const std::uint8_t weapon : { std::uint8_t{ 0 }, std::uint8_t{ 3 } }) {
+			in.weaponState = weapon;
+			const auto bank = EvaluateBankGate(in);
+			const auto gate = EvaluateLocomotionGate(in, bank, {}, false, true);
+			Check(gate.wantsActive && bank.targetBankMode == BankMode::kHolsteredStrafeFullBody && !bank.lowerBodyOnly,
+				"First-person body drives the full strafe pose, armed or not");
+			Check(!gate.allow360Smooth && !gate.allowCombatSmooth && !gate.allowDirectionalStops,
+				"First-person body never authorizes third-person movement");
+		}
+		in.isScannerOpen = true;
+		Check(EvaluateBankGate(in).targetBankMode == BankMode::kNone, "Scanner hides the first-person body");
+
+		// After placement the neck sits behind the eye along the view, whatever the heading.
+		for (const float yaw : { 0.0f, 1.2f, 4.0f }) {
+			BodyPlacement placement;
+			const BodyPlacement::Vec2 eye{ 0.10f, 0.25f };
+			const BodyPlacement::Vec2 neck{ -0.05f, 0.08f };
+			placement.Update(eye, neck, yaw, 0.016f);
+			const auto offset = placement.Offset(yaw);
+			const float dx = eye.x - (neck.x + offset.x);
+			const float dy = eye.y - (neck.y + offset.y);
+			Check(std::abs(dx - std::sin(yaw) * BodyPlacement::kNeckBehindEyeM) < 1e-4f &&
+			      std::abs(dy - std::cos(yaw) * BodyPlacement::kNeckBehindEyeM) < 1e-4f,
+				"Body placement keeps the neck behind the eye");
+			const auto turned = placement.Offset(yaw + 1.0f);
+			Check(std::abs(std::hypot(turned.x, turned.y) - std::hypot(offset.x, offset.y)) < 1e-4f,
+				"A turn carries the offset without changing its length");
+		}
+		BodyPlacement far;
+		far.Update({ 5.0f, 0.0f }, {}, 0.0f, 0.016f);
+		const auto clamped = far.Offset(0.0f);
+		Check(std::hypot(clamped.x, clamped.y) <= BodyPlacement::kMaxOffsetM + 1e-4f, "Body placement is bounded");
+	}
+
 	void TestLocomotionGate()
 	{
 		using namespace OSF::Locomotion::Animation;
@@ -3106,6 +3151,7 @@ namespace
 int main()
 {
 	TestWrapParity();
+	TestFirstPersonBody();
 	TestLocomotionGate();
 	TestHudNotices();
 	for (unsigned mask = 0; mask < 32; ++mask) {

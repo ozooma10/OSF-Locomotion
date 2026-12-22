@@ -67,6 +67,7 @@ namespace OSF::Locomotion::Animation
 		// Camera & equipment
 		bool         isThirdPerson = false;
 		bool         isFirstPerson = false;
+		bool         firstPersonBody = false;  // Pose the body in first person and leave movement alone.
 		std::uint8_t weaponState = 0;
 		bool         drawKeyHeld = false;
 
@@ -153,8 +154,7 @@ namespace OSF::Locomotion::Animation
 		out.baseCommon =
 			in.driverEnabled &&
 			in.enableMotionMatching &&
-			in.isThirdPerson &&
-			!in.isFirstPerson &&
+			(in.firstPersonBody || (in.isThirdPerson && !in.isFirstPerson)) &&
 			!in.isSittingOrSleeping && !in.isScannerOpen &&
 			!in.fullBodyActionHeld &&
 			!out.stationaryAnimObj &&
@@ -163,7 +163,10 @@ namespace OSF::Locomotion::Animation
 			!out.leaseYieldFullBody;
 
 		const bool forceTargetStrafe = in.isPowerTargetAim && in.powerCastHeld;
-		if (out.baseCommon && in.weaponState != 0) {
+		if (in.firstPersonBody) {
+			// The body always faces the view. The engine's upper body is frozen here, so drive all of it.
+			if (out.baseCommon && in.combatBankLoaded) out.targetBankMode = BankMode::kHolsteredStrafeFullBody;
+		} else if (out.baseCommon && in.weaponState != 0) {
 			const auto weaponPolicy = Movement::ResolveWeaponDrawnMotionPolicy(
 				in.enableCombatLocomotion,
 				in.loweredWeapon360Active,
@@ -217,8 +220,10 @@ namespace OSF::Locomotion::Animation
 	{
 		if (!in.driverEnabled) return "disabled(F6)";
 		if (!in.enableMotionMatching) return "motionMatchingOff";
-		if (!in.isThirdPerson) return "cameraState";
-		if (in.isFirstPerson) return "firstPerson";
+		if (!in.firstPersonBody) {
+			if (!in.isThirdPerson) return "cameraState";
+			if (in.isFirstPerson) return "firstPerson";
+		}
 		if (in.weaponState != 0 && !in.enableCombatLocomotion) return "combatLocomotionOff";
 		if (in.weaponState != 0 && !in.loweredWeapon360Active && !in.combatBankLoaded) return "weaponDrawn(noCombatBank)";
 		if (in.isSittingOrSleeping) return "sitting";
@@ -301,7 +306,7 @@ namespace OSF::Locomotion::Animation
 
 		// Pre-authorize the paired weapon-drawn SmoothMover mode while grounded so
 		// lowered-360 <-> combat-strafe carries velocity with zero 1-frame gap.
-		const bool smoothGrounded = !airStep.isAirbornePose && !bank.externalMoveYield;
+		const bool smoothGrounded = !in.firstPersonBody && !airStep.isAirbornePose && !bank.externalMoveYield;
 		out.allow360Smooth =
 			(out.holsteredSmoothActive ||
 			 (out.wantsActive && bank.targetBankMode == BankMode::kCombatLowerBody && in.holsteredBankLoaded)) &&

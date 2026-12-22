@@ -20,6 +20,9 @@
 #define OSF_LOCOMOTION_PROFILING OSF_LOCOMOTION_DEV_TELEMETRY
 #endif
 
+#ifndef OSF_LOCOMOTION_FIRST_PERSON_BODY
+#	define OSF_LOCOMOTION_FIRST_PERSON_BODY 0
+#endif
 #ifndef OSF_LOCOMOTION_PROFILING_ALLOC_HOOKS
 #define OSF_LOCOMOTION_PROFILING_ALLOC_HOOKS 0
 #endif
@@ -27,6 +30,7 @@
 namespace OSF::Locomotion::Build
 {
 	inline constexpr bool kDevTelemetry = (OSF_LOCOMOTION_DEV_TELEMETRY != 0);
+	inline constexpr bool kFirstPersonBody = (OSF_LOCOMOTION_FIRST_PERSON_BODY != 0);  // Prototype target only.
 	inline constexpr bool kProfiling = (OSF_LOCOMOTION_PROFILING != 0);
 	inline constexpr bool kProfilingAllocHooks = (OSF_LOCOMOTION_PROFILING_ALLOC_HOOKS != 0);
 

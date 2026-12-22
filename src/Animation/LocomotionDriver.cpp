@@ -4,6 +4,7 @@
 
 #include "API/CharacterBus.h"
 #include "Audio/FootstepAudioBridge.h"
+#include "BuildConfig.h"
 #include "Movement/DirectionalController.h"
 #include "State/InterOp.h"
 #include "Telemetry/RuntimeProfiler.h"
@@ -594,6 +595,7 @@ namespace OSF::Locomotion::Animation
 	DriverStatus LocomotionDriver::PreComposeUpdate(RE::BGSModelNode* modelNode, const FrameContext& rawCtx)
 	{
 		auto ctx = rawCtx;  // WallResponse may project intent along a wall while leaving input untouched.
+		const bool firstPersonBody = Build::kFirstPersonBody && ctx.cameraState == RE::CameraState::kFirstPerson;
 		DriverStatus status{};
 		Audio::FootstepKind pendingFootstep = Audio::FootstepKind::kNone;
 		{
@@ -654,6 +656,7 @@ namespace OSF::Locomotion::Animation
 				.hasAuthVelocity = authMotion.hasVelocity,
 				.isThirdPerson = (ctx.cameraState == RE::CameraState::kThirdPerson),
 				.isFirstPerson = ctx.isFirstPerson,
+				.firstPersonBody = firstPersonBody,
 				.weaponState = ctx.weaponState,
 				.drawKeyHeld = ctx.input.IsHeld(Input::Action::kDraw),
 				.isSittingOrSleeping = ctx.isSittingOrSleeping,
@@ -943,8 +946,14 @@ namespace OSF::Locomotion::Animation
 				SampledFrame sampled{};
 				sampledClip = m_impl->SelectClip(pass, query, sampled);
 				if (sampledClip) {
-					feedback.rootMotion = sampled.rootMotion;
 					pendingFootstep = m_impl->ApplyPoseWarpingAndIK(pass, query, *sampledClip, sampled);
+					if (firstPersonBody) {
+						// Starfield still owns first-person travel and footsteps.
+						pendingFootstep = Audio::FootstepKind::kNone;
+						Audio::Footsteps::SetLocomotionActive(false);
+					} else {
+						feedback.rootMotion = sampled.rootMotion;
+					}
 
 					status.active = true;
 					const auto* primary = m_impl->blendStack.PrimarySlot();

@@ -28,5 +28,11 @@ target("OSF Locomotion Release")
     add_defines("OSF_LOCOMOTION_DEV_TELEMETRY=0", "OSF_LOCOMOTION_PROFILING=0")
 target_end()
 
+-- Private prototype: animates and shows the player body in first person.
+target("OSF Locomotion First Person Body")
+    add_locomotion_plugin("first-person-body")
+    add_defines("OSF_LOCOMOTION_DEV_TELEMETRY=1", "OSF_LOCOMOTION_PROFILING=1", "OSF_LOCOMOTION_FIRST_PERSON_BODY=1")
+target_end()
+
 includes("tools/pack", "packaging")
 includes("tools/profiling", "tools/workbench", "tests", "bench")

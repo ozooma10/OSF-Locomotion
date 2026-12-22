@@ -2,8 +2,10 @@
 
 #include "API/CharacterBus.h"
 #include "API/ComposeCallbacks.h"
+#include "Animation/FirstPersonBody.h"
 #include "Animation/LocomotionDriver.h"
 #include "Audio/FootstepAudioBridge.h"
+#include "BuildConfig.h"
 #include "Math/LocomotionMath.h"
 #include "Movement/DirectionalController.h"
 #include "State/EngineBindings.h"
@@ -329,6 +331,8 @@ namespace OSF::Locomotion::Telemetry
 				};
 				const Compose::FinalLayer layer{ player,
 					[](void* ctx) { (*static_cast<decltype(dispatch)*>(ctx))(); }, &dispatch, inspect, inspector };
+				std::optional<Animation::FirstPersonBody::ComposeEdits> body;
+				if constexpr (Build::kFirstPersonBody) body.emplace(self, static_cast<const float*>(parentTransform));
 				return compose(self, parentTransform, updateData, outputTransform, &layer);
 			};
 
@@ -412,7 +416,14 @@ namespace OSF::Locomotion::Telemetry
 				ctx.boneTrace = captureScratch.boneTrace;
 #endif
 				OSF_PERF_SCOPE(PerfStage::kComposeDriverUpdate);
+				if constexpr (Build::kFirstPersonBody) {
+					// Looking down would bend the torso into the camera.
+					if (ctx.cameraState == RE::CameraState::kFirstPerson) ctx.cameraPitchRad = 0.0f;
+				}
 				mmStatus = driver.PreComposeUpdate(self, ctx);
+				if constexpr (Build::kFirstPersonBody) {
+					Animation::FirstPersonBody::ReportDriver(mmStatus.active, sample.weaponState != 0 || sample.isPowerCasting);
+				}
 			}
 
 			// Stage 100 precedes scene stamping. Stage 200 is deferred to composePlayer.
