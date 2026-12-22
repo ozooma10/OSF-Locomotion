@@ -1033,8 +1033,6 @@ namespace OSF::Locomotion::Animation
 		float effContact = contact;
 		if (fk.footPos.z <= .13f)
 			effContact = std::max(effContact, cfg.crossoverContact[idx]);
-		if (st.locked && cfg.pivotProjection > .20f && fk.footPos.z < .16f)
-			effContact = 1.f;
 		if (actualSpeedMps < 0.25f && contact >= 0.45f && fk.footPos.z <= 0.145f) {
 			effContact = 1.0f;
 		}

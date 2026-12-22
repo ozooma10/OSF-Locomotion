@@ -116,7 +116,6 @@ namespace OSF::Locomotion::Animation
 				const float distance = std::sqrt(dx * dx + dy * dy);
 				if (distance > .01f) {
 					cfg.pivotProjection = Math::Smoothstep(0.f, .30f, sincePlant) * primary->weight * (1.f - dy / distance);
-					cfg.lockStrength = std::max(cfg.lockStrength, Math::Smoothstep(.1f, .4f, cfg.pivotProjection));
 				}
 			}
 		}
@@ -215,11 +214,10 @@ namespace OSF::Locomotion::Animation
 				if (!holding) return;  // toe roll needs the landing before heel strike
 				cfg.walkStop.replant = { lead[0], lead[1], lead[2] };
 				// A direct brake can leave almost half a metre to recover. Use
-				// the entire interval through the sampled landing and shorter
-				// ramps at the ends so the longer step stays below 1 m/s.
+				// the entire interval through the sampled landing.
 				const float span = land - clip.walkLiftFrame + (cfg.walkStop.directBrake ? 1.0f : 0.0f);
 				const float u = std::clamp((frame + 1.0f - clip.walkLiftFrame) / span, 0.0f, 1.0f);
-				const float ease = cfg.walkStop.directBrake ? 0.08f : 0.14f;
+				constexpr float ease = 0.14f;
 				const float t = std::min(u, 1.0f - u);
 				const float d = (t < ease ? t * t / (2.0f * ease) : t - 0.5f * ease) / (1.0f - ease);
 				cfg.walkStop.recovery = u < 0.5f ? d : 1.0f - d;
