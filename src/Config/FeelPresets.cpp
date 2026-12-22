@@ -29,10 +29,6 @@ namespace OSF::Locomotion::Config
 		cfg.maxRate = (jog ? 1.05f : 1.30f) * scale;
 		cfg.matchPushOffYaw = jog;
 		cfg.restorePushOffCadence = turnTiming.restoreSprintPushOffCadence && sprintPlant;
-		if (sprintPlant && clip.turnsAfterPlant) {
-			cfg.maxYawScale = turnTiming.sprintPlantMaxYawScale;
-			cfg.minRemainingClipYawRad = turnTiming.sprintPlantMinRemYawRad;
-		}
 		if (turnTiming.holdCrouchTurnMinRate && clip.IsTurn180() && clip.gait == Matching::ClipGait::kCrouch)
 			cfg.minRate = scale;
 		// Walking reversals steer the capsule without locking yaw to the clip.
@@ -94,11 +90,6 @@ namespace OSF::Locomotion::Config
 			const float hold = walk ? 0.70f - 0.14f * Math::Smoothstep(0.4f, 1.1f, -brake.approachSpeed) :
 				brake.approachSpeed > 0.f ? 0.56f : 0.31f;
 			cfg.idleHalfLifeSec = std::lerp(hold, 0.12f, Math::Smoothstep(0.32f, 0.94f, elapsed));
-		}
-		if (clip.isStandTurn) {
-			cfg.idleHalfLifeSec = brake.turnsAfterPlant
-				? rootRotation.standTurnAfterPlantHalfLifeSec
-				: rootRotation.standTurnIdleHalfLifeSec;
 		}
 		return cfg;
 	}

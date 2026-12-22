@@ -34,8 +34,6 @@ namespace OSF::Locomotion::Config
 			bool  restoreSprintPushOffCadence = false;
 			bool  holdCrouchTurnMinRate = false;
 			bool  capLateWalkReversalYaw = false;
-			float sprintPlantMaxYawScale = 0.92f;
-			float sprintPlantMinRemYawRad = 0.04f;
 			float lateWalkReversalMaxYawScale = 0.36f;
 		};
 
@@ -54,8 +52,6 @@ namespace OSF::Locomotion::Config
 			float walkReface90IdleHalfLifeSec = 0.255f;
 			float walkStopMaxOffsetRad = 1.45f;
 			float sprintPivotRefaceMaxOffsetRad = 2.8f;
-			float standTurnIdleHalfLifeSec = 0.14f;
-			float standTurnAfterPlantHalfLifeSec = 0.155f;
 		};
 
 		struct SpeedScalingPolicy

@@ -321,7 +321,7 @@ namespace OSF::Locomotion::Animation
 		// Fade out near the signed angle seam on replacement animations.
 		const float extent = std::max(std::abs(pelvis), std::abs(torso));
 		const float weight = 1.f - Math::Smoothstep(.75f * Math::kPi, Math::kPi, extent);
-		const float steeringShare = sprintPlant ? (clip.turnsAfterPlant ? 0.34f : 0.40f) : 2.0f / 3.0f;
+		const float steeringShare = sprintPlant ? 0.40f : 2.0f / 3.0f;
 		float yaw[4];
 		Math::QuatYawZ(-twistCcw * steeringShare * weight, yaw);
 		Math::QuatMul(yaw, hips.rot, hips.rot);
