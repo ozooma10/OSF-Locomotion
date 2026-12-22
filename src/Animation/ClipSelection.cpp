@@ -262,12 +262,7 @@ namespace OSF::Locomotion::Animation
 				(sig.curClipPtr->isPivot || sig.curClipPtr->isBoxCut) && sig.hasMoveIntent &&
 				curLocalFrame < static_cast<std::int32_t>(Matching::MotionMatcher::StrafePivotExitFrame(*sig.curClipPtr));
 			const bool curIsStart = sig.curClipPtr && sig.curClipPtr->isStart;
-			const bool startHeld = self.lastSwitchSec >= 0.0 && (pass.nowSec - self.lastSwitchSec) < 0.11 &&
-				curIsStart && query.smoothedSpeedXY < 1.35f;
-			const bool sameDirRefaceStart = curIsStart && sig.curClipPtr->turnDir != 0 &&
-				(query.capsuleTurnDir == 0 || sig.curClipPtr->turnDir == query.capsuleTurnDir) && curLocalFrame < 14;
-			const bool steerNow = curIsIdleOrStand ||
-				(sig.effectiveReversal && !sig.curCommittedTurn180 && !sameDirRefaceStart && !startHeld);
+			const bool steerNow = curIsIdleOrStand || (sig.effectiveReversal && !sig.curCommittedTurn180);
 			const std::int32_t stanceExitFrame = sig.curIsStanceTrans && sig.curClipPtr->isCrouch ? 32 : 34;
 			const bool stanceInterrupted = sig.curIsStanceTrans &&
 				(sig.hasMoveIntent || query.actualSpeedXY >= 0.30f || sig.stanceChanged);
