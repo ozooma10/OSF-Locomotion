@@ -1153,7 +1153,7 @@ namespace OSF::Locomotion::Animation
 				ApplySteeringWarpToSoa(self.slotSoa[slotIdx], numJoints, self.spineChain, slotWarpCw - tangent,
 					*slots[slotIdx].hipWarpCw);
 				out.orientWarpCw += slotWarpCw * slots[slotIdx].weight;
-				if (followTurns && TurnTravel::Follows(sc)) {
+				if (followTurns && TurnTravel::Follows(sc) && !slots[slotIdx].TurnsWithCamera(query.camYawRateCw)) {
 					out.turnTravel.Add(slotsState.slotFeat[slotIdx].turnVelX, slotsState.slotFeat[slotIdx].turnVelY,
 						out.postVisualHeading + slotWarpCw, slots[slotIdx].weight);
 				}

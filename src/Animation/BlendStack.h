@@ -78,6 +78,7 @@ namespace OSF::Locomotion::Animation
 		std::optional<float> hipWarpCw;
 		bool steeredTurn = false;
 		bool sprintPlant = false;
+		bool cameraTurn = false;
 
 		// A sprint cut can fade into a jog. Keep its stride correction
 		// on the hips until this slot disappears, even after the new
@@ -86,6 +87,14 @@ namespace OSF::Locomotion::Animation
 		{
 			steeredTurn |= sprintTurn;
 			return cameraSteering || steeredTurn;
+		}
+
+		// The view swings around the capsule, so a body left on the clip's own path
+		// slides across the screen. Keep the answer after the camera has stopped.
+		bool TurnsWithCamera(float camYawRateCw) noexcept
+		{
+			cameraTurn |= std::abs(camYawRateCw) > 1.0f;
+			return cameraTurn;
 		}
 	};
 
@@ -195,6 +204,7 @@ namespace OSF::Locomotion::Animation
 			dst.hipWarpCw.reset();
 			dst.steeredTurn = false;
 			dst.sprintPlant = false;
+			dst.cameraTurn = false;
 
 			RecomputeWeights();
 			return dst;

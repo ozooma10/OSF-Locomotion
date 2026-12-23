@@ -532,6 +532,36 @@ namespace
 		if (!idling()) Fail(label + ": did not settle to idle");
 	}
 
+	// Turning clips carry the body along their own path. That must stop when the camera
+	// makes the turn, or the body slides across the screen while the view swings.
+	void TestTurnTravelStaysOffCameraTurns(const Banks& banks)
+	{
+		constexpr float kTurnSec = 1.7f;
+		for (const bool sprint : { false, true }) {
+			for (const float side : { -1.0f, 1.0f }) {
+				for (const bool camera : { false, true }) {
+					Player player(banks, FeelPreset::kNatural, false);
+					bool turned = false;
+					float travel = 0.0f;
+					for (int i = 0; i < 180; ++i) {
+						const float t = static_cast<float>(i) * kDt;
+						Frame in{ .moveY = t > 0.4f ? 1.0f : 0.0f, .sprint = sprint };
+						if (camera) in.camYaw = side * 2.2f * std::clamp((t - kTurnSec) / 0.25f, 0.0f, 1.0f);
+						else if (t > kTurnSec) in = { .moveX = side, .sprint = sprint };
+						const auto* clip = player.Step(in);
+						turned |= clip && clip->isTurn;
+						travel = std::max(travel, player.sampled.turnTravel.weight);
+					}
+					const std::string label = std::string(sprint ? "sprint " : "jog ") + (side < 0.0f ? "left " : "right ") +
+						(camera ? "camera turn" : "key turn");
+					if (!turned) Fail(label + " never played a turning clip");
+					if (camera ? travel > 0.0f : travel < 0.5f)
+						Fail(label + ": turn travel weight " + std::to_string(travel));
+				}
+			}
+		}
+	}
+
 	[[nodiscard]] bool SameLine(const std::string& expected, const std::string& actual)
 	{
 		// Columns: frame, clip, clip time, then the rest.
@@ -615,6 +645,8 @@ int main(int argc, char** argv)
 	for (const auto& scenario : Scenarios()) {
 		for (const auto& [preset, name] : presets) Run(banks, scenario, preset, name, dump, traces);
 	}
+
+	TestTurnTravelStaysOffCameraTurns(banks);
 
 	if (dump) {
 		for (std::uint32_t seed = 0; seed < 120; ++seed) {
