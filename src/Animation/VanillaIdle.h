@@ -24,11 +24,11 @@ namespace OSF::Locomotion::Animation
 		void Update(bool wanted, bool entering, float deltaTime) noexcept;
 		[[nodiscard]] bool Active() const noexcept { return m_amount > 0.0f; }
 
-		// How far a clip has settled. The torso straightens around the moment the body comes to rest, because our
-		// stops follow through with the chest far forward and take another second or two to stand up.
+		// How far a clip has settled. Our stops pitch the chest forward as the body halts and take another second or
+		// two to stand up. The torso straightens through the braking instead, so the shoulders never dip and snap back.
 		[[nodiscard]] static float Settled(float clipSec, float restSec) noexcept
 		{
-			return Math::Smoothstep(-0.35f, 0.25f, clipSec - restSec);
+			return Math::Smoothstep(-0.9f, 0.4f, clipSec - restSec);
 		}
 
 		void Apply(std::vector<Math::PoseJoint>& ioPose, const std::vector<Math::PoseJoint>& vanilla,

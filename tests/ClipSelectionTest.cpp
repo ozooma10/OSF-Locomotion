@@ -777,6 +777,7 @@ namespace
 			Pose lastOwn, last;
 			int rest = 0;                      // When the body stopped,
 			int ownLean = 0, blendedLean = 0;  // and the last frame each leaned more than 4 degrees off Starfield's stance.
+			float lowest = 180.0f, dip = 0.0f, fastest = 0.0f, lastLean = 0.0f;  // How evenly the chest came up.
 			// Stand, move, stop and stand for under 3 s, before our own idle would play a gesture. Then move off again.
 			for (int i = 0; i < 432; ++i) {
 				const float t = static_cast<float>(i) * kDt;
@@ -806,7 +807,12 @@ namespace
 				if (i > 156 && i < 370) {
 					if (blended.sampled.effectiveRootSpeed > 0.05f) rest = i;
 					if (std::abs(probe.Lean(own.state.displayedPose) - upright) > 4.0f) ownLean = i;
-					if (std::abs(probe.Lean(pose) - upright) > 4.0f) blendedLean = i;
+					const float lean = probe.Lean(pose);
+					if (std::abs(lean - upright) > 4.0f) blendedLean = i;
+					lowest = std::min(lowest, lean);
+					dip = std::max(dip, lean - lowest);
+					if (rest > 0 && rest < i) fastest = std::max(fastest, (lastLean - lean) / kDt);
+					lastLean = lean;
 				}
 			}
 			float largest = 0.0f;
@@ -815,7 +821,9 @@ namespace
 			}
 			std::printf("  %s: upright %.2f s after coming to rest (our own idle: %.2f s), adding at most %.0f%% of the way in one frame\n",
 				label.c_str(), static_cast<float>(blendedLean - rest) * kDt, static_cast<float>(ownLean - rest) * kDt, 100.0f * largest);
+			std::printf("    the chest leans back in by %.1f degrees and straightens at up to %.0f degrees/s once still\n", dip, fastest);
 			if (rest == 0 || blendedLean - rest > 18) Fail(label + " stays hunched");
+			if (dip > 6.0f || fastest > 55.0f) Fail(label + " snaps upright");
 			if (largest > 0.3f) Fail(label + " pops");
 		}
 
