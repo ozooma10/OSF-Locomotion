@@ -349,7 +349,6 @@ namespace OSF::Locomotion::Animation
 				airDynIn.velX = self.trajectory.SmoothedVelX();
 				airDynIn.velY = self.trajectory.SmoothedVelY();
 				airDynIn.velZ = airStep.verticalVelMps;
-				airDynIn.gravityScaleG = airStep.effectiveGravityG;
 				airDynIn.combatLowerOnly = pass.lowerBodyOnly;
 				airDynIn.yieldHeadNeck = yieldHeadNeck;
 				airDynIn.wearingSpacesuit = ctx.isWearingSpacesuit;

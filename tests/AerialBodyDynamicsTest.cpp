@@ -161,7 +161,7 @@ namespace
 		}
 	}
 
-	void TestBoostIgnitionKickZeroGAndHeadNeckLease()
+	void TestBoostIgnitionKickAndHeadNeckLease()
 	{
 		AerialBodyDynamicsController ctrl;
 		const float dt = 1.0f / 60.0f;
@@ -199,29 +199,7 @@ namespace
 			EXPECT(std::abs(rig.pose[h].rot[3] - 1.0f) < 1e-6f);
 		}
 
-		// 3. Zero-G dive (velZ < 0) pitches smoothly nose-down (+bodyPitch), climb (velZ > 0) pitches back.
-		ctrl.Reset();
-		AerialDynamicsOutput diveOut{}, climbOut{};
-		for (int i = 0; i < 35; ++i) {
-			AerialDynamicsInput zg{};
-			zg.mode = AerialDynamicsMode::kZeroG;
-			zg.dt = dt;
-			zg.velZ = -5.0f;
-			zg.gravityScaleG = 0.0f;
-			diveOut = ctrl.Update(zg);
-		}
-		for (int i = 0; i < 55; ++i) {
-			AerialDynamicsInput zg{};
-			zg.mode = AerialDynamicsMode::kZeroG;
-			zg.dt = dt;
-			zg.velZ = +5.0f;
-			zg.gravityScaleG = 0.0f;
-			climbOut = ctrl.Update(zg);
-		}
-		EXPECT(diveOut.bodyPitchRad > 0.07f);
-		EXPECT(climbOut.bodyPitchRad < -0.07f);
-
-		// 4. Transition to kOff decays smoothly back to exact 0 without snaps.
+		// 3. Transition to kOff decays smoothly back to exact 0 without snaps.
 		AerialDynamicsOutput offOut{};
 		for (int i = 0; i < 60; ++i) {
 			AerialDynamicsInput off{};
@@ -286,7 +264,7 @@ int main()
 {
 	TestFreefallBankingForwardPitchAndTrailingLegs();
 	TestLeanFollowsBodyWhenCapsuleFacesElsewhere();
-	TestBoostIgnitionKickZeroGAndHeadNeckLease();
+	TestBoostIgnitionKickAndHeadNeckLease();
 	TestAdditiveFlightEligibilityGate();
 
 	if (g_failures > 0) {

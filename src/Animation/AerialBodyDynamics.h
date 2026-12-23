@@ -1,7 +1,8 @@
 #pragma once
 
-// Bank and pitch the active jump or fall pose. During boost, dash, glide
-// and zero-G, apply the lean to the live rig so native flight poses remain visible.
+// Bank and pitch the active jump or fall pose. During boost, dash and glide,
+// apply the lean to the live rig so native flight poses remain visible. Zero-G gets
+// none: Starfield's own graph already thrusts, climbs and dives with the controls.
 // Head stabilization respects kOSFLease_YieldHeadNeck.
 //
 // Coordinate conventions (verified on Starfield skeleton_female.rig, RH Z-up):
@@ -29,7 +30,6 @@ namespace OSF::Locomotion::Animation
 		kBoost = 2,        // Native or modded Boostpack thrust / carry (additive on live pose)
 		kGravDash = 3,     // Starborn Grav Dash burst / carry (additive on live pose)
 		kGlide = 4,        // External Glide pose (additive air-steer bank & forward pitch)
-		kZeroG = 5,        // Full-3D Zero-G flight (additive 3D strafe bank + climb/dive pitch)
 	};
 
 	struct AerialDynamicsInput
@@ -43,7 +43,6 @@ namespace OSF::Locomotion::Animation
 		float              velX = 0.0f;               // World vel X (m/s)
 		float              velY = 0.0f;               // World vel Y (m/s)
 		float              velZ = 0.0f;               // World vel Z (m/s)
-		float              gravityScaleG = 1.0f;      // Earth G's (<= 0.02 = Zero-G)
 		bool               combatLowerOnly = false;   // True when weapon drawn -> COM/legs only
 		bool               yieldHeadNeck = false;     // True under kOSFLease_YieldHeadNeck
 		bool               wearingSpacesuit = false;  // Slightly weightier damping in spacesuit
@@ -89,7 +88,7 @@ namespace OSF::Locomotion::Animation
 	};
 
 	// Gate for applying additive aerial overlay onto Starfield's live rig during yielded flight
-	// (Boostpack / Grav Dash / passive Glide / Zero-G). Respects MotionMatching toggle,
+	// (Boostpack / Grav Dash / passive Glide). Respects MotionMatching toggle,
 	// non-locomotion interaction/power/AnimObj states, and full-body/airborne/upper-body leases.
 	struct AdditiveFlightEligibilityInput
 	{
@@ -140,12 +139,10 @@ namespace OSF::Locomotion::Animation
 			float freefallMaxFwdPitchRad = 0.19f;   // ~10.9 deg high-speed horizontal carry lean
 			float freefallMaxBackPitchRad = 0.10f;  // ~5.7 deg steep-fall / air-brake upright brace
 
-			// Boost / GravDash / Glide / Zero-G additive limits (keeps native VFX/poses clean)
+			// Boost / GravDash / Glide additive limits (keeps native VFX/poses clean)
 			float boostMaxBankRad = 0.28f;          // ~16.0 deg boost / glide carve banking
 			float boostMaxFwdPitchRad = 0.24f;      // ~13.8 deg horizontal boost / Grav Dash drive lean
 			float boostMaxBackPitchRad = 0.14f;     // ~8.0 deg air-brake / vertical hover tilt
-			float zeroGMaxBankRad = 0.26f;          // ~14.9 deg 3D Zero-G strafe banking
-			float zeroGMaxPitchRad = 0.22f;         // ~12.6 deg 3D Zero-G climb/dive/accel pitch
 
 			// Sensitivity gains
 			float latVelBankGain = 0.022f;          // rad per (m/s) lateral velocity
@@ -154,7 +151,6 @@ namespace OSF::Locomotion::Animation
 			float fwdVelPitchGain = 0.017f;         // rad per (m/s) forward horizontal carry above walk
 			float fwdAccelPitchGain = 0.010f;       // rad per (m/s^2) longitudinal boost/dash surge
 			float fallBraceGain = 0.008f;           // rad per (m/s) downward fall speed brace
-			float zeroGClimbPitchGain = 0.024f;     // rad per (m/s) Zero-G vertical climb/dive pitch
 
 			// Secondary trailing leg inertia (Freefall mode)
 			float maxLegTrailPitchRad = 0.16f;      // ~9.2 deg trailing legs at high horizontal speed
@@ -291,24 +287,11 @@ namespace OSF::Locomotion::Animation
 						: -Math::SoftClamp(-rawPitch, cfg.boostMaxBackPitchRad);
 					break;
 				}
-				case AerialDynamicsMode::kZeroG: {
-					targetBank = Math::SoftClamp(rawBank * 1.15f, cfg.zeroGMaxBankRad);
-					// In Zero-G: moving forward tilts smoothly into travel; climbing tilts slightly up (back),
-					// diving tilts smoothly forward (nose-down).
-					const float rawPitch =
-						localFwd * (cfg.fwdVelPitchGain * 0.95f) +
-						fwdAccel * (cfg.fwdAccelPitchGain * 0.85f) -
-						in.velZ * cfg.zeroGClimbPitchGain;
-					targetPitch = (rawPitch >= 0.0f)
-						? Math::SoftClamp(rawPitch, cfg.zeroGMaxPitchRad)
-						: -Math::SoftClamp(-rawPitch, cfg.zeroGMaxPitchRad);
-					break;
-				}
 				default:
 					break;
 				}
 
-				// Subtle camera gaze anticipation during additive flight modes (Boost/Glide/Zero-G)
+				// Subtle camera gaze anticipation during additive flight modes
 				// when head/neck isn't claimed by an external headtracking lease.
 				if (in.mode != AerialDynamicsMode::kFreefall && !in.yieldHeadNeck && !in.combatLowerOnly) {
 					const float camErrCw = Math::WrapPi(in.cameraYawRad - in.headingRad);
@@ -459,7 +442,7 @@ namespace OSF::Locomotion::Animation
 			}
 
 			// 3. Distribute remaining 58% of bank & pitch smoothly up C_Spine -> C_Chest, then
-			//    horizon-level C_Neck -> C_Neck1 -> C_Head (and optional additive gaze in Boost/Zero-G).
+			//    horizon-level C_Neck -> C_Neck1 -> C_Head (and optional additive gaze in flight).
 			//    CRITICAL: C_Spine's direct parent is COM (NOT C_Hips).
 			int chainIdx[7]{};
 			float totalFrac[7]{};     // cumulative fraction of full bank/pitch (starts above kComShare)

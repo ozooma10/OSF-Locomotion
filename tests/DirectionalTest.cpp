@@ -2949,6 +2949,7 @@ namespace
 				Check(gateFloat.realNativeOverride && gateFloat.blockLowered360Special &&
 				      !cameraFloat.active && !cameraFloat.wantsScreenSpaceSetting,
 					"Zero-G hands the camera and heading back to Starfield");
+				Check(gateFloat.yieldAirMode == AerialDynamicsMode::kOff, "Zero-G adds no lean to Starfield's flight pose");
 
 				floatIn.isZeroG = false;
 				const auto cameraLanded = cameraGate(

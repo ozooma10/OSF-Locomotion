@@ -356,9 +356,6 @@ namespace OSF::Locomotion::Animation
 			case AirborneYieldReason::kExternalGlide:
 				out.yieldAirMode = AerialDynamicsMode::kGlide;
 				break;
-			case AirborneYieldReason::kZeroG:
-				out.yieldAirMode = AerialDynamicsMode::kZeroG;
-				break;
 			default:
 				break;
 			}
