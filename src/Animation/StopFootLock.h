@@ -4,6 +4,8 @@
 #include "Animation/FootLockIK.h"
 #include "Matching/MotionMatcher.h"
 
+#include <algorithm>
+
 namespace OSF::Locomotion::Animation
 {
 	// During a sprint crossover the blended boot can land just before
@@ -19,6 +21,31 @@ namespace OSF::Locomotion::Animation
 		cfg.crossoverContact[1] = next.contactR;
 		cfg.lockAcquireRate = 32.f;
 		cfg.maxHorizontalDriftM = .35f;
+	}
+
+	// Clips in a blend can disagree about a boot. It lands only once all of them are about to plant it,
+	// or a boot that one clip still swings would drag along the floor. A turning body sweeps even a
+	// planted boot along, so there the lift stays on.
+	inline void ConfigureLanding(FootLockController::Config& cfg,
+		const Matching::MotionDatabase& db, const BlendStack& stack) noexcept
+	{
+		constexpr float kLeadSec = 0.08f;
+		float landing[2]{ 1.f, 1.f };
+		bool sampled = false;
+		for (const auto& slot : stack.Slots()) {
+			if (!slot.active || slot.weight <= 0.02f) continue;
+			const auto clips = slot.ResolveClips(db);
+			if (!clips) return;
+			const auto& pose = clips->pose;
+			if (pose.isTurn || pose.isPivot || pose.isBoxCut) return;
+			const auto ahead = static_cast<std::uint32_t>(std::max(0.f, (slot.localTimeSec + kLeadSec * slot.playRate) * pose.fps));
+			const auto& next = db.frames[pose.startFrameIndex +
+				(pose.isLoop ? ahead % pose.frameCount : std::min(ahead, pose.frameCount - 1u))];
+			landing[0] = std::min(landing[0], Math::Smoothstep(0.f, 0.5f, next.contactL));
+			landing[1] = std::min(landing[1], Math::Smoothstep(0.f, 0.5f, next.contactR));
+			sampled = true;
+		}
+		if (sampled) std::ranges::copy(landing, cfg.landing);
 	}
 
 	// Match the incoming stride for movement timing. Inside-foot plants

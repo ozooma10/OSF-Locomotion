@@ -59,6 +59,7 @@ namespace OSF::Locomotion::Animation
 			bool  clampAnkleFloor = false;       // true during landing blends so boots never sink below the floor plane (0.108m)
 			float minAnkleFloorZ = 0.0f;         // optional general grounded floor-clearance guard (e.g. 0.095m against SLERP dip)
 			float swingClearance = 0.f;          // toe height a fast-moving boot must keep over the ground, in metres
+			float landing[2]{};                  // [0..1] how surely every blended clip is about to plant each boot
 			float pivotProjection = 0.f;          // 1 - cosine of the residual sprint turn, weighted by phase
 			float pivotToeClearance = 0.f;        // swing clearance for a pitched boot during a steered plant
 			float crossoverContact[2]{};          // near-term primary contact through a sprint crossover
@@ -196,8 +197,10 @@ namespace OSF::Locomotion::Animation
 			float            pivotReleaseHalfLife = 0.f;
 			float            stopReturnDistance = 0.0f;
 			RigMath::Vec3    prevToeWorld{};
+			float            prevToeHeight = 0.f;   // over the ground, before the lift
 			bool             hasPrevToe = false;
 			float            swingLift = 0.f;       // smoothed ankle raise that clears a moving boot
+			float            swingLiftVel = 0.f;
 			RigMath::Vec3    releaseLocalOffset{};  // actor-local offset frozen at unlock
 			RigMath::Vec3    releaseLocalVel{};     // C1 critically-damped release velocity
 		};

@@ -13,6 +13,7 @@
 #include "ozz/animation/runtime/blending_job.h"
 #include "ozz/animation/runtime/sampling_job.h"
 
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
@@ -304,6 +305,66 @@ namespace
 			previous = now;
 		}
 		Check(previous < 0.001f, "No lift remains in the air");
+	}
+
+	// A sprinting boot drops through its swing clearance on the way to every footfall.
+	void TestLandingBoot(const std::vector<InertialPoseJoint>& base, const LegChainIndices& left, const LegChainIndices& right)
+	{
+		const auto worstLift = [&](float dt, float landing, float fallMps) {
+			FootLockController::Config cfg{};
+			cfg.swingClearance = 0.07f;
+			cfg.landing[0] = landing;
+			FootLockController feet;
+			float worst = 0.0f;
+			const float start = fallMps > 0.0f ? 0.12f : 0.0f;
+			for (int i = 0; i * dt * fallMps <= start && i * dt < 0.2f; ++i) {
+				Transform root{};
+				root.pos.y = 5.0f * i * dt;
+				auto pose = base;
+				auto ankle = ComputeLegFk(base, left).footPos;
+				ankle.z += start - fallMps * i * dt;
+				SolveTwoBoneLeg(pose, left, ankle);
+				feet.Apply(pose, left, right, root, { .actualSpeedMps = 5.0f, .deltaTime = dt, .cfg = &cfg });
+				worst = std::max(worst, ComputeLegFk(pose, left).footPos.z - ankle.z);
+			}
+			return worst;
+		};
+		for (const int hz : { 30, 60, 120, 144 }) {
+			const float dt = 1.0f / hz;
+			const float landing = worstLift(dt, 1.0f, 2.0f), swinging = worstLift(dt, 0.0f, 2.0f), dragging = worstLift(dt, 1.0f, 0.0f);
+			std::printf("  Boot lift at %d Hz: landing %.1f mm, swinging %.1f mm, dragging %.1f mm\n",
+				hz, landing * 1000.0f, swinging * 1000.0f, dragging * 1000.0f);
+			Check(landing < 0.002f, "A boot coming down to land keeps the clip's height");
+			Check(swinging > 0.005f, "A boot that will not land is still lifted");
+			Check(dragging > 0.03f, "A boot that travels along the floor is lifted even near a footfall");
+		}
+
+		MotionDatabase db;
+		db.frames.resize(20);
+		db.clips.resize(2);
+		for (auto& clip : db.clips) {
+			clip.frameCount = 10;
+			clip.fps = 30.0f;
+		}
+		db.clips[1].startFrameIndex = 10;
+		// Both clips plant the left boot at frame 5. Only the first plants the right one.
+		db.frames[5].contactL = db.frames[15].contactL = db.frames[5].contactR = 1.0f;
+		const auto landingAt = [&](float timeSec, bool blending) {
+			BlendStack stack;
+			stack.ReplaceWithSingleClip(0, timeSec, false, 10 / 30.0f, 1.0f);
+			if (blending) {
+				stack.PushClip(1, timeSec, false, 10 / 30.0f, 1.0f, 0.2f);
+				for (auto& slot : stack.MutableSlots()) if (slot.active) slot.weight = 0.5f;
+			}
+			FootLockController::Config cfg{};
+			ConfigureLanding(cfg, db, stack);
+			return std::array{ cfg.landing[0], cfg.landing[1] };
+		};
+		Check(landingAt(0.1f, false) == std::array{ 1.0f, 1.0f }, "A clip announces the footfalls it is about to make");
+		Check(landingAt(0.0f, false) == std::array{ 0.0f, 0.0f }, "A distant footfall does not count yet");
+		Check(landingAt(0.1f, true) == std::array{ 1.0f, 0.0f }, "A blended boot lands only when every clip plants it");
+		db.clips[1].isTurn = true;
+		Check(landingAt(0.1f, true) == std::array{ 0.0f, 0.0f }, "A turning clip keeps the lift through its footfalls");
 	}
 
 	// A boot swinging along a ramp needs the same room above it as on the flat.
@@ -1532,6 +1593,7 @@ namespace
 				TestBodyControlsOnStairs(basePose, upper, armChain, left, right);
 				const auto withToe = [&](LegChainIndices leg, const char* toe) { leg.toe = byName.at(toe); return leg; };
 				TestBlendedSwingLift(basePose, withToe(left, "l_toe"), withToe(right, "r_toe"));
+				TestLandingBoot(basePose, withToe(left, "l_toe"), withToe(right, "r_toe"));
 				TestSwingLiftOnSlopes(basePose, withToe(left, "l_toe"), withToe(right, "r_toe"));
 
 				for (float user : { -6.0f, 0.0f, 6.0f }) {

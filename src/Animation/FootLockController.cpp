@@ -98,6 +98,7 @@ namespace OSF::Locomotion::Animation
 			st.releaseLocalVel = {};
 			st.hasPrevToe = false;
 			st.swingLift = st.swingLift > 0.0015f ? st.swingLift * decay : 0.f;
+			st.swingLiftVel = 0.f;
 
 			st.weight *= decay;
 			if (st.weight < 0.005f) st.weight = 0.0f;
@@ -360,7 +361,7 @@ namespace OSF::Locomotion::Animation
 			const float weight = m_walk.Update(cfg.walkStop, flat, actorWorld, dt,
 				fkL, fkR, targetL, targetR, effWeightL, effWeightR);
 			// The plant starts at the displayed ankle, so its height already includes any lift.
-			if (m_walk.support >= 0) m_feet[m_walk.support].swingLift = 0.0f;
+			if (m_walk.support >= 0) m_feet[m_walk.support].swingLift = m_feet[m_walk.support].swingLiftVel = 0.0f;
 			if (weight > 0.0f) {
 				forwardShift += m_walk.shift * weight;
 				shouldSolveL = shouldSolveR = true;
@@ -998,24 +999,34 @@ namespace OSF::Locomotion::Animation
 		const float catchUp = 0.4f * RigMath::LengthXY(slope);
 		const float groundZ = std::clamp(ground.rawTerrainZ, ground.terrainZ - catchUp, ground.terrainZ + catchUp) +
 			slope.x * toeOffset.x + slope.y * toeOffset.y;
+		const float height = toe.z - groundZ;
 		const auto toeWorld = RigMath::TransformPoint(frame.actorWorld, toe);
 		const float step = RigMath::LengthXY(toeWorld - st.prevToeWorld);
 		float raise = 0.f;
 		// More than a metre in one frame is a teleport.
 		if (mayLift && st.hasPrevToe && dt > 0.f && step < 1.f) {
 			const float moving = Math::Smoothstep(1.f, 3.f, step / dt) * (1.f - lockWeight);
-			if (frame.cfg.swingClearance * moving > 0.f)
-				raise = std::clamp(frame.cfg.swingClearance * moving - (toe.z - groundZ), 0.f, 0.12f);
+			if (frame.cfg.swingClearance * moving > 0.f) {
+				// Start gently, a little above the clearance.
+				const float ease = 0.04f * moving;
+				const float shortfall = frame.cfg.swingClearance * moving - height;
+				const float eased = std::clamp(shortfall + ease, 0.f, 2.f * ease);
+				raise = std::min(eased * eased / (4.f * ease) + std::max(shortfall - ease, 0.f), 0.12f);
+				// A boot coming down to land is low on purpose. Raising it then snaps the nearly straight knee.
+				raise *= 1.f - frame.cfg.landing[idx] * Math::Smoothstep(1.f, 2.f, (st.prevToeHeight - height) / dt);
+			}
 		}
 		st.prevToeWorld = toeWorld;
+		st.prevToeHeight = height;
 		st.hasPrevToe = true;
 		if (raise <= 0.f && st.swingLift <= 0.f) {
 			return;
 		}
 		// Lift quickly, then set the boot down more gently.
-		st.swingLift += (raise - st.swingLift) * Math::ExpAlpha(dt, raise > st.swingLift ? 0.012f : 0.040f);
+		Math::ApproachCriticallyDamped(st.swingLift, st.swingLiftVel, raise, raise > st.swingLift ? 0.012f : 0.030f, dt);
+		st.swingLift = std::max(st.swingLift, 0.f);
 		if (raise <= 0.f && st.swingLift < 0.001f) {
-			st.swingLift = 0.f;
+			st.swingLift = st.swingLiftVel = 0.f;
 			return;
 		}
 		target.z += st.swingLift;

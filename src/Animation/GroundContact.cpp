@@ -174,6 +174,7 @@ namespace OSF::Locomotion::Animation
 		const bool walking = query.walkMode || query.walkSupport >= 0;
 		if (!airStep.ownsPose) {
 			cfg.swingClearance = walking || in.isSneaking ? kLowStepClearanceM : kMovingBootClearanceM;
+			ConfigureLanding(cfg, db, state.blendStack);
 		}
 		if (!in.combatMode && !in.lowerBodyOnly && !airStep.isLandingPose && !turningInPlace) {
 			ConfigureWalkStop(cfg, db, activeClip, query, state.localTimeSec);
