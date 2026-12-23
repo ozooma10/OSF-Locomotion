@@ -341,6 +341,29 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 			}
 		};
 
+		// Each boost pulse turns the raw stick by the actor's heading, which is the camera only while
+		// the body faces it. In 360 the body faces its travel, so a held back key would boost forward.
+		struct JetpackThrustHeading
+		{
+			static auto& Original()
+			{
+				static REL::THook<void(float*, float*, float)> hook{ "[Directional] JetpackEffect::StartThrust::SinCos (CALL5)",
+					kJetpackStartThrustId, 0x22E, Modified };
+				return hook;
+			}
+
+			static void Modified(float* sine, float* cosine, float negatedHeading)
+			{
+				const auto& rt = Runtime();
+				if (rt.active.load(std::memory_order_relaxed) && IsInThirdPersonCameraNow()) {
+					if (const auto cameraYaw = rt.movement.Camera().worldYaw) {
+						negatedHeading = -*cameraYaw;
+					}
+				}
+				Original()(sine, cosine, negatedHeading);
+			}
+		};
+
 		struct InAirState
 		{
 			static auto& Original()
@@ -415,5 +438,6 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 		out.push_back(&ExternalMantle::OriginalJump());
 		out.push_back(&ExternalMantle::OriginalJetpackActive());
 		out.push_back(&ExternalMantle::OriginalJetpackEffect());
+		out.push_back(&JetpackThrustHeading::Original());
 	}
 }

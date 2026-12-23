@@ -81,6 +81,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 	inline constexpr REL::ID        kJumpHandlerId{ 82233 };
 	inline constexpr REL::ID        kJetpackStateActiveId{ 96532 };
 	inline constexpr REL::ID        kJetpackEffectId{ 96558 };
+	inline constexpr REL::ID        kJetpackStartThrustId{ 96563 };
 
 	inline constexpr auto           kPlayerApplyMoveVtbl = RE::VTABLE::PlayerCharacter[39];
 	inline constexpr auto           kArbiterSetDeltaVtbl = RE::VTABLE::MovementPostUpdateArbiter[2];
