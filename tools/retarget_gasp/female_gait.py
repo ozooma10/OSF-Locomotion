@@ -727,6 +727,7 @@ class GameReference:
     swing_ease = {}     # by pace, SWING_EASE where nothing is set
     hand_swing = np.inf  # m, how far a hand may swing ahead and back while walking forward
     flight = None     # how she holds herself in a jump, where that is more than the gait's posture
+    fidget = None     # how she shifts about while standing, where that is not Epic's way
     balance = np.inf  # m, how far a fidget may move the body past where the idle holds it. Finite if one leg rests it.
 
     def __init__(self, archive: Ba2Archive, skeleton: Skeleton) -> None:
@@ -772,6 +773,8 @@ class FemaleGait:
         self.balance, self.hand_swing = reference.balance, reference.hand_swing
         self.flight = reference.flight
         self.hold_in_flight = reference.hold_in_flight if self.flight else None
+        self.fidget = reference.fidget
+        self.fidget_from_the_hips = reference.fidget_from_the_hips if self.fidget else None
         self.rest_reach = reference.planted_reach.get("idle", MAX_PLANTED_REACH)
         resting = reference.idle(self._motion(load_clip("Idle/M_Relaxed_Stand_Idle_Loop.uasset")))
         self.styles = {style: self._learn(style, reference, resting, load_clip) for style in ("Relaxed", "Neutral")}
@@ -807,6 +810,7 @@ class FemaleGait:
         motion = self._motion(clip)
         style = self.styles[style or ("Neutral" if "_Neutral_" in clip.name else "Relaxed")]
         crouches, jumps = "_Crouch" in clip.name, self.flight is not None and "_Jump_" in clip.name
+        fidgets = self.fidget is not None and "_Stand_Idle_Break" in clip.name
         if clip.is_loop:
             n = motion.frames - 1
             hand_swing = self.hand_swing if re.search("_Walk_.*_F", clip.name) else np.inf
@@ -814,14 +818,15 @@ class FemaleGait:
             pos, rot = pos[n:2 * n + 1], rot[n:2 * n + 1]
             pos[-1], rot[-1] = pos[0], rot[0]
         else:
-            pos, rot = self._transfer(motion, style, crouches, jumps)
+            pos, rot = self._transfer(motion, style, crouches, jumps, fidgets=fidgets)
         for f in range(1, len(rot)):
             rot[f] = q_near(rot[f], rot[f - 1])
         pos, rot, world_pos = ([[tuple(bone) for bone in frame] for frame in poses.tolist()]
                                for poses in (pos, rot, self.skeleton.world(pos, rot)[0]))
         return rebuild_clip(clip, self.rig, pos, rot, world_pos)
 
-    def _transfer(self, motion: Motion, style: Style, crouches: bool, jumps: bool, hand_swing: Optional[float] = None):
+    def _transfer(self, motion: Motion, style: Style, crouches: bool, jumps: bool, hand_swing: Optional[float] = None,
+                  fidgets: bool = False):
         """`hand_swing` limits the arms of a loop. Any other clip has no whole stride to measure and follows its loop."""
         skeleton, fps, n = self.skeleton, motion.fps, motion.frames
         pos, rot = motion.pos.copy(), motion.rot.copy()
@@ -889,12 +894,18 @@ class FemaleGait:
         flight = self._flight(contact, fps) if jumps else np.zeros(n)
         if jumps:
             self.hold_in_flight(pos, rot, flight, fps)
-        self._clear_hips(pos, rot, world_pos, fps)
+        clearance = HAND_CLEARANCE
+        if fidgets:
+            over_left, calmed = self.fidget_from_the_hips(pos, rot, ankles, fps)
+            clearance = HAND_CLEARANCE + self.fidget.hands_out * calmed
+        self._clear_hips(pos, rot, world_pos, fps, clearance)
         straighter = (blend.resting * (self.rest_reach - MAX_PLANTED_REACH)
                       + moving * (blend.value("planted_reach") - MAX_PLANTED_REACH))
         self._reach_floor(pos, rot, contact, ankles, MAX_PLANTED_REACH + straighter, fps)
         world_pos, world_rot = skeleton.world(pos, rot)
         knee_yaw = blend.posture("knee_yaw")
+        if fidgets:
+            knee_yaw = knee_yaw - scale(over_left, np.full((1, 2), np.radians(self.fidget.knees_in)))
         if jumps:
             left, right = (world_pos[:, leg[1], 0] for leg in skeleton.legs)
             flight = flight * smooth(ease(ramp(*self.flight.knees_apart, right - left)), 0.05 * fps, keep_ends=True)
@@ -1008,12 +1019,12 @@ class FemaleGait:
             ankles[:, i, :2] += turn(-motion.yaw, shift - pin)
         return ankles, foot_rot
 
-    def _clear_hips(self, pos, rot, epic, fps) -> None:
+    def _clear_hips(self, pos, rot, epic, fps, clearance=HAND_CLEARANCE) -> None:
         """Swing an arm out where its hand would brush the hip, unless Epic's comes as close."""
         skeleton = self.skeleton
         world_pos, world_rot = skeleton.world(pos, rot)
         for out, leg, (_, shoulder, _, hand) in zip((-1, 1), skeleton.legs, skeleton.arms):
-            limit = np.minimum(HAND_CLEARANCE, np.linalg.norm(epic[:, hand] - epic[:, leg[0]], axis=1))
+            limit = np.minimum(clearance, np.linalg.norm(epic[:, hand] - epic[:, leg[0]], axis=1))
             gap = world_pos[:, hand] - world_pos[:, leg[0]]
             beside = 1 - (gap[:, 1:] ** 2).sum(1) / limit ** 2  # zero once the hand is past the hip
             short = np.maximum(0, limit * np.sqrt(np.maximum(0, beside)) - out * gap[:, 0]) * np.clip(4 * beside, 0, 1)

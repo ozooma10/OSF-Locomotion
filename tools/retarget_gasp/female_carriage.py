@@ -112,8 +112,34 @@ class Rest:
     reach: float = 0.9915        # just inside what the game's foot placement allows
 
 
+FIDGET_EASE_SEC = 0.1
+
+
+@dataclass(frozen=True)
+class Fidget:
+    """How she shifts about while standing. Epic's actor bends, twists and swings his arms. She moves from the hips.
+
+    The limits are for tip, roll and turn away from the idle, in degrees. Small movements stay as they are and
+    larger ones close in on the limit.
+    """
+    hips: Tuple[float, float, float] = (6.0, 5.0, 22.0)
+    chest: Tuple[float, float, float] = (8.0, 6.0, 20.0)
+    head: Tuple[float, float, float] = (28.0, 10.0, 42.0)
+    arm: float = 28.0
+    elbow: float = 85.0
+    shift: float = 0.10      # m, how far the weight moves to the left leg while she does what he does with his trunk
+    furthest: float = 0.15   # m, and at most with Epic's own shift
+    over: float = 0.11       # m, there the left leg carries her
+    travel: float = 0.07     # m ahead and back
+    hip_drop: float = 45.0   # degrees per metre that the hip over the free leg drops
+    shoulders: float = 0.35  # share of that by which the shoulders tip the other way
+    hands_out: float = 0.045  # m more between hand and hip where the trunk stays upright
+    knees_in: float = 10.0   # the free knee turns in and the other one out
+
+
 REST = Rest()
 FLIGHT = Flight()
+FIDGET = Fidget()
 
 
 class CarriageReference:
@@ -126,6 +152,7 @@ class CarriageReference:
     swing_ease = {"walk": 0.02}  # a walking leg swings slowly enough to land nearly straight
     hand_swing = 0.30   # Epic's actor swings the left hand 47 cm and the right 27. The game's women stay near 30.
     flight = FLIGHT
+    fidget = FIDGET
     balance = 0.045   # a fidget moves the body at most this far beyond the leg it rests on
 
     def __init__(self, rig) -> None:
@@ -133,6 +160,9 @@ class CarriageReference:
 
     def hold_in_flight(self, pos, rot, share, fps) -> None:
         hold_in_flight(pos, rot, self.skeleton, self.index, share, self.flight, fps)
+
+    def fidget_from_the_hips(self, pos, rot, ankles, fps):
+        return fidget_from_the_hips(pos, rot, ankles, self.skeleton, self.index, self.fidget, fps)
 
     def idle(self, epic: Motion) -> Motion:
         return rest_on_right(carry(epic, self.skeleton, self.index, IDLE), self.skeleton, self.index, REST)
@@ -207,6 +237,77 @@ def rest_on_right(motion: Motion, skeleton: Skeleton, index, rest: Rest) -> Moti
     for f in range(1, n):
         rot[f] = q_near(rot[f], rot[f - 1])
     return replace(motion, pos=pos, rot=rot)
+
+
+def _within(x, limit):
+    return limit * np.tanh(x / limit)
+
+
+def fidget_from_the_hips(pos, rot, ankles, skeleton: Skeleton, index, fidget: Fidget, fps: float):
+    """Turn the trunk's large movements into weight shifts.
+
+    Returns two shares per frame: how far she is over the left leg, and how much of the trunk's movement went.
+    """
+    world_pos, world_rot = skeleton.world(pos, rot)
+    before, moved = rot.copy(), {}
+
+    def away(bone):
+        """World rotation from where the idle holds a bone: tip, roll and turn."""
+        return q_log(q_mul(world_rot[:, bone], q_conj(world_rot[:1, bone])))
+
+    chest = away(index["C_Chest"])
+    limits = np.radians(fidget.chest)
+    lost = np.degrees(np.abs(chest - _within(chest, limits))) / [12.0, 8.0, 20.0]
+    lost = smooth(running_max(lost.sum(1), int(0.35 * fps)), 0.25 * fps, keep_ends=True)
+    left_ankle = world_pos[:, skeleton.legs[0][2], 2]
+    lifted = running_max(ramp(0.012, 0.035, left_ankle - left_ankle[0]), int(0.2 * fps))
+    standing = 1 - smooth(lifted, 0.12 * fps, keep_ends=True)
+    frames = np.arange(len(pos))
+    ends = ease(ramp(0, 0.5 * fps, frames)) * ease(ramp(0, 0.5 * fps, frames[::-1]))
+    com = pos[:, skeleton.com]
+    aside, ahead = (com[:, i] - com[0, i] for i in (0, 1))
+    calmed = (1 - np.exp(-lost)) * ends
+    aside = aside - fidget.shift * calmed * standing.clip(0, 1)
+    aside = np.where(aside < 0, _within(aside, fidget.furthest), aside)
+    com[:, 0], com[:, 1] = com[0, 0] + aside, com[0, 1] + _within(ahead, fidget.travel)
+
+    roll = -np.radians(fidget.hip_drop) * np.minimum(aside, 0)[:, None] * [0.0, 1.0, 0.0]
+    moved[skeleton.hips] = _within(away(skeleton.hips), np.radians(fidget.hips)) + roll
+    for step, name in enumerate(TORSO, 1):
+        share = step / len(TORSO)
+        waist = roll * (REST.waist * (1 - share) - fidget.shoulders * share)
+        moved[index[name]] = _within(away(index[name]), limits * (0.5 + 0.5 * share)) + waist
+    for step, name in enumerate(NECK, 1):
+        share = step / len(NECK)
+        moved[index[name]] = (_within(away(index[name]), limits * (1 - share) + np.radians(fidget.head) * share)
+                              - roll * fidget.shoulders * (1 - share))
+    for _, biceps, _, _ in skeleton.arms:
+        swing = away(biceps)
+        angle = np.linalg.norm(swing, axis=1, keepdims=True)
+        moved[biceps] = swing * _within(angle, np.radians(fidget.arm)) / np.maximum(1e-6, angle)
+    wanted = {bone: q_mul(q_exp(turned), world_rot[:1, bone]) for bone, turned in moved.items()}
+    for _, _, forearm, _ in skeleton.arms:
+        bend = q_log(q_mul(q_conj(rot[:1, forearm]), rot[:, forearm]))
+        angle = np.linalg.norm(bend, axis=1, keepdims=True)
+        bend = bend * _within(angle, np.radians(fidget.elbow)) / np.maximum(1e-6, angle)
+        rot[:, forearm] = q_mul(rot[:1, forearm], q_exp(bend))
+    for bone, parent in enumerate(skeleton.parents):
+        if bone in wanted:
+            rot[:, bone] = q_unit(q_mul(q_conj(world_rot[:, parent]), wanted[bone]))
+        if parent >= 0:
+            world_rot[:, bone] = q_mul(world_rot[:, parent], rot[:, bone])
+    # A limit would let go of a quick movement within a frame or two, so ease what changed.
+    changed = [*moved, *(arm[2] for arm in skeleton.arms)]
+    change = q_log(q_mul(q_conj(before[:, changed]), rot[:, changed]))
+    rot[:, changed] = q_unit(q_mul(before[:, changed], q_exp(smooth(change, FIDGET_EASE_SEC * fps, keep_ends=True))))
+    over_left = ease(-aside / fidget.over)
+
+    # Stand up on the left leg as far as she does on the right.
+    hip = skeleton.world(pos, rot)[0][:, skeleton.legs[0][0]]
+    across = ((ankles[:, 0, :2] - hip[:, :2]) ** 2).sum(1)
+    room = ankles[:, 0, 2] + np.sqrt(np.maximum(0, (REST.reach * skeleton.leg_length[0]) ** 2 - across)) - hip[:, 2]
+    com[:, 2] += over_left * smooth(np.maximum(0, room), 0.1 * fps, keep_ends=True)
+    return over_left, calmed
 
 
 def hold_in_flight(pos, rot, skeleton: Skeleton, index, share, flight: Flight, fps: float) -> None:

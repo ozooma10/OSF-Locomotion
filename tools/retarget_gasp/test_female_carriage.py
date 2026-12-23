@@ -285,6 +285,42 @@ class CarriageTransferTests(TransferChecks, unittest.TestCase):
             with self.subTest(name):
                 self.assertLess(np.maximum(feet.min(1) - body, body - feet.max(1)).max(), limit)
 
+    def test_fidgets_shift_the_weight_under_a_steady_trunk(self):
+        """Epic's actor bends to the side in one, turns in the next and does both in the last."""
+        skeleton, index = self.gait.skeleton, self.rig.name_to_idx
+        ankles, toes = ([leg[k] for leg in skeleton.legs] for k in (2, 3))
+        for name in ("v10", "v08", "v12"):
+            clip = self.load(f"Idle/M_Relaxed_Stand_Idle_Break_{name}.uasset", False)
+            fidget = self.gait.apply(clip)
+            (epic, epic_rot), (hers, rot) = self.world(clip), self.world(fidget)
+            chest = index["C_Chest"]
+            tilt, epic_tilt = (np.degrees(q_log(q_mul(r[:, chest], q_conj(r[:1, chest])))) for r in (rot, epic_rot))
+            weight = hers[:, skeleton.com, 0] - hers[:, ankles, 0].mean(1)
+            with self.subTest(name):
+                self.assertLess(np.abs(tilt).max(0)[1], 12)
+                self.assertLess(np.abs(tilt).max(0)[2], 25)
+                self.assertGreater(np.abs(epic_tilt).max(0)[1:].max(), 22)
+                self.assertGreater(weight[0], 0.05)
+                self.assertLess(weight.min(), 0.02)
+                np.testing.assert_allclose(hers[:, toes, 2], epic[:, toes, 2], atol=0.02)
+                idle = self.world(self.hers["M_Relaxed_Stand_Idle_Loop"])[0]
+                for end in (0, -1):
+                    self.assertLess(np.linalg.norm(idle - hers[end], axis=2).max(1).min(), 0.02)
+
+    def test_fidgeting_hands_stay_calm_and_clear_of_the_legs(self):
+        """He slaps his thigh in the first and leans over his right hand in the second."""
+        skeleton = self.gait.skeleton
+        for name in ("v05", "v10"):
+            clip = self.load(f"Idle/M_Relaxed_Stand_Idle_Break_{name}.uasset", False)
+            epic, hers = (self.world(version)[0] for version in (clip, self.gait.apply(clip)))
+            for side, (leg, arm) in enumerate(zip(skeleton.legs, skeleton.arms)):
+                hip, thigh, hand = hers[:, leg[0]], hers[:, leg[1]] - hers[:, leg[0]], hers[:, arm[3]]
+                along = (((hand - hip) * thigh).sum(1) / (thigh ** 2).sum(1)).clip(0, 1)[:, None]
+                jolt, epic_jolt = (np.linalg.norm(np.diff(p[:, arm[3]], 2, axis=0), axis=1).max() for p in (hers, epic))
+                with self.subTest(name, side=side):
+                    self.assertGreater(np.linalg.norm(hand - hip - along * thigh, axis=1).min(), 0.11)
+                    self.assertLess(jolt, max(epic_jolt * 1.1, 0.006))
+
     def test_strafes_fold_the_arms_without_tipping_back(self):
         """Epic's own strafes are upright, so her jog's lift stays out of them."""
         skeleton, index = self.gait.skeleton, self.rig.name_to_idx
