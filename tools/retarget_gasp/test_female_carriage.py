@@ -5,8 +5,8 @@ import numpy as np
 
 from asset_paths import DEFAULT_RIG, DEFAULT_VAULT
 from build_female_pack import _levels_gaze
-from female_carriage import IDLE, JOG, REST, SPRINT, WALK, CarriageReference, carry, rest_on_right
-from female_gait import FemaleGait, Skeleton, q_conj, q_log, q_mul, unit
+from female_carriage import IDLE, JOG, REST, SIDE_JOG, SPRINT, WALK, CarriageReference, carry, rest_on_right
+from female_gait import FemaleGait, Skeleton, q_conj, q_exp, q_log, q_mul, unit
 from retarget_starfield import load_starfield_rig, retarget_clip
 from test_female_gait import TransferChecks
 from uasset_reader import load_gasp_clip, load_uefn_skeleton
@@ -14,6 +14,21 @@ from uasset_reader import load_gasp_clip, load_uefn_skeleton
 UEFN = DEFAULT_VAULT / "Meshes/SK_UEFN_Mannequin.uasset"
 CLIPS = {"idle": ("Idle/M_Relaxed_Stand_Idle_Loop.uasset", IDLE), "walk": ("Walk/M_Relaxed_Walk_Loop_F.uasset", WALK),
          "jog": ("Run/M_Relaxed_Run_Loop_F.uasset", JOG), "sprint": ("Sprint/M_Relaxed_Sprint_Loop_F.uasset", SPRINT)}
+
+
+def elbows(skeleton, world_pos):
+    """Bend of both elbows in degrees."""
+    bends = []
+    for _, biceps, forearm, wrist in skeleton.arms:
+        upper, lower = world_pos[:, forearm] - world_pos[:, biceps], world_pos[:, wrist] - world_pos[:, forearm]
+        bends.append(np.degrees(np.arccos((unit(upper) * unit(lower)).sum(1))))
+    return np.array(bends)
+
+
+def lean(skeleton, index, world_pos):
+    """Average forward lean from the hip joints to the neck, in degrees."""
+    trunk = world_pos[:, index["C_Neck"]] - world_pos[:, [leg[0] for leg in skeleton.legs]].mean(1)
+    return np.degrees(np.arctan2(trunk[:, 1], trunk[:, 2])).mean()
 
 
 @unittest.skipUnless(UEFN.is_file() and DEFAULT_RIG.is_file(), "needs the GASP vault and a Starfield rig")
@@ -58,11 +73,13 @@ class CarriageTests(unittest.TestCase):
 
     def test_hips_and_the_turn_of_the_chest_stay(self):
         for name in ("walk", "jog", "sprint"):
-            source, new, _, _ = self.pairs[name]
+            source, new, carriage, _ = self.pairs[name]
+            tilt = q_exp(np.radians([[carriage.pelvis, 0.0, 0.0]]))
+            hips = np.degrees(q_log(q_mul(tilt, q_exp(np.radians(self.turned(source, "C_Hips"))))))
             chest = [self.turned(motion, "C_Chest")[:, 2] for motion in (source, new)]
             with self.subTest(name):
                 # The last frame of a loop becomes a copy of the first.
-                np.testing.assert_allclose(self.turned(new, "C_Hips")[:-1], self.turned(source, "C_Hips")[:-1], atol=1e-4)
+                np.testing.assert_allclose(self.turned(new, "C_Hips")[:-1], hips[:-1], atol=1e-4)
                 self.assertLess(np.abs(chest[1] - chest[0]).max(), 1.0)
 
     def sway(self, motion, *bones):
@@ -96,6 +113,22 @@ class CarriageTests(unittest.TestCase):
                               for pos in (self.world(motion)[0] for motion in (source, new)))
                 with self.subTest(f"{name} {side}"):
                     self.assertGreater(hers, min(0.125, epic - 0.005))
+
+    def test_the_jog_is_upright_with_folded_arms(self):
+        source, new, _, _ = self.pairs["jog"]
+        old, now = (self.world(motion)[0] for motion in (source, new))
+        self.assertLess(lean(self.skeleton, self.index, now), lean(self.skeleton, self.index, old) - 5)
+        self.assertGreater(lean(self.skeleton, self.index, now), 5)
+        bend = elbows(self.skeleton, now)
+        np.testing.assert_allclose(bend.mean(1), JOG.arms.elbow, atol=0.5)
+        self.assertLess(np.ptp(bend, axis=1).max(), 0.5 * np.ptp(elbows(self.skeleton, old), axis=1).min())
+        for _, biceps, _, wrist in self.skeleton.arms:
+            drop = [(pos[:, biceps] - pos[:, wrist])[:, 2].mean() for pos in (old, now)]
+            self.assertLess(drop[1], drop[0] - 0.03)
+        # Raising the pelvis must not carry the legs along.
+        thighs = [leg[0] for leg in self.skeleton.legs]
+        moved = (now[:, thighs] - old[:, thighs]).mean((0, 1))
+        self.assertLess(np.abs(moved[1:]).max(), 0.01)
 
     def test_the_idle_rests_on_the_right_leg(self):
         upright = self.pairs["idle"][1]
@@ -143,6 +176,16 @@ class CarriageTransferTests(TransferChecks, unittest.TestCase):
             feet, body = world[:, ankles, 0], world[:, self.gait.skeleton.com, 0]
             with self.subTest(name):
                 self.assertLess(np.maximum(feet.min(1) - body, body - feet.max(1)).max(), limit)
+
+    def test_strafes_fold_the_arms_without_tipping_back(self):
+        """Epic's own strafes are upright, so her jog's lift stays out of them."""
+        skeleton, index = self.gait.skeleton, self.rig.name_to_idx
+        for direction in ("LL", "BL", "B", "BR", "RL"):
+            clip = self.load(f"Run/M_Relaxed_Run_Loop_{direction}.uasset")
+            old, new = (self.world(version)[0] for version in (clip, self.gait.apply(clip)))
+            with self.subTest(direction):
+                self.assertGreater(lean(skeleton, index, new), lean(skeleton, index, old) - 3)
+                np.testing.assert_allclose(elbows(skeleton, new).mean(1), SIDE_JOG.arms.elbow, atol=2)
 
     def test_clips_meet_the_idle(self):
         """Also those that lift the leg she rests on at once."""

@@ -10,17 +10,27 @@ The settings were chosen by comparing measurements. No Starfield pose goes into 
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from typing import Tuple
+from typing import Optional, Tuple
 
 import numpy as np
 
 from female_gait import (
     DIRECTIONS, PLANTED_EASE, SPINE, Motion, Skeleton, Stride, _repeated, _solve_leg, ease, q_conj, q_exp, q_log, q_mul,
-    q_near, q_unit, running_max, scale, smooth, turn, wrap)
+    q_near, q_rotate, q_unit, running_max, scale, smooth, turn, unit, wrap)
 
 TORSO = SPINE[2:6]  # C_Spine to C_Chest
 NECK = SPINE[6:]    # C_Neck to C_Head
 CHEST_LEAN = 0.35   # share of the spine's sideways bend that the chest follows
+
+
+@dataclass(frozen=True)
+class Arms:
+    """How she carries her arms in a run. Shares are of Epic's own movement, angles are in degrees."""
+    elbow: float      # average bend
+    pump: float       # share of the elbow's opening and closing
+    swing: float      # share of the upper arm's swing
+    back: float       # upper arms held further back
+    shoulders: float  # collarbones raised
 
 
 @dataclass(frozen=True)
@@ -40,15 +50,22 @@ class Carriage:
     reach: float = 0.9975  # straightest leg, as a share of its length
     hips_lead: float = 0.0  # share of Epic's side to side travel that the hips make without the shoulders
     side_lean: float = 0.0  # share of a constant lean to one side that stays
+    pelvis: float = 0.0     # pelvis raised from Epic's forward tilt by this angle
+    arms: Optional[Arms] = None
 
 
 # No two of Epic's strides are alike, and FemaleGait leaves that alone. The walk's settings allow for it.
 WALK = Carriage(sway=0.8, hips_lead=0.6, bounce=0.7, chest_roll=0.25, head_roll=0.1, head_turn=0.6, upright=5.0,
                 gaze=3.0, stance=0.95, knees_in=5.0)
 # Running shoulders are steady already. The head swings and the chest leans too far.
-JOG = Carriage(sway=0.8, bounce=1.0, chest_roll=0.7, head_roll=0.3, head_turn=0.7, upright=3.5, gaze=3.0, stance=0.95,
-               knees_in=3.0)
-SPRINT = replace(JOG, chest_roll=0.8, head_roll=0.5, upright=4.0, gaze=0.0)
+STEADY_RUN = Carriage(sway=0.8, bounce=1.0, chest_roll=0.7, head_roll=0.3, head_turn=0.7, upright=3.5, gaze=3.0,
+                      stance=0.95, knees_in=3.0)
+# The jog also stands up straighter, with the arms folded and swinging from the shoulder.
+JOG = replace(STEADY_RUN, hips_lead=0.3, chest_roll=0.4, head_roll=0.2, head_turn=0.6, upright=8.5, pelvis=9.0, gaze=4.0,
+              stance=0.85, arms=Arms(elbow=108.0, pump=0.4, swing=1.35, back=1.0, shoulders=6.0))
+# Epic already strafes and backs up upright. Lifting her there too would tip her backward.
+SIDE_JOG = replace(STEADY_RUN, arms=Arms(elbow=103.0, pump=0.5, swing=1.0, back=0.0, shoulders=6.0))
+SPRINT = replace(STEADY_RUN, chest_roll=0.8, head_roll=0.5, upright=4.0, gaze=0.0)
 # rest_on_right then moves the idle's weight onto one leg.
 IDLE = Carriage(sway=0.6, bounce=1.0, chest_roll=0.6, head_roll=0.6, head_turn=0.7, upright=5.5, gaze=5.0,
                 stance=0.72, knees_in=0.0)
@@ -90,7 +107,7 @@ class CarriageReference:
     def stride(self, epic: Motion, phase, epic_stride: Stride, pace: str, direction: str) -> Tuple[float, Stride]:
         carriage = {"walk": WALK, "jog": JOG, "sprint": SPRINT}[pace]
         if direction != "F":
-            carriage = sidelong(carriage, np.radians(DIRECTIONS[direction][0]))
+            carriage = sidelong(SIDE_JOG if pace == "jog" else carriage, np.radians(DIRECTIONS[direction][0]))
         return 0.0, Stride(carry(epic, self.skeleton, self.index, carriage), phase, self.skeleton)
 
 
@@ -176,11 +193,21 @@ def _carry(motion: Motion, skeleton: Skeleton, index, carriage: Carriage):
     ankles[..., 0] = centre + (ankles[..., 0] - centre) * carriage.stance
     com = pos[:, skeleton.com]
     mean = com.mean(0)
+    before = com.copy()
     apart = carriage.hips_lead * (com[:, 0] - mean[0])
     com[:, 0] = mean[0] + carriage.weight + (com[:, 0] - mean[0]) * carriage.sway
     com[:, 2] = mean[2] + carriage.lift + (com[:, 2] - mean[2]) * carriage.bounce
 
     _steady_torso(rot, world_rot, skeleton, index, carriage, apart)
+    if carriage.pelvis:
+        raised = q_mul(q_exp(np.radians([[carriage.pelvis, 0.0, 0.0]])), world_rot[:, skeleton.hips])
+        rot[:, skeleton.hips] = _local(skeleton, world_rot, skeleton.hips, raised)
+        # The legs hang below and behind the pelvis joint. Keep them where they were.
+        thighs = [leg[0] for leg in skeleton.legs]
+        moved = skeleton.world(pos, rot)[0][:, thighs] - world_pos[:, thighs] - (com - before)[:, None]
+        com[:, 1:] -= moved.mean((0, 1))[1:]
+    if carriage.arms:
+        _fold_arms(pos, rot, skeleton, carriage.arms)
     _stay_in_reach(pos, rot, motion.contact, ankles, skeleton, carriage.reach, fps)
     world_pos, world_rot = skeleton.world(pos, rot)
     for i, inward in ((0, 1), (1, -1)):
@@ -229,6 +256,26 @@ def _steady_torso(rot, world_rot, skeleton, index, carriage: Carriage, apart) ->
     steadied = skeleton.world(np.repeat(skeleton.bind_pos[None], len(rot), 0), rot)[1]
     for _, biceps, _, _ in skeleton.arms:
         rot[:, biceps] = _local(skeleton, steadied, biceps, q_mul(settle, steadied[:, biceps]))
+
+
+def _fold_arms(pos, rot, skeleton, arms: Arms) -> None:
+    """Hold the forearms up and swing from the shoulder instead of pumping the elbow."""
+    world_pos, world_rot = skeleton.world(pos, rot)
+    for out, (collar, biceps, forearm, wrist) in zip((-1, 1), skeleton.arms):
+        upper = unit(world_pos[:, forearm] - world_pos[:, biceps])
+        lower = unit(world_pos[:, wrist] - world_pos[:, forearm])
+        ahead = np.arctan2(upper[:, 1], -upper[:, 2])
+        swing = q_exp(((arms.swing - 1) * (ahead - ahead.mean()) - np.radians(arms.back))[:, None] * [1.0, 0.0, 0.0])
+        upper, lower = q_rotate(swing, upper), q_rotate(swing, lower)
+        bend = np.arccos(np.clip((upper * lower).sum(1), -1, 1))
+        wanted = np.radians(arms.elbow) + arms.pump * (bend - bend.mean())
+        fold = q_exp((wanted - bend)[:, None] * unit(np.cross(upper, lower)))
+
+        raised = q_mul(q_exp(np.radians([[0.0, -out * arms.shoulders, 0.0]])), world_rot[:, collar])
+        turned = q_mul(swing, world_rot[:, biceps])
+        rot[:, collar] = _local(skeleton, world_rot, collar, raised)
+        rot[:, biceps] = q_unit(q_mul(q_conj(raised), turned))
+        rot[:, forearm] = q_unit(q_mul(q_conj(turned), q_mul(q_mul(fold, swing), world_rot[:, forearm])))
 
 
 def _stay_in_reach(pos, rot, contact, ankles, skeleton, reach, fps) -> None:
