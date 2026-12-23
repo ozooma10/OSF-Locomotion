@@ -28,6 +28,7 @@ $out = 'artifacts/motionbricks-sprint-stops'
 & $py "$tools/test_stops.py" -v
 & $py "$tools/generate.py" --out $out
 & $py "$tools/compare.py" $out
+& $py "$tools/preview.py" $out
 ```
 
 The default generator takes four input poses ending at frame 16 and four beginning at frame 61 of **each existing stop clip**. The prefix is already sprinting. The two windows supply velocity and destination posture without extending the braking distance. `--first` and `--tokens` change these boundaries. The result spans 4 × tokens − 6 frames at 30 Hz, including both endpoints.
@@ -44,4 +45,16 @@ Each run stores the unmodified SOMA output and input poses in NPZ, Starfield GLB
 - `hip_min_cm` and `toe_min_cm` are minimum joint heights. The toe joint does not measure boot mesh penetration. Knee acceleration is the largest 60 Hz second difference of either knee position, scaled by the squared sample rate.
 - `stop_frames` counts frames with the stop as primary clip. The outgoing blend can continue into idle. `root_max_cm` is the largest difference between replay capsule paths.
 
-The 12 releases spaced three frames apart served for tuning. The other 24 check adjacent timings in the same scenario. This covers a flat floor, the standard gait and unobstructed braking. Female gait, equipment, slopes, cancellation and live rendering remain separate checks.
+Open `comparison.html` for six paired replays. The display projects the measured world joints onto a schematic mannequin, following the capsule with a half-metre floor grid. Orange marks the leg named by the stop slot. Early and Late use the earliest and latest matched entry phases for each side. Mid uses frame 17 for both. All controls share the same time from key release. The geometry approximates the body and boots. Use the trace for measurements.
+
+### December 22, 2026 · RTX 3080, FP32, standard bank at 6ef67cc
+
+The 12 releases spaced three frames apart served for tuning. The other 24 check adjacent timings in the same scenario. Of 36 pairs, releases 155 and 171 switched foot and three additional pairs changed entry frame. All capsule paths agreed. The table compares the 34 pairs that kept the same foot, grouped by stop slot. Lower ankle speeds can include more time at rest.
+
+| Mean across pairs | Current left (19) | Prototype left | Current right (15) | Prototype right |
+| --- | ---: | ---: | ---: | ---: |
+| Lowest hip height (cm) | 71.0 | 76.9 | 68.5 | 77.6 |
+| Near-floor ankle speed in first 0.75 s (cm/s) | 32.2 | 20.8 | 30.0 | 25.8 |
+| Near-floor ankle speed over the full window (cm/s) | 14.9 | 11.5 | 18.3 | 12.6 |
+
+Across all 36 pairs the primary clip became idle at 0.98 s after release on average, down from 1.41 s. First-0.75 s ankle speed fell in 23 pairs, including 16 of the 24 additional timings. Full-window speed fell in 30 pairs. Early left entry 172 got worse over the full window (18.8 to 21.0 cm/s). Both sets had toe joints up to about 5 mm below the floor. Review that entry and the upright recovery before using the prototype. This covers a flat floor, the standard gait and unobstructed braking. Female gait, equipment, slopes, cancellation and live rendering remain separate checks.
