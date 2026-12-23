@@ -705,10 +705,7 @@ namespace OSF::Locomotion::Animation
 			if (!combatMode && !pass.lowerBodyOnly && !sig.entering && outSwitched == SwitchReason::kNone) {
 				std::int32_t breakClip = -1;
 				const bool curCrouchIdle = sig.curClipPtr && sig.curClipPtr->isCrouch;
-				// The standing gestures start and end in our own stance.
-				const bool gestures = sig.curIsIdleLoop &&
-					(curCrouchIdle || !pass.vanillaIdle || !bank.Motion().HasBuiltInIdle());
-				if (self.idleBreak.Tick(gestures, sig.hasMoveIntent || pass.wallBlocked, query.actualSpeedXY, pass.deltaTime, breakClip, {}, curCrouchIdle)) {
+				if (self.idleBreak.Tick(sig.curIsIdleLoop, sig.hasMoveIntent || pass.wallBlocked, query.actualSpeedXY, pass.deltaTime, breakClip, {}, curCrouchIdle)) {
 					const auto* nextClip = db.FindPlayableClip(breakClip);
 					if (!nextClip) return false;
 					SwitchClip(self, pass.nowSec, *nextClip, { .clipIndex = breakClip, .blendSec = 0.48f },
@@ -744,16 +741,6 @@ namespace OSF::Locomotion::Animation
 				if (effectiveSlotWeight <= 1e-4f) continue;
 				if (!SampleClipIntoSoa(self, clips, slotIdx, slot.poseIndex, slot.localTimeSec, interrupted, self.slotSoa[slotIdx])) {
 					return false;
-				}
-				if (self.vanillaIdle.Active() && pass.vanillaPose) {
-					const float settled = VanillaIdle::Settled(
-						slot.localTimeSec, self.ActiveBank().Motion().RestSec(slot.poseIndex));
-					if (settled > 0.0f) {
-						UnpackSoaToAoS(self.slotSoa[slotIdx], clips.NumJoints(), self.targetPose);
-						self.vanillaIdle.Apply(self.targetPose, *pass.vanillaPose, settled);
-						PackRotationsToSoa(self.targetPose, self.slotSoa[slotIdx]);
-						out.vanillaIdle += settled * (outSlots.useBlendProfile ? slot.upperWeight : slot.weight);
-					}
 				}
 				outSlots.blendLayers[outSlots.sampledCount].transform = ozz::make_span(self.slotSoa[slotIdx]);
 				if (outSlots.useBlendProfile) {
@@ -1282,8 +1269,6 @@ namespace OSF::Locomotion::Animation
 		stackInertializer.Resize(jointCount);
 
 		std::unordered_map<std::string, int> joints;
-		std::vector<std::string> lowerNames;
-		lowerNames.reserve(jointCount);
 		std::vector<std::uint8_t> blendTiers;
 		blendTiers.reserve(jointCount);
 		const auto names = clips.skeleton->joint_names();
@@ -1291,9 +1276,7 @@ namespace OSF::Locomotion::Animation
 			const auto lower = Math::ToLower(names[i]);
 			joints[lower] = i;
 			blendTiers.push_back(BlendTier(lower));
-			lowerNames.push_back(lower);
 		}
-		vanillaIdle.Bind(lowerNames);
 		BuildBlendTierFactors(blendTiers, numSoaJoints, ozzBlendTierFactor);
 
 		const auto find = [&](const char* name) {
@@ -1406,12 +1389,9 @@ namespace OSF::Locomotion::Animation
 		}
 
 		SampledSlots slotsState{};
-		self.vanillaIdle.Update(pass.vanillaIdle, sig.entering, pass.deltaTime);
 		if (!SampleActiveSlots(self, pass, db, clips, slotsState, out)) {
 			return nullptr;
 		}
-		self.vanillaIdle.Follow(out.vanillaIdle, sig.entering, pass.deltaTime);
-		out.vanillaIdle = self.vanillaIdle.Weight();
 		out.switchReason = switchReason;
 
 		GroundedYawBlend rootYaw{};

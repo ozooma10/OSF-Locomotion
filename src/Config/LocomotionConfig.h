@@ -346,7 +346,6 @@ namespace OSF::Locomotion::Config
 			if (update.body) prefs.body = *update.body;
 			if (update.jumpAnimations) options.jumpAnimations = *update.jumpAnimations;
 			if (update.wallBracing) options.wallBracing = *update.wallBracing;
-			if (update.standingIdle) options.standingIdle = *update.standingIdle;
 			if (update.detailedLogging) options.detailedLogging = *update.detailedLogging;
 			if (update.customSpeeds) options.customSpeeds = *update.customSpeeds;
 			if (update.movement) prefs.movement = *update.movement;

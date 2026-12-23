@@ -49,7 +49,6 @@ namespace OSF::Locomotion::Animation
 	public:
 		struct Config
 		{
-			float strength = 1.0f;              // fades out every adjustment below while the arms are Starfield's own
 			float userAbductDeg = 0.0f;         // signed user Arm Carriage offset (-6..+6 deg; negative = narrower, positive = wider)
 			float suitClearanceScale = 1.0f;
 			float bodyBulk = 0.0f;              // 0 = average or slim body, 1 = needs as much room as a spacesuit (see BodyBulk)

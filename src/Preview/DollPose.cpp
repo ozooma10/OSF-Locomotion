@@ -31,7 +31,7 @@ namespace OSF::Locomotion::Preview::DollPose
 		RigMath::RigIdentity       g_rig{};
 		std::vector<Bone>          g_bones;
 		std::vector<BoneOffset>    g_offsets;
-		PosePreview::Pose          g_vanilla;
+		std::size_t                g_joints = 0;
 		std::uint16_t              g_hipsRig = 0;
 		std::array<float, 12>      g_writtenHips{};
 		const PosePreview::Pose*   g_pose = nullptr;
@@ -56,11 +56,11 @@ namespace OSF::Locomotion::Preview::DollPose
 			const RigMath::RigIdentity rig{ &model, model.rig, model.rig->local->data, model.nodes.data(),
 				model.rigBoneCount, model.nodes.size() };
 			const auto& preview = GetPreview();
-			if (rig == g_rig && g_vanilla.size() == preview.JointCount()) return true;
+			if (rig == g_rig && g_joints == preview.JointCount()) return true;
 			g_rig = {};
 			g_bones.clear();
 			g_offsets.clear();
-			g_vanilla.assign(preview.JointCount(), {});
+			g_joints = preview.JointCount();
 
 			std::vector<bool> found(preview.JointCount());
 			for (std::uint32_t i = 0; i < model.nodes.size(); ++i) {
@@ -84,16 +84,13 @@ namespace OSF::Locomotion::Preview::DollPose
 			return true;
 		}
 
-		// Starfield's own pose for this frame, unless the buffer still holds the last one written here.
-		void ReadVanilla(const RE::BGSModelNode& model)
+		// Where Starfield's own pose places each bone, unless the buffer still holds the last one written here.
+		void ReadOffsets(const RE::BGSModelNode& model)
 		{
 			if (std::memcmp(Slot(model, g_hipsRig), g_writtenHips.data(), sizeof(g_writtenHips)) == 0) return;
 			g_offsets.clear();
 			for (const auto& bone : g_bones) {
 				const float* slot = Slot(model, bone.rig);
-				auto& joint = g_vanilla[bone.joint];
-				std::copy_n(slot + 12, 3, joint.pos);
-				RigMath::MatrixToUnitQuat(slot, joint.rot);
 				g_offsets.push_back({ bone.joint, { slot[12], slot[13], slot[14] } });
 			}
 		}
@@ -160,7 +157,7 @@ namespace OSF::Locomotion::Preview::DollPose
 			auto& preview = GetPreview();
 			if (!preview.Use(set) || !Bind(*model)) return;
 
-			ReadVanilla(*model);
+			ReadOffsets(*model);
 			const auto now = Clock::now();
 			if (!g_pose || now - g_updated >= kSameFrame) {
 				const float dt = g_pose ? std::chrono::duration<float>(now - g_updated).count() : 0.0f;
@@ -169,7 +166,6 @@ namespace OSF::Locomotion::Preview::DollPose
 					.spacesuit = g_look.spacesuit,
 					.bulk = g_look.bulk,
 					.skeleton = g_offsets,
-					.vanillaPose = &g_vanilla,
 				}, dt);
 				g_updated = now;
 			}

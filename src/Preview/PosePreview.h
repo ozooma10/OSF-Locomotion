@@ -8,7 +8,6 @@
 #include "Animation/FootLockIK.h"
 #include "Animation/LeanAndLook.h"
 #include "Animation/ResolvedBank.h"
-#include "Animation/VanillaIdle.h"
 #include "Preview/BodyControls.h"
 #include "Telemetry/RigMath.h"
 
@@ -42,11 +41,10 @@ namespace OSF::Locomotion::Preview
 
 	struct Character
 	{
-		bool                                            female = false;
-		bool                                            spacesuit = false;
-		float                                           bulk = 0.0f;
-		std::span<const BoneOffset>                     skeleton;
-		const std::vector<Matching::InertialPoseJoint>* vanillaPose = nullptr;  // what Starfield animates, if known
+		bool                        female = false;
+		bool                        spacesuit = false;
+		float                       bulk = 0.0f;
+		std::span<const BoneOffset> skeleton;
 	};
 
 	class PosePreview
@@ -112,7 +110,6 @@ namespace OSF::Locomotion::Preview
 		Pose                                    m_sampled;
 		Pose                                    m_pose;
 
-		Animation::VanillaIdle                    m_vanillaIdle;
 		Animation::AdditiveLeanAndLookController  m_leanAndLook;
 		Animation::GroundedBodyDynamicsController m_groundedDynamics;
 		Animation::ArmClearanceController         m_armClearance;

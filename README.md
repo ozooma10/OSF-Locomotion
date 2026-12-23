@@ -70,7 +70,6 @@ During a stop, pivot or landing, speed and style changes take effect once the an
 | 360 movement | `DirectionalMovement` | `true` |
 | 360 with lowered weapon | `LoweredWeapon360` | `true` |
 | Motion matching | `MotionMatching` | `true` |
-| Standing idle | `StandingIdle` | `Vanilla` |
 | Combat footwork | `CombatLocomotion` | `true` |
 | Jumps and landings | `JumpAnimations` | `true` |
 | Wall bracing | `WallBracing` | `true` |
@@ -78,7 +77,6 @@ During a stop, pivot or landing, speed and style changes take effect once the an
 
 - Turn off **360 movement** for camera-facing movement with the new animations.
 - Turn off **Motion matching** for vanilla animations. 360° movement keeps your speeds, style and first-person movement. Combat footwork, jumps, wall bracing and body tuning turn off with the animations, and their settings are hidden but preserved. Starfield animates at its own pace, so feet can slide at other speeds. Choose the **Vanilla** movement speed for the closest fit.
-- **Standing idle** set to **Vanilla** eases your upper body into Starfield's own stance when you stop with your weapon holstered. Your legs keep the new stance. Choose **OSF** for the new idle and its gestures. Animation sets with their own standing idle, such as the [female animations](#female-animations), keep it either way.
 - With **Wall bracing** enabled, you raise both hands when you run into a wall with your weapon holstered.
 
 ### Custom speeds
@@ -121,8 +119,6 @@ Lower **Arm spread** to bring the arms closer to the body. Setting a slider to 0
 | Weight transfer | `WeightTransferPct` | 0–105% | Hip dip on steps, stops and landings |
 | Slope posture | `SlopePosturePct` | 0–125% | Upper-body balance on hills and stairs |
 | Head tracking | `CameraLookPct` | 0–100% | Camera-driven head and chest turns. Looking into turns and following other mods’ targets still work. |
-
-While **Standing idle** shows Starfield's stance, **Arm spread** and **Spacesuit arm clearance** fade out, so adjust them while moving.
 
 At 100%, both lean sliders use the selected style's default. Snappy applies 15% less lean and Weighted applies 10% more than Natural.
 

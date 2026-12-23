@@ -94,7 +94,6 @@ namespace OSF::Locomotion::Preview
 			names.push_back(Math::ToLower(name));
 			m_joints[names.back()] = static_cast<int>(names.size()) - 1;
 		}
-		m_vanillaIdle.Bind(names);
 
 		const auto find = [&](const char* name) { return FindJoint(name); };
 		const int com = find("com");
@@ -132,8 +131,6 @@ namespace OSF::Locomotion::Preview
 
 	void PosePreview::Restart() noexcept
 	{
-		m_vanillaIdle.Update(false, true, 0.0f);
-		m_vanillaIdle.Follow(0.0f, true, 0.0f);
 		m_leanAndLook.Reset();
 		m_groundedDynamics.Reset();
 		m_armClearance.Reset();
@@ -251,17 +248,11 @@ namespace OSF::Locomotion::Preview
 			m_strideCount = 0.0f;
 		}
 
-		// Packs that replace the standing idle keep their own.
-		const bool vanillaIdle = feel.standingIdle == Config::StandingIdle::kVanilla && character.vanillaPose &&
-			m_set.bank->HasBuiltInIdle();
-		m_vanillaIdle.Update(vanillaIdle, false, dt);
-
 		float total = 0.0f;
 		float contact[2]{};
 		float landing[2]{};
 		for (std::size_t i = 0; i < kGaitCount; ++i) {
 			Sample(m_loops[i], weights[i], total);
-			if (i == kIdle && total > 0.0f && character.vanillaPose) m_vanillaIdle.Apply(m_pose, *character.vanillaPose);
 			const auto& clip = *m_loops[i].clip;
 			const auto frameAt = [&](float timeSec) -> const Matching::MmdbFrame& {
 				const auto frame = std::min(static_cast<std::uint32_t>(timeSec * clip.fps), clip.frameCount - 1u);
@@ -274,7 +265,6 @@ namespace OSF::Locomotion::Preview
 			landing[0] += weights[i] * next.contactL;
 			landing[1] += weights[i] * next.contactR;
 		}
-		m_vanillaIdle.Follow(weights[kIdle], false, dt);
 		FitSkeleton(character.skeleton);
 
 		const bool moving = course.speed > 0.0f;
@@ -300,8 +290,6 @@ namespace OSF::Locomotion::Preview
 		}
 
 		auto arms = character.female ? ArmClearanceController::Config::Female() : ArmClearanceController::Config{};
-		// Arm clearance is fitted to our clips, so it leaves Starfield's idle alone.
-		arms.strength = 1.0f - m_vanillaIdle.Weight();
 		arms.userAbductDeg = feel.armCarriageDeg;
 		arms.suitClearanceScale = feel.suitClearanceScale;
 		arms.bodyBulk = character.bulk;

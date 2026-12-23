@@ -130,29 +130,6 @@ namespace OSF::Locomotion::Animation
 		}
 	}
 
-	// Puts joint rotations back into a sampled pose and leaves its translations and scales alone.
-	template <typename JointT>
-	inline void PackRotationsToSoa(
-		const std::vector<JointT>&           joints,
-		std::vector<ozz::math::SoaTransform>& ioSoa) noexcept
-	{
-		for (std::size_t first = 0; first < joints.size(); first += 4) {
-			auto& q = ioSoa[first / 4].rotation;
-			alignas(16) float lanes[4][4];
-			ozz::math::StorePtr(q.x, lanes[0]);
-			ozz::math::StorePtr(q.y, lanes[1]);
-			ozz::math::StorePtr(q.z, lanes[2]);
-			ozz::math::StorePtr(q.w, lanes[3]);
-			for (std::size_t lane = 0; lane < 4 && first + lane < joints.size(); ++lane) {
-				for (std::size_t k = 0; k < 4; ++k) lanes[k][lane] = joints[first + lane].rot[k];
-			}
-			q.x = ozz::math::simd_float4::LoadPtr(lanes[0]);
-			q.y = ozz::math::simd_float4::LoadPtr(lanes[1]);
-			q.z = ozz::math::simd_float4::LoadPtr(lanes[2]);
-			q.w = ozz::math::simd_float4::LoadPtr(lanes[3]);
-		}
-	}
-
 	// Unpacks ozz SoaTransform output directly into any AoS joint type with pos[3] and rot[4].
 	template <typename JointT>
 	inline void UnpackSoaToAoS(

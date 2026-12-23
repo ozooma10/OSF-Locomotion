@@ -73,19 +73,14 @@ namespace OSF::Locomotion::Animation
 			ComputeLiveFootFeatures(pass.modelNode, ctx, pass.deltaTime, query);
 		}
 
-		// Starfield's upper body is frozen in the first-person pose, and with a weapon drawn it is already live.
-		const bool standLikeVanilla = pass.feelCfg.standingIdle == Config::StandingIdle::kVanilla &&
-			!pass.lowerBodyOnly && !pass.firstPersonPose;
-		if (standLikeVanilla || (fromVanilla && !useExternalHandback)) {
-			CaptureLivePose(pass.localBuf);
-		}
-
 		std::optional<float> entryBlendSec;
 		if (useExternalHandback) {
 			float hintSec = -1.0f;
 			if (API::CharacterBus::GetSingleton().ConsumeExitBlendSec(hintSec)) {
 				entryBlendSec = hintSec;
 			}
+		} else if (fromVanilla) {
+			CaptureLivePose(pass.localBuf);
 		}
 
 		const ClipSelectionInput in{
@@ -114,8 +109,6 @@ namespace OSF::Locomotion::Animation
 			.wallPlanted = wall.Planted() && wall.CanReach(),
 			.entryPose = useExternalHandback ? &handback.pose : &livePose,
 			.entryBlendSec = entryBlendSec,
-			.vanillaIdle = standLikeVanilla,
-			.vanillaPose = &livePose,
 			.recordJoints = IsLowerBodyOnlyBankMode(activeBankMode)
 				? binding.lowerAndWaistOzzIndices
 				: binding.drivenOzzIndices,

@@ -263,7 +263,6 @@ namespace OSF::Locomotion::Animation
 			float                          postVisualHeading,
 			float                          offsetRootCw,
 			float                          uphillSlopeClipWeight,
-			float                          vanillaIdle,
 			GroundedBodyDynamicsOutput&    outGbd) noexcept
 		{
 			const auto& ctx = pass.ctx;
@@ -324,8 +323,6 @@ namespace OSF::Locomotion::Animation
 			if (!pass.lowerBodyOnly) {
 				OSF_PERF_SCOPE(Telemetry::PerfStage::kDriverArmClearance);
 				auto armCfg = pass.isFemalePlayer ? ArmClearanceController::Config::Female() : ArmClearanceController::Config{};
-				// Arm clearance is fitted to our clips, so it leaves Starfield's idle alone.
-				armCfg.strength = 1.0f - vanillaIdle;
 				armCfg.userAbductDeg = feelCfg.armCarriageDeg;
 				armCfg.suitClearanceScale = feelCfg.suitClearanceScale;
 				armCfg.bodyBulk = pass.bodyBulk;
@@ -760,7 +757,7 @@ namespace OSF::Locomotion::Animation
 		ComputeSlopeClipWeights(blendStack, db, activeClip, slopeClipWeight, uphillSlopeClipWeight, downhillSlopeClipWeight);
 
 		GroundedBodyDynamicsOutput gbdOut{};
-		ApplyBodyDynamicsAndArmClearance(*this, pass, query, activeClip, postVisualHeading, offsetRootCw, uphillSlopeClipWeight, sampled.vanillaIdle, gbdOut);
+		ApplyBodyDynamicsAndArmClearance(*this, pass, query, activeClip, postVisualHeading, offsetRootCw, uphillSlopeClipWeight, gbdOut);
 
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 		CaptureBoneTraceStage(pass.ctx.boneTrace, Telemetry::BoneTraceStage::kPostWarp);

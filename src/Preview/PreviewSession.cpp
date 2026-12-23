@@ -152,14 +152,11 @@ namespace OSF::Locomotion::Preview
 		const float value = control->Get(m_draft);
 		const double range = control->max - control->min;
 		const auto sign = value > 0.0f ? "+" : "";
-		const bool standing = ShownMotion() == Motion::kStand || ShownMotion() == Motion::kLookAround;
-		const bool faded = standing && control->FadesInVanillaIdle() &&
-			m_draft.options.standingIdle == Config::StandingIdle::kVanilla;
 		return {
 			.heading = control->percentField == &Config::BodyPercentages::turnLean ? "Movement" :
 				row == kFirstControlRow ? "Arms" : "",
 			.label = control->label,
-			.hint = faded ? std::string(control->hint) + " Fades out while you stand in Starfield's own idle." : control->hint,
+			.hint = control->hint,
 			.text = control->percentField ? std::format("{:g}%", value) : std::format("{}{:g}\u00B0", sign, value),
 			.fraction = std::clamp((value - control->min) / range, 0.0, 1.0),
 			.origin = (control->initial - control->min) / range,

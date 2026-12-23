@@ -111,12 +111,11 @@ namespace OSF::Locomotion::Telemetry::DiagLog
 		}
 		if (g_settingsEntries >= kMaxSettingsEntries) return;
 		++g_settingsEntries;
-		REX::INFO("[Diag] Settings: enabled={} matching={} 360={} lowered360={} combat={} style={} speed={} ({:.2f}/{:.2f}/{:.2f}) firstPerson={} idle={}",
+		REX::INFO("[Diag] Settings: enabled={} matching={} 360={} lowered360={} combat={} style={} speed={} ({:.2f}/{:.2f}/{:.2f}) firstPerson={}",
 			feel.enabled, feel.enableMotionMatching, feel.enableDirectional, feel.enableLoweredWeapon360, feel.enableCombatLocomotion,
 			Config::FeelProfile::PresetName(feel.preset), Config::FeelProfile::SpeedProfileName(feel.speedProfile),
 			feel.mover.walkSpeedMps, feel.mover.jogSpeedMps, feel.mover.sprintSpeedMps,
-			Config::FeelProfile::FirstPersonModeName(feel.firstPersonMode),
-			feel.standingIdle == Config::StandingIdle::kVanilla ? "Vanilla" : "OSF");
+			Config::FeelProfile::FirstPersonModeName(feel.firstPersonMode));
 	}
 
 	void OnWorldReset(const char* reason) noexcept

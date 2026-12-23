@@ -35,15 +35,6 @@ namespace OSF::Locomotion::Config
 			else reject(kFirstPerson);
 		}
 
-		constexpr auto kIdle = "locomotion.standingIdle";
-		if (selected(kIdle)) {
-			std::string value;
-			if (!read(kIdle, value)) reject(kIdle);
-			else if (value == "vanilla") update.standingIdle = StandingIdle::kVanilla;
-			else if (value == "osf") update.standingIdle = StandingIdle::kOsf;
-			else reject(kIdle);
-		}
-
 		constexpr auto kStyle = "locomotion.feelPreset";
 		if (selected(kStyle)) {
 			std::string value;

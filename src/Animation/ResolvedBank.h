@@ -4,10 +4,8 @@
 #include "Animation/ClipLoader.h"
 #include "Matching/MotionDatabase.h"
 
-#include <algorithm>
 #include <cmath>
 #include <cstring>
-#include <limits>
 #include <optional>
 
 namespace OSF::Locomotion::Animation
@@ -36,14 +34,6 @@ namespace OSF::Locomotion::Animation
 		[[nodiscard]] const Matching::MotionDatabase& Database() const noexcept { return m_db; }
 		[[nodiscard]] const ClipLibrary& Clips() const noexcept { return m_clips; }
 		[[nodiscard]] std::span<const ClipBinding> Bindings() const noexcept { return m_bindings; }
-		// Whether the standing idle is ours. Packs can replace it.
-		[[nodiscard]] bool HasBuiltInIdle() const noexcept { return m_builtInIdle; }
-		// When a built-in clip comes to rest in that idle, in seconds from its start. Negative infinity for clips
-		// that stand throughout, and infinity for those that end some other way.
-		[[nodiscard]] float RestSec(std::int32_t index) const noexcept
-		{
-			return index >= 0 && static_cast<std::size_t>(index) < m_restSec.size() ? m_restSec[index] : kNeverRests;
-		}
 		[[nodiscard]] GaitClipSpeeds ClipSpeeds() const noexcept { return m_clipSpeeds; }
 
 		// Both loaders already validate the base animation count. Preserve legacy
@@ -70,7 +60,6 @@ namespace OSF::Locomotion::Animation
 			m_db = std::move(db);
 			m_clips = std::move(clips);
 			RefreshClipSpeeds();
-			RefreshRest();
 		}
 
 		[[nodiscard]] std::optional<std::size_t> FindSlot(std::string_view slot) const noexcept
@@ -181,7 +170,6 @@ namespace OSF::Locomotion::Animation
 			}
 			next.BuildFrameMetadata();
 			result.RefreshClipSpeeds();
-			result.RefreshRest();
 			out = std::move(result);
 			return true;
 		}
@@ -207,54 +195,6 @@ namespace OSF::Locomotion::Animation
 			m_clipSpeeds.jog = meanSpeed("run.forward", "combat.run.forward", 3.83f);
 			m_clipSpeeds.sprint = meanSpeed("sprint.forward", "combat.sprint.forward", 5.98f);
 		}
-
-		void RefreshRest()
-		{
-			using Matching::ClipKind;
-			const auto builtIn = [&](std::size_t i) { return m_bindings[i].provider == "base"; };
-			const auto standing = [](const Matching::ClipEntry& clip) {
-				return clip.Kind() == ClipKind::kIdle && clip.isLoop && !clip.isCrouch;
-			};
-			m_restSec.assign(m_db.clips.size(), kNeverRests);
-			const auto idle = std::ranges::find_if(m_db.clips, standing);
-			m_builtInIdle = idle != m_db.clips.end() && builtIn(static_cast<std::size_t>(idle - m_db.clips.begin()));
-			if (!m_builtInIdle) return;
-
-			// A landing or a rise from a crouch is over once the hips are still.
-			const auto hipsStill = [&](const Matching::ClipEntry& clip) {
-				auto frame = clip.frameCount;
-				while (frame > 0) {
-					const auto& v = m_db.frames[clip.startFrameIndex + frame - 1].hipsVel;
-					if (std::hypot(v[0], v[1], v[2]) > 0.2f) break;
-					--frame;
-				}
-				return static_cast<float>(frame) / clip.fps;
-			};
-			for (std::size_t i = 0; i < m_db.clips.size(); ++i) {
-				const auto& clip = m_db.clips[i];
-				if (!builtIn(i) || clip.isCrouch) continue;
-				switch (clip.Kind()) {
-				case ClipKind::kIdle:
-					if (clip.isLoop) m_restSec[i] = -kNeverRests;
-					break;
-				case ClipKind::kStandTurn:
-				case ClipKind::kMicroStep:
-					m_restSec[i] = -kNeverRests;
-					break;
-				case ClipKind::kStop:
-					if (clip.stopZeroSpeedFrame > 0) m_restSec[i] = static_cast<float>(clip.stopZeroSpeedFrame) / clip.fps;
-					break;
-				case ClipKind::kStanceTransition:
-					m_restSec[i] = hipsStill(clip);
-					break;
-				case ClipKind::kJump:
-					if (clip.jumpKind >= Matching::JumpClipKind::kLandLight && clip.jumpTargetGait == 0) m_restSec[i] = hipsStill(clip);
-					break;
-				default:
-					break;
-				}
-			}
-		}
 		static bool SameSkeleton(const ozz::animation::Skeleton& a, const ozz::animation::Skeleton& b)
 		{
 			if (a.num_joints() != b.num_joints()) return false;
@@ -269,8 +209,5 @@ namespace OSF::Locomotion::Animation
 		ClipLibrary              m_clips;
 		std::vector<ClipBinding> m_bindings;
 		GaitClipSpeeds           m_clipSpeeds{};
-		static constexpr float   kNeverRests = std::numeric_limits<float>::infinity();
-		std::vector<float>       m_restSec;
-		bool                     m_builtInIdle = false;
 	};
 }

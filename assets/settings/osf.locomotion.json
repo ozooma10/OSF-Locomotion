@@ -165,17 +165,6 @@
         "button": "Open"
       },
       {
-        "key": "locomotion.standingIdle",
-        "type": "enum",
-        "label": "Standing idle",
-        "hint": "Vanilla eases into Starfield's own stance when you stop. OSF keeps the new idle and its gestures. Animation sets with their own standing idle keep it.",
-        "default": "vanilla",
-        "options": {
-          "vanilla": "Vanilla",
-          "osf": "OSF"
-        }
-      },
-      {
         "key": "locomotion.combatLocomotion",
         "type": "bool",
         "label": "Combat footwork",

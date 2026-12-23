@@ -52,7 +52,7 @@ namespace
 				m.straightLaunch ? m.straightLaunch->jogAccel : -1.f });
 		};
 		Check(motion(p.mover) == motion(p.trajectory.mover), "Predictor tracks the resolved mover");
-		return Json::array({ p.preset, p.speedProfile, p.firstPersonMode, p.standingIdle, p.walkSpeedMps,
+		return Json::array({ p.preset, p.speedProfile, p.firstPersonMode, p.walkSpeedMps,
 			p.enableDirectional, p.enableCombatLocomotion, p.enableLoweredWeapon360, p.enableMotionMatching,
 			p.locomotionToggleVk, p.presetToggleVk, p.recordToggleVk, p.markerVk, p.armCarriageDeg,
 			p.stopDebounceSec, p.trajectory.startTapDebounceSec, p.mover.stopMinDecelMps2,
@@ -127,7 +127,6 @@ namespace
 		checkRow("locomotion.directional", "General", enabled);
 		checkRow("locomotion.loweredWeapon360", "General", enabled, directional);
 		checkRow("locomotion.motionMatching", "General", enabled);
-		checkRow("locomotion.standingIdle", "Animations");
 		checkRow("locomotion.combatLocomotion", "Animations");
 		checkRow("locomotion.jumpAnimations", "Animations");
 		checkRow("locomotion.wallBracing", "Animations", {}, directional);
@@ -185,7 +184,7 @@ namespace
 		Check(values.at("locomotion.enabled") == true, "Master defaults on");
 		const auto defaults = values;
 		const auto& arm = entries.at("locomotion.armCarriageDeg");
-		Check(entries.size() == 27 && arm.at("min") == -6 && arm.at("max") == 6 && arm.at("step") == .5,
+		Check(entries.size() == 26 && arm.at("min") == -6 && arm.at("max") == 6 && arm.at("step") == .5,
 			"Only the qualified controls, menu toggle and arm range are published");
 
 		auto& rt = RuntimeConfig::GetSingleton();
@@ -365,14 +364,6 @@ namespace
 			firstPerson.at("options").at("adaptive") == "Adaptive" &&
 			firstPerson.at("options").at("vanilla") == "Vanilla",
 			"First-person movement defaults to Adaptive with Vanilla and Adaptive choices");
-		const auto& idle = entries.at("locomotion.standingIdle");
-		Check(idle.at("default") == "vanilla" && idle.at("options") == Json({ { "vanilla", "Vanilla" }, { "osf", "OSF" } }),
-			"Standing idle defaults to Vanilla with an OSF choice");
-		for (const auto& [id, choice] : { std::pair{ "osf", StandingIdle::kOsf }, { "vanilla", StandingIdle::kVanilla } }) {
-			values["locomotion.standingIdle"] = id;
-			refresh("locomotion.standingIdle");
-			Check(reads == 1u && !rejected && rt.Snapshot().standingIdle == choice, "Stored standing idle reaches the pose");
-		}
 		for (const auto key : { "locomotion.feelPreset", "locomotion.speedProfile", "locomotion.firstPersonMovement" }) {
 			for (const auto& [id, label] : entries.at(key).at("options").items()) {
 				values[key] = id;
@@ -629,7 +620,6 @@ namespace
 		Check(!rt.Apply({ .preset = static_cast<FeelPreset>(99) }) &&
 			!rt.Apply({ .speedProfile = static_cast<SpeedProfile>(99) }) &&
 			!rt.Apply({ .firstPersonMode = static_cast<FirstPersonMode>(99) }) &&
-			!rt.Apply({ .standingIdle = static_cast<StandingIdle>(99) }) &&
 			!rt.Apply({ .armCarriageDeg = invalid }) && Fields(rt.Snapshot()) == start, "Reject invalid typed edits");
 		rt.LoadIniText("[Tuning]\nSlopePostureScale=0\nPelvisDynamicsScale=2.0\n");
 		rt.Apply({ .body = BodyPercentages{ 105, 125 } });
@@ -657,13 +647,6 @@ namespace
 		const auto fpAdaptive = ParsePreferences("FirstPersonMovement=Adaptive\n", fpIssues).Resolve();
 		Check(!fpIssues.general && fpAdaptive.firstPersonMode == FirstPersonMode::kAdaptive,
 			"INI parses FirstPersonMovement=Adaptive");
-		IniIssues idleIssues{};
-		Check(ParsePreferences("", idleIssues).options.standingIdle == StandingIdle::kVanilla &&
-			ParsePreferences("StandingIdle=OSF\n", idleIssues).options.standingIdle == StandingIdle::kOsf &&
-			ParsePreferences("StandingIdle=OSF\nStandingIdle=Vanilla\n", idleIssues).options.standingIdle == StandingIdle::kVanilla &&
-			!idleIssues.general, "INI selects the standing idle");
-		Check(ParsePreferences("StandingIdle=OSF\nStandingIdle=Relaxed\n", idleIssues).options.standingIdle == StandingIdle::kOsf &&
-			idleIssues.general, "An unknown standing idle keeps the last valid choice");
 	}
 
 	void PresetPolicies()

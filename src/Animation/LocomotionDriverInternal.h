@@ -271,7 +271,6 @@ namespace OSF::Locomotion::Animation
 			bool                       combatMode = false;
 			bool                       combatSnapAlign = false;
 			bool                       lowerBodyOnly = false;
-			bool                       firstPersonPose = false;
 			bool                       isFemalePlayer = false;
 			float                      bodyBulk = 0.0f;
 		};

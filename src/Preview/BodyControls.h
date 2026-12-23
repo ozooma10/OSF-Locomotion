@@ -39,12 +39,6 @@ namespace OSF::Locomotion::Preview
 		// Empty for arm spread, which is stored on its own.
 		float Config::BodyPercentages::* percentField = nullptr;
 
-		// These correct the posture of our clips, so Starfield's own standing idle ignores them.
-		[[nodiscard]] constexpr bool FadesInVanillaIdle() const noexcept
-		{
-			return !percentField || percentField == &Config::BodyPercentages::suitClearance;
-		}
-
 		[[nodiscard]] float Get(const Config::Preferences& prefs) const noexcept
 		{
 			if (percentField) return prefs.body.*percentField;

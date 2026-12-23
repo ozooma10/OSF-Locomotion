@@ -36,12 +36,6 @@ namespace OSF::Locomotion::Config
 		kAdaptive = 1, // Share travel speeds with crisp first-person steering and braking
 	};
 
-	enum class StandingIdle : std::uint8_t
-	{
-		kVanilla = 0, // Starfield's own upper body over our legs
-		kOsf = 1,     // Our idle clip with its gestures
-	};
-
 	struct CustomSpeeds
 	{
 		float walk = Movement::kWalkSpeedMps;
@@ -72,7 +66,6 @@ namespace OSF::Locomotion::Config
 		bool                    enableCombatLocomotion = true;
 		bool                    jumpAnimations = true;
 		bool                    wallBracing = true;
-		StandingIdle            standingIdle = StandingIdle::kVanilla;
 		bool                    detailedLogging = false;
 		CustomSpeeds            customSpeeds{};
 		float                   armCarriageDeg = 0.0f;    // signed user arm spread (-6..+6 deg)
@@ -165,7 +158,6 @@ namespace OSF::Locomotion::Config
 		std::optional<BodyPercentages>     body;
 		std::optional<bool>                jumpAnimations;
 		std::optional<bool>                wallBracing;
-		std::optional<StandingIdle>        standingIdle;
 		std::optional<bool>                detailedLogging;
 		std::optional<CustomSpeeds>        customSpeeds;
 		std::optional<MovementPercentages> movement;
@@ -186,7 +178,6 @@ namespace OSF::Locomotion::Config
 			return (!preset || *preset <= FeelPreset::kSnappy) &&
 				(!speedProfile || *speedProfile <= SpeedProfile::kCustom) &&
 				(!firstPersonMode || *firstPersonMode <= FirstPersonMode::kAdaptive) &&
-				(!standingIdle || *standingIdle <= StandingIdle::kOsf) &&
 				(!armCarriageDeg || ValidArm(*armCarriageDeg)) &&
 				valid(kBodySettings, body) && valid(kMovementSettings, movement) && valid(kSpeedSettings, customSpeeds);
 		}

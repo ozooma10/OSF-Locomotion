@@ -973,7 +973,6 @@ namespace OSF::Locomotion::Animation
 					.combatMode = combatMode,
 					.combatSnapAlign = camera.combatSnapAlign && gate.facingBlockers == 0u,
 					.lowerBodyOnly = lowerBodyOnly,
-					.firstPersonPose = firstPersonPose,
 					.isFemalePlayer = (m_impl->playerAudience == Audience::Female),
 					.bodyBulk = m_impl->playerBodyBulk,
 				};

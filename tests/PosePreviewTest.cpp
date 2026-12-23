@@ -143,33 +143,6 @@ namespace
 		}
 	}
 
-	void StandingIdle(const Assets& assets)
-	{
-		// Stand in for Starfield's pose with the clips' reference pose, which holds the arms out.
-		PosePreview::Pose vanilla;
-		for (const auto& joint : assets.bank.Clips().restPose) {
-			auto& out = vanilla.emplace_back();
-			std::ranges::copy(joint.pos, out.pos);
-			std::ranges::copy(joint.rot, out.rot);
-		}
-		const auto wristAfter = [&](Config::StandingIdle idle, float armSpread, Motion motion) {
-			PosePreview preview;
-			(void)preview.Use({ &assets.bank, &assets.leans, &assets.aimOffset });
-			Config::FeelProfile feel{};
-			feel.standingIdle = idle;
-			feel.armCarriageDeg = armSpread;
-			for (int frame = 0; frame < 120; ++frame) (void)preview.Update(motion, feel, { .vanillaPose = &vanilla }, kDt);
-			return ActorSpace(preview.Update(motion, feel, { .vanillaPose = &vanilla }, kDt),
-				assets.bank.Clips())[preview.FindJoint("l_wrist")];
-		};
-		using enum Config::StandingIdle;
-		const auto own = wristAfter(kOsf, 0.0f, Motion::kStand), theirs = wristAfter(kVanilla, 0.0f, Motion::kStand);
-		Check(RigMath::Length(own - theirs) > 0.1f, "The vanilla standing idle shows Starfield's arms");
-		Check(RigMath::Length(wristAfter(kVanilla, 6.0f, Motion::kStand) - theirs) < 0.001f, "Arm spread leaves Starfield's idle alone");
-		Check(RigMath::Length(wristAfter(kVanilla, 6.0f, Motion::kWalk) - wristAfter(kVanilla, 0.0f, Motion::kWalk)) > 0.02f,
-			"Arm spread returns once the character walks");
-	}
-
 	void Proportions(const Assets& assets)
 	{
 		PosePreview preview;
@@ -234,8 +207,6 @@ namespace
 		session.Step(S::kMotionRow, 1, start);
 		session.Select(turn);
 		Check(session.ShownMotion() == Motion::kStand, "A chosen motion stays for every slider");
-		Check(session.Describe(arm).hint.contains("Starfield's own idle") && !session.Describe(turn).hint.contains("Starfield"),
-			"The page says why a posture slider does nothing while standing");
 		session.Step(S::kMotionRow, -1, start);
 		Check(session.ShownMotion() == Motion::kTurns, "Auto follows the selected slider again");
 		session.Select(suit);
@@ -253,7 +224,6 @@ int main()
 	if (!g_failures) {
 		Motions(assets);
 		Sliders(assets);
-		StandingIdle(assets);
 		Proportions(assets);
 	}
 	if (g_failures) return 1;
