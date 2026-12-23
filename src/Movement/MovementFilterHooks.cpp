@@ -873,7 +873,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 				}
 
 				// Starfield picks its arm swing by this speed, and it runs where a lowered weapon jogs with us.
-				if (holsteredActive && weaponDrawnNow && smoothAllowed && gaitOut.targetSpeedMps > 0.0f) {
+				if (holsteredActive && weaponDrawnNow && smoothAllowed && !animation.loweredArmsRun && gaitOut.targetSpeedMps > 0.0f) {
 					*reinterpret_cast<float*>(outBytes + kMovementOutputSpeedOffset) =
 						std::min(vanillaOutSpeed, gaitOut.targetSpeedMps);
 				}

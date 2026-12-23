@@ -993,6 +993,7 @@ namespace OSF::Locomotion::Animation
 			feedback.nativeMovementOverride = gate.realNativeOverride;
 			feedback.powerTargetAimActive = gate.allowPowerTargetAim;
 			feedback.loweredWeapon360Blocked = gate.blockLowered360Special;
+			feedback.loweredArmsRun = m_impl->confirmedWeapon.category.type == WeaponType::Pistol;
 			feedback.facingBlockers = gate.facingBlockers;
 			if (!gate.allowDirectionalStops) {
 				query.stopFacing = {};

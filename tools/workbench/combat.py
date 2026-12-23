@@ -3,12 +3,13 @@
 from statistics import median
 
 # Marker of each filmed draw, and whether our clips pose its arms on the move.
-ARMED_DRAWS = {1: ('Fists', True), 3: ('Pistol', False), 5: ('Rifle', False), 7: ('Knife', True)}
+# Weapon, whether our arms swing, and whether Starfield animates at our speed. A pistol keeps its calmer run.
+ARMED_DRAWS = {1: ('Fists', True, True), 3: ('Pistol', False, False), 5: ('Rifle', False, True), 7: ('Knife', True, True)}
 
 
 def armed_checks(rows):
     checks = {}
-    for marker, (name, ours) in ARMED_DRAWS.items():
+    for marker, (name, ours, matched) in ARMED_DRAWS.items():
         jog = [r for r in rows if r['marker'] == marker and r['weapon_state'] == 3 and r['speed_xy'] > 3 and
                r['mm_lower_owner'] in ('gasp_360', 'gasp_360_lowered')]
         if len(jog) < 60:
@@ -16,7 +17,7 @@ def armed_checks(rows):
             continue
         share = sum(r['mm_upper_owner'].startswith('gasp') for r in jog) / len(jog)
         extra = median(r['gv_speed'] - r['speed_xy'] for r in jog)
-        good = (share > .8 if ours else not share) and abs(extra) < .5
+        good = (share > .8 if ours else not share) and (abs(extra) < .5) == matched
         checks[f'{name} arms'] = ['passed' if good else 'failed',
                                   f'Our arms in {share:.0%} of {len(jog)} jogging samples, Starfield animates {extra:+.2f} m/s off our speed']
     return checks
