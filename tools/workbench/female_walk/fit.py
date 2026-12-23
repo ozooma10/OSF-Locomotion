@@ -78,8 +78,7 @@ def clear_hands(sk, points, axes, rot):
         rot[:, shoulder] = gait.q_mul(gait.q_conj(par), gait.q_mul(swing, axes[:, shoulder]))
 
 
-def fit(case, take, rt, sk, poses, contacts):
-    window = case.span
+def fit(window, take, rt, sk, poses, contacts, *, stopping):
     old = take.sf_local_rot[window]
     pos, rot = (np.repeat(b[None], len(poses), axis=0) for b in (sk.bind_pos, sk.bind_rot))
     feet = np.array([rt.decode(p, np.zeros(3), pos[i], rot[i]) for i, p in enumerate(poses)])
@@ -119,11 +118,11 @@ def fit(case, take, rt, sk, poses, contacts):
         pole = gait.unit(smooth_signal(sk.knee(points, axes, side), 2.))
         gait._solve_leg(sk, points, axes, rot, side, targets[side], axes[:, ankle], pole, give=.018)
     clear_hands(sk, points, axes, rot)
-    result = replace(take, name=case.name + '_MotionBricks', sf_local_pos=take.sf_local_pos.copy(),
+    result = replace(take, name=take.name + '_MotionBricks', sf_local_pos=take.sf_local_pos.copy(),
                      sf_local_rot=take.sf_local_rot.copy())
     result.sf_local_pos[window, sk.com] = blend(original, pos[:, sk.com], ease)
     result.sf_local_rot[window] = mix(old, rot, ease)
-    if 'Stop' in case.expected:
+    if stopping:
         # Ease the arms through the fast change from a moving wrist to a braking pose.
         # Give the shoulders more time to join than the weight-bearing legs.
         upper = sk.spine[2:] + sk.arms[0] + sk.arms[1]
@@ -157,7 +156,7 @@ def process(case, folder, sk, rt):
     with np.load(folder / 'soma.npz') as data:
         if not np.array_equal(current, data['original']) or not np.array_equal(ids, data['ids']):
             raise ValueError('Replay and prediction disagree')
-        result = fit(case, take, rt, sk, data['poses'], data['contacts'])
+        result = fit(case.span, take, rt, sk, data['poses'], data['contacts'], stopping='Stop' in case.expected)
     fitted = sk.world(result.sf_local_pos, result.sf_local_rot)[0][:, ids]
     inside = slice(case.span.start + 1, case.span.stop - 1)
     # Preserve recorded samples outside the edit, including the boundary frames.

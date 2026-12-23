@@ -62,20 +62,22 @@ class Take:
     num_frames = COUNT
 
 
-def replay(case, folder, bank, addon):
-    turning = case.name.startswith(('turn', 'tight'))
-    ending = case.cue + 102 if turning else case.cue
-    if case.name in ('start', 'join'):
-        ending = 870
-    with (folder / 'input.csv').open('w', newline='') as stream:
+def write_input(path, cue, count, *, turning=False):
+    ending = cue + 102 if turning else cue
+    with path.open('w', newline='') as stream:
         writer = csv.writer(stream)
         fields = ['frame', 'time', 'dt', 'sprint', 'mx', 'my'] + [f'x{i}' for i in range(6, 23)]
         fields[13], fields[16], fields[17], fields[22] = 'heading', 'cap_x', 'cap_y', 'cam_yaw'
         writer.writerow(fields)
-        for i in range(case.cue + COUNT - PRE):
+        for i in range(count):
             moving = 30 <= i < ending
-            right = moving and turning and i >= case.cue
+            right = moving and turning and i >= cue
             writer.writerow([i, i / HZ, 1 / HZ, 0, int(right), int(moving and not right)] + [0] * 17)
+
+
+def replay(case, folder, bank, addon):
+    cue = 870 if case.name in ('start', 'join') else case.cue
+    write_input(folder / 'input.csv', cue, case.cue + COUNT - PRE, turning=case.name.startswith(('turn', 'tight')))
     with (folder / 'replay.log').open('w') as log:
         subprocess.run([EXE, '--replay', folder / 'input.csv', '--walk', '--pack', bank, '--addon', addon,
                         '--pose-csv', folder / 'poses.csv', '--bones', folder / 'poses.bin'],

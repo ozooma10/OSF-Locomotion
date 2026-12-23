@@ -1,8 +1,43 @@
 # Female walk transitions with MotionBricks
 
-Private, offline A/B comparison on the Starfield female rig. Use the [SOMA environment](../sprint_stops/README.md#environment), including NumPy and SciPy, and build `osf-locomotion-matching-test` from the current checkout. Keep source clips, generated poses, replays, model weights, and derived media local.
+Private walk experiments on the Starfield female rig. Use the [SOMA environment](../sprint_stops/README.md#environment), including NumPy and SciPy, and build `osf-locomotion-matching-test` from the current checkout. Keep source clips, generated poses, replays, model weights, packs and derived media local.
 
-## Reproduce
+## In-game comparison
+
+Keep OSF Locomotion enabled. Enable **OSF Locomotion - MotionBricks Female Walk (Prototype)** in MO2 and launch Starfield through MO2. Use a female character with weapons holstered on level ground. Try starting, holding a walk into the loop, turning right 90° and releasing at different points in the stride.
+
+On the development build with `ComparePacksKey = 0x76`, every launch starts on the MotionBricks side. Press **F7** while standing still outside menus. The HUD lists `osf_locomotion_female` alone for the reference, and includes `motionbricks_female_walk` on the experiment side. F7 switches the entire pack set. Other add-ons in `Packs` are absent from the snapshot. Disable the prototype in MO2 and relaunch to return to the usual configuration. Rebuild the snapshot if the base female pack changes.
+
+### Build the private add-on
+
+Use fresh output directories, a current `osf-locomotion-pack` executable and the exact `build/female_pack_carriage` source corresponding to the installed female pack. The `work` folder must contain the manifest, MMDB and authored GLBs. Use `--source` to specify an alternate build folder.
+
+```powershell
+$py = 'build/motionbricks/.venv/Scripts/python.exe'
+$tools = 'tools/workbench/female_walk'
+$out = 'artifacts/motionbricks-female-pack/candidate'
+& $py "$tools/build_pack.py" $out
+& $py "$tools/check_pack.py" "$out/mod" "$out/checks"
+```
+
+Install only the contents of `mod` in a separate MO2 mod. The two files under `SFSE/Plugins/OSF/Locomotion` are `Packs/MotionBricksFemaleWalk.ozzpack` (seven female slots, priority −99) and `ComparePacks/OSF_Locomotion_Female.ozzpack` (original, −100). The extra copy in the build's top-level `Packs` is for offline replay only. Pass the deployed mod folder and another fresh output directory to `check_pack.py` to repeat verification.
+
+The builder conditions SOMA on the authored 30 Hz keys and fits ankle paths at 60 Hz. It removes the original trajectory again before compiling. The matcher retains its choice of entries, blends and exits. Both feet have launch, stop and right-turn clips. A shared left-foot forward shuffle can also play outside a right turn. The steady forward loop is unchanged.
+
+### Offline pack results
+
+With female pack `dc78b7aa` and overlay `7b9a6494`, the resolver selected seven overrides and retained 245 original slots. The male test replay and the female F7 reference matched their respective mod-off bone traces byte for byte. All 83 paired replays had identical capsule paths. The 41 turn and 41 stop timings include the tuning cases. The straight walk selected the left start, so the right start has binding coverage only.
+
+| Section | Median peak knee change, original → mod | Median worst low-foot drift, original → mod |
+|---|---:|---:|
+| First step | 3.25 → 1.35 cm | 0.67 → 0.67 cm |
+| Start into loop | 2.58 → 0.92 cm | 0.68 → 0.28 cm |
+| Right turns | 4.56 → 3.24 cm | 13.02 → 8.54 cm |
+| Forward stops | 1.38 → 1.49 cm | 5.29 → 2.43 cm |
+
+The stop knee peak rose slightly even though drift decreased in 32 of 41 timings. Check boots, knees, upper-body timing and the shared shuffle on a skinned actor. These measurements use the first 100 frames after a turn or stop cue and separate launch and handoff intervals. The older fixed-window preview below uses different source animations and timing.
+
+## Reproduce the offline preview
 
 Run at the repository root with fresh output directories. The default input is the installed OSF Locomotion folder under `XSE_SF_MODS_PATH`. Use `--bank` with the folder containing `Locomotion.ozzpack` and `Packs/OSF_Locomotion_Female.ozzpack` to use another installation.
 
