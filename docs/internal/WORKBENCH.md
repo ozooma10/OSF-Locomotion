@@ -75,6 +75,8 @@ To replay a development F7 capture, set `$csv` to its full path and run the foll
 
 Add `--addon "$pack"` to lay an `.ozzpack` add-on over the built-in clips, with the arm clearance of a female player if the add-on is a female one. Add `--bones "$output"` to write the replayed poses as a bone trace for `tools/detect_pose_snaps.py`. To judge how smooth a set is, replay the same captures with and without it and compare the change in each bone's motion per frame, stage by stage.
 
+The [MotionBricks sprint stop experiment](../../tools/workbench/sprint_stops/README.md) uses this replay to compare two offline-generated overrides against the standard bank. It includes a local side-by-side viewer and the first 36 paired results.
+
 The replay starts from idle with Natural steering. For keyboard captures it uses both the sprint key and the game's sprint flag, subject to the native walk cap. Older recordings without gait information default to jogging. During unobstructed movement, committed local distance divided by commanded speed estimates the simulation step. The replay falls back to the recorded wall time at rest or when that estimate is unavailable. Check the clip switches against the recording, especially if it begins mid-stride or includes collisions.
 
 For a walk-only capture, add `--walk` to force walking while input is held and enable walk measurements. `Walk plant` reports world-space ankle drift from the last moving pose, toe drift from forefoot contact and the change in fore-aft distance between the feet. `Walk restart` measures how far each foot and the hips retreat from the last stance during the first second of renewed forward walking. The stance measurement tracks the steadier ankle in the first 0.30 seconds.

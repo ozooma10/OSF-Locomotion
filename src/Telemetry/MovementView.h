@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Animation/OffsetRootBone.h"
 #include "Matching/TrajectoryPredictor.h"
 #include "Telemetry/RigMath.h"
 
@@ -99,7 +100,29 @@ namespace OSF::Locomotion::Telemetry::MovementView
 		std::size_t m_count = 0;
 	};
 
-	enum class Mode { kOff, kMovement, kMatching };
+	enum class Mode { kOff, kMovement, kMatching, kOffsetRoot };
+
+	struct RootOffset
+	{
+		Vec3 world;
+		Vec3 local;
+		float yawCw;
+		float limitM;
+	};
+
+	// Sample after the combat pelvis clamp and translation spring. The offset
+	// is already in world axes, independent of the clip's authored COM sway.
+	[[nodiscard]] inline std::optional<RootOffset> ReadRootOffset(
+		const Animation::OffsetRootBoneController& root, float heading) noexcept
+	{
+		const Vec3 world{ root.WorldPosOffsetX(), root.WorldPosOffsetY() };
+		const float yaw = root.VisualYawOffsetCw();
+		const float limit = root.ActivePosLimitM();
+		if (!world.IsFinite() || !std::isfinite(heading) || !std::isfinite(yaw) || !std::isfinite(limit)) return {};
+		Vec3 local{};
+		Math::WorldDeltaToActorLocal(world.x, world.y, heading, local.x, local.y);
+		return RootOffset{ world, local, yaw, limit };
+	}
 
 	struct Leg
 	{
@@ -125,6 +148,7 @@ namespace OSF::Locomotion::Telemetry::MovementView
 		std::uint8_t gait = 0;
 		std::uint8_t air = 0;
 		std::array<char, 64> animation{};
+		std::optional<RootOffset> root;
 		std::optional<Path> prediction;
 		std::optional<Path> clip;
 		std::array<std::optional<Leg>, 2> legs;

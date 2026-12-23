@@ -77,6 +77,8 @@ namespace OSF::Locomotion::Telemetry::MovementView
 		};
 		if (clip) {
 			Label(frame, clip->name);
+			if (driver.comOzzIndex < driver.displayedPose.size())
+				frame.root = ReadRootOffset(driver.offsetRoot, frame.heading);
 			if (frame.air == kOSFAir_Grounded && !frame.blocked && std::isfinite(status.localFrame)) {
 				frame.prediction = Predict(driver.trajectory, query);
 				frame.stopDistance = query.predictedStopDistM;
@@ -111,12 +113,14 @@ namespace OSF::Locomotion::Telemetry::MovementView
 		switch (g_mode) {
 		case Mode::kOff: g_mode = Mode::kMovement; break;
 		case Mode::kMovement: g_mode = Mode::kMatching; break;
-		case Mode::kMatching: g_mode = Mode::kOff; break;
+		case Mode::kMatching: g_mode = Mode::kOffsetRoot; break;
+		case Mode::kOffsetRoot: g_mode = Mode::kOff; break;
 		}
 		g_enabled.store(g_mode != Mode::kOff);
 		if (g_mode == Mode::kOff) Reset();
 		g_reported = false;
-		REX::INFO("[MovementView] {}", g_mode == Mode::kOff ? "Off" : g_mode == Mode::kMovement ? "Movement" : "Matching");
+		constexpr const char* names[]{ "Off", "Movement", "Matching", "Offset Root" };
+		REX::INFO("[MovementView] {}", names[static_cast<std::size_t>(g_mode)]);
 	}
 
 	void Freeze()
