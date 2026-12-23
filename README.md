@@ -74,6 +74,7 @@ During a stop, pivot or landing, speed and style changes take effect once the an
 | Combat footwork | `CombatLocomotion` | `true` |
 | Jumps and landings | `JumpAnimations` | `true` |
 | Wall bracing | `WallBracing` | `true` |
+| Detailed logging | `DetailedLogging` | `false` |
 
 - Turn off **360 movement** for camera-facing movement with the new animations.
 - Turn off **Motion matching** for vanilla animations. 360° movement keeps your speeds, style and first-person movement. Combat footwork, jumps, wall bracing and body tuning turn off with the animations, and their settings are hidden but preserved. Starfield animates at its own pace, so feet can slide at other speeds. Choose the **Vanilla** movement speed for the closest fit.
@@ -149,7 +150,7 @@ Check `Documents/My Games/Starfield/SFSE/Logs/OSF Locomotion.log` after loading 
 
 Hands and helmets can clip through walls in tight spaces. Feet may slide slightly when stopping at very low speeds.
 
-When reporting a problem, include the log, game version, style, speed profile, input device and steps to reproduce. A short clip helps.
+When reporting a problem, turn on **Troubleshooting → Detailed logging** in OSF Settings, or set `DetailedLogging = true` in the INI, then reproduce it. Include the log, game version, style, speed profile, input device and steps to reproduce. A short clip helps.
 
 ## For mod authors
 

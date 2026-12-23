@@ -1,0 +1,227 @@
+#include "Telemetry/DiagLog.h"
+
+#include "Config/LocomotionConfig.h"
+#include "Input/InputObserver.h"
+#include "Math/LocomotionMath.h"
+#include "Movement/DirectionalController.h"
+#include "Movement/FacingBlockers.h"
+#include "State/ActorState.h"
+#include "Telemetry/TelemetryObserver.h"
+
+#include <cmath>
+#include <format>
+#include <mutex>
+#include <optional>
+#include <string_view>
+
+namespace OSF::Locomotion::Telemetry::DiagLog
+{
+	namespace
+	{
+		constexpr std::uint32_t kNoCamera = 999u;
+		constexpr std::uint32_t kMaxEntriesPerLoad = 240u;
+		constexpr std::uint32_t kMaxSettingsEntries = 40u;
+
+		// A change in any of these writes an entry early.
+		struct Situation
+		{
+			std::uint32_t    camera = kNoCamera;
+			bool             paused = false;
+			bool             active360 = false;
+			bool             firstPerson = false;
+			std::uint8_t     mode = 0u;
+			std::uint8_t     bankMode = 0u;
+			std::uint32_t    facingBlockers = 0u;
+			std::string_view yieldReason;
+			std::string_view airYieldReason;
+
+			bool operator==(const Situation&) const = default;
+		};
+
+		struct Position
+		{
+			float         x = 0.0f;
+			float         y = 0.0f;
+			std::uint64_t ns = 0u;
+		};
+
+		struct Entries
+		{
+			std::uint32_t                 count = 0u;
+			std::uint64_t                 lastNs = 0u;
+			std::optional<Situation>      situation;
+			std::optional<Position>       position;
+			std::optional<DriverSnapshot> driver;
+		};
+
+		std::mutex    g_lock;
+		Entries       g_entries{};
+		std::uint32_t g_settingsEntries = 0u;
+
+		void ClearCounts() noexcept
+		{
+			for (auto& event : g_events) event.store(0u, std::memory_order_relaxed);
+		}
+
+		[[nodiscard]] std::uint32_t CameraStateIndex() noexcept
+		{
+			const auto* camera = RE::PlayerCamera::GetSingleton();
+			for (std::uint32_t i = 0u; camera && i < RE::CameraState::kTotal; ++i) {
+				if (camera->currentState == camera->cameraStates[i]) return i;
+			}
+			return kNoCamera;
+		}
+
+		// Frequent at first, then sparse. A change is always written soon after it happens.
+		[[nodiscard]] std::uint64_t EntryGapNs(std::uint32_t count, bool changed, bool paused) noexcept
+		{
+			if (changed) return 250'000'000u;
+			if (count >= 60u) return 30'000'000'000u;
+			if (count >= 40u) return 10'000'000'000u;
+			return paused ? 2'500'000'000u : 1'000'000'000u;
+		}
+
+		[[nodiscard]] float SpeedSince(const std::optional<Position>& previous, const Position& now) noexcept
+		{
+			if (!previous || now.ns <= previous->ns) return 0.0f;
+			const float seconds = static_cast<float>(now.ns - previous->ns) * 1e-9f;
+			return seconds > 0.05f && seconds < 5.0f ? std::hypot(now.x - previous->x, now.y - previous->y) / seconds : 0.0f;
+		}
+	}
+
+	void RecordDriver(const DriverSnapshot& snapshot) noexcept
+	{
+		std::scoped_lock lock{ g_lock };
+		g_entries.driver = snapshot;
+	}
+
+	void ApplySettings(const Config::FeelProfile& feel) noexcept
+	{
+		const bool wasDetailed = g_detailed.exchange(feel.detailedLogging, std::memory_order_relaxed);
+		if (feel.detailedLogging != wasDetailed) {
+			REX::INFO("[Diag] Detailed logging {}", feel.detailedLogging ? "ON" : "OFF");
+		}
+		if (!feel.detailedLogging) return;
+
+		std::scoped_lock lock{ g_lock };
+		if (!wasDetailed) {
+			g_entries = {};
+			g_settingsEntries = 0u;
+			ClearCounts();
+		}
+		if (g_settingsEntries >= kMaxSettingsEntries) return;
+		++g_settingsEntries;
+		REX::INFO("[Diag] Settings: enabled={} matching={} 360={} lowered360={} combat={} style={} speed={} ({:.2f}/{:.2f}/{:.2f}) firstPerson={} idle={}",
+			feel.enabled, feel.enableMotionMatching, feel.enableDirectional, feel.enableLoweredWeapon360, feel.enableCombatLocomotion,
+			Config::FeelProfile::PresetName(feel.preset), Config::FeelProfile::SpeedProfileName(feel.speedProfile),
+			feel.mover.walkSpeedMps, feel.mover.jogSpeedMps, feel.mover.sprintSpeedMps,
+			Config::FeelProfile::FirstPersonModeName(feel.firstPersonMode),
+			feel.standingIdle == Config::StandingIdle::kVanilla ? "Vanilla" : "OSF");
+	}
+
+	void OnWorldReset(const char* reason) noexcept
+	{
+		if (!Detailed()) return;
+		{
+			std::scoped_lock lock{ g_lock };
+			g_entries = {};
+		}
+		ClearCounts();
+		REX::INFO("[Diag] World reset ({})", reason ? reason : "unknown");
+	}
+
+	std::string DescribeGraph(const RE::PlayerCharacter& player)
+	{
+		static constexpr const char* kFlags[]{
+			"bIsInCover", "bIsEnteringCover", "bIsExitingCover", "bIsSliding", "bIsMantling", "bIsBleedingOut",
+			"bIsStaggered", "bIsFurnitureExit", "bPairedLead", "AnimObjActive", "bHasAnimObjectVisible",
+			"bLeftHandCasting", "bRightHandCasting", "bInJumpState", "bIsInAir", "bIsLanding", "bIsTouchingGround",
+		};
+		static constexpr const char* kStates[]{
+			"iState", "iSyncGravity", "iSyncSwimState", "iSyncJumpState", "iLadderClimbState",
+		};
+		const auto& graph = static_cast<const RE::IAnimationGraphManagerHolder&>(player);
+		std::string text;
+		for (const auto* name : kFlags) {
+			// Some graphs store a flag as an integer.
+			const RE::BSFixedString variable{ name };
+			bool         flag = false;
+			std::int32_t value = 0;
+			if ((graph.GetGraphVariableImplBool(variable, flag) && flag) ||
+			    (graph.GetGraphVariableImplInt(variable, value) && value != 0)) {
+				text += std::format("{} ", name);
+			}
+		}
+		for (const auto* name : kStates) {
+			std::int32_t value = 0;
+			if (graph.GetGraphVariableImplInt(RE::BSFixedString{ name }, value)) text += std::format("{}={} ", name, value);
+		}
+		text += std::format("ladderTraversal={} paralyzed={}", State::LadderTraversal(player) != 0u, player.IsParalyzed());
+		return text;
+	}
+
+	void Update() noexcept
+	{
+		if (!Detailed()) return;
+		const auto* player = RE::PlayerCharacter::GetSingleton();
+		if (!player) return;
+
+		const auto  nowNs = Math::NowSteadyNs();
+		const auto* main = RE::Main::GetSingleton();
+		const auto  drive = Movement::Directional::ReadDriveStatus();
+		Situation situation{
+			.camera = CameraStateIndex(),
+			.paused = main && main->isGameMenuPaused,
+			.active360 = drive.thirdPerson360,
+			.firstPerson = drive.firstPerson,
+		};
+		const Position position{ player->data.location.x, player->data.location.y, nowNs };
+
+		std::optional<DriverSnapshot> driver;
+		std::uint32_t entry = 0u;
+		float worldSpeed = 0.0f;
+		{
+			std::scoped_lock lock{ g_lock };
+			driver = g_entries.driver;
+			if (driver) {
+				situation.mode = driver->mode;
+				situation.bankMode = driver->bankMode;
+				situation.facingBlockers = driver->facingBlockers;
+				situation.yieldReason = driver->yieldReason;
+				situation.airYieldReason = driver->airYieldReason;
+			}
+			const bool changed = g_entries.situation && *g_entries.situation != situation;
+			if (g_entries.count >= kMaxEntriesPerLoad ||
+			    (g_entries.count != 0u && nowNs - g_entries.lastNs < EntryGapNs(g_entries.count, changed, situation.paused))) {
+				return;
+			}
+			worldSpeed = SpeedSince(g_entries.position, position);
+			g_entries.position = position;
+			g_entries.situation = situation;
+			g_entries.lastNs = nowNs;
+			entry = ++g_entries.count;
+		}
+
+		const auto take = [](Event event) { return g_events[event].exchange(0u, std::memory_order_relaxed); };
+		const auto value = [](Value id) { return g_values[id].load(std::memory_order_relaxed); };
+		const auto bits = [](Bits id) { return g_bits[id].load(std::memory_order_relaxed); };
+		const auto input = Input::ReadSnapshot();
+
+		REX::INFO("[Diag] #{} player: camera={} (3P=20, 1P=0) paused={} weapon={} seated={} sprinting={} scanner={} stick=({:+.2f},{:+.2f}) pad={} model={} speed(world={:.2f}, game={:.2f}, ours={:.2f}, multiplier={:.2f})",
+			entry, situation.camera, situation.paused, State::WeaponState(*player), State::IsSittingOrSleeping(*player),
+			State::IsSprinting(*player), bits(kScannerSources), input.moveX, input.moveY, input.usingGamepadStick,
+			Observer::HasCachedPlayerModel(), worldSpeed, value(kGameSpeed), value(kCommandSpeed), value(kSpeedMultiplier));
+		REX::INFO("[Diag] #{} stages: camera(updates={}, 360={}, combat={}, rejected={}, flags={:#05x}, screenSpace={}) movement(filter={}, smooth={}, firstPerson={}, firstPersonBlockers={:#07x}, applied={}) pose(frames={}, driven={}, noClip={}, noRig={})",
+			entry, take(kCameraUpdate), take(k360Active), take(kCombatSteering), take(kCameraRejected), bits(kCameraFlags),
+			drive.screenSpaceSetting,
+			take(kFilter), take(kFilterSmooth), take(kFilterFirstPerson), bits(kFirstPersonBlockers), take(kMoveApplied),
+			take(kPoseFrame), take(kPoseDriven), take(kPoseWithoutClip), take(kPoseWithoutRig));
+		REX::INFO("[Diag] #{} graph: {}", entry, DescribeGraph(*player));
+		if (!driver) return;
+		REX::INFO("[Diag] #{} animation: active={} mode={} bank={} clip={} yield='{}' air='{}' 360 blocked by [{}] | camera={} firstPersonGraph={} weapon={} lowered={} allow(360={}, combat={}, native={}, velocity={}) gravity={:.2f} speed(actual={:.2f}, desired={:.2f}) lease={:#x}",
+			entry, driver->active, driver->mode, driver->bankMode, driver->clipIndex, driver->yieldReason, driver->airYieldReason,
+			Movement::FacingBlockerNames(driver->facingBlockers), driver->cameraState, driver->firstPersonGraph,
+			driver->weaponState, driver->weaponLowered, driver->allow360Smooth, driver->allowCombatSmooth,
+			driver->nativeOverride, driver->hasVelocity, driver->gravityG, driver->actualSpeed, driver->desiredSpeed, driver->leaseMask);
+	}
+}

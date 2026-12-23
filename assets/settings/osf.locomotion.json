@@ -324,6 +324,15 @@
         "max": 100,
         "step": 5
       }
+    ],
+    "Troubleshooting": [
+      {
+        "key": "locomotion.detailedLogging",
+        "type": "bool",
+        "label": "Detailed logging",
+        "hint": "Record what controls your movement and animations in OSF Locomotion.log. Turn this on before reproducing a problem.",
+        "default": false
+      }
     ]
   },
   "hotkeys": {

@@ -39,9 +39,6 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 				}
 
 				auto& move = CurrentPlayerMove();
-#if OSF_LOCOMOTION_DIAGNOSTIC
-				Telemetry::DiagLog::Get().applyCalls.fetch_add(1u, std::memory_order_relaxed);
-#endif
 				const auto previous = move;
 				{
 					OSF_PERF_SCOPE(Telemetry::PerfStage::kHookDirApplyMovement);
@@ -143,9 +140,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 							const float cmdVy = rt.cmdVelY.load(std::memory_order_relaxed);
 							SmoothMover::WorldDeltaToActorLocal(
 								cmdVx * dt, cmdVy * dt, actorHeading, dPos[0], dPos[1]);
-#if OSF_LOCOMOTION_DIAGNOSTIC
-							Telemetry::DiagLog::Get().arbiterSmooth.fetch_add(1u, std::memory_order_relaxed);
-#endif
+							Telemetry::DiagLog::Count(Telemetry::DiagLog::kMoveApplied);
 						} else if (holsteredActive && !rt.osfMovementLocked.load(std::memory_order_relaxed)) {
 							const float stepDist = std::hypot(dPos[0], dPos[1]);
 							const float inputMag = std::hypot(input.moveX, input.moveY);
@@ -164,9 +159,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 					if (TryApplyFirstPersonDelta(RE::PlayerCharacter::GetSingleton(), move.dt, dPos, dRot)) {
 						move.appliedDelta = true;
 						move.smoothGround = false;
-#if OSF_LOCOMOTION_DIAGNOSTIC
-						Telemetry::DiagLog::Get().arbiterFp.fetch_add(1u, std::memory_order_relaxed);
-#endif
+						Telemetry::DiagLog::Count(Telemetry::DiagLog::kMoveApplied);
 					}
 				}
 				Original()(arbiter, dPos, dRot);
@@ -224,7 +217,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 							} else if (!extDrive.active &&
 							           Audio::Footsteps::IsGravDashActive() &&
 							           rt.active.load(std::memory_order_relaxed) && IsInThirdPersonCameraNow() &&
-							           !animation.interactionFacingBlocked &&
+							           animation.facingBlockers == 0u &&
 							           !(API::CharacterBus::GetSingleton().ActiveLeaseMask() & kOSFLease_YieldMovement)) {
 								// Hold the launch heading during a dash while keeping native displacement.
 								dRot[2] = 0.0f;
@@ -275,9 +268,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 										const float cmdVy = rt.cmdVelY.load(std::memory_order_relaxed);
 										SmoothMover::WorldDeltaToActorLocal(
 											cmdVx * dt, cmdVy * dt, actorHeading, dPos[0], dPos[1]);
-#if OSF_LOCOMOTION_DIAGNOSTIC
-										Telemetry::DiagLog::Get().commitSmooth.fetch_add(1u, std::memory_order_relaxed);
-#endif
+										Telemetry::DiagLog::Count(Telemetry::DiagLog::kMoveApplied);
 									}
 								}
 							}
@@ -287,9 +278,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 							    TryApplyFirstPersonDelta(player, move.dt, dPos, dRot)) {
 								move.smoothGround = false;
 								appliedSmoothThisCall = true;
-#if OSF_LOCOMOTION_DIAGNOSTIC
-								Telemetry::DiagLog::Get().commitFp.fetch_add(1u, std::memory_order_relaxed);
-#endif
+								Telemetry::DiagLog::Count(Telemetry::DiagLog::kMoveApplied);
 							}
 						}
 					}
@@ -432,12 +421,9 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 				if (owner != reinterpret_cast<const std::byte*>(player)) {
 					return;
 				}
-#if OSF_LOCOMOTION_DIAGNOSTIC
-				Telemetry::DiagLog::Get().filterCalls.fetch_add(1u, std::memory_order_relaxed);
-				Telemetry::DiagLog::Get().lastVanillaSpeed.store(
-					*reinterpret_cast<const float*>(reinterpret_cast<const std::byte*>(outData) + kMovementOutputSpeedOffset),
-					std::memory_order_relaxed);
-#endif
+				Telemetry::DiagLog::Count(Telemetry::DiagLog::kFilter);
+				Telemetry::DiagLog::Record(Telemetry::DiagLog::kGameSpeed,
+					*reinterpret_cast<const float*>(reinterpret_cast<const std::byte*>(outData) + kMovementOutputSpeedOffset));
 
 				auto& rt = Runtime();
 				auto& bus = API::CharacterBus::GetSingleton();
@@ -451,9 +437,6 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 
 				if (!extDrive.active && !fpAdaptiveReady &&
 				    ((!holsteredActive && !combatSmoothActive && !aimCatchUpActive) || !inThirdPerson)) {
-#if OSF_LOCOMOTION_DIAGNOSTIC
-					Telemetry::DiagLog::Get().filterEarlyRet.fetch_add(1u, std::memory_order_relaxed);
-#endif
 					rt.firstPersonActive.store(false, std::memory_order_relaxed);
 					rt.lastFilterDt.store(deltaTime, std::memory_order_relaxed);
 					return;
@@ -549,37 +532,29 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 						.isAiming = isAiming,
 						.combatBusy = combatBusy,
 					}) && (rawSpeedMultScale > 0.01f);
-#if OSF_LOCOMOTION_DIAGNOSTIC
-					{
-						auto& diag = Telemetry::DiagLog::Get();
-						diag.lastSpeedMult.store(rawSpeedMultScale, std::memory_order_relaxed);
-						if (!fpGateAllowed) {
-							diag.filterFpBlocked.fetch_add(1u, std::memory_order_relaxed);
-							const std::uint32_t failBits =
-								(!canDriveFP ? (1u << 0) : 0u) |
-								(paused ? (1u << 1) : 0u) |
-								(IsExternalMovementYielded() ? (1u << 2) : 0u) |
-								(osfDecision.blocksLocomotion ? (1u << 3) : 0u) |
-								(osfMoveLocked ? (1u << 4) : 0u) |
-								(input.IsHeld(Input::Action::kJump) ? (1u << 5) : 0u) |
-								(!IsPlayerOnGround(player) ? (1u << 6) : 0u) |
-								(State::IsSittingOrSleeping(*player) ? (1u << 7) : 0u) |
-								(player->IsParalyzed() ? (1u << 8) : 0u) |
-								(camera.scannerOpen ? (1u << 9) : 0u) |
-								(rt.fpSpecialStateBlocked.load(std::memory_order_relaxed) ? (1u << 10) : 0u) |
-								((weaponState != 0u) ? (1u << 11) : 0u) |
-								(input.IsHeld(Input::Action::kDraw) ? (1u << 12) : 0u) |
-								(!enableLowered ? (1u << 13) : 0u) |
-								(!rt.fpWeaponLoweredAllowed.load(std::memory_order_relaxed) ? (1u << 14) : 0u) |
-								(isAiming ? (1u << 15) : 0u) |
-								(combatBusy ? (1u << 16) : 0u) |
-								((rawSpeedMultScale <= 0.01f) ? (1u << 17) : 0u);
-							diag.lastFpFailBits.store(failBits, std::memory_order_relaxed);
-						} else {
-							diag.lastFpFailBits.store(0u, std::memory_order_relaxed);
-						}
+					Telemetry::DiagLog::Record(Telemetry::DiagLog::kSpeedMultiplier, rawSpeedMultScale);
+					if (Telemetry::DiagLog::Detailed()) {
+						const std::uint32_t blockers = fpGateAllowed ? 0u :
+							(!canDriveFP ? (1u << 0) : 0u) |
+							(paused ? (1u << 1) : 0u) |
+							(IsExternalMovementYielded() ? (1u << 2) : 0u) |
+							(osfDecision.blocksLocomotion ? (1u << 3) : 0u) |
+							(osfMoveLocked ? (1u << 4) : 0u) |
+							(input.IsHeld(Input::Action::kJump) ? (1u << 5) : 0u) |
+							(!IsPlayerOnGround(player) ? (1u << 6) : 0u) |
+							(State::IsSittingOrSleeping(*player) ? (1u << 7) : 0u) |
+							(player->IsParalyzed() ? (1u << 8) : 0u) |
+							(camera.scannerOpen ? (1u << 9) : 0u) |
+							(rt.fpSpecialStateBlocked.load(std::memory_order_relaxed) ? (1u << 10) : 0u) |
+							((weaponState != 0u) ? (1u << 11) : 0u) |
+							(input.IsHeld(Input::Action::kDraw) ? (1u << 12) : 0u) |
+							(!enableLowered ? (1u << 13) : 0u) |
+							(!rt.fpWeaponLoweredAllowed.load(std::memory_order_relaxed) ? (1u << 14) : 0u) |
+							(isAiming ? (1u << 15) : 0u) |
+							(combatBusy ? (1u << 16) : 0u) |
+							((rawSpeedMultScale <= 0.01f) ? (1u << 17) : 0u);
+						Telemetry::DiagLog::Record(Telemetry::DiagLog::kFirstPersonBlockers, blockers);
 					}
-#endif
 
 					const auto teleportCarry = bus.QueryTeleportCarry(fpGateAllowed);
 					const auto pendingExitVel = fpGateAllowed
@@ -613,9 +588,6 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 					// movement key/stick is held while the engine is still requesting speed.
 					if (!HasActiveMoveInput(effectiveInputMag) && vanillaOutSpeed > 0.05f) {
 						if (!rt.wasFirstPersonDriving || ++rt.fpUninputNativeTicks >= 3u) {
-#if OSF_LOCOMOTION_DIAGNOSTIC
-							Telemetry::DiagLog::Get().filterFpUninput.fetch_add(1u, std::memory_order_relaxed);
-#endif
 							rt.fpMover.SyncFromActual(capX, capY, rt.capsuleVel.VelX(), rt.capsuleVel.VelY());
 							rt.wasFirstPersonDriving = false;
 							rt.firstPersonActive.store(false, std::memory_order_relaxed);
@@ -683,10 +655,8 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 					rt.cmdVelX.store(fpOut.velX, std::memory_order_relaxed);
 					rt.cmdVelY.store(fpOut.velY, std::memory_order_relaxed);
 					rt.firstPersonActive.store(activeCmd, std::memory_order_relaxed);
-#if OSF_LOCOMOTION_DIAGNOSTIC
-					if (activeCmd) Telemetry::DiagLog::Get().filterFpActive.fetch_add(1u, std::memory_order_relaxed);
-					Telemetry::DiagLog::Get().lastCmdSpeed.store(fpOut.speed, std::memory_order_relaxed);
-#endif
+					Telemetry::DiagLog::Count(Telemetry::DiagLog::kFilterFirstPerson, activeCmd);
+					Telemetry::DiagLog::Record(Telemetry::DiagLog::kCommandSpeed, fpOut.speed);
 					if (activeCmd) {
 						rt.viewCarry.Record(nowNs, Perspective::kFirstPerson,
 							fpOut.velX, fpOut.velY, capX, capY, rt.fpGaitResolver.IsAnalogJogLatched());
@@ -724,9 +694,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 				const auto nowNs = Math::NowSteadyNs();
 				const auto surface = bus.QuerySurfaceModifier().motion;
 				const float rawSpeedMultScale = ReadPlayerSpeedMultScale(player, nowNs);
-#if OSF_LOCOMOTION_DIAGNOSTIC
-				Telemetry::DiagLog::Get().lastSpeedMult.store(rawSpeedMultScale, std::memory_order_relaxed);
-#endif
+				Telemetry::DiagLog::Record(Telemetry::DiagLog::kSpeedMultiplier, rawSpeedMultScale);
 				const bool driving = smoothAllowed && !osfMoveLocked && !extDrive.active && rawSpeedMultScale > 0.01f;
 				const auto key = driving ? input.held.buttons.ReleaseId() : std::uint16_t{ 0 };
 				const bool continuing = driving && rt.movement.Smoothing();
@@ -900,10 +868,8 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 					rt.cmdVelY.store(smoothOut.velY, std::memory_order_relaxed);
 					rt.groundMovementLocked.store(gaitOut.movementLocked, std::memory_order_relaxed);
 					rt.movement.PublishTick(deltaTime, sample, steering, smoothAllowed);
-#if OSF_LOCOMOTION_DIAGNOSTIC
-					if (smoothAllowed) Telemetry::DiagLog::Get().filterSmooth.fetch_add(1u, std::memory_order_relaxed);
-					Telemetry::DiagLog::Get().lastCmdSpeed.store(smoothOut.speed, std::memory_order_relaxed);
-#endif
+					Telemetry::DiagLog::Count(Telemetry::DiagLog::kFilterSmooth, smoothAllowed);
+					Telemetry::DiagLog::Record(Telemetry::DiagLog::kCommandSpeed, smoothOut.speed);
 				}
 
 				if (holsteredActive && (!nativeOverride || (powerTargetAim && !osfMoveLocked && !osfDecision.blocksLocomotion && !IsExternalMovementYielded()))) {

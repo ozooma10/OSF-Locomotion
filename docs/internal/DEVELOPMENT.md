@@ -64,12 +64,14 @@ The root file defines the development and release DLLs. Edit [plugin settings](.
 | Command | Result |
 | --- | --- |
 | `xmake` | Development DLL, symbols, INI and loose assets. Deploys to `OSF Locomotion` when a mod path is configured. |
-| `xmake build "OSF Locomotion Debug"` | Packed diagnostic DLL in `build/debug-diag/bin`. Use with the matching release pack. Includes the [movement HUD](MANUAL_TESTING.md#movement-hud) and log diagnostics. Recording and profiling require the daily build. |
+| `xmake build "OSF Locomotion Debug"` | Packed DLL with the [movement HUD](MANUAL_TESTING.md#movement-hud) in `build/debug-diag/bin`. Use with the matching release pack. Recording and profiling require the daily build. |
 | `xmake release --no-zip` | Compiles and verifies `Locomotion.ozzpack` and the female pack from the GASP source, stages the flat distribution in `build/release/dist` and verifies the FOMOD tree in `build/release/fomod`. Leaves any previous ZIP unchanged. |
 | `xmake release` | Also creates and verifies the FOMOD archive `build/release/OSF Locomotion-<version>.zip`. Private symbols stay in `build/release/symbols`. |
 | `xmake release --deploy` | Also replaces the contents of the `OSF Locomotion Release` mod, preserving `meta.ini`. |
 
 Enable only one build in MO2. Development builds cache compiled clips in `%LOCALAPPDATA%\OSF Locomotion\cache`. The release reads both databases, animations and additive poses from the pack. It has no CSV recorder or profiler.
+
+The **Detailed logging** setting works in every build. It adds up to 240 [`[Diag]` entries](../../src/Telemetry/DiagLog.h) per load with the camera, movement and pose stages, the animation values and the yield reason.
 
 The daily and packed Debug DLLs draw on the existing HUD. The advancing compose pass copies movement data under the driver lock. Offset Root reads the controller's final clockwise yaw, world XY offset and active translation limit after the pose pass. The input callback reprojects the snapshot with the current world camera after forwarding input. On Steam 1.16.244, Address Library ID 936470 is the scene pointer read at RVA `0x1E8BE14` before loading `SceneGraph::camera`. The pinned `Main::WorldRoot` ID is zero. See the OSF RE modules `camera.gpu_view` and `rendering.doorway_portals`. Run `xmake test "osf-locomotion-movement-view-test/*"` for the offline checks.
 

@@ -61,7 +61,7 @@ namespace OSF::Locomotion::Movement
 	{
 		auto& rt = Runtime();
 		const bool hasRootMotion = rt.animation.Publish(feedback);
-		if (feedback.interactionFacingBlocked) {
+		if (feedback.facingBlockers != 0u) {
 			rt.active.store(false, std::memory_order_relaxed);
 			rt.combatAimCatchUpActive.store(false, std::memory_order_relaxed);
 			rt.movement.Update([](SteeringState&, CameraState& camera) { camera.combatSnapAlign = false; });
@@ -247,7 +247,7 @@ namespace OSF::Locomotion::Movement
 		bool masterEnabled = false;
 		bool enabledNow = false;
 		const auto animation = rt.animation.Read();
-		const bool facingBlocked = ShouldYieldFacing(isSittingOrSleeping, scannerOpen, animation, osfDecision);
+		const bool facingBlocked = ReadFacingHandoff(isSittingOrSleeping, scannerOpen, animation, osfDecision).Blocked();
 		bool motionMatchingEnabled = false;
 		bool combatLocomotionEnabled = false;
 		std::optional<float> snappedCamWorldYaw;
@@ -349,12 +349,15 @@ namespace OSF::Locomotion::Movement
 		return out;
 	}
 
-#if OSF_LOCOMOTION_DIAGNOSTIC
-	bool Directional::ReadDiagScreenSpaceSetting() noexcept
+	Directional::DriveStatus Directional::ReadDriveStatus() noexcept
 	{
-		return ScreenSpaceSetting().GetBool();
+		const auto& rt = Runtime();
+		return {
+			.thirdPerson360 = rt.active.load(std::memory_order_relaxed),
+			.firstPerson = rt.firstPersonActive.load(std::memory_order_relaxed),
+			.screenSpaceSetting = ScreenSpaceSetting().GetBool(),
+		};
 	}
-#endif
 
 	void Directional::OnWorldReset()
 	{

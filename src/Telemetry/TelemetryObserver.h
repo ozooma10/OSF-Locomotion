@@ -17,9 +17,7 @@ namespace OSF::Locomotion::Telemetry::Observer
 	void EnableHistory() noexcept;
 	void SaveRecent() noexcept;
 #endif
-#if OSF_LOCOMOTION_DIAGNOSTIC
 	[[nodiscard]] bool HasCachedPlayerModel() noexcept;
-#endif
 
 	// Updates/clears the lock-free cached player BGSModelNode* once per frame on the main thread
 	// so parallel BGSModelNode::Update worker threads never contend on player->loadedData.LockRead().

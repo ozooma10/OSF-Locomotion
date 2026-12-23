@@ -74,6 +74,7 @@ namespace OSF::Locomotion::Config
 		}
 		flag("locomotion.jumpAnimations", update.jumpAnimations);
 		flag("locomotion.wallBracing", update.wallBracing);
+		flag("locomotion.detailedLogging", update.detailedLogging);
 		const auto group = [&]<class T>(const auto& settings, std::optional<T>& result, bool force = false) {
 			if (!force && !std::ranges::any_of(settings, [&](const auto& setting) { return selected(setting.key); })) return;
 			T values{};

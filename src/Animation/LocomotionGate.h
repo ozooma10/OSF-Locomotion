@@ -7,6 +7,7 @@
 #include "Animation/AerialBodyDynamics.h"
 #include "Animation/AirborneController.h"
 #include "Movement/DirectionalMath.h"
+#include "Movement/FacingBlockers.h"
 #include "OSF/LocomotionAPI.h"
 
 #include <cstdint>
@@ -78,6 +79,7 @@ namespace OSF::Locomotion::Animation
 		bool          isPairedAnim = false;
 		bool          isBleedingOut = false;
 		bool          isStaggered = false;
+		bool          isParalyzed = false;
 		bool          fullBodyActionHeld = false;
 		bool          animObjHeld = false;
 		bool          powerCastHeld = false;
@@ -133,7 +135,7 @@ namespace OSF::Locomotion::Animation
 		bool               realNativeOverride = false;
 		bool               allowPowerTargetAim = false;
 		bool               blockLowered360Special = false;
-		bool               interactionFacingBlocked = false;
+		std::uint32_t      facingBlockers = 0;  // Movement::FacingBlocker
 		bool               allowDirectionalStops = false;
 		bool               additiveFlightEligible = false;
 		AerialDynamicsMode yieldAirMode = AerialDynamicsMode::kOff;
@@ -302,10 +304,24 @@ namespace OSF::Locomotion::Animation
 			in.isStaggered || in.isBleedingOut || in.fullBodyActionHeld;
 
 		// Floating turns the body and camera together, so 360 has to hand back the camera as well as the pose.
-		out.interactionFacingBlocked =
-			in.fullBodyActionHeld || bank.stationaryAnimObj ||
-			(bank.stationaryPowerCast && !out.allowPowerTargetAim) ||
-			in.isInCover || in.isSliding || in.isMantling || in.isClimbingLadder || in.isZeroG;
+		using namespace Movement;
+		out.facingBlockers =
+			BlockIf(bank.stationaryAnimObj, kBlockAnimatedObject) |
+			BlockIf(bank.stationaryPowerCast && !out.allowPowerTargetAim, kBlockPowerCast) |
+			BlockIf(in.isInCover, kBlockCover) |
+			BlockIf(in.isSliding, kBlockSlide) |
+			BlockIf(in.isMantling, kBlockMantle) |
+			BlockIf(in.isClimbingLadder, kBlockLadder) |
+			BlockIf(in.isZeroG, kBlockZeroG);
+		if (in.fullBodyActionHeld) {
+			const auto action =
+				BlockIf(in.isFurnitureExit, kBlockFurnitureExit) |
+				BlockIf(in.isPairedAnim, kBlockPairedAnimation) |
+				BlockIf(in.isStaggered, kBlockStagger) |
+				BlockIf(in.isBleedingOut, kBlockBleedout) |
+				BlockIf(in.isParalyzed, kBlockParalysis);
+			out.facingBlockers |= action != 0u ? action : kBlockInteractionEnd;
+		}
 
 		// Pre-authorize the paired weapon-drawn SmoothMover mode while grounded so
 		// lowered-360 <-> combat-strafe carries velocity with zero 1-frame gap.

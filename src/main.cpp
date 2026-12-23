@@ -47,6 +47,7 @@ namespace
 		if (issues.tuning) REX::WARN("[Config] Ignored invalid [Tuning] values in OSF Locomotion.ini");
 		(void)Config::SettingsBridge::Install();
 		const auto feel = Config::RuntimeConfig::GetSingleton().Snapshot();
+		Telemetry::DiagLog::ApplySettings(feel);
 		REX::INFO("[Config] {} '{}' -> Preset={} Speed={} ({:.2f}/{:.2f}/{:.2f}m/s) FP={} (stopDebounce={:.0f}ms, yawSmooth={:.0f}ms, jogTurn={:.0f}d/s, latFric={:.1f}, blendScale={:.2f}x, presetVK={:#x}) | MM={} Directional360={} Lowered360={} Combat={} Enabled={} StandingIdle={}",
 			iniLoaded ? "Loaded" : "Defaulted (file not found)",
 			iniPath.filename().string(),
@@ -72,9 +73,7 @@ namespace
 
 	void OnWorldReset(const char* reason)
 	{
-#if OSF_LOCOMOTION_DIAGNOSTIC
 		Telemetry::DiagLog::OnWorldReset(reason);
-#endif
 		Telemetry::Observer::InvalidatePlayerModelCache();
 		Telemetry::ProfilerHost::OnWorldReset(reason);
 #if OSF_LOCOMOTION_DEV_TELEMETRY

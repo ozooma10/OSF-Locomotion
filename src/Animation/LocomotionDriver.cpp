@@ -616,17 +616,12 @@ namespace OSF::Locomotion::Animation
 		Audio::FootstepKind pendingFootstep = Audio::FootstepKind::kNone;
 		{
 			std::scoped_lock l{ m_impl->lock };
-#if OSF_LOCOMOTION_DIAGNOSTIC
-			Telemetry::DiagLog::Get().driverCalls.fetch_add(1u, std::memory_order_relaxed);
-#endif
 			status.loaded = m_impl->loaded.load(std::memory_order_relaxed);
 			status.enabled = status.loaded && State::InterOp::GameplayReady() && ctx.movement.settings && ctx.movement.settings->profile.enabled;
 			status.visualHeadingRad = ctx.headingRad;
 			const bool allowRigWarn = !ctx.isFirstPerson && (ctx.cameraState == RE::CameraState::kThirdPerson);
 			if (!status.loaded || !ctx.movement.settings || !modelNode || !m_impl->EnsureBound(modelNode, allowRigWarn)) {
-#if OSF_LOCOMOTION_DIAGNOSTIC
-				Telemetry::DiagLog::Get().driverEnsureFail.fetch_add(1u, std::memory_order_relaxed);
-#endif
+				Telemetry::DiagLog::Count(Telemetry::DiagLog::kPoseWithoutRig);
 				Movement::Directional::ResetSettingsPose();
 				m_impl->wall.Reset();
 				m_impl->jumpHandoff = {};
@@ -687,6 +682,7 @@ namespace OSF::Locomotion::Animation
 				.isPairedAnim = ctx.isPairedAnim,
 				.isBleedingOut = ctx.isBleedingOut,
 				.isStaggered = ctx.isStaggered,
+				.isParalyzed = ctx.player && ctx.player->IsParalyzed(),
 				.fullBodyActionHeld = interactYield.fullBodyActionHeld,
 				.animObjHeld = interactYield.animObjHeld,
 				.powerCastHeld = interactYield.powerCastHeld,
@@ -950,7 +946,7 @@ namespace OSF::Locomotion::Animation
 			feedback.nativeMovementOverride = gate.realNativeOverride;
 			feedback.powerTargetAimActive = gate.allowPowerTargetAim;
 			feedback.loweredWeapon360Blocked = gate.blockLowered360Special;
-			feedback.interactionFacingBlocked = gate.interactionFacingBlocked;
+			feedback.facingBlockers = gate.facingBlockers;
 			if (!gate.allowDirectionalStops) {
 				query.stopFacing = {};
 				query.crouchPivotHeading.reset();
@@ -975,7 +971,7 @@ namespace OSF::Locomotion::Animation
 					.walkMode = walkMode,
 					.inReversalPivot = inReversalPivot,
 					.combatMode = combatMode,
-					.combatSnapAlign = camera.combatSnapAlign && !gate.interactionFacingBlocked,
+					.combatSnapAlign = camera.combatSnapAlign && gate.facingBlockers == 0u,
 					.lowerBodyOnly = lowerBodyOnly,
 					.firstPersonPose = firstPersonPose,
 					.isFemalePlayer = (m_impl->playerAudience == Audience::Female),
@@ -1039,71 +1035,31 @@ namespace OSF::Locomotion::Animation
 			Telemetry::MovementView::Capture(*m_impl, rawCtx, status, query, sampledClip,
 				gate.wantsActive ? "no sample" : gate.yieldReason);
 #endif
-#if OSF_LOCOMOTION_DIAGNOSTIC
-			{
-				auto& diag = Telemetry::DiagLog::Get();
-				if (sampledClip) {
-					diag.driverActive.fetch_add(1u, std::memory_order_relaxed);
-				} else {
-					diag.driverYield.fetch_add(1u, std::memory_order_relaxed);
-					if (gate.wantsActive) diag.driverSampleNull.fetch_add(1u, std::memory_order_relaxed);
-				}
-				using namespace Telemetry::DiagLog;
-				std::uint32_t blk = 0u;
-				if (ctx.isSittingOrSleeping) blk |= kBlkSit;
-				if (ctx.isScannerOpen) blk |= kBlkScan;
-				if (ctx.isZeroG) blk |= kBlkZeroG;
-				if (ctx.isSwimming) blk |= kBlkSwim;
-				if (ctx.isClimbingLadder) blk |= kBlkLadder;
-				if (ctx.isMantling) blk |= kBlkMantle;
-				if (ctx.isInCover) blk |= kBlkCover;
-				if (ctx.isSliding) blk |= kBlkSlide;
-				if (ctx.inJumpState || ctx.isInAir || (ctx.hasSyncJumpState && ctx.syncJumpState != 0) ||
-				    (ctx.hasIsTouchingGround && !ctx.isTouchingGround)) blk |= kBlkAir;
-				if (ctx.isLandingGraph) blk |= kBlkLand;
-				if (ctx.animObjActive || interactYield.animObjHeld) blk |= kBlkAnimObj;
-				if (ctx.isPowerCasting || interactYield.powerCastHeld) blk |= kBlkPowerCast;
-				if (ctx.isFurnitureExit) blk |= kBlkFurnExit;
-				if (ctx.isPairedAnim) blk |= kBlkPaired;
-				if (ctx.isStaggered) blk |= kBlkStagger;
-				if (ctx.isBleedingOut) blk |= kBlkBleed;
-				if (ctx.player && ctx.player->IsParalyzed()) blk |= kBlkParalyze;
-				if (ctx.osfBlocksLocomotion) blk |= kBlkOsfScene;
-				if (ctx.input.IsHeld(Input::Action::kDraw)) blk |= kBlkDrawKey;
-				if (extDriveActive) blk |= kBlkExtDrive;
-				if (interactYield.fullBodyActionHeld) blk |= kBlkFullHold;
-				if (ctx.hasSyncJumpState && ctx.syncJumpState == 3) blk |= kBlkBoost;
-
-				RecordDriverSnapshot({
-					.valid = true,
-					.wantsActive = gate.wantsActive,
+			Telemetry::DiagLog::Count(Telemetry::DiagLog::kPoseDriven, sampledClip != nullptr);
+			Telemetry::DiagLog::Count(Telemetry::DiagLog::kPoseWithoutClip, gate.wantsActive && !sampledClip);
+			if (Telemetry::DiagLog::Detailed()) {
+				Telemetry::DiagLog::RecordDriver({
 					.active = status.active,
 					.mode = static_cast<std::uint8_t>(m_impl->mode),
 					.bankMode = static_cast<std::uint8_t>(m_impl->activeBankMode),
 					.clipIndex = status.clipIndex,
-					.camState = ctx.cameraState,
-					.gvFirstPerson = ctx.isFirstPerson ? 1 : 0,
+					.cameraState = ctx.cameraState,
+					.firstPersonGraph = ctx.isFirstPerson,
 					.weaponState = ctx.weaponState,
 					.weaponLowered = ctx.isWeaponLowered,
 					.allow360Smooth = gate.allow360Smooth,
 					.allowCombatSmooth = gate.allowCombatSmooth,
 					.nativeOverride = gate.realNativeOverride,
-					.facingBlocked = gate.interactionFacingBlocked,
-					.hasAuthVel = authMotion.hasVelocity,
-					.driverEnabled = status.enabled,
-					.mmEnabled = feelCfg.enableMotionMatching,
-					.dirEnabled = camera.directionalEnabled,
-					.combatEnabled = feelCfg.enableCombatLocomotion,
+					.hasVelocity = authMotion.hasVelocity,
 					.gravityG = airStep.effectiveGravityG,
 					.actualSpeed = query.actualSpeedXY,
 					.desiredSpeed = query.desiredSpeedXY,
 					.leaseMask = ctx.externalLeaseMask,
-					.blockerBits = blk,
+					.facingBlockers = gate.facingBlockers,
 					.yieldReason = gate.yieldReason,
 					.airYieldReason = AirborneController::YieldReasonName(airStep.yieldReason),
 				});
 			}
-#endif
 		}
 
 		// Dispatch native BGSFootstepManager outside m_impl->lock.

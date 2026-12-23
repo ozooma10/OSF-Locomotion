@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <mutex>
 
 namespace OSF::Locomotion::Movement
@@ -20,7 +21,7 @@ namespace OSF::Locomotion::Movement
 		bool            nativeMovementOverride = false;
 		bool            powerTargetAimActive = false;
 		bool            loweredWeapon360Blocked = false;
-		bool            interactionFacingBlocked = false;
+		std::uint32_t   facingBlockers = 0;  // FacingBlocker
 		float           capsuleVelX = 0.0f;  // Smoothed capsule world velocity (m/s).
 		float           capsuleVelY = 0.0f;
 		RootMotionDrive rootMotion{};        // Live clip speed, apex and yaw for turns and stops.

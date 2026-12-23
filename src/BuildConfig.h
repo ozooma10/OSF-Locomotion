@@ -24,6 +24,7 @@
 #define OSF_LOCOMOTION_PROFILING_ALLOC_HOOKS 0
 #endif
 
+// Set by the packed "OSF Locomotion Debug" target.
 #ifndef OSF_LOCOMOTION_DIAGNOSTIC
 #define OSF_LOCOMOTION_DIAGNOSTIC 0
 #endif

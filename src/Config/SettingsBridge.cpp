@@ -193,13 +193,9 @@ namespace OSF::Locomotion::Config::SettingsBridge
 		});
 		std::scoped_lock lock{ g_publication };
 		if (!g_stopped && request == g_request) {
-			const bool applied = RuntimeConfig::GetSingleton().Apply(update);
-			if (!applied) {
-				REX::WARN("[Config] Rejected invalid movement settings");
-			}
-#if OSF_LOCOMOTION_DIAGNOSTIC
-			Telemetry::DiagLog::OnSettingsApplied(RuntimeConfig::GetSingleton().Snapshot(), applied);
-#endif
+			auto& config = RuntimeConfig::GetSingleton();
+			if (config.Apply(update)) Telemetry::DiagLog::ApplySettings(config.Snapshot());
+			else REX::WARN("[Config] Rejected invalid movement settings");
 		}
 	}
 

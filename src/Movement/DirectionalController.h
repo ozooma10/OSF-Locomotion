@@ -35,9 +35,15 @@ namespace OSF::Locomotion::Movement::Directional
 	// Lightweight main-thread hook from InputObserver: disarms third-person directional
 	// ownership immediately when leaving 3rd-person (where ThirdPersonState::Update stops ticking).
 	void SyncMenuAndCameraState() noexcept;
-#if OSF_LOCOMOTION_DIAGNOSTIC
-	[[nodiscard]] bool ReadDiagScreenSpaceSetting() noexcept;
-#endif
+
+	// Which movement mode drives the player right now.
+	struct DriveStatus
+	{
+		bool thirdPerson360 = false;
+		bool firstPerson = false;
+		bool screenSpaceSetting = false;  // Starfield's own setting, which 360 movement needs on.
+	};
+	[[nodiscard]] DriveStatus ReadDriveStatus() noexcept;
 
 	void OnWorldReset();
 }

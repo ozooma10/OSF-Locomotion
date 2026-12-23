@@ -132,6 +132,7 @@ namespace
 		checkRow("locomotion.jumpAnimations", "Animations");
 		checkRow("locomotion.wallBracing", "Animations", {}, directional);
 		checkRow("locomotion.showAdvanced", "Advanced");
+		checkRow("locomotion.detailedLogging", "Troubleshooting");
 		for (const auto& setting : kMovementSettings) checkRow(setting.key, "Advanced - Movement");
 		checkRow("locomotion.armCarriageDeg", "Advanced - Body");
 		for (const auto& setting : kBodySettings) checkRow(setting.key, "Advanced - Body");
@@ -184,7 +185,7 @@ namespace
 		Check(values.at("locomotion.enabled") == true, "Master defaults on");
 		const auto defaults = values;
 		const auto& arm = entries.at("locomotion.armCarriageDeg");
-		Check(entries.size() == 26 && arm.at("min") == -6 && arm.at("max") == 6 && arm.at("step") == .5,
+		Check(entries.size() == 27 && arm.at("min") == -6 && arm.at("max") == 6 && arm.at("step") == .5,
 			"Only the qualified controls, menu toggle and arm range are published");
 
 		auto& rt = RuntimeConfig::GetSingleton();
@@ -224,6 +225,18 @@ namespace
 		Check(!reads && !rejected && !rt.SnapshotIfChanged(version, cached), "Menu-only advanced toggle is a no-op");
 		refresh("other.setting");
 		Check(!reads && !rejected && !rt.SnapshotIfChanged(version, cached), "Unknown notification is a no-op");
+
+		Check(!shipped.detailedLogging && values.at("locomotion.detailedLogging") == false && !rt.Snapshot().detailedLogging,
+			"Detailed logging ships off in the menu and the INI");
+		values["locomotion.detailedLogging"] = true;
+		refresh("locomotion.detailedLogging");
+		FeelProfile logging{};
+		ParseIniText("[General]\nDetailedLogging = on\n", logging);
+		Check(reads == 1 && !rejected && rt.Snapshot().detailedLogging && logging.detailedLogging,
+			"The menu and the INI both turn on detailed logging");
+		values["locomotion.detailedLogging"] = false;
+		refresh("locomotion.detailedLogging");
+		Check(!rt.Snapshot().detailedLogging, "Detailed logging turns off during play");
 
 		for (const auto& setting : kMovementSettings) {
 			const auto& row = entries.at(setting.key);

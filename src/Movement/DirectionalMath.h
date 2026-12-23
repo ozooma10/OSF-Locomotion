@@ -10,6 +10,7 @@
 //   right(H)   = (cos H, -sin H)
 
 #include "Math/LocomotionMath.h"
+#include "Movement/FacingBlockers.h"
 #include "Surface.h"
 
 #include <algorithm>
@@ -121,13 +122,16 @@ namespace OSF::Locomotion::Movement
 		bool seated = false;
 		bool scanner = false;
 		bool blocksLocomotion = false;
-		bool interaction = false;
+		std::uint32_t animation = 0;  // FacingBlocker bits from the pose driver.
 		bool movementLease = false;
 
-		[[nodiscard]] bool Blocked() const noexcept
+		[[nodiscard]] std::uint32_t Blockers() const noexcept
 		{
-			return seated || scanner || blocksLocomotion || interaction || movementLease;
+			return animation | BlockIf(seated, kBlockSeated) | BlockIf(scanner, kBlockScanner) |
+				BlockIf(blocksLocomotion, kBlockOsfScene) | BlockIf(movementLease, kBlockMovementLease);
 		}
+
+		[[nodiscard]] bool Blocked() const noexcept { return Blockers() != 0u; }
 	};
 
 	[[nodiscard]] inline bool CanCorrectCombatAim(bool directional, bool matching, bool combat) noexcept

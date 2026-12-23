@@ -28,8 +28,7 @@ target("OSF Locomotion Release")
     add_defines("OSF_LOCOMOTION_DEV_TELEMETRY=0", "OSF_LOCOMOTION_PROFILING=0")
 target_end()
 
--- Packed diagnostic DLL for end-user troubleshooting (same Locomotion.ozzpack as Release,
--- movement HUD and bounded [Diag] heartbeats, no recorder or profiler).
+-- Release DLL plus the movement HUD. Users can report problems with the Detailed logging setting instead.
 target("OSF Locomotion Debug")
     add_locomotion_plugin("debug-diag")
     use_packed_assets()

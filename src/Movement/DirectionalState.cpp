@@ -599,10 +599,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 			}
 		}
 		const bool open = menuOpen || ctxOpen;
-#if OSF_LOCOMOTION_DIAGNOSTIC
-		Telemetry::DiagLog::Get().lastScannerMenu.store(menuOpen, std::memory_order_relaxed);
-		Telemetry::DiagLog::Get().lastScannerCtx.store(ctxOpen, std::memory_order_relaxed);
-#endif
+		Telemetry::DiagLog::Record(Telemetry::DiagLog::kScannerSources, (menuOpen ? 1u : 0u) | (ctxOpen ? 2u : 0u));
 		g_scannerCache.open.store(open, std::memory_order_relaxed);
 		g_scannerCache.lastProbeNs.store(sampleNs, std::memory_order_release);
 		return open;
@@ -655,19 +652,19 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 		return scale;
 	}
 
-	bool ShouldYieldFacing(
+	FacingHandoff ReadFacingHandoff(
 		bool                       seated,
 		bool                       scanner,
 		const AnimationFeedback&   animation,
 		const OsfPlaybackDecision& scene) noexcept
 	{
-		return FacingHandoff{
+		return {
 			.seated = seated,
 			.scanner = scanner,
 			.blocksLocomotion = scene.blocksLocomotion,
-			.interaction = animation.interactionFacingBlocked,
+			.animation = animation.facingBlockers,
 			.movementLease = (API::CharacterBus::GetSingleton().ActiveLeaseMask() & kOSFLease_YieldMovement) != 0u,
-		}.Blocked();
+		};
 	}
 
 	bool IsExternalMovementYielded() noexcept

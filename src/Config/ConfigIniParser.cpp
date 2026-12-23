@@ -140,6 +140,8 @@ namespace OSF::Locomotion::Config
 					if (!ReadBool(value, options.jumpAnimations)) issues.general = true;
 				} else if (key == "wallbracing") {
 					if (!ReadBool(value, options.wallBracing)) issues.general = true;
+				} else if (key == "detailedlogging") {
+					if (!ReadBool(value, options.detailedLogging)) issues.general = true;
 				} else if (key == "standingidle") {
 					if (value == "vanilla") {
 						options.standingIdle = StandingIdle::kVanilla;

@@ -202,23 +202,12 @@ namespace OSF::Locomotion::Input
 		bool MenuOwnsInput() noexcept
 		{
 			if (auto* main = RE::Main::GetSingleton(); main && main->isGameMenuPaused) {
-#if OSF_LOCOMOTION_DIAGNOSTIC
-				Telemetry::DiagLog::Get().inputMenuPaused.fetch_add(1u, std::memory_order_relaxed);
-#endif
 				return true;
 			}
 			if (auto* ui = RE::UI::GetSingleton()) {
 				static const auto* const consoleMenu = new RE::BSFixedString(RE::Console::MENU_NAME);
 				static const auto* const favoritesMenu = new RE::BSFixedString("FavoritesMenu");
-				const bool consoleOpen = ui->IsMenuOpen(*consoleMenu);
-				const bool favOpen = ui->IsMenuOpen(*favoritesMenu);
-				if (consoleOpen || favOpen) {
-#if OSF_LOCOMOTION_DIAGNOSTIC
-					if (consoleOpen) Telemetry::DiagLog::Get().inputConsoleOpen.fetch_add(1u, std::memory_order_relaxed);
-					if (favOpen) Telemetry::DiagLog::Get().inputFavOpen.fetch_add(1u, std::memory_order_relaxed);
-#endif
-					return true;
-				}
+				return ui->IsMenuOpen(*consoleMenu) || ui->IsMenuOpen(*favoritesMenu);
 			}
 			return false;
 		}
@@ -327,9 +316,6 @@ namespace OSF::Locomotion::Input
 					const auto now = Math::NowSteadyNs();
 					if (moveChanged) {
 						g_lastChangeNs.store(now, std::memory_order_relaxed);
-#if OSF_LOCOMOTION_DIAGNOSTIC
-						Telemetry::DiagLog::Get().inputMoveEvents.fetch_add(1u, std::memory_order_relaxed);
-#endif
 					}
 					if (combatPressed) {
 						g_lastCombatInputNs.store(now, std::memory_order_relaxed);
@@ -358,19 +344,7 @@ namespace OSF::Locomotion::Input
 			Telemetry::Observer::JoinPoseLayers();
 			Telemetry::Observer::RefreshPlayerModelCache();
 			Movement::Directional::SyncMenuAndCameraState();
-#if OSF_LOCOMOTION_DIAGNOSTIC
-			{
-				auto& diag = Telemetry::DiagLog::Get();
-				diag.inputTicks.fetch_add(1u, std::memory_order_relaxed);
-				const auto snap = ReadSnapshot();
-				diag.lastInputX.store(snap.moveX, std::memory_order_relaxed);
-				diag.lastInputY.store(snap.moveY, std::memory_order_relaxed);
-				diag.lastUsingPad.store(snap.usingGamepadStick, std::memory_order_relaxed);
-				Telemetry::DiagLog::EmitMainThreadHeartbeat(
-					Movement::Directional::ReadDiagScreenSpaceSetting(),
-					Telemetry::Observer::HasCachedPlayerModel());
-			}
-#endif
+			Telemetry::DiagLog::Update();
 
 			// Defer the Win32 GetForegroundWindow syscall until a hotkey or Settings shortcut is actually pending.
 			if (keys.HasAny() || Config::SettingsBridge::HasPendingWork()) {

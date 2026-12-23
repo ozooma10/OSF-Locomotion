@@ -315,7 +315,7 @@ namespace
 
 		for (const auto blocked : {
 		         FacingHandoff{ .seated = true }, FacingHandoff{ .scanner = true },
-		         FacingHandoff{ .interaction = true }, FacingHandoff{ .movementLease = true },
+		         FacingHandoff{ .animation = kBlockCover }, FacingHandoff{ .movementLease = true },
 		         FacingHandoff{ .blocksLocomotion = EvaluateOsfPlayback(OsfPlaybackFlags::kAnchored, true, false).blocksLocomotion },
 		         FacingHandoff{ .blocksLocomotion = EvaluateOsfPlayback(OsfPlaybackFlags::kLocksPlayerInput, true, false).blocksLocomotion },
 		     }) {
@@ -2832,6 +2832,39 @@ namespace
 		Check(EvaluateBankGate(in).targetBankMode == BankMode::kNone, "The scanner ends the first-person pose");
 	}
 
+	void TestFacingBlockers()
+	{
+		using namespace OSF::Locomotion::Animation;
+		const auto blockers = [](auto change) {
+			LocomotionGateInput in{};
+			in.driverEnabled = in.enableMotionMatching = in.directionalEnabled = in.holsteredBankLoaded = in.isThirdPerson = true;
+			change(in);
+			return EvaluateLocomotionGate(in, EvaluateBankGate(in), {}, false, true).facingBlockers;
+		};
+		using In = LocomotionGateInput;
+		Check(blockers([](In&) {}) == 0u, "Ordinary running has no facing blocker");
+		Check(blockers([](In& in) { in.isInCover = true; }) == kBlockCover &&
+		      blockers([](In& in) { in.isMantling = true; }) == kBlockMantle &&
+		      blockers([](In& in) { in.isClimbingLadder = true; }) == kBlockLadder &&
+		      blockers([](In& in) { in.isZeroG = true; }) == kBlockZeroG, "Each traversal names itself");
+		Check(blockers([](In& in) { in.fullBodyActionHeld = in.isPairedAnim = true; }) == kBlockPairedAnimation &&
+		      blockers([](In& in) { in.fullBodyActionHeld = in.isParalyzed = true; }) == kBlockParalysis &&
+		      blockers([](In& in) { in.fullBodyActionHeld = in.isStaggered = in.isBleedingOut = true; }) == (kBlockStagger | kBlockBleedout) &&
+		      blockers([](In& in) { in.fullBodyActionHeld = true; }) == kBlockInteractionEnd,
+			"A full-body action names its causes, or the hold that outlasts them");
+		Check(blockers([](In& in) { in.animObjHeld = true; }) == kBlockAnimatedObject &&
+		      blockers([](In& in) { in.animObjHeld = in.rawHasMoveInput = true; }) == 0u,
+			"An animated object blocks facing only while standing");
+		Check(FacingHandoff{ .seated = true, .animation = kBlockCover, .movementLease = true }.Blockers() ==
+			(kBlockSeated | kBlockCover | kBlockMovementLease), "Movement and animation blockers combine");
+
+		Check(FacingBlockerNames(0u) == "none" && FacingBlockerNames(kBlockCover | kBlockSeated) == "seated, cover",
+			"Blockers read as a list");
+		for (std::uint32_t bit = 1u; bit <= kAllFacingBlockers; bit <<= 1u) {
+			Check(FacingBlockerNames(bit) != "none", "Every blocker has a name");
+		}
+	}
+
 	void TestLocomotionGate()
 	{
 		using namespace OSF::Locomotion::Animation;
@@ -2906,7 +2939,7 @@ namespace
 			Check(bank.targetBankMode == BankMode::kHolsteredStrafeFullBody && !bank.stationaryPowerCast,
 				"Moving aimed power cast switches holstered player into strafe bank");
 			const auto gate = EvaluateLocomotionGate(in, bank, groundedAir, false, true);
-			Check(gate.allowPowerTargetAim && !gate.interactionFacingBlocked,
+			Check(gate.allowPowerTargetAim && gate.facingBlockers == 0u,
 				"Moving aimed power cast enables allowPowerTargetAim without interaction-facing block");
 		}
 
@@ -2934,7 +2967,7 @@ namespace
 				"Native slide disables wall probe");
 			const auto gateSlide = EvaluateLocomotionGate(slideIn, bankSlide, slideAir, false, true);
 			Check(!gateSlide.wantsActive && gateSlide.realNativeOverride && gateSlide.blockLowered360Special &&
-			      gateSlide.interactionFacingBlocked && std::string_view(gateSlide.yieldReason) == "combatSlide",
+			      gateSlide.facingBlockers == kBlockSlide && std::string_view(gateSlide.yieldReason) == "combatSlide",
 				"Native combat slide yields cleanly to Starfield");
 
 			// Zero-G returns the camera and heading to Starfield, holstered or lowered, and 360 resumes on landing.
@@ -2948,7 +2981,7 @@ namespace
 						.inThirdPersonState = true,
 						.holstered = weaponState == 0,
 						.loweredWeapon360 = weaponState != 0,
-						.facingBlocked = FacingHandoff{ .interaction = gate.interactionFacingBlocked }.Blocked(),
+						.facingBlocked = FacingHandoff{ .animation = gate.facingBlockers }.Blocked(),
 					});
 				};
 				floatIn.isZeroG = true;
@@ -3332,6 +3365,7 @@ int main()
 {
 	TestWrapParity();
 	TestFirstPersonPose();
+	TestFacingBlockers();
 	TestLocomotionGate();
 	TestHudNotices();
 	for (unsigned mask = 0; mask < 32; ++mask) {

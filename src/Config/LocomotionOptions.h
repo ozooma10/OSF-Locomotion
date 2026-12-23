@@ -73,6 +73,7 @@ namespace OSF::Locomotion::Config
 		bool                    jumpAnimations = true;
 		bool                    wallBracing = true;
 		StandingIdle            standingIdle = StandingIdle::kVanilla;
+		bool                    detailedLogging = false;
 		CustomSpeeds            customSpeeds{};
 		float                   armCarriageDeg = 0.0f;    // signed user arm spread (-6..+6 deg)
 		static constexpr std::int32_t kDefaultLocomotionToggleVk = Build::kDevTelemetry ? 0x75 : 0; // F6 in dev, unbound in release
@@ -165,6 +166,7 @@ namespace OSF::Locomotion::Config
 		std::optional<bool>                jumpAnimations;
 		std::optional<bool>                wallBracing;
 		std::optional<StandingIdle>        standingIdle;
+		std::optional<bool>                detailedLogging;
 		std::optional<CustomSpeeds>        customSpeeds;
 		std::optional<MovementPercentages> movement;
 

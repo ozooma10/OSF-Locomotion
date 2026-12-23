@@ -237,7 +237,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 	void ResetFirstPersonProbeCache() noexcept;
 	[[nodiscard]] float FirstPersonStyleScale(Config::FeelPreset preset) noexcept;
 	[[nodiscard]] float ReadPlayerSpeedMultScale(RE::PlayerCharacter* player, std::uint64_t nowNs = 0) noexcept;
-	[[nodiscard]] bool ShouldYieldFacing(
+	[[nodiscard]] FacingHandoff ReadFacingHandoff(
 		bool                       seated,
 		bool                       scanner,
 		const AnimationFeedback&   animation,

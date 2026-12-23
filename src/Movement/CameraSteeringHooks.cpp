@@ -268,7 +268,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 			const bool powerTargetAimNow = Audio::Footsteps::IsPowerTargetAimActive();
 
 			const auto animation = rt.animation.Read();
-			out.facingBlocked = ShouldYieldFacing(isSittingOrSleeping, scannerOpen, animation, osfDecision);
+			out.facingBlocked = ReadFacingHandoff(isSittingOrSleeping, scannerOpen, animation, osfDecision).Blocked();
 			bool lowered360ActiveNow = false;
 			bool combatSmoothGateNow = false;
 			float preCamWorldYaw = 0.0f;
@@ -367,11 +367,9 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 			}
 
 			const bool steersPlayer = out.activeNow || combatSmoothGateNow;
-#if OSF_LOCOMOTION_DIAGNOSTIC
-			{
-				auto& diag = Telemetry::DiagLog::Get();
-				if (out.activeNow) diag.tpActiveCount.fetch_add(1u, std::memory_order_relaxed);
-				if (combatSmoothGateNow) diag.tpCombatSmoothCount.fetch_add(1u, std::memory_order_relaxed);
+			Telemetry::DiagLog::Count(Telemetry::DiagLog::k360Active, out.activeNow);
+			Telemetry::DiagLog::Count(Telemetry::DiagLog::kCombatSteering, combatSmoothGateNow);
+			if (Telemetry::DiagLog::Detailed()) {
 				const std::uint32_t flags =
 					(out.inThirdPersonNow ? 0x001u : 0u) |
 					(out.paused ? 0x002u : 0u) |
@@ -384,9 +382,8 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 					((*reinterpret_cast<const std::uint8_t*>(bytes + kTpFreeRotEnabledOffset) != 0u) ? 0x100u : 0u) |
 					((*reinterpret_cast<const std::uint8_t*>(bytes + kTpScreenSpaceFreeRotOffset) != 0u) ? 0x200u : 0u) |
 					(animation.combatSmoothAllowed ? 0x400u : 0u);
-				diag.tpLastFlags.store(flags, std::memory_order_relaxed);
+				Telemetry::DiagLog::Record(Telemetry::DiagLog::kCameraFlags, flags);
 			}
-#endif
 			rt.active.store(out.activeNow, std::memory_order_relaxed);
 			rt.combatSmoothActive.store(combatSmoothGateNow, std::memory_order_relaxed);
 			rt.movement.Update([&](SteeringState& steering, CameraState& camera) {
@@ -468,22 +465,9 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 		{
 			static void Modified(void* self, void* cameraNode)
 			{
-#if OSF_LOCOMOTION_DIAGNOSTIC
-				Telemetry::DiagLog::Get().tpCalls.fetch_add(1u, std::memory_order_relaxed);
-#endif
+				Telemetry::DiagLog::Count(Telemetry::DiagLog::kCameraUpdate);
 				if (!State::IsThirdPersonState(self)) {
-#if OSF_LOCOMOTION_DIAGNOSTIC
-					auto& diag = Telemetry::DiagLog::Get();
-					diag.tpRejected.fetch_add(1u, std::memory_order_relaxed);
-					if (self) {
-						const auto vtbl = *static_cast<const std::uintptr_t*>(self);
-						const auto base = REX::FModule::GetExecutingModule().GetBaseAddress();
-						diag.tpRejectedVtblRva.store(vtbl >= base ? (vtbl - base) : vtbl, std::memory_order_relaxed);
-						diag.tpRejectedStateId.store(
-							*reinterpret_cast<const std::uint32_t*>(static_cast<const std::byte*>(self) + 0x50),
-							std::memory_order_relaxed);
-					}
-#endif
+					Telemetry::DiagLog::Count(Telemetry::DiagLog::kCameraRejected);
 					Original()(self, cameraNode);
 					return;
 				}
