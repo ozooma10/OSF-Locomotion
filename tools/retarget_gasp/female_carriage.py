@@ -9,7 +9,7 @@ The settings were chosen by comparing measurements. No Starfield pose goes into 
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 
@@ -19,6 +19,7 @@ from female_gait import (
 
 TORSO = SPINE[2:6]  # C_Spine to C_Chest
 NECK = SPINE[6:]    # C_Neck to C_Head
+CHEST_LEAN = 0.35   # share of the spine's sideways bend that the chest follows
 
 
 @dataclass(frozen=True)
@@ -36,10 +37,13 @@ class Carriage:
     lift: float = 0.0    # m, body raised where the legs allow it
     weight: float = 0.0  # m, body moved to the right
     reach: float = 0.9975  # straightest leg, as a share of its length
+    hips_lead: float = 0.0  # share of Epic's side to side travel that the hips make without the shoulders
 
 
 WALK = Carriage(sway=0.5, bounce=0.7, chest_roll=0.35, head_roll=0.3, head_turn=0.6, upright=5.0, gaze=3.0,
                 stance=0.95, knees_in=5.0)
+# The hips keep most of Epic's sway while the spine bends to leave the shoulders behind.
+WALK_HIPS_LEAD = replace(WALK, sway=0.85, hips_lead=0.4)
 # Epic's idle already drops the right hip a little, so the body rests on the left leg.
 IDLE = Carriage(sway=0.6, bounce=1.0, chest_roll=0.6, head_roll=0.6, head_turn=0.7, upright=5.5, gaze=5.0,
                 stance=0.72, knees_in=5.0, lift=0.01, weight=-0.035, reach=0.9945)
@@ -67,10 +71,11 @@ def _carry(motion: Motion, skeleton: Skeleton, index, carriage: Carriage):
     ankles[..., 0] = centre + (ankles[..., 0] - centre) * carriage.stance
     com = pos[:, skeleton.com]
     mean = com.mean(0)
+    apart = carriage.hips_lead * (com[:, 0] - mean[0])
     com[:, 0] = mean[0] + carriage.weight + (com[:, 0] - mean[0]) * carriage.sway
     com[:, 2] = mean[2] + carriage.lift + (com[:, 2] - mean[2]) * carriage.bounce
 
-    _steady_torso(rot, world_rot, skeleton, index, carriage)
+    _steady_torso(rot, world_rot, skeleton, index, carriage, apart)
     _stay_in_reach(pos, rot, motion.contact, ankles, skeleton, carriage.reach, fps)
     world_pos, world_rot = skeleton.world(pos, rot)
     for i, inward in ((0, 1), (1, -1)):
@@ -87,8 +92,11 @@ def _local(skeleton, world_rot, bone, wanted):
     return q_unit(q_mul(q_conj(world_rot[:, skeleton.parents[bone]]), wanted))
 
 
-def _steady_torso(rot, world_rot, skeleton, index, carriage: Carriage) -> None:
-    """Quieten the chest and head. The pelvis hangs from the body beside the spine, so it keeps moving."""
+def _steady_torso(rot, world_rot, skeleton, index, carriage: Carriage, apart) -> None:
+    """Quieten the chest and head. The pelvis hangs from the body beside the spine, so it keeps moving.
+
+    `apart` is how far the hips go sideways without the shoulders, in metres.
+    """
     def correction(bone, shares, raised):
         """World rotation vector that scales the bone's tip, roll and turn around their averages."""
         held = q_mul(world_rot[:, bone], q_conj(skeleton.world_bind[bone]))
@@ -99,12 +107,17 @@ def _steady_torso(rot, world_rot, skeleton, index, carriage: Carriage) -> None:
 
     chest = correction(index["C_Chest"], [1, carriage.chest_roll, 1], carriage.upright)
     head = correction(index["C_Head"], [1, carriage.head_roll, carriage.head_turn], carriage.gaze)
+    # Bend the spine back over the feet. The chest follows only part of the way, so the shoulders stay level.
+    spine, bust = (np.linalg.norm(skeleton.bind_pos[[index[name] for name in names]], axis=1).sum()
+                   for names in (TORSO[1:], NECK[:1]))
+    bend = -(apart / (spine + CHEST_LEAN * bust))[:, None] * [0.0, 1.0, 0.0]
     steadied = world_rot.copy()
     for step, name in enumerate(TORSO, 1):
-        steadied[:, index[name]] = q_mul(q_exp(chest * step / len(TORSO)), world_rot[:, index[name]])
+        share = CHEST_LEAN if name == "C_Chest" else 1.0
+        steadied[:, index[name]] = q_mul(q_exp(chest * step / len(TORSO) + share * bend), world_rot[:, index[name]])
     for step, name in enumerate(NECK, 1):
         share = step / len(NECK)
-        steadied[:, index[name]] = q_mul(q_exp(chest * (1 - share) + head * share), world_rot[:, index[name]])
+        steadied[:, index[name]] = q_mul(q_exp((chest + CHEST_LEAN * bend) * (1 - share) + head * share), world_rot[:, index[name]])
     for name in (*TORSO, *NECK):
         rot[:, index[name]] = _local(skeleton, steadied, index[name], steadied[:, index[name]])
 

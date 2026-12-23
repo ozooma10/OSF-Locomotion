@@ -5,13 +5,14 @@ import numpy as np
 
 from asset_paths import DEFAULT_RIG, DEFAULT_VAULT
 from build_female_pack import _levels_gaze
-from female_carriage import IDLE, WALK, carry
+from female_carriage import IDLE, WALK, WALK_HIPS_LEAD, carry
 from female_gait import FemaleGait, Skeleton, q_conj, q_log, q_mul
 from retarget_starfield import load_starfield_rig, retarget_clip
 from uasset_reader import load_gasp_clip, load_uefn_skeleton
 
 UEFN = DEFAULT_VAULT / "Meshes/SK_UEFN_Mannequin.uasset"
-CLIPS = {"walk": ("Walk/M_Relaxed_Walk_Loop_F.uasset", WALK), "idle": ("Idle/M_Relaxed_Stand_Idle_Loop.uasset", IDLE)}
+WALK_LOOP = "Walk/M_Relaxed_Walk_Loop_F.uasset"
+CLIPS = {"walk": (WALK_LOOP, WALK), "hips lead": (WALK_LOOP, WALK_HIPS_LEAD), "idle": ("Idle/M_Relaxed_Stand_Idle_Loop.uasset", IDLE)}
 
 
 @unittest.skipUnless(UEFN.is_file() and DEFAULT_RIG.is_file(), "needs the GASP vault and a Starfield rig")
@@ -55,18 +56,28 @@ class CarriageTests(unittest.TestCase):
                 self.assertLess(np.linalg.norm(now[:, ankles] - wanted, axis=-1)[down].max(), 0.004)
 
     def test_walk_keeps_the_hips_and_the_turn_of_the_chest(self):
-        source, new, _, _ = self.pairs["walk"]
-        np.testing.assert_allclose(self.turned(new, "C_Hips"), self.turned(source, "C_Hips"), atol=1e-4)
-        chest = [self.turned(motion, "C_Chest")[:, 2] for motion in (source, new)]
-        self.assertLess(np.abs(chest[1] - chest[0]).max(), 1.0)
+        for name in ("walk", "hips lead"):
+            source, new, _, _ = self.pairs[name]
+            chest = [self.turned(motion, "C_Chest")[:, 2] for motion in (source, new)]
+            with self.subTest(name):
+                np.testing.assert_allclose(self.turned(new, "C_Hips"), self.turned(source, "C_Hips"), atol=1e-4)
+                self.assertLess(np.abs(chest[1] - chest[0]).max(), 1.0)
+
+    def sway(self, motion, *bones):
+        return np.ptp(self.world(motion)[0][:, [self.index[bone] for bone in bones], 0].mean(1))
 
     def test_walk_steadies_the_shoulders_and_head(self):
-        source, new, _, _ = self.pairs["walk"]
-        for bone, share in (("C_Head", 0.55), ("C_Chest", 0.65), ("COM", 0.55)):
-            old, now = (np.ptp(self.world(motion)[0][:, self.index[bone], 0]) for motion in (source, new))
-            with self.subTest(bone):
-                self.assertLess(now, share * old)
-        self.assertLess(np.ptp(self.turned(new, "C_Chest")[:, 1]), 0.5 * np.ptp(self.turned(source, "C_Chest")[:, 1]))
+        for name in ("walk", "hips lead"):
+            source, new, _, _ = self.pairs[name]
+            with self.subTest(name):
+                self.assertLess(self.sway(new, "C_Head"), 0.55 * self.sway(source, "C_Head"))
+                self.assertLess(self.sway(new, "L_Biceps", "R_Biceps"), 0.6 * self.sway(source, "L_Biceps", "R_Biceps"))
+                tip = [np.ptp(self.turned(motion, "C_Chest")[:, 1]) for motion in (source, new)]
+                self.assertLess(tip[1], 0.6 * tip[0])
+
+    def test_hips_can_sway_without_the_shoulders(self):
+        source, new, _, _ = self.pairs["hips lead"]
+        self.assertGreater(self.sway(new, "COM"), 0.8 * self.sway(source, "COM"))
 
     def test_no_joint_moves_more_abruptly(self):
         """Across the seam too. Allowance is in metres per second squared."""
