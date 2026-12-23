@@ -1874,7 +1874,7 @@ namespace
 			ctrl.UpdateAndApply(p, chain, false, 1.0f / 60.0f, cfg);
 			Check(Near(measureRightAbductDeg(p), 6.0f, 0.05f), "ArmCarriage narrow 6 deg civilian stays untouched");
 		}
-		// 2. Wide splayed hanging walk arm (24 deg, civilian) compresses naturally inward (~12-14 deg).
+		// 2. Wide splayed hanging walk arm (24 deg, civilian) compresses to about the spread of Starfield's own walk.
 		{
 			auto p = makePose(24.0f, 25.0f);
 			ArmClearanceController ctrl;
@@ -1882,7 +1882,7 @@ namespace
 			cfg.userAbductDeg = 0.0f;
 			ctrl.UpdateAndApply(p, chain, false, 1.0f / 60.0f, cfg);
 			const float deg = measureRightAbductDeg(p);
-			Check(deg > 11.5f && deg < 14.0f, "Wide 24 deg hanging walk arm tucks naturally inward (~12.8 deg)");
+			Check(deg > 18.0f && deg < 20.0f, "Wide 24 deg hanging walk arm tucks naturally inward (~19 deg)");
 		}
 		// The external pose is already displayed. A full clearance correction
 		// on the very first sample caused a one-frame upper arm jump.
@@ -1911,7 +1911,7 @@ namespace
 			ctrl.UpdateAndApply(p, chain, true, dt, cfg);
 			Check(Near(measureRightAbductDeg(p), goal, 0.01f), "No delayed adjustment after reset");
 		}
-		// 3. Narrow user offset (-5 deg, civilian) pulls arms further inward cleanly (~4.5 deg from 12 deg).
+		// 3. Narrow user offset (-5 deg, civilian) pulls arms further inward cleanly (~7 deg from 12 deg).
 		{
 			auto p = makePose(12.0f);
 			ArmClearanceController ctrl;
@@ -1919,7 +1919,7 @@ namespace
 			cfg.userAbductDeg = -5.0f;
 			ctrl.UpdateAndApply(p, chain, false, 1.0f / 60.0f, cfg);
 			const float deg = measureRightAbductDeg(p);
-			Check(deg > 4.0f && deg < 5.5f, "ArmCarriage -5 deg tucks hanging arms closer cleanly");
+			Check(deg > 6.5f && deg < 7.5f, "ArmCarriage -5 deg tucks hanging arms closer cleanly");
 		}
 		// 4. Anti-clipping floors: civilian clamps >= 3.5 deg, spacesuit clamps >= 13.5 deg (clears hip pouches).
 		{
@@ -1986,14 +1986,15 @@ namespace
 			Check(Near(measureRightAbductDeg(pSuit), 26.0f, 0.05f),
 				"Female athletic inward tuck disables completely when wearing a spacesuit");
 
-			// 7d. The female idle keeps its spacing where the default clothing tuck would close it.
-			auto pIdle = makePose(14.7f);
-			auto pIdleDefault = pIdle;
-			ArmClearanceController ctrlIdle, ctrlIdleDefault;
-			ctrlIdle.UpdateAndApply(pIdle, chain, false, 1.0f / 60.0f, femCfg);
-			ctrlIdleDefault.UpdateAndApply(pIdleDefault, chain, false, 1.0f / 60.0f);
-			Check(Near(measureRightAbductDeg(pIdle), 14.7f, 0.05f) && measureRightAbductDeg(pIdleDefault) < 11.0f,
-				"Female idle arms keep clear of the hips in clothing");
+			// 7d. Idle arms of either set keep clear of the hips in clothing.
+			for (const auto& cfg : { ArmClearanceController::Config{}, femCfg }) {
+				for (const auto& [spread, least] : { std::pair{ 14.7f, 14.6f }, { 21.3f, 17.5f } }) {
+					auto pIdle = makePose(spread);
+					ArmClearanceController ctrlIdle;
+					ctrlIdle.UpdateAndApply(pIdle, chain, false, 1.0f / 60.0f, cfg);
+					Check(measureRightAbductDeg(pIdle) > least, "Idle arms keep clear of the hips in clothing");
+				}
+			}
 		}
 		// 8. Heavy bodies in clothing get spacesuit-like room. Average bodies and spacesuits stay as they were.
 		{

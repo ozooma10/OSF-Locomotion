@@ -34,7 +34,7 @@ namespace OSF::Locomotion::Animation
 	};
 
 	// Runtime adaptive arm-carriage & spacesuit clearance controller:
-	//   1. Softly compresses overly wide hanging-arm splay (clothing knee 6.5 deg; spacesuit knee
+	//   1. Softly compresses overly wide hanging-arm splay (clothing knee 15 deg; spacesuit knee
 	//      20.5 deg so bulky suit idle hangs clear of hip pouches while extreme walk flare still tucks),
 	//      gating cleanly to 0 at running/sprinting speeds, bent elbows, and raised gestures.
 	//   2. Applies spacesuit hip/torso clearance (+5.6 deg tapering over 14..27 deg) and subtle
@@ -57,9 +57,9 @@ namespace OSF::Locomotion::Animation
 			float clavicleLiftDeg = 1.1f;       // subtle upward pauldron lift in spacesuits
 			float minSafeAbductDeg = 3.5f;      // anti-clipping floor for clothing
 			float minSafeAbductSuitDeg = 14.5f; // anti-clipping floor for bulky spacesuits (clears hip pouches)
-			float suitTaperLoDeg = 14.0f;       // full spacesuit clearance up to 14 deg (covers Stand_Idle_Loop 13-18 deg)
+			float suitTaperLoDeg = 14.0f;       // full spacesuit clearance up to 14 deg (the default idle hangs at ~21 deg and keeps about 40% of it)
 			float suitTaperHiDeg = 27.0f;       // fades spacesuit boost smoothly to 0 deg by 27 deg (never widens high swings)
-			float splayKneeClothDeg = 6.5f;     // hanging-arm soft splay compression knee for clothing
+			float splayKneeClothDeg = 15.0f;    // hanging-arm soft splay compression knee for clothing. Leaves idle and walking arms near Starfield's 19-22 deg
 			float splayKneeSuitDeg = 20.5f;     // spacesuit splay knee: zero inward tuck in Idle, gentle tuck on wide Walk flare
 			float splaySmoothSpanDeg = 4.0f;    // C1 quadratic-to-linear onset span above splay knee
 			float splayTuckRatio = 0.72f;       // fraction of excess hanging-arm splay tucked toward natural carriage
@@ -75,12 +75,10 @@ namespace OSF::Locomotion::Animation
 			float perArmHalfLifeSec = 0.045f;   // per-side abduction smoothing (prevents +10 deg 1-frame sprint swing snaps)
 			float maxBoostRateDegS = 110.0f;    // physiological shoulder correction slew cap (~1.8 deg/frame @ 60 Hz)
 
-			// Leave the ~15 deg female idle and ~21 deg run alone and tuck only wider flare.
-			// The 6.5 deg clothing knee would press the hands against the hips.
+			// Leave the ~21 deg female run alone and tuck only wider flare.
 			[[nodiscard]] static Config Female() noexcept
 			{
 				Config cfg;
-				cfg.splayKneeClothDeg = 15.0f;
 				cfg.athleticSplayRatio = 0.55f;
 				return cfg;
 			}
