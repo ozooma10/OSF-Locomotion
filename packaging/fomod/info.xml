@@ -2,7 +2,7 @@
 <fomod>
   <Name>OSF Locomotion</Name>
   <Author>ozooma10</Author>
-  <Version MachineVersion="1.2.0">1.2.0-beta.1</Version>
+  <Version MachineVersion="1.2.0">1.2.0</Version>
   <Website>https://www.nexusmods.com/starfield/mods/19134</Website>
   <Description>Third-person motion-matched movement overhaul and locomotion framework for Starfield. Choose whether Motion matching and 360 movement start enabled during installation; all animation packs are installed so you can change either toggle later in OSF Settings or OSF Locomotion.ini. Requires SFSE and Address Library for SFSE Plugins; OSF Settings is optional.</Description>
   <Groups>
