@@ -36,10 +36,11 @@ MAX_WALK = 1.9            # m/s
 CALM = 0.65               # share of the variation between strides that is taken out
 POSTURE_EASE_SEC = 0.12   # how quickly posture may move between gaits
 PHASE_EASE_SEC = 0.10
-MAX_PLANTED_REACH = 0.9965  # as straight as a planted leg gets in the game's own walks
+MAX_PLANTED_REACH = 0.985   # a planted leg this straight still gets the foot to the floor
+MAX_LEG_REACH = 0.992       # same soft limit as foot IK in game
 # Share of a leg's length over which it eases into full reach. A foot in the air can give way sooner.
 PLANTED_EASE = 0.006
-SWING_EASE = 0.035
+SWING_EASE = 0.060
 EASE_CHANGE_SEC = 0.07  # how gradually one takes over from the other
 HAND_CLEARANCE = 0.125    # m from hip joint to wrist. The game's own walk stays just outside it.
 MAX_PIN_M = 0.03          # largest correction that keeps a planted foot still
@@ -583,17 +584,21 @@ def _travel(motion: Motion):
 
 
 def _without_flickers(contact, speed, fps):
-    """Drop brief scuffs in a swing and brief gaps in a stance. They are not steps."""
+    """Drop brief scuffs in a swing and brief gaps in a stance. They are not steps.
+
+    A sprinting foot can land for a single frame, so at speed only gaps are dropped.
+    """
     contact = contact.copy()
     for planted in (False, True):
         for a, b in spans((contact >= 0.5) == planted):
-            if a and b < len(contact) and b - a < (0.13 if speed[a] < 2.6 else 0.05) * fps:
+            shortest = 0.13 if speed[a] < 2.6 else 0.0 if planted else 0.05
+            if a and b < len(contact) and b - a < shortest * fps:
                 contact[a:b] = 0.0 if planted else 1.0
     return contact
 
 
 def _foot_phase(contact, down, up, strides, rests):
-    """One foot's stride phase, read from its own steps.
+    """One foot's stride phase, read from its own steps. None if it takes no step.
 
     In each frame, `down` and `up` are the phases at which the blended loops plant and lift the foot, and
     `strides` is how many they have run. `rests` tells whether the body stands still at each end.
@@ -602,16 +607,37 @@ def _foot_phase(contact, down, up, strides, rests):
     planted = (up - down) % 1
     steps = sorted((t, target) for times, target in zip(_steps(contact), (0, 1)) for t in times)
     if not steps:
-        return down + 0.4 * planted if contact.mean() > 0.5 else up + 0.5 * (1 - planted)
+        return None
     times, phases = [], []
     for time, lifting in steps:
         target = np.interp(time, frames, up if lifting else down)
-        phases.append(phases[-1] + (target - phases[-1]) % 1 if phases else target % 1)
+        if not phases:
+            phases.append(target % 1)
+        else:
+            # Go to the target nearest to where the loops would be by now. A swing can hide a step that
+            # Epic never marked, and a step taken early sets the phase back a little.
+            ran = np.interp(time, frames, strides) - np.interp(times[-1], frames, strides)
+            ahead = (target - phases[-1]) % 1
+            missed = np.round(ran - ahead)
+            phases.append(phases[-1] + ahead + (min(missed, 0) if lifting else missed))
         times.append(time)
     # The stride runs on past the first and last known step. Where the body rests, it ends mid-stance.
     first, last = np.interp([times[0], times[-1]], frames, strides)
     before, after = (0.5 * planted.mean() if resting else np.inf for resting in rests)
     return np.interp(frames, times, phases) - np.clip(first - strides, 0, before) + np.clip(strides - last, 0, after)
+
+
+def _stride_phases(contact, blend, strides, rests):
+    """Stride phase of each foot. One that takes no step goes along with the other."""
+    down, up = ([blend.phase(name, foot) for foot in (0, 1)] for name in ("down", "up"))
+    phases = [_foot_phase(contact[i], down[i], up[i], strides, rests) for i in (0, 1)]
+    for i, other in ((0, 1), (1, 0)):
+        if phases[i] is None:
+            phases[i] = phases[other]
+    if phases[0] is None:
+        planted = [(up[i] - down[i]) % 1 for i in (0, 1)]
+        return [down[i] + 0.4 * planted[i] if contact[i].mean() > 0.5 else up[i] + 0.5 * (1 - planted[i]) for i in (0, 1)]
+    return phases
 
 
 def _solve_leg(skeleton, world_pos, world_rot, rot, foot, ankle, foot_rot, knee, give=PLANTED_EASE):
@@ -624,8 +650,8 @@ def _solve_leg(skeleton, world_pos, world_rot, rot, foot, ankle, foot_rot, knee,
     distance = np.linalg.norm(ankle - hip, axis=1)
     along = unit(ankle - hip)
     margin = give * (a + b)
-    straight = 0.9985 * (a + b) - margin
-    distance = np.where(distance > straight, straight + margin * (1 - np.exp((straight - distance) / margin)), distance)
+    soft = MAX_LEG_REACH * (a + b) - margin
+    distance = np.where(distance > soft, soft + margin * (1 - np.exp((soft - distance) / margin)), distance)
     knee = unit(knee - along * (knee * along).sum(1, keepdims=True))
     cosine = np.clip((a * a + distance ** 2 - b * b) / (2 * a * distance), -1, 1)
     new_upper = scale(a, scale(cosine, along) + scale(np.sqrt(1 - cosine ** 2), knee))
@@ -730,8 +756,8 @@ class FemaleGait:
         blend = style.blend(speed, direction, fps)
         contact = np.stack([_without_flickers(foot, speed, fps) for foot in motion.contact])
         strides = np.cumsum(blend.value("strides_per_sec")) / fps
-        phase = [smooth(_foot_phase(contact[i], blend.phase("down", i), blend.phase("up", i), strides, speed[[0, -1]] < 0.3),
-                        PHASE_EASE_SEC * fps, keep_ends=True) for i in (0, 1)]
+        phase = [smooth(foot, PHASE_EASE_SEC * fps, keep_ends=True)
+                 for foot in _stride_phases(contact, blend, strides, speed[[0, -1]] < 0.3)]
         lead = np.stack([0.1 + smooth((foot < 0.5).astype(float), 0.08 * fps) for foot in contact])
         lead /= lead.sum(0)
 

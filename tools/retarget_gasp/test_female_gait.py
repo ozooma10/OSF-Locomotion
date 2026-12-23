@@ -7,8 +7,9 @@ from asset_paths import DEFAULT_RIG, DEFAULT_VAULT, GAME_ANIMATIONS
 from ba2_reader import Ba2Archive
 from build_female_pack import _levels_gaze
 from female_gait import (
-    ARM, IDLE, LEG, SPINE, TWIST_SHARES, WALK, FemaleGait, Motion, Skeleton, _foot_phase, _solve_leg, _travel,
-    _without_flickers, q_conj, q_exp, q_log, q_mul, q_unit, read_game_clip, smooth, turn, unit, wrap)
+    ARM, IDLE, LEG, SPINE, TWIST_SHARES, WALK, FemaleGait, Motion, Skeleton, _average_stride, _foot_phase, _lookup,
+    _loop_phase, _solve_leg, _travel, _without_flickers, q_conj, q_exp, q_log, q_mul, q_unit, read_game_clip, smooth,
+    turn, unit, wrap)
 from retarget_starfield import SfBone, StarfieldRig, compute_fk, load_starfield_rig, retarget_clip
 from uasset_reader import load_gasp_clip, load_uefn_skeleton
 
@@ -42,6 +43,18 @@ class StepTests(unittest.TestCase):
         contact = np.array([0.0] * 10 + [1.0] * 2 + [0.0] * 8 + [1.0] * 12 + [0.0] * 1 + [1.0] * 12 + [0.0] * 10)
         clean = _without_flickers(contact, np.full(len(contact), 1.5), 30.0)
         self.assertEqual(list(np.flatnonzero(np.diff(clean))), [19, 44])
+
+    def test_a_sprint_step_may_last_one_frame(self):
+        contact = np.array([0.0] * 6 + [1.0] + [0.0] * 14 + [1.0] * 3 + [0.0] * 6)
+        np.testing.assert_array_equal(_without_flickers(contact, np.full(len(contact), 7.2), 30.0), contact)
+
+    def test_a_missing_step_does_not_hold_the_phase_back(self):
+        contact = np.tile([1.0] * 6 + [0.0] * 9, 5)
+        contact[30:36] = 0.0
+        frames = np.arange(len(contact))
+        down, up = np.full(len(contact), 0.0), np.full(len(contact), 0.4)
+        phase = _foot_phase(contact, down, up, frames / 15, (False, False))
+        self.assertLess(np.abs(phase - phase[0] - frames / 15).max(), 0.08)
 
     def test_phase_gains_one_stride_per_landing(self):
         # Uneven steps, as in a start or a turn.
@@ -134,7 +147,9 @@ class TransferTests(unittest.TestCase):
              "Walk/M_Relaxed_Walk_Start_F_Lfoot": False, "Walk/M_Relaxed_Walk_Stop_F_Lfoot": False,
              "Run/M_Relaxed_Run_Stop_F_Lfoot": False,
              "Run/M_Relaxed_Run_Turn_L_180_Lfoot": False, "Run/M_Neutral_Run_Pivot_F_B_Lfoot": False,
-             "Jump/M_Relaxed_Jump_F_Start_Run_Lfoot": False, "Crouch/M_Neutral_Crouch_Loop_LL": True}
+             "Sprint/M_Neutral_Sprint_Loop_F": True, "Run/M_Neutral_Run_Box_F_RL_Lfoot": False,
+             "Walk/M_Neutral_Walk_Pivot_B_F_Rfoot": False, "Jump/M_Relaxed_Jump_F_Start_Run_Lfoot": False,
+             "Crouch/M_Neutral_Crouch_Loop_LL": True}
 
     @classmethod
     def setUpClass(cls):
@@ -202,6 +217,32 @@ class TransferTests(unittest.TestCase):
                 self.assertFalse(((knees[1] > 60) & (knees[1] > 2 * knees[0])).any())
                 if clip.is_loop:
                     self.assertEqual(self.hers[name].sf_local_rot[0], self.hers[name].sf_local_rot[-1])
+
+    def test_knees_never_snap(self):
+        """Epic straightens legs that she keeps slightly bent, which shows any error in where the knee points."""
+        skeleton = self.gait.skeleton
+        for name, clip in self.epic.items():
+            before, after = self.world(clip)[0], self.world(self.hers[name])[0]
+            for thigh, knee, ankle, _ in skeleton.legs:
+                with self.subTest(name):
+                    kicks = [np.linalg.norm(np.diff(world[:, knee] - world[:, thigh], 2, axis=0), axis=1).max()
+                             for world in (before, after)]
+                    self.assertLess(kicks[1], max(0.09, 1.35 * kicks[0]))
+                    reach = np.linalg.norm(after[:, ankle] - after[:, thigh], axis=1)
+                    self.assertLess(reach.max(), 0.992 * skeleton.leg_length[0] + 1e-6)
+
+    def test_every_stride_of_a_loop_gets_the_same_upper_body(self):
+        chest = [self.rig.name_to_idx[bone] for bone in ("C_Chest", "L_Biceps", "R_Biceps")]
+        for name in ("M_Neutral_Sprint_Loop_F", "M_Relaxed_Run_Loop_F", "M_Relaxed_Walk_Loop_F"):
+            clip = self.epic[name]
+            phase = _loop_phase(np.array([[f.contact_l, f.contact_r] for f in clip.features]).T)
+            uneven = []
+            for version in (clip, self.hers[name]):
+                rot = q_unit(np.array(version.sf_local_rot))[:, chest]
+                average = _lookup(_average_stride(phase, rot, True), phase, True)
+                uneven.append(np.degrees(np.linalg.norm(q_log(q_mul(q_conj(average), rot)), axis=2)).mean(0))
+            with self.subTest(name):
+                self.assertTrue((uneven[1] < uneven[0] + 0.5).all(), uneven)
 
     def test_clips_that_meet_in_the_source_still_meet(self):
         """Motion matching hands over at poses that Epic's clips share with an idle or a loop."""

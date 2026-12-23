@@ -1095,11 +1095,9 @@ namespace OSF::Locomotion::Animation
 			const float distance = RigMath::LengthXY(st.releaseLocalOffset);
 			st.pivotReleaseHalfLife = cfg.pivotProjection > .20f ? .07f * Math::Smoothstep(.20f, .50f, distance) : 0.f;
 			st.releaseLocalVel = {};
+			// The weight still has to fade. It also holds the boot down against the swing clearance.
 			st.hasReleaseOffset = distance > 0.002f;
-			if (!st.hasReleaseOffset) {
-				st.releaseLocalOffset = {};
-				st.weight = 0.0f;
-			}
+			if (!st.hasReleaseOffset) st.releaseLocalOffset = {};
 			st.locked = false;
 			st.hasWorldPin = false;
 			st.softReleasePending = false;
@@ -1305,22 +1303,19 @@ namespace OSF::Locomotion::Animation
 			const float halfLife = std::max(st.pivotReleaseHalfLife, releaseHalfLife);
 			const float decay = Math::ExpDecay(deltaTime, halfLife);
 			st.weight *= decay;
+			const bool resting = !lifted && maxLockW < 0.05f && actualSpeedMps < 0.08f;
+			if (st.weight < (resting ? 0.0005f : 0.005f)) st.weight = 0.0f;
 			if (st.hasReleaseOffset) {
 				const auto cRel = Math::CritDampCoeffs::Make(halfLife, deltaTime);
 				Math::ApproachCriticallyDamped(st.releaseLocalOffset.x, st.releaseLocalVel.x, 0.0f, cRel);
 				Math::ApproachCriticallyDamped(st.releaseLocalOffset.y, st.releaseLocalVel.y, 0.0f, cRel);
 				st.releaseLocalOffset.z = 0.0f;
 				st.releaseLocalVel.z = 0.0f;
-				const bool resting = !lifted && maxLockW < 0.05f && actualSpeedMps < 0.08f;
-				if (RigMath::LengthXY(st.releaseLocalOffset) < (resting ? 0.0005f : 0.004f) ||
-				    st.weight < (resting ? 0.0005f : 0.005f)) {
+				if (RigMath::LengthXY(st.releaseLocalOffset) < (resting ? 0.0005f : 0.004f) || st.weight == 0.0f) {
 					st.releaseLocalOffset = {};
 					st.releaseLocalVel = {};
 					st.hasReleaseOffset = false;
-					st.weight = 0.0f;
 				}
-			} else if (st.weight < 0.005f) {
-				st.weight = 0.0f;
 			}
 		}
 
