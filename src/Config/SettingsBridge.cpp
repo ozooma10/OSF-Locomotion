@@ -2,10 +2,12 @@
 #include "Config/LocomotionConfig.h"
 #include "Config/OSFSettings.h"
 #include "Config/SettingsInput.h"
+#include "Preview/PreviewMenu.h"
 #include "State/InterOp.h"
 #include "Telemetry/DiagLog.h"
 
 #include <atomic>
+#include <map>
 #include <mutex>
 #include <set>
 #include <string>
@@ -31,6 +33,10 @@ namespace OSF::Locomotion::Config::SettingsBridge
 		std::atomic_flag g_writeWarning{};
 		std::atomic_bool g_writing{};
 		std::atomic<unsigned> g_pendingToggle{}, g_pendingCycle{};
+		std::mutex g_numbersLock;
+		std::map<std::string_view, double> g_numbers;  // waiting to be saved
+		std::atomic_bool g_numbersFailed{};
+		std::atomic<OSFSettings::API::Invocation> g_previewButton{};
 
 		constexpr auto kRead = []<class T>(const char* name, T& value) {
 			if constexpr (std::is_same_v<T, std::string>) {
@@ -50,6 +56,12 @@ namespace OSF::Locomotion::Config::SettingsBridge
 			if (action == "cycleStyle") g_pressed.fetch_or(kCycle);
 		}
 
+		void OnPreviewButton(OSFSettings::API::Invocation invocation, const char*, const char*, void*) noexcept
+		{
+			g_previewButton = invocation;
+			if (!Preview::Menu::LeaveSettings()) (void)AnswerPreviewButton(false);
+		}
+
 		void RegisterActions()
 		{
 			const auto bind = [](const char* id, Action action) {
@@ -59,6 +71,9 @@ namespace OSF::Locomotion::Config::SettingsBridge
 			};
 			bind("toggleLocomotion", kToggle);
 			bind("cycleStyle", kCycle);
+			if (const auto status = g_client.RegisterAction(kModId, "openBodyPreview", OnPreviewButton, nullptr); status != Status::Ok) {
+				REX::WARN("[Config] Cannot register the body preview button ({})", static_cast<unsigned>(status));
+			}
 		}
 
 		void OnChanged(const char*, const char*, void*) noexcept
@@ -104,6 +119,59 @@ namespace OSF::Locomotion::Config::SettingsBridge
 			}
 			g_writing = false;
 		}
+
+		void SavePendingNumbers() noexcept
+		{
+			try {
+				// One writer at a time, so an older value can never land last.
+				static std::mutex writer;
+				std::scoped_lock turn{ writer };
+				std::map<std::string_view, double> values;
+				{
+					std::scoped_lock lock{ g_numbersLock };
+					values.swap(g_numbers);
+				}
+				if (values.empty() || g_stopped) return;
+				bool saved = true;
+				for (const auto& [key, value] : values) {
+					const auto status = g_client.SetFloat(kModId, key.data(), value);
+					if (status == Status::Ok) continue;
+					saved = false;
+					REX::WARN("[Config] Could not save '{}' ({})", key, static_cast<unsigned>(status));
+				}
+				g_numbersFailed = !saved;
+			} catch (...) {
+				g_numbersFailed = true;
+				REX::ERROR("[Config] Could not save the body preview sliders");
+			}
+		}
+	}
+
+	void SaveNumbers(const std::vector<std::pair<const char*, double>>& values)
+	{
+		if (values.empty()) return;
+		const auto* tasks = SFSE::GetTaskInterface();
+		if (!tasks || !g_connected || g_stopped) {
+			g_numbersFailed = true;
+			return;
+		}
+		{
+			std::scoped_lock lock{ g_numbersLock };
+			for (const auto& [key, value] : values) g_numbers[key] = value;
+		}
+		tasks->AddTask(SavePendingNumbers);
+	}
+
+	bool NumbersUnsaved() noexcept
+	{
+		return g_numbersFailed;
+	}
+
+	bool AnswerPreviewButton(bool canOpen) noexcept
+	{
+		const auto invocation = g_previewButton.exchange(0);
+		return invocation && !g_stopped &&
+			g_client.CompleteAction(invocation, canOpen, canOpen ? nullptr : "Load a save to use the preview.") == Status::Ok;
 	}
 
 	void Refresh()

@@ -4,6 +4,7 @@
 #	include "Animation/ClipLoader.h"
 #endif
 #include "Animation/LocomotionPack.h"
+#include "Preview/PosePreview.h"
 #include "Telemetry/RuntimeProfiler.h"
 
 #include "ozz/animation/runtime/sampling_job.h"
@@ -446,6 +447,26 @@ namespace OSF::Locomotion::Animation
 			}
 			m_impl->combatBank.hasIdleHipsRef = okStand;
 		}
+	}
+
+	Preview::PreviewMotionSet LocomotionDriver::PreviewMotions(bool female, bool spacesuit) const
+	{
+		if (!IsLoaded()) return {};
+#if OSF_LOCOMOTION_DEV_TELEMETRY
+		const auto& packs = m_impl->comparing.load() ? m_impl->comparePacks : m_impl->packs;
+#else
+		const auto& packs = m_impl->packs;
+#endif
+		const auto selected = packs.Select({
+			.player = female ? Audience::Female : Audience::Male,
+			.spacesuit = spacesuit,
+			.lowGravity = false,
+		});
+		return {
+			.bank = selected.holstered ? selected.holstered : &m_impl->holsteredBank.Base(),
+			.leans = &m_impl->leanLib,
+			.aimOffset = &m_impl->aimOffsetLib,
+		};
 	}
 
 	bool LocomotionDriver::SelectPlayerPacks(const FrameContext& ctx, bool combat, std::string_view surface)

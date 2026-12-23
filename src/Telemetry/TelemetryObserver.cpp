@@ -7,6 +7,7 @@
 #include "Audio/FootstepAudioBridge.h"
 #include "Math/LocomotionMath.h"
 #include "Movement/DirectionalController.h"
+#include "Preview/DollPose.h"
 #include "State/EngineBindings.h"
 #include "State/InterOp.h"
 #include "Telemetry/CaptureRecorder.h"
@@ -259,6 +260,10 @@ namespace OSF::Locomotion::Telemetry
 
 			if (!self || !State::InterOp::GameplayReady()) {
 				return rejectNonPlayer();
+			}
+			if (Preview::DollPose::IsDoll(self)) {
+				Preview::DollPose::Pose(self);
+				return compose(self, parentTransform, updateData, outputTransform, nullptr);
 			}
 			const auto* cachedModel = g_cachedPlayerModelNode.load(std::memory_order_acquire);
 			bool maybePlayer = (self == cachedModel);

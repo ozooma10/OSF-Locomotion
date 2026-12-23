@@ -6,6 +6,8 @@
 #include "Input/InputObserver.h"
 #include "Math/LocomotionMath.h"
 #include "Movement/DirectionalController.h"
+#include "Preview/DollPose.h"
+#include "Preview/PreviewMenu.h"
 #include "State/InterOp.h"
 #include "Telemetry/DiagLog.h"
 #include "Telemetry/ProfilerHost.h"
@@ -78,6 +80,7 @@ namespace
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 		Telemetry::Observer::StopAndFlush(reason);
 #endif
+		Preview::DollPose::Stop();
 		Animation::LocomotionDriver::GetSingleton().OnWorldReset();
 		Audio::Footsteps::OnWorldReset();
 		Movement::Directional::OnWorldReset();
@@ -127,6 +130,7 @@ namespace
 		}
 		Audio::Footsteps::SetEnabled(audioInstalled);
 		State::InterOp::MarkGameplayReady();
+		Preview::Menu::Register();
 		REX::INFO("[Boot] Gameplay ready. Footstep Audio Bridge {}", audioInstalled ? "INSTALLED" : "UNAVAILABLE");
 	}
 
