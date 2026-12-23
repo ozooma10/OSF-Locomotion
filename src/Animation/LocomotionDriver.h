@@ -52,7 +52,7 @@ namespace OSF::Locomotion::Animation
 		bool              isMantling = false;      // bIsMantling
 		bool              isZeroG = false;         // iSyncGravity == 1 || iState == 7
 		bool              isSwimming = false;      // iState == 8 || iSyncSwimState != 0
-		bool              isClimbingLadder = false;// active ladder traversal (PlayerCharacter+0x10A8) or iLadderClimbState > 0
+		bool              isClimbingLadder = false;// Movement::LadderClimb
 		bool              isInCover = false;       // bIsInCover
 		bool              isSliding = false;       // Guarded slide graph flag and event fallback
 		bool              isGravDashing = false;   // GravDashStart_Short/Medium/Long graph event

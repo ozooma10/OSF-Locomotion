@@ -27,11 +27,11 @@ namespace OSF::Locomotion::State
 
 	// Verified 1.16.244.0: PlayerCharacter+0x10A8 holds the active ladder traversal
 	// pointer (set in ID 102664, polled in ID 102667, cleared on TraversalFinished
-	// in PlayerCharacter vtable[0x180] ID 102670).
+	// in PlayerCharacter vtable[0x180] ID 102670). SaveGame and LoadGame keep it.
 	static_assert(offsetof(RE::PlayerCharacter, unk10A8) == 0x10A8);
 
-	[[nodiscard]] inline bool HasActiveLadderTraversal(const RE::PlayerCharacter& player) noexcept
+	[[nodiscard]] inline std::uint64_t LadderTraversal(const RE::PlayerCharacter& player) noexcept
 	{
-		return player.unk10A8 != 0u;
+		return player.unk10A8;
 	}
 }

@@ -140,7 +140,7 @@ enum OSFBlackboardExtFlags2 : uint32_t
 	kOSFBBExt2_HeavyLanding        = 1u << 2, // Heavy landing impact (set on touchdown and throughout kOSFAir_Landing)
 	kOSFBBExt2_ScannerOpen         = 1u << 3, // Hand Scanner (MonocleMenu / kMonocle) active
 	kOSFBBExt2_JustTouchedDown     = 1u << 4, // 1-frame rising-edge pulse on touchdown from airborne
-	kOSFBBExt2_ClimbingLadder      = 1u << 5, // Native ladder climb active (active traversal or iLadderClimbState > 0)
+	kOSFBBExt2_ClimbingLadder      = 1u << 5, // Native ladder climb active
 	kOSFBBExt2_Staggered           = 1u << 6, // Player staggered (bIsStaggered)
 	kOSFBBExt2_BleedingOut         = 1u << 7, // Player bleeding out (bIsBleedingOut || iState == 6)
 	kOSFBBExt2_AnimObjActive       = 1u << 8, // Native AnimObject active (aid/helmet/food/prop)

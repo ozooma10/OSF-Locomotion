@@ -11,6 +11,7 @@
 #include "Movement/GroundPosition.h"
 #include "Movement/PowerCast.h"
 #include "Movement/SmoothMover.h"
+#include "Movement/LadderClimb.h"
 #include "Movement/SlideCoverGuard.h"
 
 #include <bit>
@@ -2266,6 +2267,24 @@ namespace
 			"Jump or cancellation releases a graphless slide immediately");
 	}
 
+	void TestLadderClimb()
+	{
+		LadderClimb climb;
+		Check(!climb.Update(0, 0.0f, 0.0f) && !climb.Update(0, 40.0f, 0.0f), "Walking around without a traversal is not climbing");
+		Check(climb.Update(7, 40.0f, 0.0f), "A climb yields from the frame it starts");
+		Check(climb.Update(7, 42.5f, 0.0f) && climb.Update(7, 42.5f, 0.0f), "Mounting and hanging still stay a climb");
+		Check(climb.Update(7, 44.0f, 0.0f) && !climb.LeftBehind(), "Stepping off the far side stays a climb until the engine ends it");
+		Check(!climb.Update(0, 44.0f, 0.0f), "The climb ends with the traversal");
+
+		climb.Reset();
+		Check(climb.Update(9, 100.0f, 100.0f), "A traversal restored from a save starts as a climb");
+		Check(climb.Update(9, 103.0f, 103.0f), "Moving within reach of a ladder is still a climb");
+		Check(!climb.Update(9, 104.0f, 104.0f) && climb.LeftBehind(), "Walking away from it hands movement back");
+		Check(!climb.Update(9, 100.0f, 100.0f), "Coming back does not revive the leftover traversal");
+		Check(climb.Update(11, 100.0f, 100.0f) && !climb.LeftBehind(), "A new climb works after a leftover one");
+		Check(!climb.Update(0, 100.0f, 100.0f) && climb.Update(9, 300.0f, 100.0f), "A reused address starts a new climb");
+	}
+
 	void TestPowerHandoff()
 	{
 		InteractionYieldGuard guard;
@@ -3337,6 +3356,7 @@ int main()
 	TestMovementRestrictions();
 	TestReversalReleaseTiming();
 	TestSlideAndCoverHandoff();
+	TestLadderClimb();
 	TestPowerHandoff();
 	TestInteractionYieldHysteresis();
 	TestThirdPersonScreenSpaceFreeRotExitFromFirstPerson();

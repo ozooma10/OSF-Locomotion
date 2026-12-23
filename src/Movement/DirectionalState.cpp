@@ -3,6 +3,7 @@
 #include "API/CharacterBus.h"
 #include "Animation/CombatTurnGate.h"
 #include "Audio/FootstepAudioBridge.h"
+#include "Movement/LadderClimb.h"
 #include "Movement/PowerCast.h"
 #include "RE/P/ThirdPersonState.h"
 #include "State/ActorState.h"
@@ -50,7 +51,6 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 			RE::BSFixedString syncGravity{ "iSyncGravity" };
 			RE::BSFixedString state{ "iState" };
 			RE::BSFixedString syncSwimState{ "iSyncSwimState" };
-			RE::BSFixedString ladderClimbState{ "iLadderClimbState" };
 			RE::BSFixedString isInCover{ "bIsInCover" };
 			RE::BSFixedString isEnteringCover{ "bIsEnteringCover" };
 			RE::BSFixedString isExitingCover{ "bIsExitingCover" };
@@ -71,7 +71,6 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 			kFpSyncJumpState,
 			kFpIsInAir,
 			kFpIsMantling,
-			kFpLadderClimbState,
 			kFpIsInCover,
 			kFpIsEnteringCover,
 			kFpIsExitingCover,
@@ -129,6 +128,14 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 			std::atomic_bool           open{ false };
 		};
 		HandScannerCache g_scannerCache{};
+
+		// Shared by both views, so switching view mid-climb keeps the starting point.
+		struct LadderClimbShared
+		{
+			std::mutex  lock;
+			LadderClimb climb{};
+		};
+		LadderClimbShared g_ladderClimb{};
 
 		struct SpeedMultCache
 		{
@@ -334,6 +341,10 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 			g_postureCache.player = nullptr;
 			g_postureCache.nowNs = 0;
 		}
+		{
+			std::scoped_lock l{ g_ladderClimb.lock };
+			g_ladderClimb.climb.Reset();
+		}
 		InvalidateFirstPersonGraphSnapshot();
 	}
 
@@ -397,8 +408,8 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 			const std::uint32_t gvFrame = g_fpVarCache.NextFrame();
 			const bool seated = State::IsSittingOrSleeping(*player);
 			const bool weaponChanged = g_fpVarCache.WeaponChanged(State::WeaponState(*player));
-			const bool hasActiveLadder = State::HasActiveLadderTraversal(*player);
-			const bool actionTrigger = input.IsHeld(Input::Action::kActivate) || seated || hasActiveLadder || weaponChanged;
+			isClimbingLadder = ProbeLadderClimb(*player);
+			const bool actionTrigger = input.IsHeld(Input::Action::kActivate) || seated || isClimbingLadder || weaponChanged;
 			const bool wasAirborne = g_fpVarCache.PrevAirborneOrLanding();
 			const bool airTrigger = input.IsHeld(Input::Action::kJump) || wasAirborne;
 
@@ -472,12 +483,6 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 
 			if (g_fpVarCache.ReadBool(kFpIsMantling, *holder, vars.isMantling, bv, gvFrame, airTrigger || forceAll, kAbsentSlowReprobePeriod)) {
 				isMantling = bv;
-			}
-			std::int32_t ladderClimbState = 0;
-			const bool hasLadderClimbState = g_fpVarCache.ReadInt(
-				kFpLadderClimbState, *holder, vars.ladderClimbState, ladderClimbState, gvFrame, forceAll, kAbsentSlowReprobePeriod);
-			if (Telemetry::IsLadderTraversalActive(hasActiveLadder, hasLadderClimbState, ladderClimbState)) {
-				isClimbingLadder = true;
 			}
 			if (g_fpVarCache.ReadFlag(kFpIsInCover, *holder, vars.isInCover, gvFrame, forceAll, kAbsentSlowReprobePeriod) ||
 			    g_fpVarCache.ReadFlag(kFpIsEnteringCover, *holder, vars.isEnteringCover, gvFrame, forceAll, kAbsentSlowReprobePeriod) ||
@@ -601,6 +606,24 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 		g_scannerCache.open.store(open, std::memory_order_relaxed);
 		g_scannerCache.lastProbeNs.store(sampleNs, std::memory_order_release);
 		return open;
+	}
+
+	bool ProbeLadderClimb(const RE::PlayerCharacter& player) noexcept
+	{
+		const auto& position = player.data.location;
+		bool climbing = false;
+		bool justLeftBehind = false;
+		{
+			std::scoped_lock l{ g_ladderClimb.lock };
+			auto& climb = g_ladderClimb.climb;
+			const bool wasLeftBehind = climb.LeftBehind();
+			climbing = climb.Update(State::LadderTraversal(player), position.x, position.y);
+			justLeftBehind = climb.LeftBehind() && !wasLeftBehind;
+		}
+		if (justLeftBehind) {
+			REX::WARN("[Directional] Starfield still reports a ladder climb the player has walked away from. Ignoring it");
+		}
+		return climbing;
 	}
 
 	float ReadPlayerSpeedMultScale(RE::PlayerCharacter* player, std::uint64_t nowNs) noexcept

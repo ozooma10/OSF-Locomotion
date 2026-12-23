@@ -43,7 +43,6 @@ namespace OSF::Locomotion::Telemetry
 			RE::BSFixedString syncGravity{ "iSyncGravity" };
 			RE::BSFixedString state{ "iState" };
 			RE::BSFixedString syncSwimState{ "iSyncSwimState" };
-			RE::BSFixedString ladderClimbState{ "iLadderClimbState" };
 			RE::BSFixedString isInCover{ "bIsInCover" };
 			RE::BSFixedString isEnteringCover{ "bIsEnteringCover" };
 			RE::BSFixedString isExitingCover{ "bIsExitingCover" };
@@ -73,8 +72,7 @@ namespace OSF::Locomotion::Telemetry
 			kSlotIsInAir = 4,
 			kSlotSpeed = 7,
 			kSlotIsMantling,
-			kSlotLadderClimbState = 12,
-			kSlotIsInCover,
+			kSlotIsInCover = 13,
 			kSlotIsEnteringCover,
 			kSlotIsExitingCover,
 			kSlotIsSliding,
@@ -263,8 +261,8 @@ namespace OSF::Locomotion::Telemetry
 			const auto& vars = VarNames();
 			const std::uint32_t gvFrame = g_graphVarCache.NextFrame();
 			const bool weaponChanged = g_graphVarCache.WeaponChanged(s.weaponState);
-			const bool hasActiveLadder = State::HasActiveLadderTraversal(*player);
-			const bool actionTrigger = s.input.IsHeld(Input::Action::kActivate) || s.isSittingOrSleeping || hasActiveLadder || weaponChanged;
+			s.isClimbingLadder = Movement::DirectionalDetail::ProbeLadderClimb(*player);
+			const bool actionTrigger = s.input.IsHeld(Input::Action::kActivate) || s.isSittingOrSleeping || s.isClimbingLadder || weaponChanged;
 			const bool wasAirborne = g_graphVarCache.PrevAirborneOrLanding();
 			const bool airTrigger = s.input.IsHeld(Input::Action::kJump) || wasAirborne;
 
@@ -351,12 +349,6 @@ namespace OSF::Locomotion::Telemetry
 				s.isSwimming = true;
 			}
 
-			std::int32_t ladderClimbState = 0;
-			const bool hasLadderClimbState = g_graphVarCache.ReadInt(
-				kSlotLadderClimbState, *holder, vars.ladderClimbState, ladderClimbState, gvFrame, forceAll, kAbsentSlowReprobePeriod);
-			if (IsLadderTraversalActive(hasActiveLadder, hasLadderClimbState, ladderClimbState)) {
-				s.isClimbingLadder = true;
-			}
 			if (g_graphVarCache.ReadFlag(kSlotIsInCover, *holder, vars.isInCover, gvFrame, forceAll, kAbsentSlowReprobePeriod) ||
 			    g_graphVarCache.ReadFlag(kSlotIsEnteringCover, *holder, vars.isEnteringCover, gvFrame, forceAll, kAbsentSlowReprobePeriod) ||
 			    g_graphVarCache.ReadFlag(kSlotIsExitingCover, *holder, vars.isExitingCover, gvFrame, forceAll, kAbsentSlowReprobePeriod)) {

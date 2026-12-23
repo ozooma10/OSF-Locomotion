@@ -6,7 +6,7 @@
 //   - iSyncJumpState   (0=JumpLand, 1=JumpStart, 2=JumpFall, 3=JumpBoost)
 //   - fGravityScale    (Actor::GetGravityScale() in Earth G's; <= 0.0 = Zero-G)
 //   - bInJumpState, bIsTouchingGround, bIsInAir, bIsLanding
-//   - bIsMantling, iSyncGravity, iState, iLadderClimbState, bIsInCover
+//   - bIsMantling, iSyncGravity, iState, bIsInCover
 //
 // Starfield controls boost, mantling, zero-G, swimming, ladders, cover and slides.
 
