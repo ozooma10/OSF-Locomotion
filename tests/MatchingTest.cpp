@@ -4044,7 +4044,8 @@ namespace
 
 	int ReplayCaptureCsv(const std::filesystem::path& csvPath, bool verbose, bool walk,
 		const std::filesystem::path& posePath, const std::filesystem::path& packPath,
-		const std::filesystem::path& addonPath, const std::filesystem::path& bonesPath)
+		const std::filesystem::path& addonPath, const std::filesystem::path& bonesPath,
+		Audience audience)
 	{
 		LocomotionPack pack;
 		auto& db = pack.holsteredDb;
@@ -4127,11 +4128,30 @@ namespace
 		ResolvedBank bank;
 		bank.BindBase(BankKind::Holstered, std::move(db), std::move(lib));
 		BoneRecorder bones{ .path = bonesPath };
-		if (!addonPath.empty() && !ApplyAddon(addonPath, bank, bones.female, err)) {
+		AnimPacks packs;
+		const ResolvedBank* selected = &bank;
+		if (audience != Audience::Universal) {
+			ResolvedBank combat;
+			combat.BindBase(BankKind::Combat, std::move(pack.combatDb), std::move(pack.combatClips));
+			const auto report = packs.Load(addonPath, bank, combat);
+			for (const auto& warning : report.warnings) std::fprintf(stderr, "Pack warning: %s\n", warning.c_str());
+			if (report.loaded.empty() || !report.warnings.empty()) {
+				std::fprintf(stderr, "Replay needs a valid, nonempty pack directory.\n");
+				return 1;
+			}
+			bones.female = audience == Audience::Female;
+			if (const auto* overrideBank = packs.Find(BankKind::Holstered, audience)) selected = overrideBank;
+			if (verbose) {
+				for (const auto& binding : selected->Bindings()) {
+					if (binding.slot.empty()) continue;
+					std::printf("Provider %.*s %s\n", static_cast<int>(binding.slot.size()), binding.slot.data(), binding.provider.c_str());
+				}
+			}
+		} else if (!addonPath.empty() && !ApplyAddon(addonPath, bank, bones.female, err)) {
 			std::fprintf(stderr, "Failed to load replay add-on: %s\n", err.c_str());
 			return 1;
 		}
-		return ReplayMovement(bank, rows, walk, nullptr, csvPath, verbose, posePath,
+		return ReplayMovement(*selected, rows, walk, nullptr, csvPath, verbose, posePath,
 			OSF::Locomotion::Config::FeelProfile::MakePreset(OSF::Locomotion::Config::FeelPreset::kNatural),
 			bonesPath.empty() ? nullptr : &bones);
 	}
@@ -7411,18 +7431,27 @@ int main(int argc, char** argv)
 		return g_failures ? 1 : trace ? 0 : 2;
 	}
 	if (argc >= 3 && std::string_view(argv[1]) == "--replay") {
+		using OSF::Locomotion::Animation::Audience;
 		bool verbose = false, walk = false;
 		std::filesystem::path posePath, packPath, addonPath, bonesPath;
+		auto audience = Audience::Universal;
 		for (int i = 3; i < argc; ++i) {
 			if (std::string_view(argv[i]) == "--pack") {
 				if (++i == argc || !*argv[i]) return 1;
 				packPath = argv[i];
 				continue;
 			}
-			if (std::string_view(argv[i]) == "--addon" || std::string_view(argv[i]) == "--bones") {
-				if (i + 1 == argc) return 1;
-				(std::string_view(argv[i]) == "--addon" ? addonPath : bonesPath) = argv[i + 1];
-				++i;
+			const std::string_view option = argv[i];
+			if (option == "--addon" || option == "--female-packs" || option == "--male-packs") {
+				if (!addonPath.empty() || ++i == argc || !*argv[i]) return 1;
+				addonPath = argv[i];
+				if (option == "--female-packs") audience = Audience::Female;
+				if (option == "--male-packs") audience = Audience::Male;
+				continue;
+			}
+			if (option == "--bones") {
+				if (++i == argc || !*argv[i]) return 1;
+				bonesPath = argv[i];
 				continue;
 			}
 			if (std::string_view(argv[i]) == "--pose-csv") {
@@ -7433,7 +7462,11 @@ int main(int argc, char** argv)
 			verbose |= std::string_view(argv[i]) == "--verbose";
 			walk |= std::string_view(argv[i]) == "--walk";
 		}
-		return ReplayCaptureCsv(argv[2], verbose, walk, posePath, packPath, addonPath, bonesPath);
+		if (audience != Audience::Universal && packPath.empty()) {
+			std::fprintf(stderr, "Pack directory replay requires --pack for the base banks.\n");
+			return 1;
+		}
+		return ReplayCaptureCsv(argv[2], verbose, walk, posePath, packPath, addonPath, bonesPath, audience);
 	}
 	TestClipTableBounds();
 	TestClipKindClassification();
