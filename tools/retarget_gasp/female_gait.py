@@ -1,11 +1,12 @@
-"""Give GASP clips the walk, run and idle of Starfield's own female animations.
+"""Give GASP clips the walk, run and idle of a female reference.
 
-Epic's loops and the game's female loops are compared at the same points of the stride. The difference is
+Epic's loops and the reference's loops are compared at the same points of the stride. The difference is
 split into posture, its average, and movement, the rest. Every clip receives both at its own stride phase,
 so starts, stops, turns and strafes all move alike. Epic's root motion, contacts, timing and swinging feet
 stay as authored. Each footprint moves sideways by one fixed amount and holds still on the ground.
 
-The output contains poses derived from Starfield's animations. Keep it out of commits.
+GameReference reads Starfield's own female animations. Its output contains poses derived from them, so keep
+that out of commits. female_carriage.py has a reference that uses none.
 """
 from __future__ import annotations
 
@@ -31,9 +32,12 @@ RUNS = ((3.30, "player/female/relaxed_jogforward"), (5.00, "player/female/relaxe
 DIRECTIONS = {"LL": (90, "left", False), "BL": (135, "backwardright", True), "B": (180, "backward", False),
               "BR": (-135, "backwardright", False), "RL": (-90, "right", False)}
 
+# How many harmonics of the stride her movement may use.
+HARMONICS = {"walk": 5, "jog": 4, "sprint": 3}
+
 PHASES = 96               # samples per stride
 MAX_WALK = 1.9            # m/s
-CALM = 0.65               # share of the variation between strides that is taken out
+UPRIGHT = (0.87, 0.97)    # body height, as a share of the idle's, over which a crouched clip counts as standing
 POSTURE_EASE_SEC = 0.12   # how quickly posture may move between gaits
 PHASE_EASE_SEC = 0.10
 MAX_PLANTED_REACH = 0.985   # a planted leg this straight still gets the foot to the floor
@@ -43,7 +47,6 @@ PLANTED_EASE = 0.006
 SWING_EASE = 0.060
 EASE_CHANGE_SEC = 0.07  # how gradually one takes over from the other
 HAND_CLEARANCE = 0.125    # m from hip joint to wrist. The game's own walk stays just outside it.
-MAX_PIN_M = 0.03          # largest correction that keeps a planted foot still
 
 SPINE = ("COM", "C_Waist", "C_Spine", "C_Spine1", "C_Spine2", "C_Chest", "C_Neck", "C_Neck1", "C_Head")
 ARM = ("Clavicle", "Biceps", "Forearm", "Wrist")
@@ -190,6 +193,11 @@ class Motion:
     @property
     def step(self) -> np.ndarray:
         return self.root[-1] - self.root[0]
+
+    @property
+    def speed(self) -> float:
+        """Of a loop, in m/s."""
+        return np.hypot(*self.step) * self.fps / (self.frames - 1)
 
 
 class Skeleton:
@@ -432,15 +440,15 @@ def _compare_idle(epic: Motion, game: Motion, skeleton: Skeleton) -> Posture:
 class Gait:
     """The difference between her stride and Epic's for one speed and direction."""
 
-    def __init__(self, epic: Motion, games: Sequence[Tuple[Motion, float]], harmonics: int, skeleton: Skeleton):
+    def __init__(self, epic: Motion, reference, pace: str, direction: str, skeleton: Skeleton):
+        harmonics = HARMONICS[pace]
         phase = _loop_phase(epic.contact)
         self.strides_per_sec = (phase[-1] - phase[0]) * epic.fps / (epic.frames - 1)
         self.epic = Stride(epic, phase, skeleton)
         self.down, self.up = self._step_phases(epic.contact, phase)
-        matches = [_align(game, self.epic, skeleton) for game, _ in games]
-        hers = Stride.blended([stride for _, stride in matches], [weight for _, weight in games])
+        error, hers = reference.stride(epic, phase, self.epic, pace, direction)
         # Movement is only comparable while the footwork is. Posture always is.
-        self.trust = float(1 - ramp(0.1, 0.3, max(error for error, _ in matches)))
+        self.trust = float(1 - ramp(0.1, 0.3, error))
 
         rot = low_pass(q_log(q_mul(q_conj(self.epic.rot), hers.rot)), harmonics)
         centre = [np.append(0.5 * sum(self._planted(s.feet[:, i, :2], i) for i in (0, 1)), 0) for s in (self.epic, hers)]
@@ -500,8 +508,9 @@ class Style:
     run: List[Tuple[float, Gait]]
     sprint: List[Tuple[float, Gait]]
     fast: Tuple[float, float]  # speed of the forward run and sprint
+    rest: np.ndarray  # where Epic's idle holds the body
 
-    def blend(self, speed, direction, fps) -> "Blend":
+    def blend(self, speed, direction, strength, fps) -> "Blend":
         sprint = ramp(self.fast[0] + 0.1, self.fast[1] - 0.1, speed)
         run = ramp(MAX_WALK, 3.0, speed) * (1 - sprint)
         shares, gaits = [], []
@@ -513,7 +522,8 @@ class Style:
 
         used = [(settled(share), gait) for share, gait in zip(shares, gaits) if share.max() > 1e-3]
         total = sum(share for share, _ in used)
-        return Blend(self.idle, settled(1 - ramp(0.1, 1.1, speed)), [(share / total, gait) for share, gait in used])
+        return Blend(self.idle, settled(1 - ramp(0.1, 1.1, speed)), [(share / total, gait) for share, gait in used],
+                     strength)
 
 
 def _ring_weights(angles, direction):
@@ -536,11 +546,20 @@ class Blend:
     idle: Posture
     idle_share: np.ndarray
     gaits: List[Tuple[np.ndarray, Gait]]
+    strength: np.ndarray  # share of the whole change
+
+    @property
+    def resting(self):
+        return self.strength * self.idle_share
+
+    @property
+    def moving(self):
+        return self.strength * (1 - self.idle_share)
 
     def posture(self, name):
-        moving = 1 - self.idle_share
+        moving = self.moving
         idle = getattr(self.idle, name)
-        return scale(self.idle_share, np.broadcast_to(idle, (len(moving), *idle.shape))) + sum(
+        return scale(self.resting, np.broadcast_to(idle, (len(moving), *idle.shape))) + sum(
             scale(share * moving, np.broadcast_to(getattr(gait.posture, name), (len(moving), *idle.shape)))
             for share, gait in self.gaits)
 
@@ -673,51 +692,74 @@ def _solve_leg(skeleton, world_pos, world_rot, rot, foot, ankle, foot_rot, knee,
     rot[:, end] = q_unit(q_mul(q_conj(new_calf), foot_rot))
 
 
+class GameReference:
+    """Her loops as Starfield plays them."""
+    calm = 0.65       # share of the variation between Epic's strides that is taken out
+    rest_sway = 1.0   # share of the idle's side to side sway that stays
+    crouches = True   # a crouched body changes as well
+    max_pin = 0.03    # m, largest correction that keeps a planted foot still
+
+    def __init__(self, archive: Ba2Archive, skeleton: Skeleton) -> None:
+        self.archive, self.skeleton = archive, skeleton
+
+    def _clip(self, name, mirrored=False) -> Motion:
+        motion = read_game_clip(self.archive, name, self.skeleton)
+        return self.skeleton.mirrored(motion) if mirrored else motion
+
+    def idle(self, epic: Motion) -> Motion:
+        """The pose that both styles rest in. `epic` is the relaxed idle."""
+        return self._clip(IDLE)
+
+    def _loops(self, epic: Motion, pace: str, direction: str) -> List[Tuple[Motion, float]]:
+        if direction != "F":
+            _, name, mirrored = DIRECTIONS[direction]
+            return [(self._clip(f"player/female/relaxed_{pace}{name}", mirrored), 1.0)]
+        if pace == "walk":
+            return [(self._clip(WALK), 1.0)]
+        # An easy run stays a jog. Only a fast one borrows from the game's full run.
+        speed = epic.speed if epic.speed > 4.4 else RUNS[0][0]
+        speeds = [s for s, _ in RUNS]
+        shares = [np.interp(speed, speeds, row) for row in np.eye(len(RUNS))]
+        return [(self._clip(name), share) for (_, name), share in zip(RUNS, shares) if share > 0.02]
+
+    def stride(self, epic: Motion, phase, epic_stride: Stride, pace: str, direction: str) -> Tuple[float, Stride]:
+        """Her stride at Epic's footfalls, and how far the footwork still differs."""
+        loops = self._loops(epic, pace, direction)
+        matches = [_align(loop, epic_stride, self.skeleton) for loop, _ in loops]
+        return (max(error for error, _ in matches),
+                Stride.blended([stride for _, stride in matches], [weight for _, weight in loops]))
+
+
 class FemaleGait:
     """Learns the difference once, then applies it to any retargeted GASP clip."""
 
-    def __init__(self, rig: StarfieldRig, archive: Ba2Archive, load_clip: Callable[[str], RetargetedClip]) -> None:
+    def __init__(self, rig: StarfieldRig, reference, load_clip: Callable[[str], RetargetedClip]) -> None:
         """`load_clip` retargets a looping GASP source such as `Walk/M_Relaxed_Walk_Loop_F.uasset`."""
         self.rig = rig
         self.skeleton = Skeleton(rig)
-        self.styles = {style: self._learn(style, archive, load_clip) for style in ("Relaxed", "Neutral")}
+        self.calm, self.rest_sway = reference.calm, reference.rest_sway
+        self.crouches, self.max_pin = reference.crouches, reference.max_pin
+        resting = reference.idle(self._motion(load_clip("Idle/M_Relaxed_Stand_Idle_Loop.uasset")))
+        self.styles = {style: self._learn(style, reference, resting, load_clip) for style in ("Relaxed", "Neutral")}
 
-    def _learn(self, style: str, archive: Ba2Archive, load_clip) -> Style:
+    def _learn(self, style: str, reference, resting: Motion, load_clip) -> Style:
         skeleton = self.skeleton
-
-        def game(name, mirrored=False):
-            motion = read_game_clip(archive, name, skeleton)
-            return skeleton.mirrored(motion) if mirrored else motion
 
         def loop(folder, name):
             return self._motion(load_clip(f"{folder}/M_{style}_{name}.uasset"))
 
-        def at_speed(speed):
-            speeds = [s for s, _ in RUNS]
-            shares = [np.interp(speed, speeds, row) for row in np.eye(len(RUNS))]
-            return [(game(name), share) for (_, name), share in zip(RUNS, shares) if share > 0.02]
-
-        def ring(folder, pace, forward, harmonics):
-            first = Gait(loop(folder, f"{folder}_Loop_F"), forward, harmonics, skeleton)
-            out = [(0.0, first)]
-            for direction, (angle, name, mirrored) in DIRECTIONS.items():
-                clip = loop(folder, f"{folder}_Loop_{direction}")
-                hers = game(f"player/female/relaxed_{pace}{name}", mirrored)
-                out.append((angle, Gait(clip, [(hers, 1.0)], harmonics, skeleton).lean_on(first)))
-            return out
-
-        def speed_of(motion):
-            return np.hypot(*motion.step) * motion.fps / (motion.frames - 1)
+        def ring(folder, pace):
+            first = Gait(loop(folder, f"{folder}_Loop_F"), reference, pace, "F", skeleton)
+            return [(0.0, first)] + [
+                (angle, Gait(loop(folder, f"{folder}_Loop_{direction}"), reference, pace, direction, skeleton).lean_on(first))
+                for direction, (angle, _, _) in DIRECTIONS.items()]
 
         run, sprint = loop("Run", "Run_Loop_F"), loop("Sprint", "Sprint_Loop_F")
-        # An easy run stays a jog. Only a fast one borrows from the game's full run.
-        run_speed = speed_of(run) if speed_of(run) > 4.4 else RUNS[0][0]
         idle = loop("Idle", "Stand_Idle_Loop")
-        return Style(idle=_compare_idle(idle, game(IDLE), skeleton), stance=skeleton.ankles(idle.pos[:1], idle.rot[:1])[0],
-                     walk=ring("Walk", "walk", [(game(WALK), 1.0)], 5),
-                     run=ring("Run", "jog", at_speed(run_speed), 4),
-                     sprint=[(0.0, Gait(sprint, at_speed(speed_of(sprint)), 3, skeleton))],
-                     fast=(speed_of(run), speed_of(sprint)))
+        return Style(idle=_compare_idle(idle, resting, skeleton), stance=skeleton.ankles(idle.pos[:1], idle.rot[:1])[0],
+                     walk=ring("Walk", "walk"), run=ring("Run", "jog"),
+                     sprint=[(0.0, Gait(sprint, reference, "sprint", "F", skeleton))], fast=(run.speed, sprint.speed),
+                     rest=idle.pos[:, skeleton.com].mean(0))
 
     @staticmethod
     def _motion(clip: RetargetedClip) -> Motion:
@@ -730,31 +772,37 @@ class FemaleGait:
         """`style` overrides the clip's own when it plays among clips of the other style."""
         motion = self._motion(clip)
         style = self.styles[style or ("Neutral" if "_Neutral_" in clip.name else "Relaxed")]
-        top_speed = MAX_WALK if "_Crouch_" in clip.name else np.inf  # a crouched body never breaks into a run
+        crouches = "_Crouch" in clip.name
         if clip.is_loop:
             n = motion.frames - 1
-            pos, rot = self._transfer(_repeated(motion), style, top_speed)
+            pos, rot = self._transfer(_repeated(motion), style, crouches)
             pos, rot = pos[n:2 * n + 1], rot[n:2 * n + 1]
             pos[-1], rot[-1] = pos[0], rot[0]
         else:
-            pos, rot = self._transfer(motion, style, top_speed)
+            pos, rot = self._transfer(motion, style, crouches)
         for f in range(1, len(rot)):
             rot[f] = q_near(rot[f], rot[f - 1])
         pos, rot, world_pos = ([[tuple(bone) for bone in frame] for frame in poses.tolist()]
                                for poses in (pos, rot, self.skeleton.world(pos, rot)[0]))
         return rebuild_clip(clip, self.rig, pos, rot, world_pos)
 
-    def _transfer(self, motion: Motion, style: Style, top_speed: float):
+    def _transfer(self, motion: Motion, style: Style, crouches: bool):
         skeleton, fps, n = self.skeleton, motion.fps, motion.frames
         pos, rot = motion.pos.copy(), motion.rot.copy()
         feet = skeleton.ankles(pos, rot)
         speed, direction = _travel(motion)
-        speed = np.minimum(speed, top_speed)
+        strength = np.ones(n)
+        if crouches:
+            speed = np.minimum(speed, MAX_WALK)  # a crouched body never breaks into a run
+            if not self.crouches:
+                strength = smooth(ramp(*UPRIGHT, pos[:, skeleton.com, 2] / style.rest[2]), POSTURE_EASE_SEC * fps, keep_ends=True)
+                if strength.max() < 0.01:
+                    return pos, rot
         for end, frames in ((0, np.arange(n)), (-1, np.arange(n)[::-1])):
             # Small steps leave the idle pose at full speed.
             if np.abs(feet[end] - style.stance).max() < 0.02:
                 speed = speed * ramp(0, 0.2 * fps, frames)
-        blend = style.blend(speed, direction, fps)
+        blend = style.blend(speed, direction, strength, fps)
         contact = np.stack([_without_flickers(foot, speed, fps) for foot in motion.contact])
         strides = np.cumsum(blend.value("strides_per_sec")) / fps
         phase = [smooth(foot, PHASE_EASE_SEC * fps, keep_ends=True)
@@ -770,14 +818,14 @@ class FemaleGait:
         world_pos, world_rot = skeleton.world(pos, rot)
         foot_rot = np.stack([world_rot[:, leg[2]] for leg in skeleton.legs], 1)
         knees = [skeleton.knee(world_pos, world_rot, i) for i in (0, 1)]
-        moving = 1 - blend.idle_share
+        moving = blend.moving
         amount = self._step_amount(contact, feet, direction, blend, fps) * moving
         loop = q_unit(sum(scale(share * lead[i], q_near(_lookup(gait.epic.rot, phase[i], True), rot))
                           for share, gait in blend.gaits for i in (0, 1)))
         fit = self._fit(rot, loop, fps)
 
         # No two strides of a loop are alike. Bring each closer to the average for as long as the body follows it.
-        calm = CALM * scale(moving, fit ** 4)
+        calm = self.calm * scale(moving, fit ** 4)
         steady = calm[:, skeleton.hips]
         average_feet = np.stack([sum(scale(share, _lookup(gait.epic.feet[:, i], phase[i])) for share, gait in blend.gaits)
                                  for i in (0, 1)], 1)
@@ -788,6 +836,8 @@ class FemaleGait:
         calmed = q_mul(rot, q_exp(calm[..., None] * q_log(q_mul(q_conj(rot), loop))))
         change = blend.posture("rot") + fit[..., None] * follow(lambda gait: gait.rot, amount)
         rot[:, skeleton.styled] = q_unit(q_mul(calmed, q_exp(change)))[:, skeleton.styled]
+        idle_wander = _small(pos[:, skeleton.com, :1] - style.rest[:1], 0.05) * [1, 0, 0]
+        pos[:, skeleton.com] -= scale((1 - self.rest_sway) * blend.resting, idle_wander)
         pos[:, skeleton.com] += (blend.posture("com") + scale(fit[:, skeleton.hips], follow(lambda gait: gait.com, amount))
                                  - scale(steady, _small(com_wander, 0.05)))
 
@@ -870,7 +920,7 @@ class FemaleGait:
             for (a, b), at in zip(planted, fixed):
                 drift = np.concatenate([np.zeros((1, 2)), np.cumsum(slide[a:b - 1], 0)])
                 drift -= drift[at - a]
-                pin[a:b] = drift * np.minimum(1, MAX_PIN_M / np.maximum(1e-6, np.linalg.norm(drift, axis=1)))[:, None]
+                pin[a:b] = drift * np.minimum(1, self.max_pin / np.maximum(1e-6, np.linalg.norm(drift, axis=1)))[:, None]
             bridge(pin)
             ankles[:, i, :2] += turn(-motion.yaw, shift - pin)
         return ankles, foot_rot

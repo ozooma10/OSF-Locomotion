@@ -3,6 +3,9 @@
 Builds OSF_Locomotion_Female.ozzpack from Epic's GASP 5.8 vault. It covers all 566 holstered and combat slots.
 Every clip takes its gait from the installed game's own female animations (female_gait.py).
 
+Pass --carriage to steady Epic's own walk, run and idle instead (female_carriage.py). It uses no Starfield
+animations and covers the holstered slots. Drawn weapons keep the standard clips, as the game's sexes share those.
+
 Pass --styled to build the earlier female_style.py pack under the same name. It uses no Starfield animations:
 Q-angle knee-pole alignment, narrower idle/walk stance, subtle pelvic obliquity, upright thoracic posture
 and natural feminine arm carriage.
@@ -25,7 +28,8 @@ from asset_paths import DEFAULT_RIG, DEFAULT_VAULT, GAME_ANIMATIONS
 from ba2_reader import Ba2Archive
 from bandai_bvh import extract_relaxed_finger_rots, load_bvh, retarget_bandai_loop
 from base_slots import COMBAT, HOLSTERED, BaseClip
-from female_gait import FemaleGait
+from female_carriage import CarriageReference
+from female_gait import FemaleGait, GameReference, Skeleton
 from female_style import apply_female_style_to_clip
 from retarget_starfield import (
     RetargetedClip,
@@ -124,7 +128,9 @@ def main() -> int:
     ap.add_argument("--out", type=Path, default=DEFAULT_OUT)
     ap.add_argument("--bandai-dir", type=Path, default=DEFAULT_BANDAI)
     ap.add_argument("--holstered-only", action="store_true", help="Only include the 252 holstered slots")
-    ap.add_argument("--styled", action="store_true", help="Build the earlier styled pack, without the game's animations")
+    look = ap.add_mutually_exclusive_group()
+    look.add_argument("--carriage", action="store_true", help="Build from Epic's own loops with a steadier upper body")
+    look.add_argument("--styled", action="store_true", help="Build the earlier styled pack, without the game's animations")
     ap.add_argument("--bandai", action="store_true", help="Also build the experimental Bandai-loop variant of --styled")
     ap.add_argument("--jobs", type=int, default=min(8, os.cpu_count() or 1), help="Parallel retargeting processes")
     ap.add_argument("--pack-exe", type=Path, default=None, help="Path to osf-locomotion-pack.exe")
@@ -139,7 +145,7 @@ def main() -> int:
         return 1
     if args.bandai and not args.styled:
         ap.error("--bandai needs --styled")
-    if not args.styled and not GAME_ANIMATIONS.is_file():
+    if not (args.styled or args.carriage) and not GAME_ANIMATIONS.is_file():
         print(f"ERROR: missing {GAME_ANIMATIONS}; set OSF_STARFIELD_DATA to the game's Data folder", file=sys.stderr)
         return 1
 
@@ -164,11 +170,13 @@ def main() -> int:
     neutral_to_relaxed = compute_mesh_space_lean_deltas(
         *(_base_loop(f"Idle/M_{style}_Stand_Idle_Loop.uasset") for style in ("Relaxed", "Neutral")), sf_rig)
     gait = None
-    if not args.styled:
+    if args.carriage:
+        gait = FemaleGait(sf_rig, CarriageReference(sf_rig), _base_loop)
+    elif not args.styled:
         with Ba2Archive(GAME_ANIMATIONS) as archive:
-            gait = FemaleGait(sf_rig, archive, _base_loop)
+            gait = FemaleGait(sf_rig, GameReference(archive, Skeleton(sf_rig)), _base_loop)
 
-    slot_specs = list(HOLSTERED) if args.holstered_only else (list(HOLSTERED) + list(COMBAT))
+    slot_specs = list(HOLSTERED) if args.holstered_only or args.carriage else (list(HOLSTERED) + list(COMBAT))
     # Holstered micro-steps apply upper-body delta to match Relaxed Idle while combat micro-steps keep Neutral.
     # Key built clips by _clip_key so shared clips are built once and stay unique.
     built_by_key: Dict[Tuple[str, bool, bool], RetargetedClip] = {}

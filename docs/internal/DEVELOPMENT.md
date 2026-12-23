@@ -34,7 +34,9 @@ The release packer checks clip counts, order, names, paths and loop flags agains
 
 [The female builder](../../tools/retarget_gasp/build_female_pack.py) writes the female pack to `build/female_pack`. [The gait transfer](../../tools/retarget_gasp/female_gait.py) compares Epic's idle, walk, run and sprint loops with the game's own female ones, then gives every clip the difference at its own stride phase. Root motion, contacts and timing stay as authored. Knees bend about the rig's own hinge and legs ease into full reach, because her straighter legs would otherwise pop where Epic's bent ones do not. The pack contains poses derived from Starfield's animations, so keep it out of commits. Releases still ship the earlier [styled pack](../../tools/retarget_gasp/female_style.py), built with `--styled`.
 
-Every clip needs its female version. The two sets hold the body 7 to 12 cm apart in idle, crouch and most moves, so a clip left at the standard pose would jump by that much wherever it meets a female one.
+Every clip of that pack needs its female version. The two sets hold the body 7 to 12 cm apart in idle, crouch and most moves, so a clip left at the standard pose would jump by that much wherever it meets a female one.
+
+`--carriage` builds the pack from [Epic's own loops with a steadier upper body](../../tools/retarget_gasp/female_carriage.py) instead. The hips keep their sway, drop and turn while the shoulders, head and bounce calm down. The same transfer carries that into the other clips. No Starfield pose goes into it. It covers the 252 holstered slots and leaves crouched poses as they are, since the game's sexes sneak and fight alike. Its idle is as far from the combat idle as the standard one.
 
 | Library | Clips | Frames | Files besides the GLBs and JSON manifests |
 | --- | ---: | ---: | --- |

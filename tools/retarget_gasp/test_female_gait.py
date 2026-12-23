@@ -1,4 +1,4 @@
-"""Tests for the game-derived female gait."""
+"""Tests for carrying a female gait into any clip, with the game's own animations as the reference."""
 import unittest
 
 import numpy as np
@@ -7,7 +7,7 @@ from asset_paths import DEFAULT_RIG, DEFAULT_VAULT, GAME_ANIMATIONS
 from ba2_reader import Ba2Archive
 from build_female_pack import _levels_gaze
 from female_gait import (
-    ARM, IDLE, LEG, SPINE, TWIST_SHARES, WALK, FemaleGait, Motion, Skeleton, _average_stride, _foot_phase, _lookup,
+    ARM, IDLE, LEG, SPINE, TWIST_SHARES, WALK, FemaleGait, GameReference, Motion, Skeleton, _average_stride, _foot_phase, _lookup,
     _loop_phase, _solve_leg, _travel, _without_flickers, q_conj, q_exp, q_log, q_mul, q_unit, read_game_clip, smooth,
     turn, unit, wrap)
 from retarget_starfield import SfBone, StarfieldRig, compute_fk, load_starfield_rig, retarget_clip
@@ -139,8 +139,8 @@ class PoseTests(unittest.TestCase):
         np.testing.assert_allclose(self.skeleton.world(twice.pos, twice.rot)[0], here, atol=1e-9)
 
 
-@unittest.skipUnless(DEFAULT_RIG.is_file() and UEFN.is_file() and GAME_ANIMATIONS.is_file(), "GASP or Starfield is missing")
-class TransferTests(unittest.TestCase):
+class TransferChecks:
+    """What every reference has to leave intact. `learn` builds the gait from a clip loader."""
     CLIPS = {"Idle/M_Relaxed_Stand_Idle_Loop": True, "Idle/M_Neutral_Crouch_Idle_Loop": True,
              "Crouch/M_Relaxed_Crouch_Start_F_Lfoot": False, "Walk/M_Relaxed_Walk_Slope_down_Loop_F": True,
              "Walk/M_Relaxed_Walk_Loop_F": True, "Run/M_Relaxed_Run_Loop_F": True, "Walk/M_Neutral_Walk_Arc_F_Wide_L": True,
@@ -160,9 +160,7 @@ class TransferTests(unittest.TestCase):
             raw = load_gasp_clip(DEFAULT_VAULT / "Animations" / source, uefn)
             return retarget_clip(raw, uefn, cls.rig, is_loop=loop, apply_gaze_leveling=_levels_gaze(source))
 
-        with Ba2Archive(GAME_ANIMATIONS) as archive:
-            cls.gait = FemaleGait(cls.rig, archive, load)
-            cls.game = {name: read_game_clip(archive, name, cls.gait.skeleton) for name in (IDLE, WALK)}
+        cls.gait = cls.learn(load)
         cls.epic = {name.split("/")[1]: load(f"{name}.uasset", loop) for name, loop in cls.CLIPS.items()}
         # The holstered set plays this one among Relaxed clips.
         cls.hers = {name: cls.gait.apply(clip, "Relaxed" if name == "M_Neutral_Crouch_Idle_Loop" else None)
@@ -170,16 +168,6 @@ class TransferTests(unittest.TestCase):
 
     def world(self, clip):
         return self.gait.skeleton.world(np.array(clip.sf_local_pos), np.array(clip.sf_local_rot))
-
-    def test_game_clips_decode_to_a_walking_body(self):
-        skeleton = self.gait.skeleton
-        for name, motion in self.game.items():
-            with self.subTest(name):
-                world = skeleton.world(motion.pos, motion.rot)[0]
-                self.assertGreater(world[:, self.rig.name_to_idx["C_Head"], 2].min(), 1.4)
-                self.assertGreater(min(world[:, leg[3], 2].min() for leg in skeleton.legs), -0.02)
-                np.testing.assert_allclose(world[0], world[-1], atol=0.01)
-        self.assertGreater(self.game[WALK].step[1], 1.0)
 
     def test_authored_data_is_untouched(self):
         for name, clip in self.epic.items():
@@ -212,7 +200,7 @@ class TransferTests(unittest.TestCase):
                 knees.append(np.linalg.norm(np.diff(world[:, [ix["L_Calf"], ix["R_Calf"]]], 2, axis=0), axis=2) * clip.fps ** 2)
             with self.subTest(name):
                 self.assertLess(slides[1], slides[0] + 0.02)
-                self.assertLess(jerks[1], 1.35 * jerks[0])
+                self.assertLess(jerks[1], max(2.0, 1.35 * jerks[0]))  # an idle hardly moves
                 # No knee may pop where the source moves evenly.
                 self.assertFalse(((knees[1] > 60) & (knees[1] > 2 * knees[0])).any())
                 if clip.is_loop:
@@ -271,15 +259,6 @@ class TransferTests(unittest.TestCase):
                 with self.subTest(name):
                     self.assertGreater(np.linalg.norm(world[:, arm[3]] - world[:, leg[0]], axis=1).min(), 0.115)
 
-    def test_walk_is_quieter_than_the_source_and_close_to_the_game(self):
-        def sway(world):
-            return np.ptp(world[:, self.rig.name_to_idx["C_Hips"], 0])
-
-        epic, hers = (sway(self.world(clips["M_Relaxed_Walk_Loop_F"])[0]) for clips in (self.epic, self.hers))
-        game = sway(self.gait.skeleton.world(self.game[WALK].pos, self.game[WALK].rot)[0])
-        self.assertLess(hers, 0.6 * epic)
-        self.assertLess(hers, game + 0.03)
-
     def test_helper_bones_follow_the_roll_of_their_limb(self):
         ix, skeleton = self.rig.name_to_idx, self.gait.skeleton
         # The last frame of a loop is a copy of the first.
@@ -289,6 +268,35 @@ class TransferTests(unittest.TestCase):
             for helper, share in helpers.items():
                 change = q_log(q_mul(old[:, ix[helper]] * [-1, -1, -1, 1], new[:, ix[helper]]))
                 np.testing.assert_allclose(change[:, 0], share * roll, atol=1e-6)
+
+
+@unittest.skipUnless(DEFAULT_RIG.is_file() and UEFN.is_file() and GAME_ANIMATIONS.is_file(), "GASP or Starfield is missing")
+class GameTransferTests(TransferChecks, unittest.TestCase):
+    @classmethod
+    def learn(cls, load):
+        skeleton = Skeleton(cls.rig)
+        with Ba2Archive(GAME_ANIMATIONS) as archive:
+            cls.game = {name: read_game_clip(archive, name, skeleton) for name in (IDLE, WALK)}
+            return FemaleGait(cls.rig, GameReference(archive, skeleton), load)
+
+    def test_game_clips_decode_to_a_walking_body(self):
+        skeleton = self.gait.skeleton
+        for name, motion in self.game.items():
+            with self.subTest(name):
+                world = skeleton.world(motion.pos, motion.rot)[0]
+                self.assertGreater(world[:, self.rig.name_to_idx["C_Head"], 2].min(), 1.4)
+                self.assertGreater(min(world[:, leg[3], 2].min() for leg in skeleton.legs), -0.02)
+                np.testing.assert_allclose(world[0], world[-1], atol=0.01)
+        self.assertGreater(self.game[WALK].step[1], 1.0)
+
+    def test_walk_is_quieter_than_the_source_and_close_to_the_game(self):
+        def sway(world):
+            return np.ptp(world[:, self.rig.name_to_idx["C_Hips"], 0])
+
+        epic, hers = (sway(self.world(clips["M_Relaxed_Walk_Loop_F"])[0]) for clips in (self.epic, self.hers))
+        game = sway(self.gait.skeleton.world(self.game[WALK].pos, self.game[WALK].rot)[0])
+        self.assertLess(hers, 0.6 * epic)
+        self.assertLess(hers, game + 0.03)
 
 
 if __name__ == "__main__":

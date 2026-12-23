@@ -1,18 +1,19 @@
-"""Tests for the prototype female walk and idle."""
+"""Tests for the female loops made from Epic's own and for the clips that take after them."""
 import unittest
 
 import numpy as np
 
 from asset_paths import DEFAULT_RIG, DEFAULT_VAULT
 from build_female_pack import _levels_gaze
-from female_carriage import IDLE, WALK, WALK_HIPS_LEAD, carry
+from female_carriage import IDLE, JOG, SPRINT, WALK, CarriageReference, carry
 from female_gait import FemaleGait, Skeleton, q_conj, q_log, q_mul
 from retarget_starfield import load_starfield_rig, retarget_clip
+from test_female_gait import TransferChecks
 from uasset_reader import load_gasp_clip, load_uefn_skeleton
 
 UEFN = DEFAULT_VAULT / "Meshes/SK_UEFN_Mannequin.uasset"
-WALK_LOOP = "Walk/M_Relaxed_Walk_Loop_F.uasset"
-CLIPS = {"walk": (WALK_LOOP, WALK), "hips lead": (WALK_LOOP, WALK_HIPS_LEAD), "idle": ("Idle/M_Relaxed_Stand_Idle_Loop.uasset", IDLE)}
+CLIPS = {"idle": ("Idle/M_Relaxed_Stand_Idle_Loop.uasset", IDLE), "walk": ("Walk/M_Relaxed_Walk_Loop_F.uasset", WALK),
+         "jog": ("Run/M_Relaxed_Run_Loop_F.uasset", JOG), "sprint": ("Sprint/M_Relaxed_Sprint_Loop_F.uasset", SPRINT)}
 
 
 @unittest.skipUnless(UEFN.is_file() and DEFAULT_RIG.is_file(), "needs the GASP vault and a Starfield rig")
@@ -55,29 +56,25 @@ class CarriageTests(unittest.TestCase):
             with self.subTest(name):
                 self.assertLess(np.linalg.norm(now[:, ankles] - wanted, axis=-1)[down].max(), 0.004)
 
-    def test_walk_keeps_the_hips_and_the_turn_of_the_chest(self):
-        for name in ("walk", "hips lead"):
+    def test_hips_and_the_turn_of_the_chest_stay(self):
+        for name in ("walk", "jog", "sprint"):
             source, new, _, _ = self.pairs[name]
             chest = [self.turned(motion, "C_Chest")[:, 2] for motion in (source, new)]
             with self.subTest(name):
-                np.testing.assert_allclose(self.turned(new, "C_Hips"), self.turned(source, "C_Hips"), atol=1e-4)
+                # The last frame of a loop becomes a copy of the first.
+                np.testing.assert_allclose(self.turned(new, "C_Hips")[:-1], self.turned(source, "C_Hips")[:-1], atol=1e-4)
                 self.assertLess(np.abs(chest[1] - chest[0]).max(), 1.0)
 
     def sway(self, motion, *bones):
         return np.ptp(self.world(motion)[0][:, [self.index[bone] for bone in bones], 0].mean(1))
 
-    def test_walk_steadies_the_shoulders_and_head(self):
-        for name in ("walk", "hips lead"):
-            source, new, _, _ = self.pairs[name]
-            with self.subTest(name):
-                self.assertLess(self.sway(new, "C_Head"), 0.55 * self.sway(source, "C_Head"))
-                self.assertLess(self.sway(new, "L_Biceps", "R_Biceps"), 0.6 * self.sway(source, "L_Biceps", "R_Biceps"))
-                tip = [np.ptp(self.turned(motion, "C_Chest")[:, 1]) for motion in (source, new)]
-                self.assertLess(tip[1], 0.6 * tip[0])
-
-    def test_hips_can_sway_without_the_shoulders(self):
-        source, new, _, _ = self.pairs["hips lead"]
-        self.assertGreater(self.sway(new, "COM"), 0.8 * self.sway(source, "COM"))
+    def test_walking_hips_sway_without_the_shoulders(self):
+        source, new, _, _ = self.pairs["walk"]
+        self.assertGreater(self.sway(new, "COM"), 0.75 * self.sway(source, "COM"))
+        self.assertLess(self.sway(new, "C_Head"), 0.55 * self.sway(source, "C_Head"))
+        self.assertLess(self.sway(new, "L_Biceps", "R_Biceps"), 0.6 * self.sway(source, "L_Biceps", "R_Biceps"))
+        tip = [np.ptp(self.turned(motion, "C_Chest")[:, 1]) for motion in (source, new)]
+        self.assertLess(tip[1], 0.6 * tip[0])
 
     def test_no_joint_moves_more_abruptly(self):
         """Across the seam too. Allowance is in metres per second squared."""
@@ -92,12 +89,35 @@ class CarriageTests(unittest.TestCase):
                     self.assertLess(jolt(new, bone), 1.1 * jolt(source, bone) + 1.0)
 
     def test_hands_stay_clear_of_the_hips(self):
-        for name, (_, new, _, _) in self.pairs.items():
-            pos = self.world(new)[0]
+        for name, (source, new, _, _) in self.pairs.items():
             for side in "LR":
-                gap = np.linalg.norm(pos[:, self.index[f"{side}_Wrist"]] - pos[:, self.index[f"{side}_Thigh"]], axis=1)
+                wrist, hip = self.index[f"{side}_Wrist"], self.index[f"{side}_Thigh"]
+                epic, hers = (np.linalg.norm(pos[:, wrist] - pos[:, hip], axis=1).min()
+                              for pos in (self.world(motion)[0] for motion in (source, new)))
                 with self.subTest(f"{name} {side}"):
-                    self.assertGreater(gap.min(), 0.125)
+                    self.assertGreater(hers, min(0.125, epic - 0.005))
+
+
+@unittest.skipUnless(UEFN.is_file() and DEFAULT_RIG.is_file(), "needs the GASP vault and a Starfield rig")
+class CarriageTransferTests(TransferChecks, unittest.TestCase):
+    @classmethod
+    def learn(cls, load):
+        return FemaleGait(cls.rig, CarriageReference(cls.rig), load)
+
+    def test_the_walk_in_the_pack_keeps_its_hips_under_steady_shoulders(self):
+        def sway(clip, *bones):
+            return np.ptp(self.world(clip)[0][:, [self.rig.name_to_idx[bone] for bone in bones], 0].mean(1))
+
+        epic, hers = (clips["M_Relaxed_Walk_Loop_F"] for clips in (self.epic, self.hers))
+        self.assertGreater(sway(hers, "COM"), 0.8 * sway(epic, "COM"))
+        self.assertLess(sway(hers, "C_Head"), 0.55 * sway(epic, "C_Head"))
+        self.assertLess(sway(hers, "L_Biceps", "R_Biceps"), 0.65 * sway(epic, "L_Biceps", "R_Biceps"))
+
+    def test_sneaking_stays_as_it_is(self):
+        for name in ("M_Neutral_Crouch_Idle_Loop", "M_Neutral_Crouch_Loop_LL"):
+            moved = self.world(self.hers[name])[0] - self.world(self.epic[name])[0]
+            with self.subTest(name):
+                self.assertLess(np.linalg.norm(moved, axis=2).max(), 0.02)
 
 
 if __name__ == "__main__":

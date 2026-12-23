@@ -1,20 +1,21 @@
-"""Prototype: a female walk and idle that keep Epic's hips, torso turn, arm swing and footfalls.
+"""A female walk, run and idle that keep Epic's hips, torso turn, arm swing and footfalls.
 
 The game's male and female skeletons share every leg, hip and spine bone, so nothing here corrects proportions.
 What reads as female is a steady head and shoulders over hips that move. Epic's walk already drops the hips and
 turns the chest as far as the game's female walk. It also swings and bounces the whole body about twice as far.
-Only that excess is taken out.
+Only that excess is taken out. The spine bends so that the hips keep swaying under steady shoulders.
 
 The settings were chosen by comparing measurements. No Starfield pose goes into the result.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from typing import Tuple
 
 import numpy as np
 
 from female_gait import (
-    LEG, SPINE, Motion, Skeleton, _repeated, _solve_leg, q_conj, q_exp, q_log, q_mul, q_near, q_unit, ramp,
+    DIRECTIONS, SPINE, Motion, Skeleton, Stride, _repeated, _solve_leg, q_conj, q_exp, q_log, q_mul, q_near, q_unit,
     running_max, scale, smooth, turn, wrap)
 
 TORSO = SPINE[2:6]  # C_Spine to C_Chest
@@ -38,15 +39,46 @@ class Carriage:
     weight: float = 0.0  # m, body moved to the right
     reach: float = 0.9975  # straightest leg, as a share of its length
     hips_lead: float = 0.0  # share of Epic's side to side travel that the hips make without the shoulders
+    side_lean: float = 0.0  # share of a constant lean to one side that stays
 
 
-WALK = Carriage(sway=0.5, bounce=0.7, chest_roll=0.35, head_roll=0.3, head_turn=0.6, upright=5.0, gaze=3.0,
-                stance=0.95, knees_in=5.0)
-# The hips keep most of Epic's sway while the spine bends to leave the shoulders behind.
-WALK_HIPS_LEAD = replace(WALK, sway=0.85, hips_lead=0.4)
+# No two of Epic's strides are alike, and FemaleGait leaves that alone. The walk's settings allow for it.
+WALK = Carriage(sway=0.8, hips_lead=0.6, bounce=0.7, chest_roll=0.25, head_roll=0.1, head_turn=0.6, upright=5.0,
+                gaze=3.0, stance=0.95, knees_in=5.0)
+# Running shoulders are steady already. The head swings and the chest leans too far.
+JOG = Carriage(sway=0.8, bounce=1.0, chest_roll=0.7, head_roll=0.3, head_turn=0.7, upright=3.5, gaze=3.0, stance=0.95,
+               knees_in=3.0)
+SPRINT = replace(JOG, chest_roll=0.8, head_roll=0.5, upright=4.0, gaze=0.0)
 # Epic's idle already drops the right hip a little, so the body rests on the left leg.
 IDLE = Carriage(sway=0.6, bounce=1.0, chest_roll=0.6, head_roll=0.6, head_turn=0.7, upright=5.5, gaze=5.0,
                 stance=0.72, knees_in=5.0, lift=0.01, weight=-0.035, reach=0.9945)
+
+
+class CarriageReference:
+    """Her loops for FemaleGait, made from Epic's own."""
+    calm = 0.0
+    rest_sway = IDLE.sway
+    crouches = False  # the game's sexes sneak alike
+    max_pin = 0.0     # her steps are Epic's
+
+    def __init__(self, rig) -> None:
+        self.skeleton, self.index = Skeleton(rig), rig.name_to_idx
+
+    def idle(self, epic: Motion) -> Motion:
+        return carry(epic, self.skeleton, self.index, IDLE)
+
+    def stride(self, epic: Motion, phase, epic_stride: Stride, pace: str, direction: str) -> Tuple[float, Stride]:
+        carriage = {"walk": WALK, "jog": JOG, "sprint": SPRINT}[pace]
+        if direction != "F":
+            carriage = sidelong(carriage, np.radians(DIRECTIONS[direction][0]))
+        return 0.0, Stride(carry(epic, self.skeleton, self.index, carriage), phase, self.skeleton)
+
+
+def sidelong(carriage: Carriage, direction: float) -> Carriage:
+    """What `carriage` leaves of itself in a strafe, where moving side to side is the way ahead."""
+    share = np.cos(direction) ** 2
+    return replace(carriage, sway=1 - share * (1 - carriage.sway), stance=1 - share * (1 - carriage.stance),
+                   hips_lead=share * carriage.hips_lead, side_lean=1 - share)
 
 
 def carry(motion: Motion, skeleton: Skeleton, index, carriage: Carriage) -> Motion:
@@ -102,7 +134,7 @@ def _steady_torso(rot, world_rot, skeleton, index, carriage: Carriage, apart) ->
         held = q_mul(world_rot[:, bone], q_conj(skeleton.world_bind[bone]))
         now = q_log(held)
         mean = now.mean(0)
-        wanted = mean * [1, 0, 1] + (now - mean) * shares + [np.radians(raised), 0, 0]
+        wanted = mean * [1, carriage.side_lean, 1] + (now - mean) * shares + [np.radians(raised), 0, 0]
         return q_log(q_mul(q_exp(wanted), q_conj(held)))
 
     chest = correction(index["C_Chest"], [1, carriage.chest_roll, 1], carriage.upright)
