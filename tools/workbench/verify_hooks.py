@@ -54,15 +54,15 @@ def require(condition, message):
 
 def bindings():
     """Read the actual hook arguments and resolve the consumer's vtable array indices."""
-    source = "\n".join(path.read_text(encoding="utf-8") for path in (ROOT / "src").rglob("*.cpp"))
+    source = "\n".join(path.read_text(encoding="utf-8") for path in sorted((ROOT / "src").rglob("*")) if path.suffix in (".h", ".cpp"))
     ids = {name: int(value) for name, value in re.findall(r"constexpr REL::ID\s+(\w+)\{\s*(\d+)", source)}
     header = (ROOT / "lib/commonlibsf/include/RE/IDs_VTABLE.h").read_text(encoding="utf-8")
     tables = {}
-    for alias, name, index in re.findall(r"constexpr auto (\w+) = RE::VTABLE::(\w+)\[(\d+)\]", source):
+    for alias, name, index in re.findall(r"constexpr auto\s+(\w+) = RE::VTABLE::(\w+)\[(\d+)\]", source):
         row = re.search(rf"\b{name}\s*\{{([^}}]+)\}}", header)
         require(row, f"Missing vtable for {name}")
         tables[alias] = name, int(re.findall(r"REL::ID\((\d+)\)", row[1])[int(index)])
-    hooks = re.findall(r'static (REL::THook(?:VFT)?(?:<\w+>)?|Hook)\s+hook\{\s*"([^"]+)",\s*(\w+),\s*([^,]+),', source)
+    hooks = re.findall(r'static (REL::THook(?:VFT)?(?:<[^>]+>)?|Hook)\s+hook\{\s*"([^"]+)",\s*(\w+),\s*([^,]+),', source)
     entry_header = (ROOT / "src/State/EntryPoints.h").read_text(encoding="utf-8")
     entries = re.findall(r"REL::EntryPoint<[^>]+,\s*(\d+)>\s+(\w+)\s*\{\s*REL::ID\{\s*(\d+)\s*\},"
                          r"\s*SFSE::RUNTIME_SF_1_16_244,\s*\{([^}]+)\}", entry_header)
