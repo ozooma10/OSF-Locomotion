@@ -562,6 +562,35 @@ namespace
 		}
 	}
 
+	// A fast sweep past the cut used to pick the opposite 90-degree clip for a few frames.
+	void TestCameraCutsTurnTheRightWay(const Banks& banks)
+	{
+		for (const float side : { -1.0f, 1.0f }) {
+			for (const float degrees : { 130.0f, 140.0f }) {
+				for (const float sweepSec : { 0.2f, 0.3f }) {
+					for (int phase = 0; phase < 4; ++phase) {
+						Player player(banks, FeelPreset::kNatural, false);
+						const float turnSec = 1.5f + 0.11f * static_cast<float>(phase);
+						bool turned = false, wrongWay = false;
+						for (int i = 0; i < 180; ++i) {
+							const float t = static_cast<float>(i) * kDt;
+							const float k = std::clamp((t - turnSec) / sweepSec, 0.0f, 1.0f);
+							const auto* clip = player.Step({ .moveY = t > 0.4f ? 1.0f : 0.0f,
+								.camYaw = side * degrees * kPi / 180.0f * k * k * (3.0f - 2.0f * k), .sprint = true });
+							if (!clip || !clip->isTurn) continue;
+							turned = true;
+							wrongWay |= clip->turnDir * side < 0.0f;
+						}
+						const std::string label = std::string(side < 0.0f ? "left " : "right ") + std::to_string(static_cast<int>(degrees)) +
+							" degree sweep over " + std::to_string(static_cast<int>(sweepSec * 1000.0f)) + " ms, phase " + std::to_string(phase);
+						if (!turned) Fail(label + " never played a turning clip");
+						if (wrongWay) Fail(label + " played a clip for the other side");
+					}
+				}
+			}
+		}
+	}
+
 	[[nodiscard]] bool SameLine(const std::string& expected, const std::string& actual)
 	{
 		// Columns: frame, clip, clip time, then the rest.
@@ -647,6 +676,7 @@ int main(int argc, char** argv)
 	}
 
 	TestTurnTravelStaysOffCameraTurns(banks);
+	TestCameraCutsTurnTheRightWay(banks);
 
 	if (dump) {
 		for (std::uint32_t seed = 0; seed < 120; ++seed) {

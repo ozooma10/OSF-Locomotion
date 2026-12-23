@@ -276,6 +276,13 @@ namespace OSF::Locomotion::Matching
 					if (!ctx.sharpCut90 || q.isCircling) {
 						return false;
 					}
+					// A fast camera sweep can leave the opposite cut closer in pose for a few frames.
+					// Near a half-turn either side is valid.
+					const float remaining = std::abs(q.desiredFacingDeltaCw);
+					const std::int8_t wantTurn = q.capsuleTurnDir != 0 ? q.capsuleTurnDir : (q.desiredFacingDeltaCw > 0.0f ? 1 : -1);
+					if (clip.turnDir != 0 && clip.turnDir != wantTurn && remaining > 0.5f && remaining < 2.8f) {
+						return false;
+					}
 				}
 			}
 			const std::uint32_t exitFrame = MotionMatcher::TurnExitFrame(clip);
