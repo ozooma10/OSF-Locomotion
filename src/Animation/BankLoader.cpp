@@ -149,6 +149,19 @@ namespace OSF::Locomotion::Animation
 #endif
 		}
 #endif
+		// Packs with weaponType conditions and the arms of a lowered weapon both need the category.
+		m_impl->weaponTypes = nullptr;
+		if (PackEquipment::Available()) {
+			// Immutable session IDs only. Queued reads may outlive the current world.
+			static const auto types = []() -> std::optional<PackEquipment::TypeKeywords> {
+				PackEquipment::TypeKeywords keys;
+				if (!keys.Bind(PackEquipment::Resolve)) return {};
+				return keys;
+			}();
+			if (types) m_impl->weaponTypes = &*types;
+			else REX::WARN("[Locomotion] Missing base category keywords, ignoring weaponType conditions and one-handed arm swing");
+		}
+
 		// Optional providers never gate the base install. Resolve before the
 		// first compose, including the unknown-sex (universal) fallback.
 		try {
@@ -165,7 +178,6 @@ namespace OSF::Locomotion::Animation
 			[[maybe_unused]] const auto loaded = load(m_impl->packs, "Packs");
 			m_impl->selectByState = m_impl->packs.HasSexOverrides() || m_impl->packs.HasConditions();
 			bool needsEquipment = m_impl->packs.NeedsEquipment();
-			bool needsWeaponType = m_impl->packs.NeedsWeaponType();
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 			const auto compared = load(m_impl->comparePacks, "ComparePacks");
 			const auto join = [](const std::vector<std::string>& ids) {
@@ -178,21 +190,9 @@ namespace OSF::Locomotion::Animation
 			// Switching needs per-frame selection even when neither set has conditions.
 			m_impl->selectByState |= !loaded.empty() || !compared.empty();
 			needsEquipment |= m_impl->comparePacks.NeedsEquipment();
-			needsWeaponType |= m_impl->comparePacks.NeedsWeaponType();
 #endif
 			if (needsEquipment && !PackEquipment::Available())
 				REX::WARN("[Locomotion] Primary equipment unavailable, ignoring equippedWeapon and weaponType conditions");
-			m_impl->weaponTypes = nullptr;
-			if (needsWeaponType && PackEquipment::Available()) {
-				// Immutable session IDs only. Queued reads may outlive the current world.
-				static const auto types = []() -> std::optional<PackEquipment::TypeKeywords> {
-					PackEquipment::TypeKeywords keys;
-					if (!keys.Bind(PackEquipment::Resolve)) return {};
-					return keys;
-				}();
-				if (types) m_impl->weaponTypes = &*types;
-				else REX::WARN("[Locomotion] Missing base category keywords, ignoring weaponType conditions");
-			}
 			PackEquipment::Reset();
 			if (!m_impl->packs.HasConditions()) {
 				const auto initial = m_impl->packs.Select({});
@@ -463,7 +463,7 @@ namespace OSF::Locomotion::Animation
 		state.lowGravity = PackState::LowGravity(ctx.hasGravityScale, ctx.nativeGravityScale, ctx.isZeroG);
 		if (packs.NeedsEquipment()) {
 			state.weapon = m_impl->primaryWeapon.id;
-			state.weaponType = m_impl->primaryWeapon.type;
+			state.weaponType = m_impl->primaryWeapon.category.type;
 		}
 		state.surface = surface;
 		const auto selected = packs.Select(state);

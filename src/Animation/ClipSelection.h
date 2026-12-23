@@ -191,7 +191,7 @@ namespace OSF::Locomotion::Animation
 		bool                       combatMode = false;
 		bool                       lowerBodyOnly = false;
 		bool                       loweredWeapon = false;
-		bool                       fistArmsHeld = false;  // Starfield holds the guard, so the idle does not fidget.
+		bool                       armsHeld = false;  // Starfield holds the guard, so the idle does not fidget.
 		bool                       cameraFreeOrbiting = false;
 		bool                       combatSnapAlign = false;
 		bool                       wallBlocked = false;

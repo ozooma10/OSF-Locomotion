@@ -2380,16 +2380,16 @@ namespace
 		auto c3 = guard.Update({ .nowSec = 31.14, .powerCastActive = false, .powerCastHoldSec = 0.12 });
 		Check(!c3.powerCastHeld, "Starborn powerCastHeld releases cleanly after 120ms");
 
-		// Drawn fists swing with the stride. Starfield poses them for the guard, punches and blocks.
+		// Free arms swing with the stride. Starfield poses them for the guard, punches and blocks.
 		{
 			InteractionYieldGuard fists;
 			double now = 50.0;
 			const auto held = [&](bool drawn, bool busy, bool swinging, double advance = 0.0) {
 				now += advance;
-				const auto out = fists.Update({ .nowSec = now, .fistsDrawn = drawn, .fistsBusy = busy, .fistsSwinging = swinging });
+				const auto out = fists.Update({ .nowSec = now, .freeArms = drawn, .armsBusy = busy, .armsSwinging = swinging });
 				Check(!out.animObjHeld && !out.powerCastHeld && !out.fullBodyActionHeld, "Fists never hold the other yields");
-				Check(out.YieldsUpperBody() == out.fistArmsHeld, "Held fists yield the upper body");
-				return out.fistArmsHeld;
+				Check(out.YieldsUpperBody() == out.armsHeld, "Held fists yield the upper body");
+				return out.armsHeld;
 			};
 			Check(held(true, true, true), "Raising the fists belongs to Starfield");
 			Check(held(true, false, true, 0.5), "The guard stays up between punches");
@@ -2974,14 +2974,14 @@ namespace
 				"Grounded WeaponLowered360LowerBody pre-authorizes paired combat SmoothMover");
 		}
 
-		// Fists travel like a drawn weapon, but the clips pose the arms too.
+		// Fists and a lowered one-handed weapon travel like any other weapon, but the clips pose the arms too.
 		{
 			for (const bool lowered : { false, true }) {
 				auto armed = makeBase();
 				armed.weaponState = 3;
 				armed.loweredWeapon360Active = lowered;
 				auto fists = armed;
-				fists.fistsDrawn = true;
+				fists.freeArms = true;
 				const auto armedBank = EvaluateBankGate(armed);
 				const auto fistsBank = EvaluateBankGate(fists);
 				Check(fistsBank.targetBankMode == (lowered ? BankMode::kHolsteredFullBody : BankMode::kHolsteredStrafeFullBody) &&

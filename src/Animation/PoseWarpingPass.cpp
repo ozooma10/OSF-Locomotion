@@ -36,7 +36,7 @@ namespace OSF::Locomotion::Animation
 		// Starfield's armed upper body rides on our hips.
 		[[nodiscard]] bool CarriesArmedUpperBody(const Impl& self, const PosePassInput& pass) noexcept
 		{
-			return pass.lowerBodyOnly || self.curInteractYield.fistArmsHeld;
+			return pass.lowerBodyOnly || self.curInteractYield.armsHeld;
 		}
 
 		[[nodiscard]] float LiveComHeight(const Impl& self, const PosePassInput& pass) noexcept
@@ -815,6 +815,7 @@ namespace OSF::Locomotion::Animation
 		bool stampUpperBody = true;
 		bool externalHeadNeckYield = false;
 		ApplyUpperBodyWaistAndWallBracing(*this, pass, query, activeClip, ikDbg, stampUpperBody, externalHeadNeckYield);
+		HoldWeapon(pass.ctx, pass.localBuf, stampUpperBody);
 
 		wasActiveLastFrame = true;
 		lastStampedUpperBody = stampUpperBody;

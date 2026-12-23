@@ -87,6 +87,24 @@ namespace
 		Check(NearVec(back, { 0.0f, 2.0f, 0.5f }), "InversePoint round-trips world point to exact local");
 	}
 
+	void TestWeaponFollowsHand()
+	{
+		const auto native = *ReadNiTransform(MakeYawSlot(0.5f, { 0.3f, 0.2f, -0.1f }, 1.1f).data());
+		const auto weapon = *ReadNiTransform(MakeYawSlot(-1.2f, { 0.4f, 0.35f, -0.2f }).data());
+		const auto grip = Relative(native, weapon);
+
+		const auto same = Compose(native, grip);
+		Check(NearVec(same.pos, weapon.pos) && NearVec(same.row0, weapon.row0) && NearVec(same.row1, weapon.row1) &&
+			NearVec(same.row2, weapon.row2) && Near(same.scale, weapon.scale), "An unmoved hand leaves the weapon alone");
+
+		const auto shown = *ReadNiTransform(MakeYawSlot(2.1f, { -0.2f, 0.6f, 0.1f }, 1.1f).data());
+		const auto held = Compose(shown, grip);
+		Check(NearVec(InversePoint(shown, held.pos), InversePoint(native, weapon.pos)), "The grip stays at the same place in the hand");
+		const Vec3 muzzle{ 0.0f, 0.25f, 0.05f };
+		Check(NearVec(InversePoint(shown, TransformPoint(held, muzzle)), InversePoint(native, TransformPoint(weapon, muzzle))),
+			"The weapon turns with the hand");
+	}
+
 	void TestComposeAssociativityAndBoneWalk()
 	{
 		const auto s0 = MakeYawSlot(0.5f, { 1.0f, 2.0f, 0.0f }, 1.0f);
@@ -193,6 +211,7 @@ int main()
 {
 	TestFailedRigRetry();
 	TestRowVectorRoundTrip();
+	TestWeaponFollowsHand();
 	TestComposeAssociativityAndBoneWalk();
 	TestFootSlipTracker();
 	TestCsvColumnCountParity();

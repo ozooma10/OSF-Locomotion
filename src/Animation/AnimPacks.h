@@ -132,7 +132,6 @@ namespace OSF::Locomotion::Animation
 		[[nodiscard]] bool HasConditions() const noexcept { return !m_states.empty(); }
 		[[nodiscard]] bool HasSurfaces() const noexcept { return m_bySurface; }
 		[[nodiscard]] bool NeedsEquipment() const noexcept { return m_states.size() > 1; }
-		[[nodiscard]] bool NeedsWeaponType() const noexcept { return m_byWeaponType; }
 		[[nodiscard]] Selection Select(const PackState& state) const noexcept;
 		[[nodiscard]] const ResolvedBank* Find(BankKind kind, Audience player) const noexcept
 		{

@@ -83,7 +83,7 @@ namespace OSF::Locomotion::Animation
 		bool         isFirstPerson = false;
 		bool         firstPersonPose = false;  // kOSFLease_FirstPersonPose held in first person.
 		std::uint8_t weaponState = 0;
-		bool         fistsDrawn = false;  // Drawn with nothing in the primary weapon slot.
+		bool         freeArms = false;  // Drawn with nothing to aim: fists, or a one-handed weapon at the side.
 		bool         drawKeyHeld = false;
 
 		// Interaction, scene, and Character Bus leases
@@ -210,8 +210,8 @@ namespace OSF::Locomotion::Animation
 		}
 
 		if (in.enableMotionMatching) {
-			// Fists have nothing to aim, and Starfield's wide arm swing clashes with our stride.
-			out.targetBankMode = in.fistsDrawn ? FullBodyBankMode(out.movementMode) : out.movementMode;
+			// Starfield swings free arms in time with its own legs, which clashes with our stride.
+			out.targetBankMode = in.freeArms ? FullBodyBankMode(out.movementMode) : out.movementMode;
 		}
 		out.combatMode = IsStrafeBankMode(out.targetBankMode);
 		out.lowerBodyOnly = IsLowerBodyOnlyBankMode(out.targetBankMode);

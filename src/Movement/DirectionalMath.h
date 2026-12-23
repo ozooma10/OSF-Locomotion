@@ -779,26 +779,26 @@ namespace OSF::Locomotion::Movement
 			bool   staggered = false;
 			bool   paralyzed = false;
 			bool   bleedingOut = false;
-			bool   fistsDrawn = false;
-			bool   fistsBusy = false;       // Punching, blocking, throwing, casting, or raising and lowering the fists.
-			bool   fistsSwinging = false;   // Travelling upright, so the arms can swing with the stride.
+			bool   freeArms = false;        // Fists, or a one-handed weapon at the side.
+			bool   armsBusy = false;        // Attacking, blocking, throwing, casting, drawing or holstering.
+			bool   armsSwinging = false;    // Travelling upright, so the arms can swing with the stride.
 			double holdSec = 0.20;
 			double powerCastHoldSec = 0.12;
 		};
 
-		static constexpr double kFistGuardHoldSec = 0.60;  // Keeps the guard up between punches.
-		static constexpr double kFistRestHoldSec = 0.30;   // Outlasts the blend into Starfield's guard.
+		static constexpr double kGuardHoldSec = 0.60;  // Keeps the guard up between punches.
+		static constexpr double kRestHoldSec = 0.30;   // Outlasts the blend into Starfield's stance.
 
 		struct Output
 		{
 			bool animObjHeld = false;
 			bool powerCastHeld = false;
 			bool fullBodyActionHeld = false;
-			bool fistArmsHeld = false;  // Starfield poses the arms of drawn fists.
+			bool armsHeld = false;  // Starfield poses the free arms.
 
 			[[nodiscard]] bool YieldsUpperBody() const noexcept
 			{
-				return animObjHeld || powerCastHeld || fistArmsHeld;
+				return animObjHeld || powerCastHeld || armsHeld;
 			}
 		};
 
@@ -807,7 +807,7 @@ namespace OSF::Locomotion::Movement
 			m_animObjHoldUntil = -1.0;
 			m_powerCastHoldUntil = -1.0;
 			m_fullBodyHoldUntil = -1.0;
-			m_fistArmsHoldUntil = -1.0;
+			m_armsHoldUntil = -1.0;
 			m_lastNowSec = -1.0;
 		}
 
@@ -830,16 +830,16 @@ namespace OSF::Locomotion::Movement
 			if (fullBodyNow) {
 				m_fullBodyHoldUntil = in.nowSec + hold;
 			}
-			if (in.fistsBusy) {
-				m_fistArmsHoldUntil = in.nowSec + kFistGuardHoldSec;
-			} else if (!in.fistsSwinging) {
-				m_fistArmsHoldUntil = std::max(m_fistArmsHoldUntil, in.nowSec + kFistRestHoldSec);
+			if (in.armsBusy) {
+				m_armsHoldUntil = in.nowSec + kGuardHoldSec;
+			} else if (!in.armsSwinging) {
+				m_armsHoldUntil = std::max(m_armsHoldUntil, in.nowSec + kRestHoldSec);
 			}
 			return {
 				.animObjHeld = in.animObjActive || (m_animObjHoldUntil > 0.0 && in.nowSec < m_animObjHoldUntil),
 				.powerCastHeld = in.powerCastActive || (m_powerCastHoldUntil > 0.0 && in.nowSec < m_powerCastHoldUntil),
 				.fullBodyActionHeld = fullBodyNow || (m_fullBodyHoldUntil > 0.0 && in.nowSec < m_fullBodyHoldUntil),
-				.fistArmsHeld = in.fistsDrawn && in.nowSec < m_fistArmsHoldUntil,
+				.armsHeld = in.freeArms && in.nowSec < m_armsHoldUntil,
 			};
 		}
 
@@ -847,7 +847,7 @@ namespace OSF::Locomotion::Movement
 		double m_animObjHoldUntil = -1.0;
 		double m_powerCastHoldUntil = -1.0;
 		double m_fullBodyHoldUntil = -1.0;
-		double m_fistArmsHoldUntil = -1.0;
+		double m_armsHoldUntil = -1.0;
 		double m_lastNowSec = -1.0;
 	};
 
