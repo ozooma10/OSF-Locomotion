@@ -11,6 +11,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstdint>
+#include <format>
 #include <mutex>
 #include <string>
 
@@ -208,6 +209,42 @@ namespace OSF::Locomotion::Telemetry::DiagLog
 		return out.empty() ? "none" : out;
 	}
 
+	// Raw values behind the blockers above. Shows which one is stuck, and any the probes have stopped reading.
+	inline std::string FormatGraphValues(const RE::PlayerCharacter& player)
+	{
+		static constexpr const char* kFlags[] = {
+			"bIsInCover", "bIsEnteringCover", "bIsExitingCover", "bIsSliding", "bIsMantling", "bIsBleedingOut",
+			"bIsStaggered", "bIsFurnitureExit", "bPairedLead", "AnimObjActive", "bHasAnimObjectVisible",
+			"bLeftHandCasting", "bRightHandCasting", "bInJumpState", "bIsInAir", "bIsLanding",
+		};
+		static constexpr const char* kStates[] = {
+			"iState", "iSyncGravity", "iSyncSwimState", "iSyncJumpState", "iLadderClimbState",
+		};
+		const auto& holder = static_cast<const RE::IAnimationGraphManagerHolder&>(player);
+		std::string out;
+		for (const auto* name : kFlags) {
+			const RE::BSFixedString variable{ name };
+			bool         flag = false;
+			std::int32_t value = 0;
+			if ((holder.GetGraphVariableImplBool(variable, flag) && flag) ||
+			    (holder.GetGraphVariableImplInt(variable, value) && value != 0)) {
+				out += std::format("{} ", name);
+			}
+		}
+		for (const auto* name : kStates) {
+			std::int32_t value = 0;
+			if (holder.GetGraphVariableImplInt(RE::BSFixedString{ name }, value)) {
+				out += std::format("{}={} ", name, value);
+			}
+		}
+		bool grounded = false;
+		if (holder.GetGraphVariableImplBool(RE::BSFixedString{ "bIsTouchingGround" }, grounded)) {
+			out += std::format("bIsTouchingGround={} ", grounded ? 1 : 0);
+		}
+		out += std::format("ladderTraversal={}", player.unk10A8 != 0u ? 1 : 0);
+		return out;
+	}
+
 	inline void EmitMainThreadHeartbeat(bool screenSpaceIniVal, bool hasCachedModel) noexcept
 	{
 		auto& c = Get();
@@ -237,18 +274,20 @@ namespace OSF::Locomotion::Telemetry::DiagLog
 				(static_cast<std::uint64_t>(drv.mode & 0x3u) << 10) |
 				(static_cast<std::uint64_t>(drv.bankMode & 0x7u) << 12) |
 				(static_cast<std::uint64_t>(paused ? 1u : 0u) << 15) |
-				(static_cast<std::uint64_t>(drv.blockerBits & 0xFFFFFu) << 16) |
-				(static_cast<std::uint64_t>(drv.valid ? 1u : 0u) << 36) |
-				(static_cast<std::uint64_t>(c.tpActiveCount.load(std::memory_order_relaxed) > 0u ? 1u : 0u) << 37) |
-				(static_cast<std::uint64_t>(c.filterFpActive.load(std::memory_order_relaxed) > 0u ? 1u : 0u) << 38) |
-				(static_cast<std::uint64_t>(c.tpRejected.load(std::memory_order_relaxed) > 0u ? 1u : 0u) << 39);
+				(static_cast<std::uint64_t>(drv.blockerBits & 0x3FFFFFu) << 16) |
+				(static_cast<std::uint64_t>(drv.valid ? 1u : 0u) << 38) |
+				(static_cast<std::uint64_t>(c.tpActiveCount.load(std::memory_order_relaxed) > 0u ? 1u : 0u) << 39) |
+				(static_cast<std::uint64_t>(c.filterFpActive.load(std::memory_order_relaxed) > 0u ? 1u : 0u) << 40) |
+				(static_cast<std::uint64_t>(c.tpRejected.load(std::memory_order_relaxed) > 0u ? 1u : 0u) << 41);
 
 			const bool changed = (c.lastStateKey != UINT64_MAX && stateKey != c.lastStateKey);
 			const std::uint64_t elapsed = (c.lastEmitNs != 0u && nowNs >= c.lastEmitNs) ? (nowNs - c.lastEmitNs) : UINT64_MAX;
 			const std::uint64_t minGapNs = changed
 				? 250'000'000ull
-				: (c.linesThisWorld >= 40u ? 10'000'000'000ull : (paused ? 2'500'000'000ull : 1'000'000'000ull));
-			if (c.linesThisWorld >= 60u || (c.lastEmitNs != 0u && elapsed < minGapNs)) {
+				: (c.linesThisWorld >= 60u ? 30'000'000'000ull :
+				   c.linesThisWorld >= 40u ? 10'000'000'000ull :
+				   paused                  ? 2'500'000'000ull : 1'000'000'000ull);
+			if (c.linesThisWorld >= 240u || (c.lastEmitNs != 0u && elapsed < minGapNs)) {
 				return;
 			}
 			// Wait until a player exists before spending the per-world budget on the main menu.
@@ -345,6 +384,10 @@ namespace OSF::Locomotion::Telemetry::DiagLog
 				lineNo,
 				c.tpRejectedStateId.load(std::memory_order_relaxed),
 				c.tpRejectedVtblRva.load(std::memory_order_relaxed));
+		}
+
+		if (player) {
+			REX::INFO("[Diag] #{} graph: {}", lineNo, FormatGraphValues(*player));
 		}
 
 		if (drv.valid) {
