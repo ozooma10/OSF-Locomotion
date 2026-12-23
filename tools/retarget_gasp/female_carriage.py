@@ -1,0 +1,128 @@
+"""Prototype: a female walk and idle that keep Epic's hips, torso turn, arm swing and footfalls.
+
+The game's male and female skeletons share every leg, hip and spine bone, so nothing here corrects proportions.
+What reads as female is a steady head and shoulders over hips that move. Epic's walk already drops the hips and
+turns the chest as far as the game's female walk. It also swings and bounces the whole body about twice as far.
+Only that excess is taken out.
+
+The settings were chosen by comparing measurements. No Starfield pose goes into the result.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import numpy as np
+
+from female_gait import (
+    LEG, SPINE, Motion, Skeleton, _repeated, _solve_leg, q_conj, q_exp, q_log, q_mul, q_near, q_unit, ramp,
+    running_max, scale, smooth, turn, wrap)
+
+TORSO = SPINE[2:6]  # C_Spine to C_Chest
+NECK = SPINE[6:]    # C_Neck to C_Head
+
+
+@dataclass(frozen=True)
+class Carriage:
+    """Shares are of Epic's own movement around its average. Angles are in degrees."""
+    sway: float          # side to side travel of the body
+    bounce: float        # up and down travel of the body
+    chest_roll: float    # tipping of the shoulders
+    head_roll: float
+    head_turn: float
+    upright: float       # chest raised by this angle
+    gaze: float          # head raised by this angle
+    stance: float        # width between the footprints
+    knees_in: float      # each knee turned towards the other
+    lift: float = 0.0    # m, body raised where the legs allow it
+    weight: float = 0.0  # m, body moved to the right
+    reach: float = 0.9975  # straightest leg, as a share of its length
+
+
+WALK = Carriage(sway=0.5, bounce=0.7, chest_roll=0.35, head_roll=0.3, head_turn=0.6, upright=5.0, gaze=3.0,
+                stance=0.95, knees_in=5.0)
+# Epic's idle already drops the right hip a little, so the body rests on the left leg.
+IDLE = Carriage(sway=0.6, bounce=1.0, chest_roll=0.6, head_roll=0.6, head_turn=0.7, upright=5.5, gaze=5.0,
+                stance=0.72, knees_in=5.0, lift=0.01, weight=-0.035, reach=0.9945)
+
+
+def carry(motion: Motion, skeleton: Skeleton, index, carriage: Carriage) -> Motion:
+    """`motion` is a loop. `index` maps bone names to their place in the rig."""
+    n = motion.frames - 1
+    pos, rot = _carry(_repeated(motion), skeleton, index, carriage)
+    pos, rot = pos[n:2 * n + 1], rot[n:2 * n + 1]
+    pos[-1], rot[-1] = pos[0], rot[0]
+    for f in range(1, len(rot)):
+        rot[f] = q_near(rot[f], rot[f - 1])
+    return Motion(pos, rot, motion.root, motion.yaw, motion.fps, motion.contact)
+
+
+def _carry(motion: Motion, skeleton: Skeleton, index, carriage: Carriage):
+    pos, rot, fps = motion.pos.copy(), motion.rot.copy(), motion.fps
+    world_pos, world_rot = skeleton.world(pos, rot)
+    ankles = np.stack([world_pos[:, leg[2]] for leg in skeleton.legs], 1)
+    foot_rot = [world_rot[:, leg[2]] for leg in skeleton.legs]
+    knees = [skeleton.knee(world_pos, world_rot, i) for i in (0, 1)]
+
+    centre = ankles[..., 0].mean()
+    ankles[..., 0] = centre + (ankles[..., 0] - centre) * carriage.stance
+    com = pos[:, skeleton.com]
+    mean = com.mean(0)
+    com[:, 0] = mean[0] + carriage.weight + (com[:, 0] - mean[0]) * carriage.sway
+    com[:, 2] = mean[2] + carriage.lift + (com[:, 2] - mean[2]) * carriage.bounce
+
+    _steady_torso(rot, world_rot, skeleton, index, carriage)
+    _stay_in_reach(pos, rot, motion.contact, ankles, skeleton, carriage.reach, fps)
+    world_pos, world_rot = skeleton.world(pos, rot)
+    for i, inward in ((0, 1), (1, -1)):
+        yaw = np.full(len(pos), -inward * np.radians(carriage.knees_in))
+        knee = np.concatenate([turn(yaw, knees[i][:, :2]), knees[i][:, 2:]], 1)
+        _solve_leg(skeleton, world_pos, world_rot, rot, i, ankles[:, i], foot_rot[i], knee, reach=carriage.reach)
+    for helper, bone, share in skeleton.twists:
+        roll = share * wrap(skeleton.roll(rot, bone) - skeleton.roll(motion.rot, bone))
+        rot[:, helper] = q_unit(q_mul(rot[:, helper], q_exp(roll[:, None] * [1.0, 0.0, 0.0])))
+    return pos, rot
+
+
+def _local(skeleton, world_rot, bone, wanted):
+    return q_unit(q_mul(q_conj(world_rot[:, skeleton.parents[bone]]), wanted))
+
+
+def _steady_torso(rot, world_rot, skeleton, index, carriage: Carriage) -> None:
+    """Quieten the chest and head. The pelvis hangs from the body beside the spine, so it keeps moving."""
+    def correction(bone, shares, raised):
+        """World rotation vector that scales the bone's tip, roll and turn around their averages."""
+        held = q_mul(world_rot[:, bone], q_conj(skeleton.world_bind[bone]))
+        now = q_log(held)
+        mean = now.mean(0)
+        wanted = mean * [1, 0, 1] + (now - mean) * shares + [np.radians(raised), 0, 0]
+        return q_log(q_mul(q_exp(wanted), q_conj(held)))
+
+    chest = correction(index["C_Chest"], [1, carriage.chest_roll, 1], carriage.upright)
+    head = correction(index["C_Head"], [1, carriage.head_roll, carriage.head_turn], carriage.gaze)
+    steadied = world_rot.copy()
+    for step, name in enumerate(TORSO, 1):
+        steadied[:, index[name]] = q_mul(q_exp(chest * step / len(TORSO)), world_rot[:, index[name]])
+    for step, name in enumerate(NECK, 1):
+        share = step / len(NECK)
+        steadied[:, index[name]] = q_mul(q_exp(chest * (1 - share) + head * share), world_rot[:, index[name]])
+    for name in (*TORSO, *NECK):
+        rot[:, index[name]] = _local(skeleton, steadied, index[name], steadied[:, index[name]])
+
+    # Raising the chest would swing both arms forward. They keep hanging and swinging as they did.
+    settle = q_exp(np.radians([-carriage.upright, 0.0, 0.0]))
+    steadied = skeleton.world(np.repeat(skeleton.bind_pos[None], len(rot), 0), rot)[1]
+    for _, biceps, _, _ in skeleton.arms:
+        rot[:, biceps] = _local(skeleton, steadied, biceps, q_mul(settle, steadied[:, biceps]))
+
+
+def _stay_in_reach(pos, rot, contact, ankles, skeleton, reach, fps) -> None:
+    """Lower the body only as far as a planted leg needs."""
+    world_pos = skeleton.world(pos, rot)[0]
+    need = np.zeros(len(pos))
+    for i, leg in enumerate(skeleton.legs):
+        hip = world_pos[:, leg[0]]
+        across = ((ankles[:, i, :2] - hip[:, :2]) ** 2).sum(1)
+        highest = ankles[:, i, 2] + np.sqrt(np.maximum(0, (reach * skeleton.leg_length[i]) ** 2 - across))
+        planted = np.clip(1.6 * smooth((contact[i] >= 0.5).astype(float), 0.03 * fps), 0, 1)
+        need = np.maximum(need, planted * (hip[:, 2] - highest))
+    pos[:, skeleton.com, 2] -= smooth(running_max(need, int(0.05 * fps)), 0.05 * fps)

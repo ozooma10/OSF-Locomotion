@@ -1,0 +1,93 @@
+"""Tests for the prototype female walk and idle."""
+import unittest
+
+import numpy as np
+
+from asset_paths import DEFAULT_RIG, DEFAULT_VAULT
+from build_female_pack import _levels_gaze
+from female_carriage import IDLE, WALK, carry
+from female_gait import FemaleGait, Skeleton, q_conj, q_log, q_mul
+from retarget_starfield import load_starfield_rig, retarget_clip
+from uasset_reader import load_gasp_clip, load_uefn_skeleton
+
+UEFN = DEFAULT_VAULT / "Meshes/SK_UEFN_Mannequin.uasset"
+CLIPS = {"walk": ("Walk/M_Relaxed_Walk_Loop_F.uasset", WALK), "idle": ("Idle/M_Relaxed_Stand_Idle_Loop.uasset", IDLE)}
+
+
+@unittest.skipUnless(UEFN.is_file() and DEFAULT_RIG.is_file(), "needs the GASP vault and a Starfield rig")
+class CarriageTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        uefn, rig = load_uefn_skeleton(UEFN), load_starfield_rig(DEFAULT_RIG)
+        cls.skeleton, cls.index, cls.pairs = Skeleton(rig), rig.name_to_idx, {}
+        for name, (source, carriage) in CLIPS.items():
+            clip = retarget_clip(load_gasp_clip(DEFAULT_VAULT / "Animations" / source, uefn), uefn, rig, is_loop=True,
+                                 apply_gaze_leveling=_levels_gaze(source))
+            motion = FemaleGait._motion(clip)
+            before = motion.pos.copy(), motion.rot.copy()
+            cls.pairs[name] = motion, carry(motion, cls.skeleton, cls.index, carriage), carriage, before
+
+    def world(self, motion):
+        return self.skeleton.world(motion.pos, motion.rot)
+
+    def turned(self, motion, bone):
+        """World rotation of a bone from its bind pose: tip, roll and turn in degrees."""
+        i = self.index[bone]
+        return np.degrees(q_log(q_mul(self.world(motion)[1][:, i], q_conj(self.skeleton.world_bind[i]))))
+
+    def test_source_is_untouched_and_loops_close(self):
+        for name, (source, new, _, before) in self.pairs.items():
+            with self.subTest(name):
+                np.testing.assert_array_equal(source.pos, before[0])
+                np.testing.assert_array_equal(source.rot, before[1])
+                np.testing.assert_array_equal(new.pos[0], new.pos[-1])
+                np.testing.assert_array_equal(new.rot[0], new.rot[-1])
+
+    def test_feet_land_where_epic_put_them(self):
+        for name, (source, new, carriage, _) in self.pairs.items():
+            old, now = (self.world(motion)[0] for motion in (source, new))
+            ankles = [leg[2] for leg in self.skeleton.legs]
+            centre = old[:, ankles, 0].mean()
+            wanted = old[:, ankles].copy()
+            wanted[..., 0] = centre + (wanted[..., 0] - centre) * carriage.stance
+            down = source.contact.T >= 0.5
+            with self.subTest(name):
+                self.assertLess(np.linalg.norm(now[:, ankles] - wanted, axis=-1)[down].max(), 0.004)
+
+    def test_walk_keeps_the_hips_and_the_turn_of_the_chest(self):
+        source, new, _, _ = self.pairs["walk"]
+        np.testing.assert_allclose(self.turned(new, "C_Hips"), self.turned(source, "C_Hips"), atol=1e-4)
+        chest = [self.turned(motion, "C_Chest")[:, 2] for motion in (source, new)]
+        self.assertLess(np.abs(chest[1] - chest[0]).max(), 1.0)
+
+    def test_walk_steadies_the_shoulders_and_head(self):
+        source, new, _, _ = self.pairs["walk"]
+        for bone, share in (("C_Head", 0.55), ("C_Chest", 0.65), ("COM", 0.55)):
+            old, now = (np.ptp(self.world(motion)[0][:, self.index[bone], 0]) for motion in (source, new))
+            with self.subTest(bone):
+                self.assertLess(now, share * old)
+        self.assertLess(np.ptp(self.turned(new, "C_Chest")[:, 1]), 0.5 * np.ptp(self.turned(source, "C_Chest")[:, 1]))
+
+    def test_no_joint_moves_more_abruptly(self):
+        """Across the seam too. Allowance is in metres per second squared."""
+        for name, (source, new, _, _) in self.pairs.items():
+            def jolt(motion, bone):
+                path = self.world(motion)[0][:-1, self.index[bone]]
+                path = np.concatenate([path, path[:2]])
+                return np.linalg.norm(np.diff(path, 2, axis=0), axis=1).max() * motion.fps ** 2
+
+            for bone in ("C_Head", "L_Calf", "R_Calf", "L_Wrist", "R_Wrist"):
+                with self.subTest(f"{name} {bone}"):
+                    self.assertLess(jolt(new, bone), 1.1 * jolt(source, bone) + 1.0)
+
+    def test_hands_stay_clear_of_the_hips(self):
+        for name, (_, new, _, _) in self.pairs.items():
+            pos = self.world(new)[0]
+            for side in "LR":
+                gap = np.linalg.norm(pos[:, self.index[f"{side}_Wrist"]] - pos[:, self.index[f"{side}_Thigh"]], axis=1)
+                with self.subTest(f"{name} {side}"):
+                    self.assertGreater(gap.min(), 0.125)
+
+
+if __name__ == "__main__":
+    unittest.main()

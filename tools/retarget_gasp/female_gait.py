@@ -640,7 +640,8 @@ def _stride_phases(contact, blend, strides, rests):
     return phases
 
 
-def _solve_leg(skeleton, world_pos, world_rot, rot, foot, ankle, foot_rot, knee, give=PLANTED_EASE):
+def _solve_leg(skeleton, world_pos, world_rot, rot, foot, ankle, foot_rot, knee, give=PLANTED_EASE,
+               reach=MAX_LEG_REACH):
     """Two-bone solve that eases into full reach over a share `give` of the leg. The knee stays a hinge and the
     thigh takes the roll."""
     thigh, calf, end, _ = skeleton.legs[foot]
@@ -650,7 +651,7 @@ def _solve_leg(skeleton, world_pos, world_rot, rot, foot, ankle, foot_rot, knee,
     distance = np.linalg.norm(ankle - hip, axis=1)
     along = unit(ankle - hip)
     margin = give * (a + b)
-    soft = MAX_LEG_REACH * (a + b) - margin
+    soft = reach * (a + b) - margin
     distance = np.where(distance > soft, soft + margin * (1 - np.exp((soft - distance) / margin)), distance)
     knee = unit(knee - along * (knee * along).sum(1, keepdims=True))
     cosine = np.clip((a * a + distance ** 2 - b * b) / (2 * a * distance), -1, 1)
