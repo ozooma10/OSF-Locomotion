@@ -231,6 +231,25 @@ namespace OSF::Locomotion::Animation
 		return true;
 	}
 
+	void MoveHipsOverFeet(
+		std::vector<Matching::InertialPoseJoint>& ioPose,
+		const LegChainIndices&                    left,
+		const LegChainIndices&                    right,
+		float                                     offsetZ) noexcept
+	{
+		if (!left.Valid() || !right.Valid() || static_cast<std::size_t>(left.com) >= ioPose.size()) {
+			return;
+		}
+		const LegFkSnapshot before[]{ ComputeLegFk(ioPose, left), ComputeLegFk(ioPose, right) };
+		ioPose[static_cast<std::size_t>(left.com)].pos[2] += offsetZ;
+		const LegChainIndices* const chains[]{ &left, &right };
+		for (std::size_t i = 0; i < 2; ++i) {
+			LegFkSnapshot moved = before[i];
+			for (auto* joint : { &moved.hipsPos, &moved.thighPos, &moved.calfPos, &moved.footPos }) joint->z += offsetZ;
+			(void)SolveTwoBoneLeg(ioPose, *chains[i], before[i].footPos, nullptr, &moved);
+		}
+	}
+
 	float ApplyCombatCrouchComHeightLift(
 		std::vector<Matching::InertialPoseJoint>& ioPose,
 		const LegChainIndices&                    left,
@@ -244,8 +263,7 @@ namespace OSF::Locomotion::Animation
 		    !std::isfinite(liveComZ) || liveComZ < 0.45f || liveComZ > 1.30f) {
 			return 0.0f;
 		}
-		auto& comJoint = ioPose[static_cast<std::size_t>(left.com)];
-		const float curComZ = comJoint.pos[2];
+		const float curComZ = ioPose[static_cast<std::size_t>(left.com)].pos[2];
 		const float targetComZ = std::clamp(liveComZ, 0.72f, 0.82f);
 		float liftZ = (targetComZ - curComZ) * blendW;
 		if (liftZ <= 0.002f) {
@@ -273,13 +291,7 @@ namespace OSF::Locomotion::Animation
 			return 0.0f;
 		}
 
-		comJoint.pos[2] += liftZ;
-		LegFkSnapshot liftedL = origL;
-		LegFkSnapshot liftedR = origR;
-		liftedL.hipsPos.z += liftZ; liftedL.thighPos.z += liftZ; liftedL.calfPos.z += liftZ; liftedL.footPos.z += liftZ;
-		liftedR.hipsPos.z += liftZ; liftedR.thighPos.z += liftZ; liftedR.calfPos.z += liftZ; liftedR.footPos.z += liftZ;
-		(void)SolveTwoBoneLeg(ioPose, left, origL.footPos, nullptr, &liftedL);
-		(void)SolveTwoBoneLeg(ioPose, right, origR.footPos, nullptr, &liftedR);
+		MoveHipsOverFeet(ioPose, left, right, liftZ);
 		return liftZ;
 	}
 }

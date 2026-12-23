@@ -33,6 +33,17 @@ namespace OSF::Locomotion::Animation
 			};
 		}
 
+		// Starfield's armed upper body rides on our hips.
+		[[nodiscard]] bool CarriesArmedUpperBody(const PosePassInput& pass) noexcept
+		{
+			return pass.lowerBodyOnly;
+		}
+
+		[[nodiscard]] float LiveComHeight(const Impl& self, const PosePassInput& pass) noexcept
+		{
+			return pass.localBuf[static_cast<std::size_t>(self.binding.comRig) * 16u + 14u];
+		}
+
 		// Syncs live non-COM local translations, calibrates leg height scale once per rig,
 		// captures kPostBlend trace, and returns applied touchdown penetration compensation.
 		[[nodiscard]] float SyncLiveBoneTranslationsAndHeightScale(
@@ -564,7 +575,7 @@ namespace OSF::Locomotion::Animation
 			ikCfg.travelSlopeRad = self.slopeEstimator.SmoothedSlopeRad();
 
 			// Match Starfield's live crouched COM height in lower-body combat crouch to avoid vertical bob.
-			const float wantCombatCrouchLift = (pass.lowerBodyOnly && ctx.isSneaking) ? 1.0f : 0.0f;
+			const float wantCombatCrouchLift = (CarriesArmedUpperBody(pass) && ctx.isSneaking) ? 1.0f : 0.0f;
 			if (sampled.entering) {
 				self.combatCrouchLiftAlpha = wantCombatCrouchLift;
 			} else if (wantCombatCrouchLift != self.combatCrouchLiftAlpha) {
@@ -573,11 +584,9 @@ namespace OSF::Locomotion::Animation
 					self.combatCrouchLiftAlpha = wantCombatCrouchLift;
 				}
 			}
-			if (self.combatCrouchLiftAlpha > 1e-3f && ctx.isSneaking && pass.localBuf &&
-			    self.binding.comRig < self.binding.rigBoneCount) {
-				const float liveComZ = pass.localBuf[static_cast<std::size_t>(self.binding.comRig) * 16u + 14u];
+			if (self.combatCrouchLiftAlpha > 1e-3f && ctx.isSneaking) {
 				(void)ApplyCombatCrouchComHeightLift(
-					self.displayedPose, self.leftLegChain, self.rightLegChain, liveComZ, self.combatCrouchLiftAlpha);
+					self.displayedPose, self.leftLegChain, self.rightLegChain, LiveComHeight(self, pass), self.combatCrouchLiftAlpha);
 			}
 
 			const LegFkSnapshot preL = ComputeLegFk(self.displayedPose, self.leftLegChain);
@@ -609,6 +618,19 @@ namespace OSF::Locomotion::Animation
 					});
 			}
 			return ikDbg;
+		}
+
+		// Runs after foot IK, so the hips settle over boots that are already placed.
+		void MatchHipBounce(Impl& self, const PosePassInput& pass, bool entering) noexcept
+		{
+			// The blend into a new pose already starts from the lowered hips.
+			if (entering) self.hipBounce.Reset();
+			// A crouch follows Starfield's hip height already. Jumps and landings keep their full travel.
+			const bool wanted = CarriesArmedUpperBody(pass) && !pass.ctx.isSneaking &&
+				!pass.airStep.isAirbornePose && !pass.airStep.isLandingPose;
+			const float offset = self.hipBounce.Update(
+				self.displayedPose[self.comOzzIndex].pos[2], LiveComHeight(self, pass), wanted, pass.deltaTime);
+			if (offset < -1e-4f) MoveHipsOverFeet(self.displayedPose, self.leftLegChain, self.rightLegChain, offset);
 		}
 
 		void ApplyUpperBodyWaistAndWallBracing(
@@ -765,6 +787,7 @@ namespace OSF::Locomotion::Animation
 			*this, pass, query, activeClip, sampled,
 			offsetRootCw, appliedPenCompM,
 			slopeClipWeight, uphillSlopeClipWeight, downhillSlopeClipWeight);
+		MatchHipBounce(*this, pass, sampled.entering);
 
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 		if (!pass.combatMode && !pass.lowerBodyOnly && !diag.loggedIdle && query.actualSpeedXY < 0.15f && !inertializer.IsActive()) {
