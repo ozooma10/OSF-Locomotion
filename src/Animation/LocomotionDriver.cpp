@@ -660,6 +660,17 @@ namespace OSF::Locomotion::Animation
 			// Sampled while holstered too, so the answer is ready when the weapon comes up.
 			m_impl->primaryWeapon = PackEquipment::Sample(ctx.nowSec, m_impl->weaponTypes);
 			if (m_impl->primaryWeapon.id != kUnknownWeapon) m_impl->confirmedWeapon = m_impl->primaryWeapon;
+#if OSF_LOCOMOTION_DEV_TELEMETRY
+			if (auto& diag = m_impl->diag; diag.weaponLogCount < 200u &&
+				(diag.loggedWeapon.id != m_impl->primaryWeapon.id || diag.loggedWeaponRig != m_impl->binding.weaponRig)) {
+				++diag.weaponLogCount;
+				diag.loggedWeapon = m_impl->primaryWeapon;
+				diag.loggedWeaponRig = m_impl->binding.weaponRig;
+				REX::INFO("[Locomotion] Primary weapon {:08X} (category={}, oneHanded={}), weapon bone {}, rigBones={}, nodes={}",
+					diag.loggedWeapon.id, static_cast<unsigned>(diag.loggedWeapon.category.type), diag.loggedWeapon.category.oneHanded,
+					diag.loggedWeaponRig, m_impl->binding.rigBoneCount, m_impl->binding.nodeCount);
+			}
+#endif
 			const bool loweredWeapon360 = ctx.weaponState != 0u && camera.loweredWeapon360;
 			const bool freeArms = ctx.weaponState != 0u && !firstPersonPose && !ctx.isScannerOpen &&
 				(m_impl->confirmedWeapon.id == 0u ||

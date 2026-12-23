@@ -178,6 +178,9 @@ namespace OSF::Locomotion::Animation
 		std::uint32_t stanceCount = 0;
 		std::uint32_t airborneCount = 0;
 		std::uint32_t rebindCount = 0;
+		std::uint32_t weaponLogCount = 0;
+		PackEquipment::Primary loggedWeapon{};
+		std::uint16_t loggedWeaponRig = UINT16_MAX;
 		AirbornePhase prevAirPhase = AirbornePhase::kGrounded;
 		bool          loggedIdle = false;
 		bool          loggedRun = false;

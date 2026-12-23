@@ -216,9 +216,6 @@ namespace OSF::Locomotion::Animation
 				binding.spine2Rig = entry.rigIndex;
 			} else if (lowerScratch == "c_chest") {
 				binding.chestRig = entry.rigIndex;
-			} else if (lowerScratch == "weapon") {
-				binding.weaponRig = entry.rigIndex;
-				binding.weaponNodeIndex = idx;
 			}
 
 			if (!IsDrivenLocomotionBoneName(lowerScratch)) {
@@ -271,15 +268,26 @@ namespace OSF::Locomotion::Animation
 		}
 
 		// The weapon can follow the hand only while both hang from the same bone.
-		if (binding.CanHoldWeapon()) {
-			const auto* parents = rig->parents;
-			bool shared = parents != nullptr;
-			for (std::size_t i = 0; shared && i < binding.weaponArm.size(); ++i) {
-				const auto bone = binding.weaponArm[i].rigIndex;
-				const auto parent = i + 1 < binding.weaponArm.size() ? binding.weaponArm[i + 1].rigIndex : parents[binding.weaponRig];
-				shared = bone < binding.rigBoneCount && parents[bone] == parent;
+		// An equipped weapon can bring a bone of the same name, so the parent decides.
+		const auto* parents = rig->parents;
+		bool armIntact = parents != nullptr;
+		for (std::size_t i = 0; armIntact && i < binding.weaponArm.size(); ++i) {
+			const auto bone = binding.weaponArm[i].rigIndex;
+			armIntact = bone < binding.rigBoneCount &&
+				(i == 0u || parents[binding.weaponArm[i - 1u].rigIndex] == bone);
+		}
+		if (armIntact) {
+			const auto shoulder = parents[binding.weaponArm.back().rigIndex];
+			for (std::uint32_t idx = 0; idx < nodeCount && !binding.CanHoldWeapon(); ++idx) {
+				const auto& entry = model->nodes[idx];
+				if (!entry.node || entry.rigIndex >= binding.rigBoneCount || parents[entry.rigIndex] != shoulder) continue;
+				const char* name = entry.node->name.c_str();
+				if (!name) continue;
+				Math::ToLowerInto(name, lowerScratch);
+				if (lowerScratch != "weapon") continue;
+				binding.weaponRig = entry.rigIndex;
+				binding.weaponNodeIndex = idx;
 			}
-			if (!shared) binding.weaponRig = UINT16_MAX;
 		}
 
 		// Skip the pose update if a required bone is missing.
