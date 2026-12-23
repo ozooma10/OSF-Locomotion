@@ -47,6 +47,8 @@ MAX_LEG_REACH = 0.992       # same soft limit as foot IK in game
 PLANTED_EASE = 0.006
 SWING_EASE = 0.060
 EASE_CHANGE_SEC = 0.07  # how gradually one takes over from the other
+TAKEOFF_SEC = 0.30      # how long she takes to rise into the posture of a jump
+LANDING_SEC = 0.60      # and to come out of it once a foot is down
 HAND_CLEARANCE = 0.125    # m from hip joint to wrist. The game's own walk stays just outside it.
 
 SPINE = ("COM", "C_Waist", "C_Spine", "C_Spine1", "C_Spine2", "C_Chest", "C_Neck", "C_Neck1", "C_Head")
@@ -724,6 +726,7 @@ class GameReference:
     planted_reach = {}  # straightest planted leg by pace, or "idle". MAX_PLANTED_REACH where nothing is set.
     swing_ease = {}     # by pace, SWING_EASE where nothing is set
     hand_swing = np.inf  # m, how far a hand may swing ahead and back while walking forward
+    flight = None     # how she holds herself in a jump, where that is more than the gait's posture
     balance = np.inf  # m, how far a fidget may move the body past where the idle holds it. Finite if one leg rests it.
 
     def __init__(self, archive: Ba2Archive, skeleton: Skeleton) -> None:
@@ -767,6 +770,8 @@ class FemaleGait:
         self.calm, self.rest_sway = reference.calm, reference.rest_sway
         self.crouches, self.max_pin = reference.crouches, reference.max_pin
         self.balance, self.hand_swing = reference.balance, reference.hand_swing
+        self.flight = reference.flight
+        self.hold_in_flight = reference.hold_in_flight if self.flight else None
         self.rest_reach = reference.planted_reach.get("idle", MAX_PLANTED_REACH)
         resting = reference.idle(self._motion(load_clip("Idle/M_Relaxed_Stand_Idle_Loop.uasset")))
         self.styles = {style: self._learn(style, reference, resting, load_clip) for style in ("Relaxed", "Neutral")}
@@ -801,22 +806,22 @@ class FemaleGait:
         """`style` overrides the clip's own when it plays among clips of the other style."""
         motion = self._motion(clip)
         style = self.styles[style or ("Neutral" if "_Neutral_" in clip.name else "Relaxed")]
-        crouches = "_Crouch" in clip.name
+        crouches, jumps = "_Crouch" in clip.name, self.flight is not None and "_Jump_" in clip.name
         if clip.is_loop:
             n = motion.frames - 1
             hand_swing = self.hand_swing if re.search("_Walk_.*_F", clip.name) else np.inf
-            pos, rot = self._transfer(_repeated(motion), style, crouches, hand_swing)
+            pos, rot = self._transfer(_repeated(motion), style, crouches, jumps, hand_swing)
             pos, rot = pos[n:2 * n + 1], rot[n:2 * n + 1]
             pos[-1], rot[-1] = pos[0], rot[0]
         else:
-            pos, rot = self._transfer(motion, style, crouches)
+            pos, rot = self._transfer(motion, style, crouches, jumps)
         for f in range(1, len(rot)):
             rot[f] = q_near(rot[f], rot[f - 1])
         pos, rot, world_pos = ([[tuple(bone) for bone in frame] for frame in poses.tolist()]
                                for poses in (pos, rot, self.skeleton.world(pos, rot)[0]))
         return rebuild_clip(clip, self.rig, pos, rot, world_pos)
 
-    def _transfer(self, motion: Motion, style: Style, crouches: bool, hand_swing: Optional[float] = None):
+    def _transfer(self, motion: Motion, style: Style, crouches: bool, jumps: bool, hand_swing: Optional[float] = None):
         """`hand_swing` limits the arms of a loop. Any other clip has no whole stride to measure and follows its loop."""
         skeleton, fps, n = self.skeleton, motion.fps, motion.frames
         pos, rot = motion.pos.copy(), motion.rot.copy()
@@ -881,12 +886,24 @@ class FemaleGait:
         ankles, foot_rot = self._place_feet(motion, contact, offsets, blend.posture("foot_yaw"), feet, foot_rot)
         if hand_swing is not None:
             rot = steady_arms(rot, skeleton, hand_swing)
+        flight = self._flight(contact, fps) if jumps else np.zeros(n)
+        if jumps:
+            self.hold_in_flight(pos, rot, flight, fps)
         self._clear_hips(pos, rot, world_pos, fps)
         straighter = (blend.resting * (self.rest_reach - MAX_PLANTED_REACH)
                       + moving * (blend.value("planted_reach") - MAX_PLANTED_REACH))
         self._reach_floor(pos, rot, contact, ankles, MAX_PLANTED_REACH + straighter, fps)
         world_pos, world_rot = skeleton.world(pos, rot)
         knee_yaw = blend.posture("knee_yaw")
+        if jumps:
+            left, right = (world_pos[:, leg[1], 0] for leg in skeleton.legs)
+            flight = flight * smooth(ease(ramp(*self.flight.knees_apart, right - left)), 0.05 * fps, keep_ends=True)
+            knee_yaw = knee_yaw + scale(flight, np.radians(self.flight.knees_in) * np.array([[1.0, -1.0]]))
+            middle = world_pos[:, [leg[0] for leg in skeleton.legs], 0].mean(1)
+            for i in (0, 1):
+                free = flight * (1 - self._planted_share(contact[i], fps).clip(0, 1))
+                closer = smooth(free, 0.05 * fps, keep_ends=True) * (self.flight.legs - 1)
+                ankles[:, i, 0] += closer * (ankles[:, i, 0] - middle)
         swing_ease = SWING_EASE + moving * (blend.value("swing_ease") - SWING_EASE)
         for i in (0, 1):
             knee = np.concatenate([turn(-knee_yaw[:, i], knees[i][:, :2]), knees[i][:, 2:]], 1)
@@ -898,6 +915,20 @@ class FemaleGait:
             roll = share * wrap(skeleton.roll(rot, bone) - skeleton.roll(motion.rot, bone))
             rot[:, helper] = q_unit(q_mul(rot[:, helper], q_exp(roll[:, None] * [1.0, 0.0, 0.0])))
         return pos, rot
+
+    @staticmethod
+    def _flight(contact, fps):
+        """How far into a jump each frame of a clip is, which starts or ends in the air. The loop never comes down."""
+        down = np.flatnonzero((contact >= 0.5).any(0))
+        frames = np.arange(contact.shape[1])
+        if not len(down):
+            return np.ones(len(frames))
+        share = np.zeros(len(frames))
+        if down[0]:
+            share = 1 - ease((frames - down[0]) / (LANDING_SEC * fps))
+        if down[-1] < frames[-1]:
+            share = np.maximum(share, ease((frames - down[-1]) / (TAKEOFF_SEC * fps) + 0.4))
+        return share
 
     def _keep_balance(self, pos, contact, style, resting, away, fps) -> None:
         """Take the body off the leg it rests on while that foot is in the air, and stop fidgets swaying far past it."""

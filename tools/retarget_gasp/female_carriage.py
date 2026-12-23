@@ -17,11 +17,12 @@ import numpy as np
 
 from female_gait import (
     DIRECTIONS, PLANTED_EASE, SPINE, Motion, Skeleton, Stride, _repeated, _solve_leg, ease, q_conj, q_exp, q_log, q_mul,
-    q_near, q_rotate, q_unit, running_max, scale, smooth, turn, unit, wrap)
+    q_near, q_rotate, q_unit, ramp, running_max, scale, smooth, turn, unit, wrap)
 
 TORSO = SPINE[2:6]  # C_Spine to C_Chest
 NECK = SPINE[6:]    # C_Neck to C_Head
 CHEST_LEAN = 0.35   # share of the spine's sideways bend that the chest follows
+FLIGHT_EASE_SEC = 0.07  # keeps a flailing arm from whipping the change to it along
 
 
 @dataclass(frozen=True)
@@ -81,6 +82,22 @@ IDLE = Carriage(sway=0.6, bounce=1.0, chest_roll=0.6, head_roll=0.6, head_turn=0
 
 
 @dataclass(frozen=True)
+class Flight:
+    """How she holds herself in the air, on top of the gait she jumped from. Angles are in degrees."""
+    upright: float = 6.0     # chest raised
+    unfold: float = 0.40     # share of any forward lean that is taken back as well
+    gaze: float = 4.0        # head raised
+    arms_in: float = 0.55    # share of an arm's spread beyond `spread` that is taken back
+    spread: float = 18.0     # upper arm out from the body
+    elbow: float = 26.0      # further bend of a straight arm. A folded one gets less.
+    fold: float = 125.0      # an elbow bent this far stays as it is
+    hands_apart: Tuple[float, float] = (0.35, 0.95)  # m, closer hands move less and the closest not at all
+    legs: float = 0.92       # share of the width between the feet that stays while they are off the ground
+    knees_in: float = 7.0    # knees turned towards each other
+    knees_apart: Tuple[float, float] = (0.22, 0.40)  # m to the side, as for the hands
+
+
+@dataclass(frozen=True)
 class Rest:
     """How she stands with her weight on the right leg, in metres and degrees. Epic's idle has the left foot in front."""
     weight: float = 0.068        # body moved to the right
@@ -96,6 +113,7 @@ class Rest:
 
 
 REST = Rest()
+FLIGHT = Flight()
 
 
 class CarriageReference:
@@ -107,10 +125,14 @@ class CarriageReference:
     planted_reach = {"idle": REST.reach, "walk": 0.99}
     swing_ease = {"walk": 0.02}  # a walking leg swings slowly enough to land nearly straight
     hand_swing = 0.30   # Epic's actor swings the left hand 47 cm and the right 27. The game's women stay near 30.
+    flight = FLIGHT
     balance = 0.045   # a fidget moves the body at most this far beyond the leg it rests on
 
     def __init__(self, rig) -> None:
         self.skeleton, self.index = Skeleton(rig), rig.name_to_idx
+
+    def hold_in_flight(self, pos, rot, share, fps) -> None:
+        hold_in_flight(pos, rot, self.skeleton, self.index, share, self.flight, fps)
 
     def idle(self, epic: Motion) -> Motion:
         return rest_on_right(carry(epic, self.skeleton, self.index, IDLE), self.skeleton, self.index, REST)
@@ -185,6 +207,44 @@ def rest_on_right(motion: Motion, skeleton: Skeleton, index, rest: Rest) -> Moti
     for f in range(1, n):
         rot[f] = q_near(rot[f], rot[f - 1])
     return replace(motion, pos=pos, rot=rot)
+
+
+def hold_in_flight(pos, rot, skeleton: Skeleton, index, share, flight: Flight, fps: float) -> None:
+    """Stand taller, with the arms closer and the elbows bent. `share` is how much of that each frame gets."""
+    world_pos, world_rot = skeleton.world(pos, rot)
+    raised = world_rot.copy()
+    back = world_pos[:, index["C_Chest"]] - world_pos[:, skeleton.hips]
+    lean = np.maximum(0, np.degrees(np.arctan2(back[:, 1], back[:, 2])))
+    chest, head = ((np.radians(angle) * share)[:, None] * [1.0, 0.0, 0.0]
+                   for angle in (flight.upright + flight.unfold * lean, flight.gaze + 0.3 * flight.unfold * lean))
+    for step, name in enumerate(TORSO, 1):
+        raised[:, index[name]] = q_mul(q_exp(chest * step / len(TORSO)), world_rot[:, index[name]])
+    for step, name in enumerate(NECK, 1):
+        turned = chest + (head - chest) * step / len(NECK)
+        raised[:, index[name]] = q_mul(q_exp(turned), world_rot[:, index[name]])
+    for name in (*TORSO, *NECK):
+        rot[:, index[name]] = _local(skeleton, raised, index[name], raised[:, index[name]])
+
+    world_pos, world_rot = skeleton.world(pos, rot)
+    apart = np.linalg.norm(np.subtract(*(world_pos[:, arm[3]] for arm in skeleton.arms)), axis=1)
+    share = share * ease(ramp(*flight.hands_apart, apart))
+    for out, (collar, biceps, forearm, wrist) in zip((-1, 1), skeleton.arms):
+        upper = unit(world_pos[:, forearm] - world_pos[:, biceps])
+        lower = unit(world_pos[:, wrist] - world_pos[:, forearm])
+        spread = np.degrees(np.arcsin(np.clip(out * upper[:, 0], -1, 1)))
+        beyond = np.logaddexp(0, (spread - flight.spread) / 6) * 6  # eases in over a few degrees
+        # Towards hanging in front of the body. The fixed part is longer than any arm's own share, so this never flips.
+        beside = unit(upper * [0.0, 1.0, 1.0] + [0.0, 0.35, -1.0])
+        pull = (np.radians(flight.arms_in * beyond) * share)[:, None] * unit(np.cross(upper, beside))
+        swing = q_exp(smooth(pull, FLIGHT_EASE_SEC * fps, keep_ends=True))
+        upper, lower = q_rotate(swing, upper), q_rotate(swing, lower)
+        bend = np.degrees(np.arccos(np.clip((upper * lower).sum(1), -1, 1)))
+        further = flight.elbow * ramp(0, 40, flight.fold - bend) * share
+        further = smooth(further, FLIGHT_EASE_SEC * fps, keep_ends=True)
+        fold = q_exp(np.radians(further)[:, None] * unit(np.cross(upper, lower)))
+        turned = q_mul(swing, world_rot[:, biceps])
+        rot[:, biceps] = _local(skeleton, world_rot, biceps, turned)
+        rot[:, forearm] = q_unit(q_mul(q_conj(turned), q_mul(q_mul(fold, swing), world_rot[:, forearm])))
 
 
 def _roll_helpers(skeleton: Skeleton, before, rot) -> None:

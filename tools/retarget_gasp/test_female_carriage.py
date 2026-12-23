@@ -211,6 +211,38 @@ class CarriageTransferTests(TransferChecks, unittest.TestCase):
                     world[:, forearm] - world[:, biceps] for _, biceps, forearm, _ in skeleton.arms))
                 self.assertLess(abs(left / right - 1), 0.1)
 
+    def test_a_jump_is_upright_with_folded_arms_and_calm_joints(self):
+        skeleton, index = self.gait.skeleton, self.rig.name_to_idx
+        for name, seen in (("F_Start_Stand_Lfoot", slice(20, 48)), ("F_Start_Run_Rfoot", slice(12, 44)),
+                           ("LL_Start_Lfoot", slice(12, 60)), ("Loop_Fall", slice(None))):
+            epic = self.load(f"Jump/M_Relaxed_Jump_{name}.uasset", loop=name == "Loop_Fall")
+            source, hers = self.world(epic)[0], self.world(self.gait.apply(epic))[0]
+            with self.subTest(name):
+                self.assertLess(lean(skeleton, index, hers[seen]), lean(skeleton, index, source[seen]) - 7)
+                self.assertGreater(elbows(skeleton, hers[seen]).mean(), elbows(skeleton, source[seen]).mean() + 12)
+                left, right = (hers[:, leg[1], 0] for leg in skeleton.legs)
+                self.assertGreater((right - left)[seen].min(), 0.08)
+                for _, biceps, forearm, _ in skeleton.arms:
+                    def snap(world):
+                        return np.linalg.norm(np.diff(unit(world[:, forearm] - world[:, biceps]), 2, axis=0), axis=1)
+
+                    self.assertLess((snap(hers) - snap(source)).max(), 0.05)
+
+    def test_a_landing_ends_in_the_gait_it_lands_in(self):
+        for name in ("F_Land_Stand_Light_Rfoot", "F_Land_Run_Light_Lfoot"):
+            epic = self.load(f"Jump/M_Relaxed_Jump_{name}.uasset", loop=False)
+            hers, flight = self.gait.apply(epic), self.gait.flight
+            self.gait.flight = None
+            try:
+                grounded = self.gait.apply(epic)
+            finally:
+                self.gait.flight = flight
+            down = next(i for i, frame in enumerate(epic.features) if max(frame.contact_l, frame.contact_r) >= 0.5)
+            with self.subTest(name):
+                away = np.linalg.norm(self.world(hers)[0] - self.world(grounded)[0], axis=2).max(1)
+                self.assertGreater(away[down], 0.05)
+                self.assertLess(away[down + 27:].max(), 0.005)
+
     def swings(self, clip):
         """How far each hand travels ahead and back of the shoulders, in metres."""
         world, arms = self.world(clip)[0], np.array(self.gait.skeleton.arms)
