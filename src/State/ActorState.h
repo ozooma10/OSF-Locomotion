@@ -22,6 +22,12 @@ namespace OSF::Locomotion::State
 		return (state.actorState2 & (0x3u << 11)) != 0;
 	}
 
+	// Only while the furniture holds the player, not on the way in or out.
+	[[nodiscard]] inline bool IsSettledInFurniture(const RE::ActorState& state) noexcept
+	{
+		return ((state.actorState2 >> 11) & 0x3u) == 2u;
+	}
+
 	[[nodiscard]] inline std::uint8_t WeaponState(const RE::ActorState& state) noexcept
 	{
 		return static_cast<std::uint8_t>(state.actorState2 & 0x7u);

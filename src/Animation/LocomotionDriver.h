@@ -61,6 +61,7 @@ namespace OSF::Locomotion::Animation
 		bool              isSneaking = false;
 		bool              isSprinting = false;
 		bool              isSittingOrSleeping = false;
+		bool              isSettledInFurniture = false;
 		bool              isFurnitureExit = false; // bIsFurnitureExit
 		bool              isPairedAnim = false;    // bPairedLead
 		bool              isBleedingOut = false;   // bIsBleedingOut || iState == 6

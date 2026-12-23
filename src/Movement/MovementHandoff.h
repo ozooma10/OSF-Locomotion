@@ -65,6 +65,7 @@ namespace OSF::Locomotion::Movement
 		bool                 combatSnapAlign = false;
 		bool                 freeOrbiting = false;  // Free orbit or vanity camera, detached from actor facing.
 		bool                 scannerOpen = false;
+		bool                 starfieldShowsBody = false;  // In first person, as in a pilot seat.
 		std::optional<float> worldYaw;              // Radians. Already includes any orbit rotation.
 		std::optional<float> worldPitch;            // Radians, positive looking up.
 	};

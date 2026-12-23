@@ -34,6 +34,7 @@ namespace OSF::Locomotion::Telemetry
 		std::uint8_t                                       weaponState = 0u;
 		bool                                               isSprinting = false;
 		bool                                               isSittingOrSleeping = false;
+		bool                                               isSettledInFurniture = false;
 		bool                                               osfSceneActive = false;
 		bool                                               osfBlocksLocomotion = false;
 		std::int32_t                                       gvIsFirstPerson = -1;

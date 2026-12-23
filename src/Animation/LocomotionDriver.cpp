@@ -308,6 +308,7 @@ namespace OSF::Locomotion::Animation
 	const char* LocomotionDriver::Impl::ActiveLowerOwnerName() const noexcept
 	{
 		if (mode == DriveMode::kReleasing) return "releasing";
+		if (mode == DriveMode::kHoldingFurniturePose) return "furniture_pose";
 		if (mode != DriveMode::kActive) return "vanilla";
 		switch (activeBankMode) {
 		case BankMode::kHolsteredFullBody:         return "gasp_360";
@@ -327,6 +328,7 @@ namespace OSF::Locomotion::Animation
 		if (curInteractYield.armsHeld) return "arms_vanilla";
 		if (lowerBodyOnly) return ctx.isScannerOpen ? "scanner_vanilla" : "weapon_vanilla";
 		if (mode == DriveMode::kReleasing) return "releasing";
+		if (mode == DriveMode::kHoldingFurniturePose) return "furniture_pose";
 		return (activeBankMode == BankMode::kHolsteredStrafeFullBody) ? "gasp_strafe" : "gasp_360";
 	}
 #endif
@@ -579,6 +581,7 @@ namespace OSF::Locomotion::Animation
 		m_impl->playerAudience = Audience::Universal;
 		m_impl->playerBodyBulk = 0.0f;
 		m_impl->handback.Reset();
+		m_impl->furniturePose.clear();
 	}
 
 #if OSF_LOCOMOTION_DEV_TELEMETRY
@@ -626,6 +629,7 @@ namespace OSF::Locomotion::Animation
 		Audio::FootstepKind pendingFootstep = Audio::FootstepKind::kNone;
 		{
 			std::scoped_lock l{ m_impl->lock };
+			if (m_impl->mode == DriveMode::kHoldingFurniturePose) m_impl->mode = DriveMode::kInactive;
 			status.loaded = m_impl->loaded.load(std::memory_order_relaxed);
 			status.enabled = status.loaded && State::InterOp::GameplayReady() && ctx.movement.settings && ctx.movement.settings->profile.enabled;
 			status.visualHeadingRad = ctx.headingRad;
@@ -718,6 +722,8 @@ namespace OSF::Locomotion::Animation
 				.freeArms = freeArms,
 				.drawKeyHeld = ctx.input.IsHeld(Input::Action::kDraw),
 				.isSittingOrSleeping = ctx.isSittingOrSleeping,
+				.isSettledInFurniture = ctx.isSettledInFurniture,
+				.starfieldShowsBody = camera.starfieldShowsBody,
 				.isScannerOpen = ctx.isScannerOpen,
 				.isFurnitureExit = ctx.isFurnitureExit,
 				.isPairedAnim = ctx.isPairedAnim,
@@ -756,6 +762,13 @@ namespace OSF::Locomotion::Animation
 			const BankMode targetBankMode = bankGate.targetBankMode;
 			const bool combatMode = bankGate.combatMode;
 			const bool lowerBodyOnly = bankGate.lowerBodyOnly;
+			const FurniturePose furniturePose = EvaluateFurniturePose(gateIn, bankGate);
+			if (furniturePose == FurniturePose::kForget) {
+				m_impl->furniturePose.clear();
+			} else if (furniturePose == FurniturePose::kCapture) {
+				m_impl->CaptureLivePose(localBuf);
+				m_impl->furniturePose = m_impl->livePose;
+			}
 			const DriveMode prevMode = m_impl->mode;
 			const bool prevStampedUpper = m_impl->lastStampedUpperBody;
 
@@ -1070,6 +1083,9 @@ namespace OSF::Locomotion::Animation
 					feedback.combatSmoothAllowed = false;
 				}
 				m_impl->HandleYieldAndRelease(modelNode, localBuf, ctx, clampedDt, airStep, gate, query, status);
+				if (furniturePose == FurniturePose::kHold) {
+					status.active = m_impl->HoldFurniturePose(modelNode, localBuf, ctx.externalLeaseMask);
+				}
 				status.bankMode = ToPublicBankMode(m_impl->activeBankMode);
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 				status.lowerOwner = m_impl->ActiveLowerOwnerName();

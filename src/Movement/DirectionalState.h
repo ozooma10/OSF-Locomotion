@@ -224,6 +224,8 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 	[[nodiscard]] bool IsPlayerOnGround(const RE::PlayerCharacter* player) noexcept;
 	[[nodiscard]] bool IsPlayerHolstered(const RE::PlayerCharacter* player, const Input::Snapshot& input) noexcept;
 	[[nodiscard]] bool ProbeHandScannerOpenMainThread(std::uint64_t nowNs = 0) noexcept;
+	// Whether Starfield shows and animates the third-person model itself. Only means anything in first person.
+	[[nodiscard]] bool ProbeSeatedBodyShownMainThread(RE::PlayerCharacter& player) noexcept;
 	[[nodiscard]] bool ProbeLadderClimb(const RE::PlayerCharacter& player) noexcept;
 	[[nodiscard]] bool ProbeFirstPersonSpecialStateBlocked(
 		const RE::PlayerCharacter* player,

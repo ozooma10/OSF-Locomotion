@@ -112,6 +112,7 @@ namespace OSF::Locomotion::Animation
 		kInactive = 0,
 		kActive = 1,
 		kReleasing = 2,
+		kHoldingFurniturePose = 3,  // For one update. The next one decides again.
 	};
 
 	// Actor-local foot/hips FK positions and smoothed velocities in unwarped .mmdb feature space.

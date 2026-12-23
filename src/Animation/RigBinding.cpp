@@ -547,6 +547,18 @@ namespace OSF::Locomotion::Animation
 		return true;
 	}
 
+	bool LocomotionDriver::Impl::HoldFurniturePose(const RE::BGSModelNode* model, float* localBuf, std::uint32_t leaseMask) noexcept
+	{
+		if (furniturePose.empty()) return false;
+		displayedPose = furniturePose;
+		heldWeapon.reset();
+		lastStampedUpperBody = !YieldsUpperBody(leaseMask);
+		lastStampedHeadNeck = (leaseMask & kOSFLease_YieldHeadNeck) == 0u;
+		if (!StampDisplayedPose(model, localBuf, lastStampedUpperBody, lastStampedHeadNeck)) return false;
+		mode = DriveMode::kHoldingFurniturePose;
+		return true;
+	}
+
 	void LocomotionDriver::Impl::ApplyAdditiveAerialOverlayToLiveRig(
 		const RE::BGSModelNode*     model,
 		float*                      localBuf,

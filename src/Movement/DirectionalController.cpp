@@ -105,9 +105,12 @@ namespace OSF::Locomotion::Movement
 		const bool inFirstPerson = cam && cam->IsInFirstPerson();
 		const bool inPCTransition = cam && cam->QCameraEquals(RE::CameraState::kPCTransition);
 		const bool paused = (RE::Main::GetSingleton() && RE::Main::GetSingleton()->isGameMenuPaused);
+		auto* const player = RE::PlayerCharacter::GetSingleton();
+		const bool starfieldShowsBody = inFirstPerson && player && ProbeSeatedBodyShownMainThread(*player);
 		bool lowered360 = false;
 		rt.movement.Update([&](SteeringState&, CameraState& camera) {
 			camera.scannerOpen = scannerOpen;
+			camera.starfieldShowsBody = starfieldShowsBody;
 			lowered360 = camera.loweredWeapon360;
 		});
 		if (!inThirdPerson) {
@@ -132,7 +135,6 @@ namespace OSF::Locomotion::Movement
 				loweredFeatureEnabled = canDriveFP && settings && settings->profile.enableLoweredWeapon360;
 			}
 
-			auto* player = RE::PlayerCharacter::GetSingleton();
 			auto& bus = API::CharacterBus::GetSingleton();
 			if (player && !paused && rt.extDrive3DActive.load(std::memory_order_acquire)) {
 				const auto liveDrive = bus.QueryActiveMovementDrive();
@@ -216,7 +218,6 @@ namespace OSF::Locomotion::Movement
 			return;
 		}
 
-		auto* player = RE::PlayerCharacter::GetSingleton();
 		if (!player) {
 			return;
 		}

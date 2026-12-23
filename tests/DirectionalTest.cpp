@@ -2857,7 +2857,42 @@ namespace
 			in.isScannerOpen = false;
 		}
 		in.isSittingOrSleeping = true;
-		Check(EvaluateBankGate(in).targetBankMode == BankMode::kNone, "Sitting ends the first-person pose, which only stands");
+		Check(EvaluateBankGate(in).targetBankMode == BankMode::kNone, "No clip plays while the player sits");
+	}
+
+	void TestFurniturePose()
+	{
+		using namespace OSF::Locomotion::Animation;
+		using In = LocomotionGateInput;
+		const auto thirdPerson = [](auto change) {
+			In in{ .driverEnabled = true, .enableMotionMatching = true, .isSittingOrSleeping = true, .isSettledInFurniture = true,
+				.externalLeaseMask = kOSFLease_FirstPersonPose };
+			change(in);
+			return EvaluateFurniturePose(in, EvaluateBankGate(in));
+		};
+		const auto firstPerson = [&](auto change) {
+			return thirdPerson([&](In& in) {
+				in.isFirstPerson = in.firstPersonPose = true;
+				change(in);
+			});
+		};
+		const auto asIs = [](In&) {};
+		Check(thirdPerson(asIs) == FurniturePose::kCapture, "Sitting in third person records the pose, whichever camera shows it");
+		Check(firstPerson(asIs) == FurniturePose::kHold, "First person holds the pose the player sat in");
+		Check(firstPerson([](In& in) { in.starfieldShowsBody = true; }) == FurniturePose::kKeep,
+			"Starfield animates the body in a pilot seat");
+		Check(thirdPerson([](In& in) { in.externalLeaseMask = 0u; }) == FurniturePose::kKeep, "Nothing is recorded without the pose lease");
+		Check(thirdPerson([](In& in) { in.isFirstPerson = true; }) == FurniturePose::kKeep,
+			"A model that Starfield no longer animates is not recorded");
+		for (const auto& view : { +[](In& in) { in.isFirstPerson = in.firstPersonPose = true; }, +[](In&) {} }) {
+			Check(thirdPerson([&](In& in) { view(in); in.isSettledInFurniture = false; }) == FurniturePose::kForget,
+				"Getting up drops the pose");
+			Check(thirdPerson([&](In& in) { view(in); in.osfBlocksLocomotion = true; }) == FurniturePose::kKeep &&
+			      thirdPerson([&](In& in) { view(in); in.fullBodyActionHeld = true; }) == FurniturePose::kKeep &&
+			      thirdPerson([&](In& in) { view(in); in.externalLeaseMask |= kOSFLease_YieldFullBodyPose; }) == FurniturePose::kKeep &&
+			      thirdPerson([&](In& in) { view(in); in.enableMotionMatching = false; }) == FurniturePose::kKeep,
+				"Scenes, full-body actions and other plugins pose a seated player themselves");
+		}
 	}
 
 	void TestFirstPersonInteractions()
@@ -3516,6 +3551,7 @@ int main()
 {
 	TestWrapParity();
 	TestFirstPersonPose();
+	TestFurniturePose();
 	TestFirstPersonInteractions();
 	TestFacingBlockers();
 	TestBlockedRunWatch();

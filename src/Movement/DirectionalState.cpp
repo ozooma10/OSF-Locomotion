@@ -605,6 +605,15 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 		return open;
 	}
 
+	bool ProbeSeatedBodyShownMainThread(RE::PlayerCharacter& player) noexcept
+	{
+		// A pilot seat hides the first-person model instead. See OSF RE gameplay.first_person_seat.
+		constexpr std::uint64_t kAppCulled = 1u;
+		if (!State::IsSittingOrSleeping(player)) return false;
+		const auto firstPersonModel = player.Get3D(true);
+		return firstPersonModel && (firstPersonModel->flags & kAppCulled) != 0u;
+	}
+
 	bool ProbeLadderClimb(const RE::PlayerCharacter& player) noexcept
 	{
 		const auto& position = player.data.location;
@@ -732,7 +741,8 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 		rt.movement.Update([&](SteeringState& steering, CameraState& camera) {
 			rt.movement.StopSmoothing();
 			steering = { .speedScale = steering.speedScale };
-			camera = { .directionalEnabled = camera.directionalEnabled, .scannerOpen = camera.scannerOpen };
+			camera = { .directionalEnabled = camera.directionalEnabled, .scannerOpen = camera.scannerOpen,
+				.starfieldShowsBody = camera.starfieldShowsBody };
 		});
 
 		rt.animation.EndSteering();

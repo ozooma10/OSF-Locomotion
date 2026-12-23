@@ -88,6 +88,8 @@ namespace OSF::Locomotion::Animation
 
 		// Interaction, scene, and Character Bus leases
 		bool          isSittingOrSleeping = false;
+		bool          isSettledInFurniture = false;  // Neither on the way in nor on the way out.
+		bool          starfieldShowsBody = false;    // In first person, as in a pilot seat.
 		bool          isScannerOpen = false;
 		bool          isFurnitureExit = false;
 		bool          isPairedAnim = false;
@@ -216,6 +218,25 @@ namespace OSF::Locomotion::Animation
 		out.combatMode = IsStrafeBankMode(out.targetBankMode);
 		out.lowerBodyOnly = IsLowerBodyOnlyBankMode(out.targetBankMode);
 		return out;
+	}
+
+	// Starfield stops animating the player model in first person. There are no clips for furniture, so the last pose
+	// that Starfield gave the player there stands in for them.
+	enum class FurniturePose : std::uint8_t
+	{
+		kForget,
+		kKeep,
+		kCapture,
+		kHold,
+	};
+
+	[[nodiscard]] inline FurniturePose EvaluateFurniturePose(const LocomotionGateInput& in, const BankGateDecision& bank) noexcept
+	{
+		if (!in.isSettledInFurniture) return FurniturePose::kForget;
+		const bool wanted = in.driverEnabled && in.enableMotionMatching && (in.externalLeaseMask & kOSFLease_FirstPersonPose) != 0u;
+		if (!wanted || in.fullBodyActionHeld || in.osfBlocksLocomotion || bank.leaseYieldFullBody) return FurniturePose::kKeep;
+		if (in.firstPersonPose) return in.starfieldShowsBody ? FurniturePose::kKeep : FurniturePose::kHold;
+		return in.isFirstPerson ? FurniturePose::kKeep : FurniturePose::kCapture;
 	}
 
 	[[nodiscard]] inline bool EvaluateWallProbeAllowed(

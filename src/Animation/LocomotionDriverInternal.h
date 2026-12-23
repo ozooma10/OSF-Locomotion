@@ -216,6 +216,7 @@ namespace OSF::Locomotion::Animation
 		std::unordered_map<std::string, std::uint16_t> ozzJointByLower;
 
 		std::vector<Matching::InertialPoseJoint> livePose;
+		std::vector<Matching::InertialPoseJoint> furniturePose;  // Empty until the player has sat in third person.
 
 		WallResponse                   wall;
 		JumpHandoff                    jumpHandoff;
@@ -328,6 +329,7 @@ namespace OSF::Locomotion::Animation
 		bool StampDisplayedPose(const RE::BGSModelNode* model, float* localBuf,
 			bool stampUpperBody, bool stampHeadNeck,
 			const OSFLocomotionBlackboardV1* replay = nullptr) const noexcept;
+		[[nodiscard]] bool HoldFurniturePose(const RE::BGSModelNode* model, float* localBuf, std::uint32_t leaseMask) noexcept;
 		void ApplyAdditiveAerialOverlayToLiveRig(
 			const RE::BGSModelNode*     model,
 			float*                      localBuf,
