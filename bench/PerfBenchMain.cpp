@@ -22,6 +22,7 @@ namespace
 		bytes += db.frameLocalIndex.size() * sizeof(std::uint16_t);
 		bytes += db.frameRemainingYawCcw.size() * sizeof(float);
 		bytes += db.frameRemainingStopDistM.size() * sizeof(float);
+		bytes += db.frameRootVelXY.size() * sizeof(db.frameRootVelXY[0]);
 		return bytes;
 	}
 

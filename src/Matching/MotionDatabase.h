@@ -18,7 +18,8 @@ namespace OSF::Locomotion::Matching
 {
 	inline constexpr char          kMmdbMagic[4] = { 'M', 'M', 'D', 'B' };
 	inline constexpr std::uint32_t kMmdbVersion = 1;
-	inline constexpr std::uint32_t kMmdbTrajSamples = 5;  // (-0.2, +0.2, +0.4, +0.6, +1.0)s
+	inline constexpr std::uint32_t kMmdbTrajSamples = 5;
+	inline constexpr float         kTrajOffsetsSec[kMmdbTrajSamples] = { -0.2f, 0.2f, 0.4f, 0.6f, 1.0f };
 
 	struct MmdbHeader
 	{
@@ -478,6 +479,8 @@ namespace OSF::Locomotion::Matching
 		// Precomputed O(1) suffix integral of remaining authored root travel distance (m) from frame f
 		// to stopZeroSpeedFrame for every Stop clip (monotonically non-increasing to 0.0 m; 0.0 elsewhere).
 		std::vector<float>         frameRemainingStopDistM;
+		// Authored root velocity in the root's own frame (m/s, +X right, +Y forward). Zero for loops.
+		std::vector<std::array<float, 2>> frameRootVelXY;
 		// 3-tier 4-wide SIMD AoSoA feature blocks (indexed by clip.soaBlockStart + (localFrame >> 2)).
 		std::vector<SoaTrajBlock4> soaTrajBlocks;
 		std::vector<SoaDirBlock4>  soaDirBlocks;
@@ -799,6 +802,7 @@ namespace OSF::Locomotion::Matching
 			frameRemainingYawCcw.clear();
 			standingTurns.fill(-1);
 			frameRemainingStopDistM.clear();
+			frameRootVelXY.clear();
 			soaTrajBlocks.clear();
 			soaDirBlocks.clear();
 			soaPoseBlocks.clear();
@@ -883,6 +887,46 @@ namespace OSF::Locomotion::Matching
 			return true;
 		}
 
+		// Each frame records where the root was a moment earlier. Stepping through those
+		// samples recovers the authored path, which rootSpeedXY alone cannot give.
+		void BuildRootVelocity(const ClipEntry& clip)
+		{
+			const float back = -kTrajOffsetsSec[0] * clip.fps;
+			if (clip.isLoop || clip.frameCount < 2u || back < 1.0f) return;
+
+			struct Root { float x = 0.0f, y = 0.0f, yaw = 0.0f; };
+			std::vector<Root> path(clip.frameCount);
+			const auto* const pose = frames.data() + clip.startFrameIndex;
+			const auto earlierYaw = [&](std::uint32_t f) { return std::atan2(-pose[f].trajDirXY[0][0], pose[f].trajDirXY[0][1]); };
+			for (std::uint32_t f = 1; f < clip.frameCount; ++f) {
+				Root from;
+				if (const float at = static_cast<float>(f) - back; at < 0.0f) {
+					// Before the first frame the baker extends the opening velocity.
+					const float share = -at / back;
+					from = { pose[0].trajPosXY[0][0] * share, pose[0].trajPosXY[0][1] * share, earlierYaw(0) * share };
+				} else {
+					const auto i = static_cast<std::uint32_t>(at);
+					const auto& a = path[i];
+					const auto& b = path[std::min(i + 1u, f - 1u)];
+					const float t = at - static_cast<float>(i);
+					from = { std::lerp(a.x, b.x, t), std::lerp(a.y, b.y, t), std::lerp(a.yaw, b.yaw, t) };
+				}
+				const float yaw = from.yaw - earlierYaw(f);
+				const float c = std::cos(yaw), s = std::sin(yaw);
+				const auto& rel = pose[f].trajPosXY[0];
+				path[f] = { from.x - (c * rel[0] - s * rel[1]), from.y - (s * rel[0] + c * rel[1]), yaw };
+			}
+			for (std::uint32_t f = 0; f < clip.frameCount; ++f) {
+				const std::uint32_t before = f ? f - 1u : 0u;
+				const std::uint32_t after = std::min(f + 1u, clip.frameCount - 1u);
+				const float perSec = clip.fps / static_cast<float>(after - before);
+				const float dx = (path[after].x - path[before].x) * perSec;
+				const float dy = (path[after].y - path[before].y) * perSec;
+				const float c = std::cos(path[f].yaw), s = std::sin(path[f].yaw);
+				frameRootVelXY[clip.startFrameIndex + f] = { c * dx + s * dy, c * dy - s * dx };
+			}
+		}
+
 		// Once per freshly assembled table. Recompute all frame-dependent values
 		// before publishing indices to the matcher and direct clip selectors.
 		void BuildFrameMetadata()
@@ -891,6 +935,7 @@ namespace OSF::Locomotion::Matching
 			frameLocalIndex.assign(frames.size(), 0);
 			frameRemainingYawCcw.assign(frames.size(), 0.0f);
 			frameRemainingStopDistM.assign(frames.size(), 0.0f);
+			frameRootVelXY.assign(frames.size(), {});
 			standingTurns.fill(-1);
 			hasMicroStepClips = false;
 			hasDirectionalStops = false;
@@ -898,6 +943,7 @@ namespace OSF::Locomotion::Matching
 			for (std::size_t c = 0; c < clips.size(); ++c) {
 				auto& e = clips[c];
 				if (e.stopStyle != StopStyle::kForward) hasDirectionalStops = true;
+				BuildRootVelocity(e);
 
 				// Precompute braking apex frame (central plant window min rootSpeedXY) for O(1) lookup.
 				if (e.frameCount >= 4u) {

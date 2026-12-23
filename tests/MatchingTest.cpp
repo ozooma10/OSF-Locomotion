@@ -2523,6 +2523,37 @@ namespace
 		Check(db.hasPrecomputedMeta && db.frameRemainingYawCcw.size() == db.frames.size(),
 			"MotionDatabase precomputes apexFrame and remainingYawCcw suffix sums on load");
 
+		// Following the recovered root velocity must keep the baked speed and end up where the
+		// database independently says the root will be 0.2 s later.
+		float worstSpeed = 0.0f, worstEndCm = 0.0f, straightEndCm = 0.0f;
+		for (const auto& clip : db.clips) {
+			if (clip.isLoop) continue;
+			const auto* const pose = db.frames.data() + clip.startFrameIndex;
+			const auto* const vel = db.frameRootVelXY.data() + clip.startFrameIndex;
+			const auto ahead = static_cast<std::uint32_t>(std::lround(kTrajOffsetsSec[1] * clip.fps));
+			for (std::uint32_t f = 0; f < clip.frameCount; ++f) {
+				worstSpeed = std::max(worstSpeed, std::abs(std::hypot(vel[f][0], vel[f][1]) - pose[f].rootSpeedXY));
+				if (!clip.isTurn || f == 0u || f + ahead + 1u >= clip.frameCount) continue;
+				float x = 0.0f, y = 0.0f, straightX = 0.0f, straightY = 0.0f, yaw = 0.0f;
+				for (std::uint32_t k = f; k <= f + ahead; ++k) {
+					const float step = (k == f || k == f + ahead ? 0.5f : 1.0f) / clip.fps;
+					const float c = std::cos(yaw), s = std::sin(yaw);
+					x += (c * vel[k][0] - s * vel[k][1]) * step;
+					y += (s * vel[k][0] + c * vel[k][1]) * step;
+					straightX -= s * pose[k].rootSpeedXY * step;
+					straightY += c * pose[k].rootSpeedXY * step;
+					yaw += 0.5f * (pose[k].rootYawRate + pose[k + 1u].rootYawRate) / clip.fps;
+				}
+				const auto& end = pose[f].trajPosXY[1];
+				worstEndCm = std::max(worstEndCm, std::hypot(x - end[0], y - end[1]) * 100.0f);
+				straightEndCm = std::max(straightEndCm, std::hypot(straightX - end[0], straightY - end[1]) * 100.0f);
+			}
+		}
+		std::printf("  Recovered root path: speed error %.6f m/s, worst miss after 0.2 s in turns %.2f cm (speed along facing: %.1f cm)\n",
+			worstSpeed, worstEndCm, straightEndCm);
+		Check(worstSpeed < 1e-3f, "Recovered root velocity keeps the baked speed on every clip");
+		Check(straightEndCm > 20.0f && worstEndCm < 3.0f, "Recovered root velocity follows the authored path through turns");
+
 		// 1. Verify O(1) precomputed ApexFrame & RemainingYawCcw match brute-force loop to < 1e-4 rad.
 		MotionDatabase bruteDb = db;
 		bruteDb.hasPrecomputedMeta = false;
