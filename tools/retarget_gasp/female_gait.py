@@ -10,6 +10,7 @@ that out of commits. female_carriage.py has a reference that uses none.
 """
 from __future__ import annotations
 
+import re
 import struct
 from dataclasses import dataclass
 from typing import Callable, List, Optional, Sequence, Tuple
@@ -450,7 +451,12 @@ class Gait:
         # Movement is only comparable while the footwork is. Posture always is.
         self.trust = float(1 - ramp(0.1, 0.3, error))
 
-        rot = low_pass(q_log(q_mul(q_conj(self.epic.rot), hers.rot)), harmonics)
+        def change(rot):
+            return low_pass(q_log(q_mul(q_conj(self.epic.rot), rot)), harmonics)
+
+        rot = change(hers.rot)
+        hand_swing = reference.hand_swing if (pace, direction) == ("walk", "F") else np.inf
+        calm_arms = change(steady_arms(hers.rot, skeleton, hand_swing)) - rot
         centre = [np.append(0.5 * sum(self._planted(s.feet[:, i, :2], i) for i in (0, 1)), 0) for s in (self.epic, hers)]
         com = low_pass((hers.com - centre[1]) - (self.epic.com - centre[0]), min(harmonics, 4))
         across = np.array([-self.epic.direction[1], self.epic.direction[0]])
@@ -464,6 +470,7 @@ class Gait:
             knee_yaw=wrap(_knee_yaw(hers.knees) - _knee_yaw(self.epic.knees)).mean(0))
         self.rot = self.trust * (rot - rot.mean(0))
         self.com = self.trust * (com - com.mean(0))
+        self.calm_arms = self.trust * (calm_arms - calm_arms.mean(0))
         reach = (self.epic.feet[:, 0, :2] - self.epic.feet[:, 1, :2]) @ self.epic.direction
         self.planted_reach = reference.planted_reach.get(pace, MAX_PLANTED_REACH)
         self.swing_ease = reference.swing_ease.get(pace, SWING_EASE)
@@ -497,7 +504,7 @@ class Gait:
             com=k * own.com / [limit, limit, 1] + (1 - k) * forward.posture.com * [0, 0, 1],
             feet=k * own.feet, foot_yaw=k * np.clip(own.foot_yaw, -0.2, 0.2),
             knee_yaw=k * np.clip(own.knee_yaw, -0.35, 0.35))
-        self.rot, self.com = k * self.rot, k * self.com
+        self.rot, self.com, self.calm_arms = k * self.rot, k * self.com, k * self.calm_arms
         return self
 
 
@@ -694,6 +701,20 @@ def _solve_leg(skeleton, world_pos, world_rot, rot, foot, ankle, foot_rot, knee,
     rot[:, end] = q_unit(q_mul(q_conj(new_calf), foot_rot))
 
 
+def steady_arms(rot, skeleton: Skeleton, limit: float):
+    """Calm each arm whose hand swings further ahead and back than `limit`, in metres. `rot` covers whole strides."""
+    rot, bind_pos = rot.copy(), np.repeat(skeleton.bind_pos[None], len(rot), 0)
+    for _ in range(4 if np.isfinite(limit) else 0):  # the shoulders carry part of the swing, so one pass falls short
+        world_pos = skeleton.world(bind_pos, rot)[0]
+        shoulders = world_pos[:, [arm[1] for arm in skeleton.arms], 1].mean(1)
+        for _, biceps, forearm, wrist in skeleton.arms:
+            share = min(1.0, limit / np.ptp(world_pos[:, wrist, 1] - shoulders))
+            for bone in (biceps, forearm):
+                middle = q_mean(rot[:, bone])
+                rot[:, bone] = q_unit(q_mul(middle, q_exp(share * q_log(q_mul(q_conj(middle), rot[:, bone])))))
+    return rot
+
+
 class GameReference:
     """Her loops as Starfield plays them."""
     calm = 0.65       # share of the variation between Epic's strides that is taken out
@@ -702,6 +723,7 @@ class GameReference:
     max_pin = 0.03    # m, largest correction that keeps a planted foot still
     planted_reach = {}  # straightest planted leg by pace, or "idle". MAX_PLANTED_REACH where nothing is set.
     swing_ease = {}     # by pace, SWING_EASE where nothing is set
+    hand_swing = np.inf  # m, how far a hand may swing ahead and back while walking forward
     balance = np.inf  # m, how far a fidget may move the body past where the idle holds it. Finite if one leg rests it.
 
     def __init__(self, archive: Ba2Archive, skeleton: Skeleton) -> None:
@@ -744,7 +766,7 @@ class FemaleGait:
         self.skeleton = Skeleton(rig)
         self.calm, self.rest_sway = reference.calm, reference.rest_sway
         self.crouches, self.max_pin = reference.crouches, reference.max_pin
-        self.balance = reference.balance
+        self.balance, self.hand_swing = reference.balance, reference.hand_swing
         self.rest_reach = reference.planted_reach.get("idle", MAX_PLANTED_REACH)
         resting = reference.idle(self._motion(load_clip("Idle/M_Relaxed_Stand_Idle_Loop.uasset")))
         self.styles = {style: self._learn(style, reference, resting, load_clip) for style in ("Relaxed", "Neutral")}
@@ -782,7 +804,8 @@ class FemaleGait:
         crouches = "_Crouch" in clip.name
         if clip.is_loop:
             n = motion.frames - 1
-            pos, rot = self._transfer(_repeated(motion), style, crouches)
+            hand_swing = self.hand_swing if re.search("_Walk_.*_F", clip.name) else np.inf
+            pos, rot = self._transfer(_repeated(motion), style, crouches, hand_swing)
             pos, rot = pos[n:2 * n + 1], rot[n:2 * n + 1]
             pos[-1], rot[-1] = pos[0], rot[0]
         else:
@@ -793,7 +816,8 @@ class FemaleGait:
                                for poses in (pos, rot, self.skeleton.world(pos, rot)[0]))
         return rebuild_clip(clip, self.rig, pos, rot, world_pos)
 
-    def _transfer(self, motion: Motion, style: Style, crouches: bool):
+    def _transfer(self, motion: Motion, style: Style, crouches: bool, hand_swing: Optional[float] = None):
+        """`hand_swing` limits the arms of a loop. Any other clip has no whole stride to measure and follows its loop."""
         skeleton, fps, n = self.skeleton, motion.fps, motion.frames
         pos, rot = motion.pos.copy(), motion.rot.copy()
         feet = skeleton.ankles(pos, rot)
@@ -843,6 +867,8 @@ class FemaleGait:
 
         calmed = q_mul(rot, q_exp(calm[..., None] * q_log(q_mul(q_conj(rot), loop))))
         change = blend.posture("rot") + fit[..., None] * follow(lambda gait: gait.rot, amount)
+        if hand_swing is None:
+            change += fit[..., None] * follow(lambda gait: gait.calm_arms, amount)
         rot[:, skeleton.styled] = q_unit(q_mul(calmed, q_exp(change)))[:, skeleton.styled]
         idle_wander = _small(pos[:, skeleton.com, :1] - style.rest[:1], 0.05) * [1, 0, 0]
         pos[:, skeleton.com] -= scale((1 - self.rest_sway) * blend.resting, idle_wander)
@@ -853,6 +879,8 @@ class FemaleGait:
 
         offsets = blend.posture("feet") - scale(steady, _small(foot_wander, 0.06))
         ankles, foot_rot = self._place_feet(motion, contact, offsets, blend.posture("foot_yaw"), feet, foot_rot)
+        if hand_swing is not None:
+            rot = steady_arms(rot, skeleton, hand_swing)
         self._clear_hips(pos, rot, world_pos, fps)
         straighter = (blend.resting * (self.rest_reach - MAX_PLANTED_REACH)
                       + moving * (blend.value("planted_reach") - MAX_PLANTED_REACH))

@@ -1,4 +1,4 @@
-"""A female walk and run that keep Epic's hips, torso turn, arm swing and footfalls, and an idle that rests on one leg.
+"""A female walk and run that keep Epic's hips, torso turn and footfalls, and an idle that rests on one leg.
 
 The game's male and female skeletons share every leg, hip and spine bone, so nothing here corrects proportions.
 What reads as female is a steady head and shoulders over hips that move. Epic's walk already drops the hips and
@@ -98,6 +98,7 @@ class CarriageReference:
     max_pin = 0.0     # her steps are Epic's
     planted_reach = {"idle": REST.reach, "walk": 0.99}
     swing_ease = {"walk": 0.02}  # a walking leg swings slowly enough to land nearly straight
+    hand_swing = 0.30   # Epic's actor swings the left hand 47 cm and the right 27. The game's women stay near 30.
     balance = 0.045   # a fidget moves the body at most this far beyond the leg it rests on
 
     def __init__(self, rig) -> None:

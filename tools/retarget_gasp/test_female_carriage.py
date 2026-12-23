@@ -184,6 +184,38 @@ class CarriageTransferTests(TransferChecks, unittest.TestCase):
         self.assertLess(np.mean(landing), 22)
         self.assertLess(np.mean(loaded), 20)
 
+    def swings(self, clip):
+        """How far each hand travels ahead and back of the shoulders, in metres."""
+        world, arms = self.world(clip)[0], np.array(self.gait.skeleton.arms)
+        return np.ptp(world[:, arms[:, 3], 1] - world[:, arms[:, 1], 1].mean(1, keepdims=True), axis=0)
+
+    def test_hands_swing_evenly_in_every_forward_walk(self):
+        """Epic's left hand swings up to twice as far as the right. One that swings little keeps what it has."""
+        limit = 0.30
+        for name in ("Relaxed_Walk_Loop_F", "Relaxed_Walk_Slope_up_Loop_F", "Relaxed_Walk_Slope_down_Loop_F",
+                     "Neutral_Walk_Arc_F_Wide_L", "Neutral_Walk_Arc_F_Small_R"):
+            clip = self.load(f"Walk/M_{name}.uasset")
+            epic, hers = self.swings(clip), self.swings(self.gait.apply(clip))
+            with self.subTest(name):
+                self.assertLess(hers.max(), limit + 0.04)  # a chest that turns more adds to it
+                self.assertGreater((hers / np.minimum(epic, limit)).min(), 0.9)
+
+    def test_strafes_keep_their_arms(self):
+        """Calming those as well makes the hands of a short sidestep move more, not less."""
+        clip = self.load("Walk/M_Relaxed_Walk_Loop_B.uasset")
+        np.testing.assert_allclose(self.swings(self.gait.apply(clip)), self.swings(clip), atol=0.02)
+
+    def test_starts_and_stops_meet_the_calmer_arms(self):
+        epic, hers = (self.world(clips["M_Relaxed_Walk_Loop_F"])[0] for clips in (self.epic, self.hers))
+        wrists = [arm[3] for arm in self.gait.skeleton.arms]
+        for name, end in (("Start_F_Lfoot", -1), ("Start_F_Rfoot", -1), ("Stop_F_Lfoot", 0), ("Stop_F_Rfoot", 0)):
+            clip = self.load(f"Walk/M_Relaxed_Walk_{name}.uasset", False)
+            gaps = np.linalg.norm(epic - self.world(clip)[0][end], axis=2).max(1)
+            with self.subTest(name):
+                self.assertLess(gaps.min(), 0.01)
+                new = self.world(self.gait.apply(clip))[0][end]
+                self.assertLess(np.linalg.norm((hers[gaps.argmin()] - new)[wrists], axis=1).max(), 0.025)
+
     def test_the_body_stays_over_the_feet_while_she_stands(self):
         """The largest fidget sways as far as a foot. A left turn lifts the leg she rests on. Limits are in metres."""
         ankles = [leg[2] for leg in self.gait.skeleton.legs]
