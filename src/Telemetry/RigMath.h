@@ -122,11 +122,6 @@ namespace OSF::Locomotion::RigMath
 		const Vec3 u = Normalize(inputU);
 		const Vec3 v = Normalize(inputV);
 		const float d = std::clamp(Dot(u, v), -1.0f, 1.0f);
-		if (d > 0.999995f) {
-			out[0] = out[1] = out[2] = 0.0f;
-			out[3] = 1.0f;
-			return;
-		}
 		if (d < -0.999995f) {
 			Vec3 axis = Cross({ 1.0f, 0.0f, 0.0f }, u);
 			if (Length(axis) < 1e-3f) {
