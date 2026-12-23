@@ -1,12 +1,14 @@
 """Render two matched baseline / add-on replays into an offline comparison."""
 import argparse
 import csv
-import json
 from pathlib import Path
+import sys
 
 import numpy as np
 
 from compare import STOP, read_case
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from pose_preview import write_pair
 
 JOINTS = ["c_hips", "c_spine2", "c_chest", "c_neck", "c_head"]
 JOINTS += [s + "_" + name for s in "lr" for name in ("thigh", "calf", "foot", "toe")]
@@ -41,11 +43,8 @@ def main():
     parser.add_argument("run", type=Path)
     args = parser.parse_args()
     data = tracks(args.run / "replay")
-    fragment = Path(__file__).with_name("preview.html").read_text(encoding="utf-8")
-    fragment = fragment.replace("__OSF_TRACKS__", json.dumps(data, separators=(",", ":")))
-    (args.run / "comparison.fragment.html").write_text(fragment, encoding="utf-8")
-    shell = Path(__file__).with_name("shell.html").read_text(encoding="utf-8")
-    (args.run / "comparison.html").write_text(shell.replace("<!--preview-->", fragment), encoding="utf-8")
+    write_pair(args.run, Path(__file__), data, "Sprint to stop", "Orange marks the selected leg",
+               "Recorded joints after foot placement")
 
 
 if __name__ == "__main__":

@@ -2,7 +2,7 @@
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>OSF Locomotion — Sprint stops</title>
+<title>OSF Locomotion — __TITLE__</title>
 <style>
   :root{color-scheme:dark;--background:#101922;--foreground:#e4eef3;--orange:#ffab51;--blue:#67d9e8;--line:#314252}
   body{max-width:1100px;background:var(--background);color:var(--foreground);font:16px/1.4 "Segoe UI",sans-serif;margin:3vh auto;padding:0 3vw}
@@ -18,11 +18,13 @@
   .btn-primary{color:var(--background);background:var(--blue);font-weight:600;min-width:84px}
   input{accent-color:var(--blue);width:100%;margin:8px 0;cursor:pointer}
   .form-label{display:block;font-size:14px}
+  select{display:block;margin-top:4px;font:inherit;color:inherit;background:var(--background);border:1px solid var(--line);border-radius:8px;padding:9px;max-width:100%}
+  @media(max-width:520px){button,select{min-height:44px}button{padding:6px 9px}body{margin:0 auto}}
   .tabular-nums{font-variant-numeric:tabular-nums}
   @media(prefers-color-scheme:light){:root{color-scheme:light;--background:#fafbfc;--foreground:#19324b;--line:#c4ced7;--blue:#08728f;--orange:#da6614}
     button[aria-pressed=true],button:hover{background:#dcf2f7}footer{color:#415973}}
 </style>
-<header><div><small>OSF LOCOMOTION</small><h1>Sprint to stop</h1></div><div>Offline replay · 60 Hz</div></header>
+<header><div><small>OSF LOCOMOTION</small><h1>__TITLE__</h1></div><div>Offline comparison · 60 Hz</div></header>
 <!--preview-->
-<footer><span>Orange marks the selected leg · Floor grid every 0.5 m</span><span>Recorded joints after foot placement</span></footer>
+<footer><span>__LEG__ · Floor grid every 0.5 m</span><span>__CAPTION__</span></footer>
 </html>
