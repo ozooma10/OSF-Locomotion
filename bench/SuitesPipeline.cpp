@@ -553,7 +553,6 @@ namespace OSF::Locomotion::Bench
 				aIn.velX = m_sel.trajectory.SmoothedVelX();
 				aIn.velY = m_sel.trajectory.SmoothedVelY();
 				aIn.velZ = airStep.verticalVelMps;
-				aIn.gravityScaleG = in.gravityG;
 				aIn.combatLowerOnly = m_combatMode;
 				aIn.wearingSpacesuit = in.spacesuit;
 				const auto aOut = m_aerialDyn.Update(aIn);

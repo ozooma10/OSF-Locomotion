@@ -416,7 +416,6 @@ namespace OSF::Locomotion::Bench
 		abdIn.velX = 1.8f;
 		abdIn.velY = 4.2f;
 		abdIn.velZ = -5.5f;
-		abdIn.gravityScaleG = 0.38f;
 		abdIn.wearingSpacesuit = true;
 
 		for (int i = 0; i < 20; ++i) (void)abd.Update(abdIn);
