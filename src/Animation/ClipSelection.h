@@ -13,6 +13,7 @@
 #include "Animation/LocomotionBank.h"
 #include "Animation/LocomotionGate.h"
 #include "Animation/PoseWarping.h"
+#include "Animation/VanillaIdle.h"
 #include "Config/LocomotionConfig.h"
 #include "Matching/IdleBreakScheduler.h"
 #include "Matching/Inertializer.h"
@@ -198,6 +199,9 @@ namespace OSF::Locomotion::Animation
 		// Read only when entering from vanilla (DriveMode::kInactive).
 		const std::vector<Matching::InertialPoseJoint>* entryPose = nullptr;
 		std::optional<float>           entryBlendSec;
+		// Stand idle with the torso and arms of vanillaPose, the pose Starfield animated this frame.
+		bool                                            vanillaIdle = false;
+		const std::vector<Matching::InertialPoseJoint>* vanillaPose = nullptr;
 		// Joints that keep pose history for dead blending.
 		std::span<const std::uint16_t> recordJoints;
 	};
@@ -211,6 +215,7 @@ namespace OSF::Locomotion::Animation
 		float                              contactR = 0.0f;
 		float                              enableWarping = 0.0f;
 		float                              disableAdditiveLeans = 0.0f;
+		float                              vanillaIdle = 0.0f;  // How much of the pose is Starfield's standing idle.
 		float                              offsetRootCw = 0.0f;
 		TurnTravel                         turnTravel{};
 		float                              postVisualHeading = 0.0f;
@@ -278,6 +283,7 @@ namespace OSF::Locomotion::Animation
 		OffsetRootBoneController      offsetRoot;
 		FootLockController            footLock;
 		FootPoseHistory               poseHistory{};
+		VanillaIdle                   vanillaIdle;
 
 		std::int32_t  currentClip = -1;
 		float         localTimeSec = 0.0f;

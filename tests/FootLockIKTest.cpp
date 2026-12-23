@@ -290,6 +290,24 @@ namespace
 		}
 
 		const BodyPosition far{ .shoulderHeight = 12, .shoulderForward = -10, .chestTilt = 10, .headTilt = -10 };
+		{
+			BodyPositionController ctrl;
+			ctrl.Bind(rest, torso, arms);
+			auto pose = base;
+			ctrl.UpdateAndApply(pose, far, 1.f / 60, false, .5f);
+			const float half = size(turned(before.chest, measure(pose).chest));
+			Check(std::abs(half - .5f * size(turned(before.chest, measure(settled(far, base)).chest))) < .1f, "The offsets fade in proportion");
+			pose = base;
+			ctrl.UpdateAndApply(pose, far, 1.f / 60, false, 0.f);
+			Check(size(turned(before.chest, measure(pose).chest)) < .05f && size(turned(before.head, measure(pose).head)) < .05f &&
+				size(measure(pose).arm[0].pos - before.arm[0].pos) < .0005f, "Starfield's idle shows without the offsets");
+			for (const bool suit : { false, true }) {
+				ArmClearanceController clearance;
+				pose = base;
+				clearance.UpdateAndApply(pose, arms, suit, 1.f / 60, { .strength = 0.f, .userAbductDeg = 6.f, .bodyBulk = 1.f });
+				Check(std::ranges::equal(pose, base, same), "Starfield's idle keeps its own arm spread");
+			}
+		}
 		const auto yielded = settled(far, base, true);
 		Check(std::ranges::all_of(torso.head, [&](int idx) { return same(yielded[idx], base[idx]); }),
 			"Another mod's head pose is left alone");

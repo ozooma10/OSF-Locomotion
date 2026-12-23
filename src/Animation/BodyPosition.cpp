@@ -92,7 +92,7 @@ namespace OSF::Locomotion::Animation
 	}
 
 	void BodyPositionController::UpdateAndApply(
-		Pose& ioPose, const Config::BodyPosition& target, float deltaTime, bool yieldHeadNeck) noexcept
+		Pose& ioPose, const Config::BodyPosition& target, float deltaTime, bool yieldHeadNeck, float strength) noexcept
 	{
 		const float dt = std::clamp(deltaTime, 0.f, 0.1f);
 		if (!m_initialized) {
@@ -107,10 +107,10 @@ namespace OSF::Locomotion::Animation
 				if (std::abs(goal - value) < 1e-2f) value = goal;
 			}
 		}
-		float influence = 1.f;
+		float influence = strength;
 		if (m_entryElapsed < m_entryDuration) {
 			m_entryElapsed += dt;
-			influence = Math::QuinticSmoothstep(std::min(m_entryElapsed / m_entryDuration, 1.f));
+			influence *= Math::QuinticSmoothstep(std::min(m_entryElapsed / m_entryDuration, 1.f));
 		}
 		if (!m_bound || m_current == Config::BodyPosition{}) return;
 

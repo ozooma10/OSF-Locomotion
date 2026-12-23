@@ -27,7 +27,7 @@ namespace OSF::Locomotion::Animation
 		void BeginEntry(float blendSec) noexcept;
 
 		void UpdateAndApply(std::vector<Matching::InertialPoseJoint>& ioPose,
-			const Config::BodyPosition& target, float deltaTime, bool yieldHeadNeck) noexcept;
+			const Config::BodyPosition& target, float deltaTime, bool yieldHeadNeck, float strength = 1.f) noexcept;
 
 	private:
 		UpperBodyChainIndices    m_torso{};

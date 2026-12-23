@@ -43,6 +43,14 @@ namespace OSF::Locomotion::Animation
 			SwitchReason reason = SwitchReason::kNone;  // Why this frame must switch, if it must.
 		};
 
+		// Packs that replace the standing idle keep their own.
+		[[nodiscard]] bool StandsLikeVanilla(const ResolvedBank& bank, std::int32_t clipIndex) noexcept
+		{
+			const auto* clip = bank.Database().FindPlayableClip(clipIndex);
+			return clip && clip->gait == Matching::ClipGait::kIdle && clip->isLoop && !clip->isCrouch &&
+				bank.IsBuiltIn(static_cast<std::size_t>(clipIndex));
+		}
+
 		void Raise(SwitchReason& reason, bool applies, SwitchReason candidate) noexcept
 		{
 			if (applies) reason = std::max(reason, candidate);
@@ -705,7 +713,10 @@ namespace OSF::Locomotion::Animation
 			if (!combatMode && !pass.lowerBodyOnly && !sig.entering && outSwitched == SwitchReason::kNone) {
 				std::int32_t breakClip = -1;
 				const bool curCrouchIdle = sig.curClipPtr && sig.curClipPtr->isCrouch;
-				if (self.idleBreak.Tick(sig.curIsIdleLoop, sig.hasMoveIntent || pass.wallBlocked, query.actualSpeedXY, pass.deltaTime, breakClip, {}, curCrouchIdle)) {
+				// The gestures start and end in our own stance.
+				const bool gestures = sig.curIsIdleLoop &&
+					!(pass.vanillaIdle && StandsLikeVanilla(bank.Motion(), self.currentClip));
+				if (self.idleBreak.Tick(gestures, sig.hasMoveIntent || pass.wallBlocked, query.actualSpeedXY, pass.deltaTime, breakClip, {}, curCrouchIdle)) {
 					const auto* nextClip = db.FindPlayableClip(breakClip);
 					if (!nextClip) return false;
 					SwitchClip(self, pass.nowSec, *nextClip, { .clipIndex = breakClip, .blendSec = 0.48f },
@@ -741,6 +752,13 @@ namespace OSF::Locomotion::Animation
 				if (effectiveSlotWeight <= 1e-4f) continue;
 				if (!SampleClipIntoSoa(self, clips, slotIdx, slot.poseIndex, slot.localTimeSec, interrupted, self.slotSoa[slotIdx])) {
 					return false;
+				}
+				if (self.vanillaIdle.Active() && pass.vanillaPose &&
+				    StandsLikeVanilla(self.ActiveBank().Motion(), slot.poseIndex)) {
+					UnpackSoaToAoS(self.slotSoa[slotIdx], clips.NumJoints(), self.targetPose);
+					self.vanillaIdle.Apply(self.targetPose, *pass.vanillaPose);
+					PackRotationsToSoa(self.targetPose, self.slotSoa[slotIdx]);
+					out.vanillaIdle += outSlots.useBlendProfile ? slot.upperWeight : slot.weight;
 				}
 				outSlots.blendLayers[outSlots.sampledCount].transform = ozz::make_span(self.slotSoa[slotIdx]);
 				if (outSlots.useBlendProfile) {
@@ -1269,6 +1287,8 @@ namespace OSF::Locomotion::Animation
 		stackInertializer.Resize(jointCount);
 
 		std::unordered_map<std::string, int> joints;
+		std::vector<std::string> lowerNames;
+		lowerNames.reserve(jointCount);
 		std::vector<std::uint8_t> blendTiers;
 		blendTiers.reserve(jointCount);
 		const auto names = clips.skeleton->joint_names();
@@ -1276,7 +1296,9 @@ namespace OSF::Locomotion::Animation
 			const auto lower = Math::ToLower(names[i]);
 			joints[lower] = i;
 			blendTiers.push_back(BlendTier(lower));
+			lowerNames.push_back(lower);
 		}
+		vanillaIdle.Bind(lowerNames);
 		BuildBlendTierFactors(blendTiers, numSoaJoints, ozzBlendTierFactor);
 
 		const auto find = [&](const char* name) {
@@ -1389,9 +1411,12 @@ namespace OSF::Locomotion::Animation
 		}
 
 		SampledSlots slotsState{};
+		self.vanillaIdle.Update(pass.vanillaIdle, sig.entering, pass.deltaTime);
 		if (!SampleActiveSlots(self, pass, db, clips, slotsState, out)) {
 			return nullptr;
 		}
+		self.vanillaIdle.Follow(out.vanillaIdle, sig.entering, pass.deltaTime);
+		out.vanillaIdle = self.vanillaIdle.Weight();
 		out.switchReason = switchReason;
 
 		GroundedYawBlend rootYaw{};

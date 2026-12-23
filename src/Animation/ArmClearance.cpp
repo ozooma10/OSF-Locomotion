@@ -50,10 +50,10 @@ namespace OSF::Locomotion::Animation
 			}
 		}
 
-		float influence = 1.0f;
+		float influence = std::clamp(cfg.strength, 0.0f, 1.0f);
 		if (m_handbackElapsed < m_handbackDuration) {
 			m_handbackElapsed += dt;
-			influence = Math::QuinticSmoothstep(std::min(m_handbackElapsed / m_handbackDuration, 1.0f));
+			influence *= Math::QuinticSmoothstep(std::min(m_handbackElapsed / m_handbackDuration, 1.0f));
 		}
 		// Keep the safety floor and splay knee tied to the outfit and body alone.
 		const float clearance = m_weight * m_suitClearanceScale;

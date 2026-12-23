@@ -164,7 +164,7 @@ namespace OSF::Locomotion::Telemetry::DiagLog
 		std::scoped_lock lock{ c.snapLock };
 		if (c.settingsLogs >= 40u) return;
 		++c.settingsLogs;
-		REX::INFO("[Diag] SettingsRefresh #{} (applied={}) -> Enabled={} MM={} 360={} Low360={} Combat={} Preset={} Speed={} ({:.2f}/{:.2f}/{:.2f}) FP={}",
+		REX::INFO("[Diag] SettingsRefresh #{} (applied={}) -> Enabled={} MM={} 360={} Low360={} Combat={} Preset={} Speed={} ({:.2f}/{:.2f}/{:.2f}) FP={} StandingIdle={}",
 			c.settingsLogs,
 			applied ? 1 : 0,
 			feel.enabled ? "ON" : "OFF",
@@ -175,7 +175,8 @@ namespace OSF::Locomotion::Telemetry::DiagLog
 			Config::FeelProfile::PresetName(feel.preset),
 			Config::FeelProfile::SpeedProfileName(feel.speedProfile),
 			feel.mover.walkSpeedMps, feel.mover.jogSpeedMps, feel.mover.sprintSpeedMps,
-			Config::FeelProfile::FirstPersonModeName(feel.firstPersonMode));
+			Config::FeelProfile::FirstPersonModeName(feel.firstPersonMode),
+			feel.standingIdle == Config::StandingIdle::kVanilla ? "Vanilla" : "OSF");
 	}
 
 	inline void RecordDriverSnapshot(const DriverSnapshot& snap) noexcept

@@ -70,12 +70,14 @@ During a stop, pivot or landing, speed and style changes take effect once the an
 | 360 movement | `DirectionalMovement` | `true` |
 | 360 with lowered weapon | `LoweredWeapon360` | `true` |
 | Motion matching | `MotionMatching` | `true` |
+| Standing idle | `StandingIdle` | `Vanilla` |
 | Combat footwork | `CombatLocomotion` | `true` |
 | Jumps and landings | `JumpAnimations` | `true` |
 | Wall bracing | `WallBracing` | `true` |
 
 - Turn off **360 movement** for camera-facing movement with the new animations.
 - Turn off **Motion matching** for vanilla animations. 360° movement keeps your speeds, style and first-person movement. Combat footwork, jumps, wall bracing and body tuning turn off with the animations, and their settings are hidden but preserved. Starfield animates at its own pace, so feet can slide at other speeds. Choose the **Vanilla** movement speed for the closest fit.
+- **Standing idle** set to **Vanilla** eases your upper body into Starfield's own stance when you stop with your weapon holstered. Your legs keep the new stance. Choose **OSF** for the new idle and its gestures. Animation sets with their own standing idle, such as the [female animations](#female-animations), keep it either way.
 - With **Wall bracing** enabled, you raise both hands when you run into a wall with your weapon holstered.
 
 ### Custom speeds
@@ -121,7 +123,7 @@ Lower **Arm spread** to bring the arms closer to the body. Setting a slider to 0
 | Slope posture | `SlopePosturePct` | 0–125% | Upper-body balance on hills and stairs |
 | Head tracking | `CameraLookPct` | 0–100% | Camera-driven head and chest turns. Looking into turns and following other mods’ targets still work. |
 
-The shoulder, chest and head sliders start at 0°, which keeps the animations' own posture. They apply to every third-person movement animation. Starfield still poses the upper body while you raise a weapon. The standard animations hold the shoulders lower than Starfield does. For a height close to Starfield's idle, try **Shoulder height** at +9°, or +12° with the female animations.
+The shoulder, chest and head sliders start at 0°, which keeps the animations' own posture. They apply to every third-person movement animation. While **Standing idle** shows Starfield's stance, these four, **Arm spread** and **Spacesuit arm clearance** fade out, so adjust them while moving. Starfield still poses the upper body while you raise a weapon. The standard animations hold the shoulders lower than Starfield does. For a height close to Starfield's idle, try **Shoulder height** at +9°, or +12° with the female animations.
 
 At 100%, both lean sliders use the selected style's default. Snappy applies 15% less lean and Weighted applies 10% more than Natural.
 

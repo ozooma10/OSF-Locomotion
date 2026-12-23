@@ -45,7 +45,7 @@ namespace
 		if (issues.tuning) REX::WARN("[Config] Ignored invalid [Tuning] values in OSF Locomotion.ini");
 		(void)Config::SettingsBridge::Install();
 		const auto feel = Config::RuntimeConfig::GetSingleton().Snapshot();
-		REX::INFO("[Config] {} '{}' -> Preset={} Speed={} ({:.2f}/{:.2f}/{:.2f}m/s) FP={} (stopDebounce={:.0f}ms, yawSmooth={:.0f}ms, jogTurn={:.0f}d/s, latFric={:.1f}, blendScale={:.2f}x, presetVK={:#x}) | MM={} Directional360={} Lowered360={} Combat={} Enabled={}",
+		REX::INFO("[Config] {} '{}' -> Preset={} Speed={} ({:.2f}/{:.2f}/{:.2f}m/s) FP={} (stopDebounce={:.0f}ms, yawSmooth={:.0f}ms, jogTurn={:.0f}d/s, latFric={:.1f}, blendScale={:.2f}x, presetVK={:#x}) | MM={} Directional360={} Lowered360={} Combat={} Enabled={} StandingIdle={}",
 			iniLoaded ? "Loaded" : "Defaulted (file not found)",
 			iniPath.filename().string(),
 			Config::FeelProfile::PresetName(feel.preset),
@@ -64,7 +64,8 @@ namespace
 			feel.enableDirectional ? "ON" : "OFF",
 			feel.enableLoweredWeapon360 ? "ON" : "OFF",
 			feel.enableCombatLocomotion ? "ON" : "OFF",
-			feel.enabled ? "ON" : "OFF");
+			feel.enabled ? "ON" : "OFF",
+			feel.standingIdle == Config::StandingIdle::kVanilla ? "Vanilla" : "OSF");
 	}
 
 	void OnWorldReset(const char* reason)

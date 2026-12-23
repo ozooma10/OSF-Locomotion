@@ -34,6 +34,10 @@ namespace OSF::Locomotion::Animation
 		[[nodiscard]] const Matching::MotionDatabase& Database() const noexcept { return m_db; }
 		[[nodiscard]] const ClipLibrary& Clips() const noexcept { return m_clips; }
 		[[nodiscard]] std::span<const ClipBinding> Bindings() const noexcept { return m_bindings; }
+		[[nodiscard]] bool IsBuiltIn(std::size_t index) const noexcept
+		{
+			return index < m_bindings.size() && m_bindings[index].provider == "base";
+		}
 		[[nodiscard]] GaitClipSpeeds ClipSpeeds() const noexcept { return m_clipSpeeds; }
 
 		// Both loaders already validate the base animation count. Preserve legacy
