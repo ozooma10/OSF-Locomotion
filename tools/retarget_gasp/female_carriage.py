@@ -1,9 +1,10 @@
-"""A female walk and run that keep Epic's hips, torso turn and footfalls, and an idle that rests on one leg.
+"""A female walk and run made from Epic's own, on the same footfalls, and an idle that rests on one leg.
 
 The game's male and female skeletons share every leg, hip and spine bone, so nothing here corrects proportions.
 What reads as female is a steady head and shoulders over hips that move. Epic's walk already drops the hips and
 turns the chest as far as the game's female walk. It also swings and bounces the whole body about twice as far.
 Only that excess is taken out. The spine bends so that the hips keep swaying under steady shoulders.
+His sprint is the exception. The game's women turn the hips and chest much further there, so hers does as well.
 
 The settings were chosen by comparing measurements. No Starfield pose goes into the result.
 """
@@ -31,6 +32,8 @@ class Arms:
     swing: float      # share of the upper arm's swing
     back: float       # upper arms held further back
     shoulders: float  # collarbones raised
+    even: bool = False  # both upper arms swing as far as the average of the two
+    out: float = 0.0    # upper arms held further from the body
 
 
 @dataclass(frozen=True)
@@ -51,6 +54,8 @@ class Carriage:
     hips_lead: float = 0.0  # share of Epic's side to side travel that the hips make without the shoulders
     side_lean: float = 0.0  # share of a constant lean to one side that stays
     pelvis: float = 0.0     # pelvis raised from Epic's forward tilt by this angle
+    hip_turn: float = 1.0    # turn of the pelvis with each step
+    chest_turn: float = 1.0  # turn of the chest against it
     arms: Optional[Arms] = None
 
 
@@ -66,7 +71,10 @@ JOG = replace(STEADY_RUN, hips_lead=0.3, chest_roll=0.4, head_roll=0.2, head_tur
               stance=0.85, arms=Arms(elbow=108.0, pump=0.4, swing=1.35, back=1.0, shoulders=6.0))
 # Epic already strafes and backs up upright. Lifting her there too would tip her backward.
 SIDE_JOG = replace(STEADY_RUN, arms=Arms(elbow=103.0, pump=0.5, swing=1.0, back=0.0, shoulders=6.0))
-SPRINT = replace(STEADY_RUN, chest_roll=0.8, head_roll=0.5, upright=4.0, gaze=0.0)
+# The sprint twists further than Epic's under level shoulders. His right arm swings less than his left, hers are even.
+SPRINT = replace(STEADY_RUN, hips_lead=0.3, chest_roll=0.4, head_roll=0.2, head_turn=0.6, upright=8.0, pelvis=1.0,
+                 gaze=2.0, stance=0.85, hip_turn=1.5, chest_turn=1.4,
+                 arms=Arms(elbow=95.0, pump=0.65, swing=1.1, back=3.0, shoulders=5.0, even=True, out=4.0))
 # rest_on_right then moves the idle's weight onto one leg.
 IDLE = Carriage(sway=0.6, bounce=1.0, chest_roll=0.6, head_roll=0.6, head_turn=0.7, upright=5.5, gaze=5.0,
                 stance=0.72, knees_in=0.0)
@@ -202,8 +210,10 @@ def _carry(motion: Motion, skeleton: Skeleton, index, carriage: Carriage):
     com[:, 2] = mean[2] + carriage.lift + (com[:, 2] - mean[2]) * carriage.bounce
 
     _steady_torso(rot, world_rot, skeleton, index, carriage, apart)
-    if carriage.pelvis:
-        raised = q_mul(q_exp(np.radians([[carriage.pelvis, 0.0, 0.0]])), world_rot[:, skeleton.hips])
+    if carriage.pelvis or carriage.hip_turn != 1:
+        yaw = q_log(q_mul(world_rot[:, skeleton.hips], q_conj(skeleton.world_bind[skeleton.hips])))[:, 2]
+        change = (carriage.hip_turn - 1) * (yaw - yaw.mean())[:, None] * [0.0, 0.0, 1.0]
+        raised = q_mul(q_exp(change + np.radians([carriage.pelvis, 0.0, 0.0])), world_rot[:, skeleton.hips])
         rot[:, skeleton.hips] = _local(skeleton, world_rot, skeleton.hips, raised)
         # The legs hang below and behind the pelvis joint. Keep them where they were.
         thighs = [leg[0] for leg in skeleton.legs]
@@ -238,7 +248,7 @@ def _steady_torso(rot, world_rot, skeleton, index, carriage: Carriage, apart) ->
         wanted = mean * [1, carriage.side_lean, 1] + (now - mean) * shares + [np.radians(raised), 0, 0]
         return q_log(q_mul(q_exp(wanted), q_conj(held)))
 
-    chest = correction(index["C_Chest"], [1, carriage.chest_roll, 1], carriage.upright)
+    chest = correction(index["C_Chest"], [1, carriage.chest_roll, carriage.chest_turn], carriage.upright)
     head = correction(index["C_Head"], [1, carriage.head_roll, carriage.head_turn], carriage.gaze)
     # Bend the spine back over the feet. The chest follows only part of the way, so the shoulders stay level.
     spine, bust = (np.linalg.norm(skeleton.bind_pos[[index[name] for name in names]], axis=1).sum()
@@ -264,11 +274,15 @@ def _steady_torso(rot, world_rot, skeleton, index, carriage: Carriage, apart) ->
 def _fold_arms(pos, rot, skeleton, arms: Arms) -> None:
     """Hold the forearms up and swing from the shoulder instead of pumping the elbow."""
     world_pos, world_rot = skeleton.world(pos, rot)
-    for out, (collar, biceps, forearm, wrist) in zip((-1, 1), skeleton.arms):
+    uppers = [world_pos[:, forearm] - world_pos[:, biceps] for _, biceps, forearm, _ in skeleton.arms]
+    reach = np.array([np.ptp(np.arctan2(upper[:, 1], -upper[:, 2])) for upper in uppers])
+    shares = arms.swing * (reach.mean() / reach if arms.even else np.ones(2))
+    for out, share, (collar, biceps, forearm, wrist) in zip((-1, 1), shares, skeleton.arms):
         upper = unit(world_pos[:, forearm] - world_pos[:, biceps])
         lower = unit(world_pos[:, wrist] - world_pos[:, forearm])
         ahead = np.arctan2(upper[:, 1], -upper[:, 2])
-        swing = q_exp(((arms.swing - 1) * (ahead - ahead.mean()) - np.radians(arms.back))[:, None] * [1.0, 0.0, 0.0])
+        swing = q_exp(((share - 1) * (ahead - ahead.mean()) - np.radians(arms.back))[:, None] * [1.0, 0.0, 0.0])
+        swing = q_mul(q_exp(np.radians([[0.0, -out * arms.out, 0.0]])), swing)
         upper, lower = q_rotate(swing, upper), q_rotate(swing, lower)
         bend = np.arccos(np.clip((upper * lower).sum(1), -1, 1))
         wanted = np.radians(arms.elbow) + arms.pump * (bend - bend.mean())

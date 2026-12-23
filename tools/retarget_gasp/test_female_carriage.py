@@ -76,16 +76,22 @@ class CarriageTests(unittest.TestCase):
             with self.subTest(name):
                 self.assertLess(np.linalg.norm(now[:, ankles] - wanted, axis=-1)[down].max(), 0.004)
 
-    def test_hips_and_the_turn_of_the_chest_stay(self):
+    def test_hips_and_chest_turn_as_far_as_they_should(self):
+        def further(angles, share):
+            """What scaling a turn around its average adds. The last frame of a loop repeats the first."""
+            return (share - 1) * (angles[:, 2] - angles[:-1, 2].mean())
+
         for name in ("walk", "jog", "sprint"):
             source, new, carriage, _ = self.pairs[name]
-            tilt = q_exp(np.radians([[carriage.pelvis, 0.0, 0.0]]))
-            hips = np.degrees(q_log(q_mul(tilt, q_exp(np.radians(self.turned(source, "C_Hips"))))))
-            chest = [self.turned(motion, "C_Chest")[:, 2] for motion in (source, new)]
+            hips, chest = self.turned(source, "C_Hips"), self.turned(source, "C_Chest")
+            tilt = np.zeros_like(hips) + [carriage.pelvis, 0.0, 0.0]
+            tilt[:, 2] = further(hips, carriage.hip_turn)
+            hips = np.degrees(q_log(q_mul(q_exp(np.radians(tilt)), q_exp(np.radians(hips)))))
+            chest = chest[:, 2] + further(chest, carriage.chest_turn)
             with self.subTest(name):
                 # The last frame of a loop becomes a copy of the first.
                 np.testing.assert_allclose(self.turned(new, "C_Hips")[:-1], hips[:-1], atol=1e-4)
-                self.assertLess(np.abs(chest[1] - chest[0]).max(), 1.0)
+                self.assertLess(np.abs(self.turned(new, "C_Chest")[:, 2] - chest).max(), 1.0)
 
     def sway(self, motion, *bones):
         return np.ptp(self.world(motion)[0][:, [self.index[bone] for bone in bones], 0].mean(1))
@@ -183,6 +189,27 @@ class CarriageTransferTests(TransferChecks, unittest.TestCase):
                 loaded.extend(stance[int(0.35 * len(stance)):int(0.7 * len(stance))])
         self.assertLess(np.mean(landing), 22)
         self.assertLess(np.mean(loaded), 20)
+
+    def test_the_sprint_twists_under_level_shoulders_with_even_arms(self):
+        skeleton, chest = self.gait.skeleton, self.rig.name_to_idx["C_Chest"]
+
+        def range_of(clip, bone, axis):
+            """How far a bone tips to the side (1) or turns (2), in degrees."""
+            turned = q_log(q_mul(self.world(clip)[1][:, bone], q_conj(skeleton.world_bind[bone])))
+            return np.degrees(np.ptp(turned[:, axis]))
+
+        for style in ("Relaxed", "Neutral"):
+            epic = self.load(f"Sprint/M_{style}_Sprint_Loop_F.uasset")
+            hers = self.gait.apply(epic)
+            with self.subTest(style):
+                self.assertGreater(range_of(hers, skeleton.hips, 2), 1.3 * range_of(epic, skeleton.hips, 2))
+                self.assertGreater(range_of(hers, chest, 2), 1.25 * range_of(epic, chest, 2))
+                self.assertLess(range_of(hers, chest, 1), 0.7 * range_of(epic, chest, 1))
+                world = self.world(hers)[0]
+                np.testing.assert_allclose(elbows(skeleton, world).mean(1), 95, atol=2)
+                left, right = (np.ptp(np.arctan2(upper[:, 1], -upper[:, 2])) for upper in (
+                    world[:, forearm] - world[:, biceps] for _, biceps, forearm, _ in skeleton.arms))
+                self.assertLess(abs(left / right - 1), 0.1)
 
     def swings(self, clip):
         """How far each hand travels ahead and back of the shoulders, in metres."""
