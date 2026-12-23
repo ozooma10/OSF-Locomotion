@@ -318,11 +318,15 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 				const bool wantsSettingOn = gate.wantsScreenSpaceSetting;
 				out.activeNow = gate.active;
 				if (player) {
-					const bool wants360 = feel.enabled && feel.enableDirectional && out.inThirdPersonNow &&
-					                      !out.paused && !out.weaponDrawn;
 					const auto blockers = facing.Blockers() |
 						BlockIf(!holstered && !out.weaponDrawn, kBlockDrawKey) |
+						BlockIf(out.weaponDrawn && !out.lowered360Out.active, kBlockWeaponDrawn) |
 						BlockIf(!animation.rigCompatible, kBlockSkeleton);
+					Telemetry::DiagLog::Record(Telemetry::DiagLog::kFacingBlockers, blockers);
+
+					// Facing the camera with a drawn weapon is normal, so only holstered running is reported.
+					const bool wants360 = feel.enabled && feel.enableDirectional && out.inThirdPersonNow &&
+					                      !out.paused && !out.weaponDrawn;
 					const bool running = wants360 && HasActiveMoveInput(std::hypot(input.moveX, input.moveY));
 					const auto known = blockers != 0u ? blockers : kBlockUnknown;
 					if (rt.blockedRun.Update(nowNs, out.activeNow, running, known)) reportBlockers = known;

@@ -1055,7 +1055,6 @@ namespace OSF::Locomotion::Animation
 					.actualSpeed = query.actualSpeedXY,
 					.desiredSpeed = query.desiredSpeedXY,
 					.leaseMask = ctx.externalLeaseMask,
-					.facingBlockers = gate.facingBlockers,
 					.yieldReason = gate.yieldReason,
 					.airYieldReason = AirborneController::YieldReasonName(airStep.yieldReason),
 				});

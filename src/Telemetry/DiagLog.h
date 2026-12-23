@@ -43,6 +43,7 @@ namespace OSF::Locomotion::Telemetry::DiagLog
 	enum Bits : std::size_t
 	{
 		kCameraFlags,         // Set in PrepareThirdPersonUpdate.
+		kFacingBlockers,      // Movement::FacingBlocker
 		kFirstPersonBlockers, // Set in FilterMovementData.
 		kScannerSources,      // 1 = MonocleMenu, 2 = input context.
 		kBitsCount
@@ -66,7 +67,6 @@ namespace OSF::Locomotion::Telemetry::DiagLog
 		float         actualSpeed = 0.0f;
 		float         desiredSpeed = 0.0f;
 		std::uint32_t leaseMask = 0u;
-		std::uint32_t facingBlockers = 0u;
 		const char*   yieldReason = "none";
 		const char*   airYieldReason = "none";
 	};

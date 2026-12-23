@@ -28,9 +28,10 @@ namespace OSF::Locomotion::Movement
 		kBlockZeroG           = 1u << 16,
 		kBlockDrawKey         = 1u << 17,
 		kBlockSkeleton        = 1u << 18,
-		kBlockUnknown         = 1u << 19,
+		kBlockWeaponDrawn     = 1u << 19,
+		kBlockUnknown         = 1u << 20,
 	};
-	inline constexpr std::uint32_t kAllFacingBlockers = (1u << 20) - 1u;
+	inline constexpr std::uint32_t kAllFacingBlockers = (1u << 21) - 1u;
 
 	[[nodiscard]] constexpr std::uint32_t BlockIf(bool blocked, FacingBlocker blocker) noexcept
 	{
@@ -64,6 +65,7 @@ namespace OSF::Locomotion::Movement
 			{ kBlockZeroG, "zero gravity" },
 			{ kBlockDrawKey, "draw key held" },
 			{ kBlockSkeleton, "incompatible skeleton" },
+			{ kBlockWeaponDrawn, "weapon drawn" },
 			{ kBlockUnknown, "unknown" },
 		};
 		std::string names;

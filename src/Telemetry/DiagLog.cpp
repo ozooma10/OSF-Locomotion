@@ -135,7 +135,7 @@ namespace OSF::Locomotion::Telemetry::DiagLog
 		static constexpr const char* kFlags[]{
 			"bIsInCover", "bIsEnteringCover", "bIsExitingCover", "bIsSliding", "bIsMantling", "bIsBleedingOut",
 			"bIsStaggered", "bIsFurnitureExit", "bPairedLead", "AnimObjActive", "bHasAnimObjectVisible",
-			"bLeftHandCasting", "bRightHandCasting", "bInJumpState", "bIsInAir", "bIsLanding", "bIsTouchingGround",
+			"bLeftHandCasting", "bRightHandCasting", "bInJumpState", "bIsInAir", "bIsLanding",
 		};
 		static constexpr const char* kStates[]{
 			"iState", "iSyncGravity", "iSyncSwimState", "iSyncJumpState", "iLadderClimbState",
@@ -174,6 +174,7 @@ namespace OSF::Locomotion::Telemetry::DiagLog
 			.paused = main && main->isGameMenuPaused,
 			.active360 = drive.thirdPerson360,
 			.firstPerson = drive.firstPerson,
+			.facingBlockers = g_bits[kFacingBlockers].load(std::memory_order_relaxed),
 		};
 		const Position position{ player->data.location.x, player->data.location.y, nowNs };
 
@@ -186,7 +187,6 @@ namespace OSF::Locomotion::Telemetry::DiagLog
 			if (driver) {
 				situation.mode = driver->mode;
 				situation.bankMode = driver->bankMode;
-				situation.facingBlockers = driver->facingBlockers;
 				situation.yieldReason = driver->yieldReason;
 				situation.airYieldReason = driver->airYieldReason;
 			}
@@ -211,16 +211,17 @@ namespace OSF::Locomotion::Telemetry::DiagLog
 			entry, situation.camera, situation.paused, State::WeaponState(*player), State::IsSittingOrSleeping(*player),
 			State::IsSprinting(*player), bits(kScannerSources), input.moveX, input.moveY, input.usingGamepadStick,
 			Observer::HasCachedPlayerModel(), worldSpeed, value(kGameSpeed), value(kCommandSpeed), value(kSpeedMultiplier));
-		REX::INFO("[Diag] #{} stages: camera(updates={}, 360={}, combat={}, rejected={}, flags={:#05x}, screenSpace={}) movement(filter={}, smooth={}, firstPerson={}, firstPersonBlockers={:#07x}, applied={}) pose(frames={}, driven={}, noClip={}, noRig={})",
-			entry, take(kCameraUpdate), take(k360Active), take(kCombatSteering), take(kCameraRejected), bits(kCameraFlags),
+		REX::INFO("[Diag] #{} stages: camera(updates={}, 360={}, blocked by [{}], combat={}, rejected={}, flags={:#05x}, screenSpace={}) movement(filter={}, smooth={}, firstPerson={}, firstPersonBlockers={:#07x}, applied={}) pose(frames={}, driven={}, noClip={}, noRig={})",
+			entry, take(kCameraUpdate), take(k360Active), Movement::FacingBlockerNames(situation.facingBlockers),
+			take(kCombatSteering), take(kCameraRejected), bits(kCameraFlags),
 			drive.screenSpaceSetting,
 			take(kFilter), take(kFilterSmooth), take(kFilterFirstPerson), bits(kFirstPersonBlockers), take(kMoveApplied),
 			take(kPoseFrame), take(kPoseDriven), take(kPoseWithoutClip), take(kPoseWithoutRig));
 		REX::INFO("[Diag] #{} graph: {}", entry, DescribeGraph(*player));
 		if (!driver) return;
-		REX::INFO("[Diag] #{} animation: active={} mode={} bank={} clip={} yield='{}' air='{}' 360 blocked by [{}] | camera={} firstPersonGraph={} weapon={} lowered={} allow(360={}, combat={}, native={}, velocity={}) gravity={:.2f} speed(actual={:.2f}, desired={:.2f}) lease={:#x}",
+		REX::INFO("[Diag] #{} animation: active={} mode={} bank={} clip={} yield='{}' air='{}' | camera={} firstPersonGraph={} weapon={} lowered={} allow(360={}, combat={}, native={}, velocity={}) gravity={:.2f} speed(actual={:.2f}, desired={:.2f}) lease={:#x}",
 			entry, driver->active, driver->mode, driver->bankMode, driver->clipIndex, driver->yieldReason, driver->airYieldReason,
-			Movement::FacingBlockerNames(driver->facingBlockers), driver->cameraState, driver->firstPersonGraph,
+			driver->cameraState, driver->firstPersonGraph,
 			driver->weaponState, driver->weaponLowered, driver->allow360Smooth, driver->allowCombatSmooth,
 			driver->nativeOverride, driver->hasVelocity, driver->gravityG, driver->actualSpeed, driver->desiredSpeed, driver->leaseMask);
 	}
