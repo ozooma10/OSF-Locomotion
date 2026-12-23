@@ -16,13 +16,18 @@ CLIPS = {"idle": ("Idle/M_Relaxed_Stand_Idle_Loop.uasset", IDLE), "walk": ("Walk
          "jog": ("Run/M_Relaxed_Run_Loop_F.uasset", JOG), "sprint": ("Sprint/M_Relaxed_Sprint_Loop_F.uasset", SPRINT)}
 
 
+def bend(world_pos, root, joint, end):
+    """How far a limb is from straight, in degrees."""
+    upper, lower = world_pos[:, joint] - world_pos[:, root], world_pos[:, end] - world_pos[:, joint]
+    return np.degrees(np.arccos((unit(upper) * unit(lower)).sum(1)))
+
+
 def elbows(skeleton, world_pos):
-    """Bend of both elbows in degrees."""
-    bends = []
-    for _, biceps, forearm, wrist in skeleton.arms:
-        upper, lower = world_pos[:, forearm] - world_pos[:, biceps], world_pos[:, wrist] - world_pos[:, forearm]
-        bends.append(np.degrees(np.arccos((unit(upper) * unit(lower)).sum(1))))
-    return np.array(bends)
+    return np.array([bend(world_pos, *arm[1:]) for arm in skeleton.arms])
+
+
+def knees(skeleton, world_pos):
+    return np.array([bend(world_pos, *leg[:3]) for leg in skeleton.legs])
 
 
 def lean(skeleton, index, world_pos):
@@ -119,9 +124,9 @@ class CarriageTests(unittest.TestCase):
         old, now = (self.world(motion)[0] for motion in (source, new))
         self.assertLess(lean(self.skeleton, self.index, now), lean(self.skeleton, self.index, old) - 5)
         self.assertGreater(lean(self.skeleton, self.index, now), 5)
-        bend = elbows(self.skeleton, now)
-        np.testing.assert_allclose(bend.mean(1), JOG.arms.elbow, atol=0.5)
-        self.assertLess(np.ptp(bend, axis=1).max(), 0.5 * np.ptp(elbows(self.skeleton, old), axis=1).min())
+        folded = elbows(self.skeleton, now)
+        np.testing.assert_allclose(folded.mean(1), JOG.arms.elbow, atol=0.5)
+        self.assertLess(np.ptp(folded, axis=1).max(), 0.5 * np.ptp(elbows(self.skeleton, old), axis=1).min())
         for _, biceps, _, wrist in self.skeleton.arms:
             drop = [(pos[:, biceps] - pos[:, wrist])[:, 2].mean() for pos in (old, now)]
             self.assertLess(drop[1], drop[0] - 0.03)
@@ -144,10 +149,9 @@ class CarriageTests(unittest.TestCase):
         self.assertGreater(across.min(), 0.7)
         self.assertLess(across.max(), 0.95)
         self.assertGreater((right[:, 0, 2] - left[:, 0, 2]).min(), 0.01)
-        knees = [np.degrees(np.arccos((unit(leg[:, 1] - leg[:, 0]) * unit(leg[:, 2] - leg[:, 1])).sum(1))).mean()
-                 for leg in (left, right)]
-        self.assertGreater(knees[0], knees[1] + 8)
-        self.assertLess(knees[1], 18)
+        left_knee, right_knee = knees(self.skeleton, world).mean(1)
+        self.assertGreater(left_knee, right_knee + 8)
+        self.assertLess(right_knee, 18)
         self.assertLess(abs(self.turned(new, "C_Head")[:, 1].mean()), 2)
 
 
@@ -166,6 +170,19 @@ class CarriageTransferTests(TransferChecks, unittest.TestCase):
         self.assertGreater(sway(hers, "COM"), 0.8 * sway(epic, "COM"))
         self.assertLess(sway(hers, "C_Head"), 0.55 * sway(epic, "C_Head"))
         self.assertLess(sway(hers, "L_Biceps", "R_Biceps"), 0.65 * sway(epic, "L_Biceps", "R_Biceps"))
+
+    def test_walking_knees_straighten(self):
+        """A calmer bounce and soft leg limits once kept them near 25 degrees, which looked crouched."""
+        clip = self.hers["M_Relaxed_Walk_Loop_F"]
+        contact = self.gait._motion(clip).contact[:, :-1] >= 0.5
+        landing, loaded = [], []
+        for knee, down in zip(knees(self.gait.skeleton, self.world(clip)[0])[:, :-1], contact):
+            for start in np.flatnonzero(down & ~np.roll(down, 1)):
+                stance = np.roll(knee, -start)[:np.argmin(np.roll(down, -start))]
+                landing.append(stance[0])
+                loaded.extend(stance[int(0.35 * len(stance)):int(0.7 * len(stance))])
+        self.assertLess(np.mean(landing), 22)
+        self.assertLess(np.mean(loaded), 20)
 
     def test_the_body_stays_over_the_feet_while_she_stands(self):
         """The largest fidget sways as far as a foot. A left turn lifts the leg she rests on. Limits are in metres."""

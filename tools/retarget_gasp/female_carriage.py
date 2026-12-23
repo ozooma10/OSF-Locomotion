@@ -55,8 +55,9 @@ class Carriage:
 
 
 # No two of Epic's strides are alike, and FemaleGait leaves that alone. The walk's settings allow for it.
-WALK = Carriage(sway=0.8, hips_lead=0.6, bounce=0.7, chest_roll=0.25, head_roll=0.1, head_turn=0.6, upright=5.0,
-                gaze=3.0, stance=0.95, knees_in=5.0)
+# Standing taller keeps her knees straighter, up to what the game's foot placement allows.
+WALK = Carriage(sway=0.8, hips_lead=0.6, bounce=0.85, lift=0.008, chest_roll=0.25, head_roll=0.1, head_turn=0.6,
+                upright=5.0, gaze=3.0, stance=0.95, knees_in=5.0)
 # Running shoulders are steady already. The head swings and the chest leans too far.
 STEADY_RUN = Carriage(sway=0.8, bounce=1.0, chest_roll=0.7, head_roll=0.3, head_turn=0.7, upright=3.5, gaze=3.0,
                       stance=0.95, knees_in=3.0)
@@ -95,7 +96,8 @@ class CarriageReference:
     rest_sway = IDLE.sway
     crouches = False  # the game's sexes sneak alike
     max_pin = 0.0     # her steps are Epic's
-    rest_reach = REST.reach
+    planted_reach = {"idle": REST.reach, "walk": 0.99}
+    swing_ease = {"walk": 0.02}  # a walking leg swings slowly enough to land nearly straight
     balance = 0.045   # a fidget moves the body at most this far beyond the leg it rests on
 
     def __init__(self, rig) -> None:

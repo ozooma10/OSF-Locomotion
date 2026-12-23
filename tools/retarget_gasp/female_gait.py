@@ -465,6 +465,8 @@ class Gait:
         self.rot = self.trust * (rot - rot.mean(0))
         self.com = self.trust * (com - com.mean(0))
         reach = (self.epic.feet[:, 0, :2] - self.epic.feet[:, 1, :2]) @ self.epic.direction
+        self.planted_reach = reference.planted_reach.get(pace, MAX_PLANTED_REACH)
+        self.swing_ease = reference.swing_ease.get(pace, SWING_EASE)
         self.step_centre, self.step_size = reach.mean(), np.abs(reach - reach.mean()).max()
 
     @staticmethod
@@ -698,7 +700,8 @@ class GameReference:
     rest_sway = 1.0   # share of the idle's side to side sway that stays
     crouches = True   # a crouched body changes as well
     max_pin = 0.03    # m, largest correction that keeps a planted foot still
-    rest_reach = MAX_PLANTED_REACH  # straightest planted leg in the idle
+    planted_reach = {}  # straightest planted leg by pace, or "idle". MAX_PLANTED_REACH where nothing is set.
+    swing_ease = {}     # by pace, SWING_EASE where nothing is set
     balance = np.inf  # m, how far a fidget may move the body past where the idle holds it. Finite if one leg rests it.
 
     def __init__(self, archive: Ba2Archive, skeleton: Skeleton) -> None:
@@ -741,7 +744,8 @@ class FemaleGait:
         self.skeleton = Skeleton(rig)
         self.calm, self.rest_sway = reference.calm, reference.rest_sway
         self.crouches, self.max_pin = reference.crouches, reference.max_pin
-        self.rest_reach, self.balance = reference.rest_reach, reference.balance
+        self.balance = reference.balance
+        self.rest_reach = reference.planted_reach.get("idle", MAX_PLANTED_REACH)
         resting = reference.idle(self._motion(load_clip("Idle/M_Relaxed_Stand_Idle_Loop.uasset")))
         self.styles = {style: self._learn(style, reference, resting, load_clip) for style in ("Relaxed", "Neutral")}
 
@@ -850,16 +854,18 @@ class FemaleGait:
         offsets = blend.posture("feet") - scale(steady, _small(foot_wander, 0.06))
         ankles, foot_rot = self._place_feet(motion, contact, offsets, blend.posture("foot_yaw"), feet, foot_rot)
         self._clear_hips(pos, rot, world_pos, fps)
-        straighter = blend.resting * (self.rest_reach - MAX_PLANTED_REACH)
+        straighter = (blend.resting * (self.rest_reach - MAX_PLANTED_REACH)
+                      + moving * (blend.value("planted_reach") - MAX_PLANTED_REACH))
         self._reach_floor(pos, rot, contact, ankles, MAX_PLANTED_REACH + straighter, fps)
         world_pos, world_rot = skeleton.world(pos, rot)
         knee_yaw = blend.posture("knee_yaw")
+        swing_ease = SWING_EASE + moving * (blend.value("swing_ease") - SWING_EASE)
         for i in (0, 1):
             knee = np.concatenate([turn(-knee_yaw[:, i], knees[i][:, :2]), knees[i][:, 2:]], 1)
             planted = smooth(self._planted_share(contact[i], fps), EASE_CHANGE_SEC * fps, keep_ends=True).clip(0, 1)
-            give = SWING_EASE + (PLANTED_EASE - SWING_EASE) * planted
+            give = swing_ease + (PLANTED_EASE - swing_ease) * planted
             _solve_leg(skeleton, world_pos, world_rot, rot, i, ankles[:, i], foot_rot[:, i], knee, give,
-                       MAX_LEG_REACH + straighter)
+                       MAX_LEG_REACH + straighter * planted)
         for helper, bone, share in skeleton.twists:
             roll = share * wrap(skeleton.roll(rot, bone) - skeleton.roll(motion.rot, bone))
             rot[:, helper] = q_unit(q_mul(rot[:, helper], q_exp(roll[:, None] * [1.0, 0.0, 0.0])))
