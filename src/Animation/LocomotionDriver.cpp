@@ -316,7 +316,7 @@ namespace OSF::Locomotion::Animation
 		if ((ctx.externalLeaseMask & kOSFLease_YieldUpperBody) != 0u) return "external_lease";
 		if (curInteractYield.powerCastHeld) return "powerCast_vanilla";
 		if (curInteractYield.animObjHeld) return "animObj_vanilla";
-		if (lowerBodyOnly) return "weapon_vanilla";
+		if (lowerBodyOnly) return ctx.isScannerOpen ? "scanner_vanilla" : "weapon_vanilla";
 		if (mode == DriveMode::kReleasing) return "releasing";
 		return (activeBankMode == BankMode::kHolsteredStrafeFullBody) ? "gasp_strafe" : "gasp_360";
 	}

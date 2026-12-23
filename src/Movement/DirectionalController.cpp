@@ -247,7 +247,8 @@ namespace OSF::Locomotion::Movement
 		bool masterEnabled = false;
 		bool enabledNow = false;
 		const auto animation = rt.animation.Read();
-		const bool facingBlocked = ReadFacingHandoff(isSittingOrSleeping, scannerOpen, animation, osfDecision).Blocked();
+		const auto facing = ReadFacingHandoff(isSittingOrSleeping, scannerOpen, animation, osfDecision);
+		const bool facingBlocked = facing.Blocked();
 		bool motionMatchingEnabled = false;
 		bool combatLocomotionEnabled = false;
 		std::optional<float> snappedCamWorldYaw;
@@ -303,7 +304,7 @@ namespace OSF::Locomotion::Movement
 		if (snappedOut) {
 			const bool combatSmoothNow =
 				masterEnabled && motionMatchingEnabled && combatLocomotionEnabled && !paused &&
-				!facingBlocked && animation.combatSmoothAllowed;
+				!facing.BlocksStrafe() && animation.combatSmoothAllowed;
 			const bool aimCatchUpNow =
 				masterEnabled && !paused && !facingBlocked && !vanityBlending &&
 				(preIsAiming || weaponState == 2u || out.combatRaiseHeld || out.combatSnapAlignActive) &&

@@ -153,10 +153,12 @@ namespace OSF::Locomotion::Animation
 		out.leaseYieldAirborne = (in.externalLeaseMask & kOSFLease_YieldAirbornePose) != 0u;
 		out.externalMoveYield = out.leaseYieldMovement || in.extDriveActive || in.isGravDashing || in.isExternalGlide;
 
+		// The scanner aims with the view, so its only mode strafes under Starfield's own upper body.
+		const bool scannerAllowed = !in.isScannerOpen || (in.enableMotionMatching && !in.firstPersonPose);
 		out.baseCommon =
 			in.driverEnabled &&
 			(in.firstPersonPose || (in.isThirdPerson && !in.isFirstPerson)) &&
-			!in.isSittingOrSleeping && !in.isScannerOpen &&
+			!in.isSittingOrSleeping && scannerAllowed &&
 			!in.fullBodyActionHeld &&
 			!out.stationaryAnimObj &&
 			!out.stationaryPowerCast &&
@@ -173,7 +175,7 @@ namespace OSF::Locomotion::Animation
 			const auto weaponPolicy = Movement::ResolveWeaponDrawnMotionPolicy(
 				in.enableCombatLocomotion,
 				in.loweredWeapon360Active,
-				forceTargetStrafe,
+				forceTargetStrafe || in.isScannerOpen,
 				in.holsteredBankLoaded,
 				in.combatBankLoaded);
 			if (weaponPolicy == Movement::WeaponDrawnMotionPolicy::kLowered360LowerBody) {
@@ -184,12 +186,12 @@ namespace OSF::Locomotion::Animation
 		} else if (out.baseCommon && in.weaponState == 0 && !in.drawKeyHeld) {
 			const bool forceHolsteredTargetStrafe = forceTargetStrafe && in.combatBankLoaded;
 			const auto holsteredPolicy = Movement::ResolveHolsteredMotionPolicy(
-				in.directionalEnabled && !forceHolsteredTargetStrafe,
+				in.directionalEnabled && !forceHolsteredTargetStrafe && !in.isScannerOpen,
 				in.combatBankLoaded);
 			if (holsteredPolicy == Movement::HolsteredMotionPolicy::kFree360FullBody) {
 				out.movementMode = BankMode::kHolsteredFullBody;
 			} else if (holsteredPolicy == Movement::HolsteredMotionPolicy::kCameraStrafeFullBody) {
-				out.movementMode = BankMode::kHolsteredStrafeFullBody;
+				out.movementMode = in.isScannerOpen ? BankMode::kCombatLowerBody : BankMode::kHolsteredStrafeFullBody;
 			}
 		}
 
@@ -231,7 +233,7 @@ namespace OSF::Locomotion::Animation
 		if (in.weaponState != 0 && !in.enableCombatLocomotion) return "combatLocomotionOff";
 		if (in.weaponState != 0 && !in.loweredWeapon360Active && !in.combatBankLoaded) return "weaponDrawn(noCombatBank)";
 		if (in.isSittingOrSleeping) return "sitting";
-		if (in.isScannerOpen) return "scanner";
+		if (in.isScannerOpen && (in.firstPersonPose || !in.combatBankLoaded)) return "scanner";
 		if (in.isFurnitureExit) return "furnitureExit";
 		if (in.isPairedAnim) return "pairedAnim";
 		if (in.isBleedingOut) return "bleedout";
@@ -269,7 +271,8 @@ namespace OSF::Locomotion::Animation
 			airStep.isAirbornePose ||
 			airStep.shouldYieldToVanilla ||
 			bank.externalMoveYield ||
-			in.isSittingOrSleeping || in.isScannerOpen ||
+			in.isSittingOrSleeping ||
+			(in.isScannerOpen && bank.movementMode == BankMode::kNone) ||
 			in.fullBodyActionHeld ||
 			bank.stationaryAnimObj ||
 			bank.stationaryPowerCast ||

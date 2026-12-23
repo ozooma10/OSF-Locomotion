@@ -328,6 +328,12 @@ namespace
 					"Interaction in third person releases both free rotation and screen-space movement");
 			}
 		}
+		Check(!FacingHandoff{ .scanner = true }.BlocksStrafe() && !FacingHandoff{}.BlocksStrafe(),
+			"The scanner leaves camera-facing strafing available");
+		Check(FacingHandoff{ .seated = true, .scanner = true }.BlocksStrafe() &&
+		      FacingHandoff{ .scanner = true, .animation = kBlockLadder }.BlocksStrafe() &&
+		      FacingHandoff{ .scanner = true, .movementLease = true }.BlocksStrafe(),
+			"The scanner does not hide another reason to stop strafing");
 		Check(!CanCorrectCombatAim(false, false, true) && !CanCorrectCombatAim(false, true, false),
 			"Combat preference alone or inactive combat matching cannot turn a stationary character");
 		Check(CanCorrectCombatAim(true, false, false) && CanCorrectCombatAim(false, true, true),
@@ -2961,6 +2967,47 @@ namespace
 				"Moving aimed power cast enables allowPowerTargetAim without interaction-facing block");
 		}
 
+		// The hand scanner strafes toward the view and leaves the upper body to Starfield.
+		{
+			for (const std::uint8_t weaponState : { std::uint8_t{ 0 }, std::uint8_t{ 3 } }) {
+				for (const bool directional : { false, true }) {
+					auto in = makeBase();
+					in.isScannerOpen = true;
+					in.directionalEnabled = directional;
+					in.weaponState = weaponState;
+					in.loweredWeapon360Active = weaponState != 0;  // The camera can report the scanner a frame late.
+					const auto bank = EvaluateBankGate(in);
+					const auto gate = EvaluateLocomotionGate(in, bank, groundedAir, false, true);
+					Check(bank.targetBankMode == BankMode::kCombatLowerBody && bank.combatMode && bank.lowerBodyOnly,
+						"The scanner strafes the legs only, armed or not, with 360 movement on or off");
+					Check(gate.wantsActive && gate.allowCombatSmooth && !gate.realNativeOverride && gate.facingBlockers == 0u &&
+					      !gate.allowDirectionalStops && !EvaluateWallProbeAllowed(in, bank, false) &&
+					      std::string_view(gate.yieldReason) == "none",
+						"The scanner drives strafing travel without 360 stops or wall bracing");
+				}
+			}
+
+			auto in = makeBase();
+			in.isScannerOpen = true;
+			const auto yields = [&](std::string_view reason, const char* message) {
+				const auto bank = EvaluateBankGate(in);
+				const auto gate = EvaluateLocomotionGate(in, bank, groundedAir, false, true);
+				Check(bank.movementMode == BankMode::kNone && !gate.wantsActive && gate.realNativeOverride &&
+				      !gate.allow360Smooth && !gate.allowCombatSmooth && gate.yieldReason == reason, message);
+			};
+			in.combatBankLoaded = false;
+			yields("scanner", "The scanner stays native without strafe clips");
+			in.combatBankLoaded = true;
+			in.weaponState = 3;
+			in.enableCombatLocomotion = false;
+			yields("combatLocomotionOff", "The scanner stays native with a drawn weapon and combat footwork off");
+			in.weaponState = 0;
+			Check(EvaluateBankGate(in).targetBankMode == BankMode::kCombatLowerBody,
+				"Combat footwork does not control the holstered scanner");
+			in.fullBodyActionHeld = true;
+			yields("interactionHold", "A full-body action still takes over with the scanner open");
+		}
+
 		// 5. Boostpack / Zero-G / native slide yield and external full-body lease
 		{
 			auto in = makeBase();
@@ -3083,7 +3130,11 @@ namespace
 			Check(std::string_view(ResolveYieldReason(in, AirborneYieldReason::kNone)) == "cameraState", "Yield reason: cameraState");
 			in.isThirdPerson = true;
 			in.isScannerOpen = true;
+			in.combatBankLoaded = false;
 			Check(std::string_view(ResolveYieldReason(in, AirborneYieldReason::kNone)) == "scanner", "Yield reason: scanner");
+			in.combatBankLoaded = true;
+			Check(std::string_view(ResolveYieldReason(in, AirborneYieldReason::kBoostPack)) == "boostPack",
+				"An open scanner does not hide the real yield reason");
 			in.isScannerOpen = false;
 			in.drawKeyHeld = true;
 			Check(std::string_view(ResolveYieldReason(in, AirborneYieldReason::kNone)) == "drawKey", "Yield reason: drawKey");

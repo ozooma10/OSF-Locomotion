@@ -337,12 +337,12 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 					rt.osfMovementLocked.store(false, std::memory_order_relaxed);
 				}
 
-				const bool holsteredCameraStrafeEligible = !out.weaponDrawn && !out.enabledNow;
+				const bool holsteredCameraStrafeEligible = !out.weaponDrawn && (!out.enabledNow || scannerOpen);
 				const bool strafeMovementEligible =
 					(out.weaponDrawn && out.combatLocomotionEnabled) || holsteredCameraStrafeEligible;
 				combatSmoothGateNow =
 					!out.activeNow && out.masterEnabled && out.motionMatchingEnabled && strafeMovementEligible &&
-					out.inThirdPersonNow && !out.paused && !out.facingBlocked &&
+					out.inThirdPersonNow && !out.paused && !facing.BlocksStrafe() &&
 					animation.combatSmoothAllowed;
 
 				auto tpFreeRot = ReadThirdPersonFreeRot(third);

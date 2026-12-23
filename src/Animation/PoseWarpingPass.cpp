@@ -193,7 +193,6 @@ namespace OSF::Locomotion::Animation
 			const bool lookTargetAllowed =
 				!pass.combatMode && !pass.lowerBodyOnly &&
 				!leaseYieldHeadNeck && !leaseYieldUpper &&
-				!ctx.isScannerOpen &&
 				!self.curInteractYield.animObjHeld &&
 				!self.curInteractYield.powerCastHeld;
 			API::ResolvedLookTarget lookOut{};
