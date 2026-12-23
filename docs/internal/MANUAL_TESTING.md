@@ -30,12 +30,15 @@ For a report, include the plugin log and a short clip showing the transition. Th
 
 ## Movement HUD
 
-In the daily or packed Debug build, switch to third person and tap **F3**. It cycles through **Movement**, **Matching** and **Off**. **F2** freezes the drawing while the game keeps running. Orbit the camera or switch views to inspect the same instant. Press F2 again to resume with a fresh trail. Change `MovementViewKey` and `FreezeViewKey` under `[General]` in the INI to rebind them. Zero disables a shortcut.
+In the daily or packed Debug build, switch to third person and tap **F3**. It cycles through **Movement**, **Matching**, **Offset Root** and **Off**. **F2** freezes the drawing while the game keeps running. Orbit the camera or switch views to inspect the same instant. Press F2 again to resume with a fresh trail. Change `MovementViewKey` and `FreezeViewKey` under `[General]` in the INI to rebind them. Zero disables a shortcut.
 
 | View | What to look for |
 | --- | --- |
 | Movement | Sprint forward, reverse and release. Yellow shows input, green shows horizontal velocity, orange shows acceleration and white shows visual facing. Blue traces the last two seconds. The orange ring estimates the stop along current travel. |
 | Matching | Compare the cyan search trajectory with the pink path from the selected clip. Yellow shows capsule facing. White traces the legs and visual facing. Green rings mark horizontal foot locks at ankle height. Look for a gap between the ankle and its pin during a turn. |
+| Offset Root | Start running, cut sideways and release. Yellow marks the capsule and cyan marks the root after the controller applies its offset. Compare the arrows during the cut and watch the two rings come back together at rest. |
+
+The **Offset Root** dial keeps capsule forward at the top. The outer cyan arc shows yaw, positive clockwise. The cyan dot magnifies the horizontal shift. **R** and **F** give right and forward displacement in centimetres. **Shift** shows total distance and the current limit, drawn as a blue ring. Freeze during a pivot and orbit the camera. The dial should hold steady while the world markers stay anchored. The values isolate the controller's contribution before additional body sway and foot IK.
 
 The cyan markers show the ground prediction at 0.2, 0.4, 0.6 and 1 second. Small arrows show predicted facing. Both paths use the matcher's distance scale converted to world metres. The clip path shows authored travel before pose warping or blending. Ground forecasts disappear during jumps, wall blocks and handoffs. The HUD projects through scenery and does not test future collisions.
 

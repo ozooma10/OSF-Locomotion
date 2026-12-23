@@ -152,6 +152,7 @@ namespace OSF::Locomotion::Animation
 		[[nodiscard]] float WorldPosOffsetX() const noexcept { return m_worldPosOffX; }
 		[[nodiscard]] float WorldPosOffsetY() const noexcept { return m_worldPosOffY; }
 		[[nodiscard]] float PosOffsetMagnitude() const noexcept { return Math::FastHypot(m_worldPosOffX, m_worldPosOffY); }
+		[[nodiscard]] float ActivePosLimitM() const noexcept { return m_activePosLimitM; }
 
 		[[nodiscard]] float VisualWorldHeading(float capsuleHeadingRad) const noexcept
 		{

@@ -24,6 +24,8 @@ namespace OSF::Locomotion::Telemetry::MovementView
 		constexpr unsigned kAcceleration = 0xFF835D;
 		constexpr unsigned kFacing = 0xFFFFFF;
 		constexpr unsigned kClip = 0xFA88EF;
+		constexpr unsigned kCapsule = kInput;
+		constexpr unsigned kRoot = kPrediction;
 
 		// Main::WorldRoot is unbound in this pin. On Steam 1.16.244 the
 		// renderer reads this SceneGraph's camera (OSF RE camera.gpu_view,
@@ -135,6 +137,48 @@ namespace OSF::Locomotion::Telemetry::MovementView
 				}
 			}
 
+			// Capsule forward is always up. Keep a fixed translation scale as
+			// the spring limit contracts, so settling never looks like motion.
+			void RootDial(const RootOffset& root, double x, double y, double scale)
+			{
+				const double radius = 70 * scale;
+				const double units = 58 * scale / std::max({ 0.22f, root.limitM, RigMath::LengthXY(root.local) });
+				const double dx = root.local.x * units;
+				const double dy = -root.local.y * units;
+				Pen(0x526781, 1.5 * scale);
+				Call(m_graphics, "drawCircle", { x, y, radius });
+				Call(m_graphics, "moveTo", { x - radius, y });
+				Call(m_graphics, "lineTo", { x + radius, y });
+				Call(m_graphics, "moveTo", { x, y });
+				Call(m_graphics, "lineTo", { x, y + radius });
+				if (root.limitM > 0) {
+					Pen(kTrail, 2 * scale);
+					Call(m_graphics, "drawCircle", { x, y, root.limitM * units });
+				}
+				// Leave the 3 cm combat limit (about 8 HUD units) visible.
+				Pen(kCapsule, 2 * scale);
+				Call(m_graphics, "moveTo", { x, y });
+				Call(m_graphics, "lineTo", { x, y - radius - 6 * scale });
+				Call(m_graphics, "drawCircle", { x, y, 5 * scale });
+
+				// The arc measures rotation alone. The dot shows the translation.
+				Pen(kRoot, 4 * scale);
+				Call(m_graphics, "moveTo", { x, y - radius });
+				const int steps = static_cast<int>(std::ceil(std::abs(root.yawCw) / (6 * Math::kDegToRad)));
+				for (int i = 1; i <= steps; ++i) {
+					const double angle = static_cast<double>(root.yawCw) * i / steps;
+					Call(m_graphics, "lineTo", { x + radius * std::sin(angle), y - radius * std::cos(angle) });
+				}
+				Call(m_graphics, "drawCircle", { x + radius * std::sin(root.yawCw), y - radius * std::cos(root.yawCw), 3 * scale });
+				Pen(kFacing, 2 * scale);
+				Call(m_graphics, "moveTo", { x, y });
+				Call(m_graphics, "lineTo", { x + dx, y + dy });
+				Call(m_graphics, "lineStyle", {});
+				Call(m_graphics, "beginFill", { kRoot });
+				Call(m_graphics, "drawCircle", { x + dx, y + dy, 3.5 * scale });
+				Call(m_graphics, "endFill", {});
+			}
+
 		private:
 			struct XY { double x, y; };
 
@@ -156,6 +200,22 @@ namespace OSF::Locomotion::Telemetry::MovementView
 		{
 			const auto& f = snapshot.frame;
 			const Vec3 origin = f.player.position + Vec3{ 0, 0, 0.06f };
+			if (mode == Mode::kOffsetRoot) {
+				if (!f.root) return;
+				const Vec3 shifted = origin + f.root->world;
+				const Vec3 lift{ 0, 0, 0.45f };
+				canvas.Pen(kFacing, 3);
+				canvas.Line(origin, shifted);
+				canvas.Pen(kCapsule, 3);
+				canvas.Ring(origin, 10);
+				canvas.Line(origin, origin + lift);
+				canvas.Arrow(origin + lift, WorldVector(0, 1.05f, f.heading), kCapsule, 6);
+				canvas.Pen(kRoot, 2);
+				canvas.Ring(shifted, 5);
+				canvas.Line(shifted, shifted + lift);
+				canvas.Arrow(shifted + lift, WorldVector(0, 0.8f, f.visualHeading), kRoot, 3);
+				return;
+			}
 			if (mode == Mode::kMovement) {
 				canvas.Pen(kTrail, 3, 0.85);
 				auto last = origin;
@@ -200,6 +260,24 @@ namespace OSF::Locomotion::Telemetry::MovementView
 		std::string Legend(Mode mode, const Snapshot& snapshot)
 		{
 			const auto& f = snapshot.frame;
+			constexpr auto font = "<font face='Consolas' size='20' color='#EDF3FF'>";
+			const auto* frozen = snapshot.frozen ? "   FROZEN" : "";
+			if (mode == Mode::kOffsetRoot) {
+				auto html = std::format("{}OFFSET ROOT{}<br>", font, frozen);
+				if (!f.root) {
+					return html + std::format("No active root offset<br>{:.36}</font>", f.animation.data());
+				}
+				const auto& root = *f.root;
+				html += std::format(
+					"<font color='#FFDA60'>Capsule</font>    <font color='#50EBFF'>Root</font><br>"
+					"Yaw     {:+.1f} deg<br>"
+					"Shift   {:.1f} / <font color='#73A5FF'>{:.1f}</font> cm<br>"
+					"R {:+.1f}   F {:+.1f} cm<br>"
+					"<font size='17' color='#B8C9DD'>{:.27}</font></font>",
+					root.yawCw * Math::kRadToDeg, RigMath::LengthXY(root.world) * 100, root.limitM * 100,
+					root.local.x * 100, root.local.y * 100, f.animation.data());
+				return html;
+			}
 			constexpr const char* gaits[]{ "Idle", "Walk", "Run", "Sprint", "Crouch" };
 			constexpr const char* air[]{ "Ground", "Jump", "Step off", "Falling", "Pre-land", "Landing" };
 			const auto* state = f.blocked ? "Wall" : f.air ? air[f.air] : f.reversal ? "Reversal" :
@@ -207,10 +285,9 @@ namespace OSF::Locomotion::Telemetry::MovementView
 			const bool movement = mode == Mode::kMovement;
 			// fonts_en.swf exports $DebugTextFont. HTML uses the actual family.
 			auto html = std::format(
-				"<font face='Consolas' size='20' color='#EDF3FF'>"
-				"<font color='#50EBFF'>{}</font>   {}   {}{}<br>"
+				"{}<font color='#50EBFF'>{}</font>   {}   {}{}<br>"
 				"{:.2f} m/s   Z {:+.2f} m/s   {:.1f} m/s^2<br>",
-				movement ? "MOVEMENT" : "MATCHING", gaits[f.gait], state, snapshot.frozen ? "   FROZEN" : "",
+				font, movement ? "MOVEMENT" : "MATCHING", gaits[f.gait], state, frozen,
 				RigMath::LengthXY(f.player.velocity), f.verticalSpeed, RigMath::LengthXY(snapshot.trail.Acceleration()));
 			if (movement) {
 				html += "<font color='#FFDA60'>Input</font>    <font color='#70FF96'>Velocity</font>    "
@@ -278,6 +355,8 @@ namespace OSF::Locomotion::Telemetry::MovementView
 		Call(graphics, "beginFill", { 0x071423, 0.86 });
 		Call(graphics, "drawRect", { x, y, 468 * scale, 180 * scale });
 		graphics.Invoke("endFill");
+		if (mode == Mode::kOffsetRoot && snapshot->frame.root)
+			canvas.RootDial(*snapshot->frame.root, x + 378 * scale, y + 90 * scale, scale);
 		text.SetMember("x", x + 16 * scale);
 		text.SetMember("y", y + 10 * scale);
 		text.SetMember("scaleX", scale);
