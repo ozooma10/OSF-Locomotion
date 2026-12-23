@@ -66,7 +66,7 @@ namespace OSF::Locomotion::Animation
 			float pelvisDynamicsScale = 1.0f;    // [0..2] user/INI strength scale (0 disables cleanly, 1.0 = default)
 			float maxDynamicPelvisDipM = 0.095f; // max secondary downward pelvis compression at 1.0x (9.5 cm ceiling)
 			bool  enableToeArticulation = true;  // ground-plane heel-to-toe roll & slope toe conformance when toe chain is bound
-			bool  followToeRoll = false;         // straight running loops can roll onto the forefoot
+			bool  followToeRoll = false;         // straight walking and running loops can roll onto the forefoot
 			float maxToeDorsiflexRad = 0.62f;    // ~35.5 deg realistic max upward boot-toe flex during push-off / uphill ramps
 			float maxToePlantarFlexRad = 0.22f;  // ~12.6 deg max downward toe bend to conform to downhill slopes
 		};
@@ -190,6 +190,8 @@ namespace OSF::Locomotion::Animation
 			bool             hasToePin = false;
 			float            pinnedToeReach = 0.0f;
 			float            rollForward = 0.0f;
+			RigMath::Vec3    pinOffset{};     // actor-local offset the pin applied last frame
+			RigMath::Vec3    pinOffsetVel{};
 			float            pivotOffset = 0.f;
 			float            pivotReleaseHalfLife = 0.f;
 			float            stopReturnDistance = 0.0f;

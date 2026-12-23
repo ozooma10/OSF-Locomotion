@@ -141,10 +141,16 @@ namespace OSF::Locomotion::Animation
 		const float minReach = std::abs(l1 - l2) + 0.04f;
 		// UE 5.8 FootPlacement-style C1 soft knee-extension curve: exact 1:1 reach up to 96.8% of full
 		// extension, then smoothly softens via SoftClampKnee toward 99.2% to eliminate hyper-extension knee pop.
+		// The animated leg may already be straighter than that. Keep its own reach up to 99.4%.
 		const float fullReach = l1 + l2;
 		const float softKneeReach = fullReach * 0.968f;
 		const float maxReach = fullReach * 0.992f;
-		const float d = std::max(minReach, Math::SoftClampKnee(rawDist, softKneeReach, maxReach));
+		const float clipReach = std::min(RigMath::Length(fk.footPos - fk.thighPos), fullReach * 0.994f);
+		const float d = std::max({
+			minReach,
+			Math::SoftClampKnee(rawDist, softKneeReach, maxReach),
+			std::min(rawDist, clipReach),
+		});
 		const RigMath::Vec3 dir = hipToTarget * (1.0f / rawDist);
 		const RigMath::Vec3 clampedTarget = fk.thighPos + dir * d;
 

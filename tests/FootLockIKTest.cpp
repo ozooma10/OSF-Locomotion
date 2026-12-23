@@ -3154,6 +3154,63 @@ namespace
 		checkRoll(runIdx, 2, OSF::Locomotion::Movement::kJogSpeedMps);
 		checkRoll(sprintIdx, 3, OSF::Locomotion::Movement::kSprintSpeedMps);
 
+		// A walk on flat ground should show the clip's own legs. Lowering the hips for every pinned step
+		// bent Epic's 10 degree knee to 27, and letting go of a lagging ankle jerked it 6 cm at each toe-off.
+		for (const int hz : { 30, 60, 120 }) {
+			const auto& clip = db.clips[walkIdx];
+			const float speed = db.frames[clip.startFrameIndex].rootSpeedXY;
+			QueryFeatures query{};
+			query.isMoving = true;
+			FootLockController ctrl;
+			FootLockController::Config cfg{};
+			cfg.followToeRoll = MotionMatcher::GetGroundedLimits(clip, query, false).followToeRoll;
+			Check(cfg.followToeRoll, "A straight walk rolls onto the forefoot");
+			float straightest[2]{ 180.0f, 180.0f };
+			float worstJerk = 0.0f;
+			int planted = 0, pinned = 0;
+			Vec3 history[2][2][2]{};
+			for (int i = 0; i < 8 * hz; ++i) {
+				Transform world{};
+				world.pos.y = speed * i / hz;
+				const float phase = std::fmod(i / (hz * clip.DurationSec()), 1.0f);
+				auto pose = samplePose(1, phase);
+				const LegFkSnapshot before[2]{ ComputeLegFk(pose, left), ComputeLegFk(pose, right) };
+				const auto& frame = db.frames[clip.startFrameIndex + std::lround(phase * (clip.frameCount - 1))];
+				const auto dbg = ctrl.Apply(pose, left, right, world, { .contactL = frame.contactL,
+					.contactR = frame.contactR, .actualSpeedMps = speed, .effectiveClipSpeedMps = speed,
+					.deltaTime = 1.0f / hz, .cfg = &cfg });
+				const LegFkSnapshot after[2]{ ComputeLegFk(pose, left), ComputeLegFk(pose, right) };
+				const float contact[2]{ frame.contactL, frame.contactR };
+				const float lock[2]{ dbg.lockWeightL, dbg.lockWeightR };
+				for (int side = 0; side < 2; ++side) {
+					float jerk[2]{};
+					for (int stage = 0; stage < 2; ++stage) {
+						const auto& fk = stage ? after[side] : before[side];
+						const float bend = std::acos(std::clamp(Dot(Normalize(fk.calfPos - fk.thighPos),
+							Normalize(fk.footPos - fk.calfPos)), -1.0f, 1.0f)) * 57.29578f;
+						auto& past = history[side][stage];
+						const Vec3 knee = fk.calfPos - fk.hipsPos;
+						jerk[stage] = Length(knee - past[0] * 2.0f + past[1]);
+						past[1] = past[0];
+						past[0] = knee;
+						if (i >= hz) straightest[stage] = std::min(straightest[stage], bend);
+					}
+					if (i >= hz) {
+						worstJerk = std::max(worstJerk, jerk[1] - jerk[0]);
+						if (contact[side] >= 0.95f) {
+							++planted;
+							pinned += lock[side] > 0.9f;
+						}
+					}
+				}
+			}
+			std::printf("  Walk_Loop_F at %d Hz: straightest knee %.1f -> %.1f deg, added jerk %.2f cm, pinned %d of %d\n",
+				hz, straightest[0], straightest[1], 100 * worstJerk, pinned, planted);
+			Check(straightest[1] < straightest[0] + 5.0f, "Walking knees straighten nearly as far as the clip's");
+			Check(worstJerk < 0.02f, "Letting go of a walking boot does not jerk the knee");
+			Check(pinned > planted * 0.8f, "Walking boots stay pinned while they carry weight");
+		}
+
 		// 7. Uphill & Downhill 22-deg Ramp Toe Conformance + Airborne Toe Release:
 		{
 			const float rad22 = 22.0f * 0.0174532925f;

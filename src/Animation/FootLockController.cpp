@@ -669,6 +669,8 @@ namespace OSF::Locomotion::Animation
 		}
 		float reachDrop = 0.0f;
 		const float longStep = Math::Smoothstep(1.05f, 1.10f, m_strideScale);
+		const bool braking = dyn.isStopping || dyn.inReversalBrake || cfg.stopSupport >= 0;
+		const float walking = braking ? 0.0f : moveW * (1.0f - Math::Smoothstep(1.80f, 2.75f, actualSpeedMps));
 		const std::pair<const LegFkSnapshot*, std::pair<RigMath::Vec3, float>> pairs[2]{
 			{ &fkL, { targetL, std::max({ effWeightL, (std::abs(effTerrainDeltaL) > 0.002f) ? 1.0f : 0.0f, shouldSolveL ? longStep : 0.0f }) } },
 			{ &fkR, { targetR, std::max({ effWeightR, (std::abs(effTerrainDeltaR) > 0.002f) ? 1.0f : 0.0f, shouldSolveR ? longStep : 0.0f }) } },
@@ -678,7 +680,13 @@ namespace OSF::Locomotion::Animation
 			const float reach = fkPtr->upperLen + fkPtr->lowerLen;
 			const float dist = RigMath::Length(tgtPair.first - fkPtr->thighPos);
 			const float trailing = Math::Smoothstep(0.10f, 0.30f, fkPtr->thighPos.y - tgtPair.first.y);
-			const float softLimit = reach * (0.940f - 0.025f * trailing * longStep);
+			// A walking boot near the clip's own keeps the clip's leg, or every stride walks on bent knees.
+			// Every other boot, and one placed further away, needs lower hips to stay planted.
+			const float clipReach = RigMath::Length(fkPtr->footPos - fkPtr->thighPos);
+			const float bentReach = reach * (0.940f - 0.025f * trailing * longStep);
+			const float moved = Math::Smoothstep(0.04f, 0.10f, RigMath::Length(tgtPair.first - fkPtr->footPos));
+			const float bent = std::max({ longStep, moved, effSlopeW, 1.0f - walking });
+			const float softLimit = std::max(bentReach, std::lerp(clipReach, bentReach, bent));
 			if (dist > softLimit) {
 				reachDrop = std::max(reachDrop, (dist - softLimit) * tgtPair.second);
 			}
@@ -1090,22 +1098,6 @@ namespace OSF::Locomotion::Animation
 			}
 		}
 
-		auto beginActorLocalReleaseOffset = [&](const RigMath::Vec3& releaseOffXY, bool setAwaitingLift) noexcept {
-			st.releaseLocalOffset = { releaseOffXY.x, releaseOffXY.y, 0.0f };
-			const float distance = RigMath::LengthXY(st.releaseLocalOffset);
-			st.pivotReleaseHalfLife = cfg.pivotProjection > .20f ? .07f * Math::Smoothstep(.20f, .50f, distance) : 0.f;
-			st.releaseLocalVel = {};
-			// The weight still has to fade. It also holds the boot down against the swing clearance.
-			st.hasReleaseOffset = distance > 0.002f;
-			if (!st.hasReleaseOffset) st.releaseLocalOffset = {};
-			st.locked = false;
-			st.hasWorldPin = false;
-			st.softReleasePending = false;
-			if (setAwaitingLift) {
-				st.awaitingLift = true;
-			}
-		};
-
 		const float maxLockW = std::clamp(stopSupport ? cfg.stopSupportStrength : cfg.lockStrength, 0.0f, 1.0f);
 		if (!stopSupport || !st.hasReleaseOffset) st.stopReturnDistance = 0.0f;
 		const float driftStart = std::min(cfg.maxHorizontalDriftM * 0.76f, cfg.maxHorizontalDriftM - 0.04f);
@@ -1122,6 +1114,8 @@ namespace OSF::Locomotion::Animation
 			if (st.hasToePin) st.toePinWorld = RigMath::TransformPoint(actorWorld, baseLocal + toeOffset);
 			st.pinnedToeReach = cfg.followToeRoll ? std::min(toeOffset.y, 0.125f) : 0.0f;
 			st.rollForward = 0.0f;
+			st.pinOffset = {};
+			st.pinOffsetVel = {};
 			st.hasWorldPin = true;
 			st.pivotReleaseHalfLife = 0.f;
 			st.hasReleaseOffset = false;
@@ -1141,8 +1135,10 @@ namespace OSF::Locomotion::Animation
 					st.hasToePin = false;
 				}
 			} else if (st.pinnedToeReach > 0.0f && toeOffset.y > 0.0f) {
-				const float roll = std::clamp((st.pinnedToeReach - toeOffset.y) * 0.65f, 0.0f, 0.036f);
-				const float step = std::min(0.006f, 0.36f * deltaTime);
+				// A walking boot pivots on its ball until the toe leaves. A running one follows part of the way.
+				const float heelRise = std::max(st.pinnedToeReach - toeOffset.y, 0.0f);
+				const float roll = std::lerp(heelRise, std::min(heelRise * 0.65f, 0.036f), runBlend);
+				const float step = std::lerp(1.5f * deltaTime, std::min(0.006f, 0.36f * deltaTime), runBlend);
 				st.rollForward += std::clamp(roll - st.rollForward, -step, step);
 			}
 			pinLocal.y += st.rollForward;
@@ -1195,13 +1191,9 @@ namespace OSF::Locomotion::Animation
 			const float targetLockW = maxLockW * reachFade * driftFade * pushOffPreFade;
 
 			float boundedScale = 1.0f;
-			auto computeBoundedOffset = [&](float w) noexcept -> RigMath::Vec3 {
+			auto boundOffset = [&](RigMath::Vec3 off, float reachFraction) noexcept -> RigMath::Vec3 {
 				boundedScale = 1.0f;
-				RigMath::Vec3 off{
-					(pinLocal.x - baseLocal.x) * w,
-					(pinLocal.y - baseLocal.y) * w,
-					0.0f,
-				};
+				off.z = 0.0f;
 				if (runBlend > 0.05f) {
 					const float offLen = RigMath::LengthXY(off);
 					if (offLen > driftStart && offLen > 1e-5f) {
@@ -1213,7 +1205,7 @@ namespace OSF::Locomotion::Animation
 					}
 					const RigMath::Vec3 actualThigh{ fk.thighPos.x, fk.thighPos.y, fk.thighPos.z - m_pelvisDrop };
 					const float actualFkDist = RigMath::Length(baseLocal - actualThigh);
-					const float safeReach = std::max(actualFkDist, legReach * 0.962f);
+					const float safeReach = std::max(actualFkDist, legReach * reachFraction);
 					const RigMath::Vec3 cand{ baseLocal.x + off.x, baseLocal.y + off.y, baseLocal.z };
 					const float candDist = RigMath::Length(cand - actualThigh);
 					if (candDist > safeReach && candDist > actualFkDist + 1e-4f) {
@@ -1236,15 +1228,40 @@ namespace OSF::Locomotion::Animation
 				return off;
 			};
 
+			constexpr float kHeldReach = 0.962f;
+			constexpr float kReleasedReach = 0.972f;
+			const auto pinnedOffset = [&] { return boundOffset((pinLocal - baseLocal) * st.weight, kHeldReach); };
+			const auto release = [&](bool setAwaitingLift, bool returning = false) {
+				if (lockedLifted && !returning && !st.softReleasePending && maxLockW >= 0.05f) {
+					// A lifting foot keeps the pin's last offset and velocity. Let go from rest, it jerks the knee.
+					st.releaseLocalOffset = boundOffset(st.pinOffset, kReleasedReach);
+					st.releaseLocalVel = st.pinOffsetVel;
+				} else {
+					// A boot still on the ground eases off, wherever a clip switch has put the clip's own foot.
+					st.releaseLocalOffset = pinnedOffset();
+					st.releaseLocalVel = {};
+				}
+				const float distance = RigMath::LengthXY(st.releaseLocalOffset);
+				st.pivotReleaseHalfLife = cfg.pivotProjection > .20f ? .07f * Math::Smoothstep(.20f, .50f, distance) : 0.f;
+				// The weight still has to fade. It also holds the boot down against the swing clearance.
+				st.hasReleaseOffset = distance > 0.002f;
+				if (!st.hasReleaseOffset) st.releaseLocalOffset = st.releaseLocalVel = {};
+				st.locked = false;
+				st.hasWorldPin = false;
+				st.softReleasePending = false;
+				if (setAwaitingLift) {
+					st.awaitingLift = true;
+				}
+			};
 			if (errXY > cfg.maxHorizontalDriftM || hipDist > effMaxReach) {
-				beginActorLocalReleaseOffset(computeBoundedOffset(st.weight), /*setAwaitingLift=*/true);
+				release(/*setAwaitingLift=*/true);
 			} else if (cfg.pivotProjection > .20f && errXY > .25f && targetLockW < st.weight - .02f) {
-				beginActorLocalReleaseOffset(computeBoundedOffset(st.weight), !lifted);
+				release(!lifted);
 			} else if (st.softReleasePending || lockedLifted || maxLockW < 0.05f) {
 				const bool returning = stopSupport && !st.softReleasePending && actualSpeedMps < 0.14f &&
 					effContact < cfg.releaseThreshold && cfg.stopReturnDistance > 0.01f;
 				const bool earlyStretchRelease = !st.softReleasePending && (maxLockW >= 0.05f) && lockedLifted && !lifted;
-				beginActorLocalReleaseOffset(computeBoundedOffset(st.weight), /*setAwaitingLift=*/earlyStretchRelease);
+				release(earlyStretchRelease, returning);
 				if (returning && st.hasReleaseOffset) st.stopReturnDistance = cfg.stopReturnDistance;
 			} else {
 				if (maxLockW >= 0.05f && st.weight > targetLockW) {
@@ -1260,7 +1277,11 @@ namespace OSF::Locomotion::Animation
 				} else if (st.weight < targetLockW) {
 					st.weight = std::min(targetLockW, st.weight + deltaTime * cfg.lockAcquireRate);
 				}
-				const RigMath::Vec3 boundedOff = computeBoundedOffset(st.weight);
+				const RigMath::Vec3 boundedOff = pinnedOffset();
+				if (deltaTime > 1e-4f) {
+					st.pinOffsetVel = (boundedOff - st.pinOffset) * (1.0f / deltaTime);
+				}
+				st.pinOffset = boundedOff;
 				const bool pushOffKneeGuard = cfg.followToeRoll && !cfg.clampAnkleFloor &&
 				                              (fk.footPos.z <= 0.22f) &&
 				                              (RigMath::Length(baseLocal - fk.thighPos) > legReach * 0.968f);

@@ -539,13 +539,14 @@ namespace OSF::Locomotion::Matching
 		GroundedLimits limits{};
 		if (combatMode) return limits;
 
+		const bool walk = clip.gait == ClipGait::kWalk && !clip.isCrouch;
 		const bool run = clip.gait == ClipGait::kRunLoop || clip.gait == ClipGait::kRunStart;
 		const bool sprint = clip.gait == ClipGait::kSprint;
 		if ((run || sprint) && (clip.isLoop || clip.isStart)) limits.maxRate = 1.31f;
 
 		const bool straight = clip.isLoop && !clip.isArcLoop &&
 			query.turnAngleRad < 0.20f && query.intentVolatility < 0.10f;
-		limits.followToeRoll = straight && (run || sprint);
+		limits.followToeRoll = straight && (walk || run || sprint);
 		if (!straight || !query.isMoving || query.inReversal || query.isCircling ||
 		    query.strafeMode || query.isCrouching || clip.isCrouch ||
 		    query.sustainedCurveDir != 0 || query.slopeState != 0 || clip.slopeDir != 0 ||
