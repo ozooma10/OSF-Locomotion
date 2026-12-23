@@ -303,6 +303,7 @@ namespace OSF::Locomotion::Animation
 			}
 			for (int k = 0; k < 4; ++k) m_impl->armClearanceChain.chestBindW[k] = bindW[k];
 		}
+		m_impl->bodyPosition.Bind(hClips.restPose, m_impl->upperBodyChain, m_impl->armClearanceChain);
 		m_impl->groundedBodyChain = {
 			.com = m_impl->upperBodyChain.com,
 			.spine = m_impl->upperBodyChain.spine,

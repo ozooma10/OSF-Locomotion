@@ -198,6 +198,7 @@ namespace OSF::Locomotion::Animation
 		GroundedBodyDynamicsController groundedDynamics;
 		AerialBodyDynamicsController   aerialDynamics;
 		ArmClearanceController         armClearance;
+		BodyPositionController         bodyPosition;
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 		SecondaryMotionDebug           secondaryDbg{};
 		std::array<std::int16_t, Telemetry::kBoneTraceBoneCount> traceOzzJoints{};
@@ -305,7 +306,7 @@ namespace OSF::Locomotion::Animation
 		void ResetPosePipeline(
 			bool resetUpperBodyRelease,
 			bool resetDynamics,
-			bool resetArmClearance,
+			bool resetArms,
 			bool softReleaseFeet) noexcept;
 		void ResetTransientBankState(
 			float                headingRad,

@@ -154,7 +154,8 @@ namespace OSF::Locomotion::Config
 						}
 						return false;
 					};
-					if (!readGroup(kBodySettings, prefs.body) && !readGroup(kMovementSettings, prefs.movement))
+					if (!readGroup(kBodySettings, prefs.body) && !readGroup(kPositionSettings, prefs.position) &&
+						!readGroup(kMovementSettings, prefs.movement))
 						readGroup(kSpeedSettings, options.customSpeeds);
 				}
 				continue;

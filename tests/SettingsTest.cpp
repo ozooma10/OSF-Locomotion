@@ -53,6 +53,7 @@ namespace
 			p.enableDirectional, p.enableCombatLocomotion, p.enableLoweredWeapon360, p.enableMotionMatching,
 			p.locomotionToggleVk, p.presetToggleVk, p.recordToggleVk, p.markerVk, p.armCarriageDeg,
 			p.stopDebounceSec, p.trajectory.startTapDebounceSec, p.mover.stopMinDecelMps2,
+			p.position.shoulderHeight, p.position.shoulderForward, p.position.chestTilt, p.position.headTilt,
 			p.blendScale, p.turn180SpeedScale, p.leanAndLook.leanHalfLifeSec, p.leanAndLook.lookHalfLifeSec,
 			p.bodyDynamics.slopePostureScale, p.pelvisDynamicsScale, motion(p.mover) });
 	}
@@ -131,6 +132,7 @@ namespace
 		for (const auto& setting : kMovementSettings) checkRow(setting.key, "Advanced - Movement");
 		checkRow("locomotion.armCarriageDeg", "Advanced - Body");
 		for (const auto& setting : kBodySettings) checkRow(setting.key, "Advanced - Body");
+		for (const auto& setting : kPositionSettings) checkRow(setting.key, "Advanced - Body");
 	}
 
 	void Menu()
@@ -158,7 +160,7 @@ namespace
 		Check(values.at("locomotion.enabled") == true, "Master defaults on");
 		const auto defaults = values;
 		const auto& arm = entries.at("locomotion.armCarriageDeg");
-		Check(entries.size() == 25 && arm.at("min") == -6 && arm.at("max") == 6 && arm.at("step") == .5,
+		Check(entries.size() == 29 && arm.at("min") == -6 && arm.at("max") == 6 && arm.at("step") == .5,
 			"Only the qualified controls, menu toggle and arm range are published");
 
 		auto& rt = RuntimeConfig::GetSingleton();
@@ -304,6 +306,30 @@ namespace
 			values = defaults;
 			refresh();
 			Check(body(rt.Snapshot()) == body(neutral), "Menu reset restores every percentage");
+		}
+		for (const auto& setting : kPositionSettings) {
+			const auto& row = entries.at(setting.key);
+			Check(row.at("min") == setting.min && row.at("max") == setting.max && row.at("step") == 1 && row.at("default") == 0,
+				"Body position limits match the schema and start neutral");
+			for (double deg = setting.min; deg <= setting.max; deg += .5) {
+				values[setting.key] = deg;
+				refresh(setting.key);
+				BodyPosition expectedPosition{};
+				expectedPosition.*setting.field = static_cast<float>(deg);
+				FeelProfile ini{};
+				ParseIniText(std::string(setting.ini) + "=" + std::to_string(deg), ini);
+				Check(!rejected && rt.Snapshot().position == expectedPosition && ini.position == expectedPosition &&
+					body(rt.Snapshot()) == body(neutral), "Menu and INI move only the chosen body part");
+			}
+			const auto previous = rt.Latest();
+			for (double invalid : { setting.min - .0000001, setting.max + .0000001, std::numeric_limits<double>::quiet_NaN() }) {
+				values[setting.key] = invalid;
+				refresh(setting.key);
+				Check(rejected == 1 && rt.Current(previous), "Reject invalid body positions");
+			}
+			values = defaults;
+			refresh();
+			Check(rt.Snapshot().position == BodyPosition{}, "Menu reset restores the animations' own posture");
 		}
 		IniIssues issues{};
 		const auto malformed = ParsePreferences("SuitClearancePct=76.5\nSuitClearancePct=74.99\n"

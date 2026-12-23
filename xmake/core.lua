@@ -11,6 +11,7 @@ local kCoreSources = {
     "src/Animation/AdditivePoseLibraries.cpp",
     "src/Animation/LeanAndLook.cpp",
     "src/Animation/ArmClearance.cpp",
+    "src/Animation/BodyPosition.cpp",
     "src/Animation/TwoBoneLegIK.cpp",
     "src/Animation/TerrainFootFilter.cpp",
     "src/Animation/PelvisDynamics.cpp",

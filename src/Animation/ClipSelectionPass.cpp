@@ -122,6 +122,7 @@ namespace OSF::Locomotion::Animation
 		if (out.entering) {
 			const float handbackSec = useExternalHandback && !pass.lowerBodyOnly ? out.entryBlendSec : 0.0f;
 			armClearance.BeginHandback(handbackSec);
+			bodyPosition.BeginEntry(pass.lowerBodyOnly ? 0.0f : out.entryBlendSec);
 			handbackFeet.Begin(handbackSec);
 			handback.ClearAvailability();
 			leanAndLook.Reset();

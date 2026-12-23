@@ -203,7 +203,7 @@ namespace OSF::Locomotion::Animation
 	void LocomotionDriver::Impl::ResetPosePipeline(
 		bool resetUpperBodyRelease,
 		bool resetDynamics,
-		bool resetArmClearance,
+		bool resetArms,
 		bool softReleaseFeet) noexcept
 	{
 		stackInertializer.Reset();
@@ -217,8 +217,9 @@ namespace OSF::Locomotion::Animation
 			groundedDynamics.Reset();
 			aerialDynamics.Reset();
 		}
-		if (resetArmClearance) {
+		if (resetArms) {
 			armClearance.Reset();
+			bodyPosition.Reset();
 		}
 		turnPhase.Reset();
 		idleBreak.Reset();
@@ -237,7 +238,7 @@ namespace OSF::Locomotion::Animation
 		const RigMath::Vec3& capsulePos,
 		bool                 resetUpperBodyRelease) noexcept
 	{
-		ResetPosePipeline(resetUpperBodyRelease, /*resetDynamics=*/false, /*resetArmClearance=*/true, /*softReleaseFeet=*/true);
+		ResetPosePipeline(resetUpperBodyRelease, /*resetDynamics=*/false, /*resetArms=*/true, /*softReleaseFeet=*/true);
 		offsetRoot.SyncCapsuleHeading(headingRad);
 		offsetRoot.SyncCapsulePosition(capsulePos.x, capsulePos.y);
 		stopRotation = {};
@@ -378,7 +379,7 @@ namespace OSF::Locomotion::Animation
 		if (ctx.isFirstPerson || (ctx.cameraState == RE::CameraState::kFirstPerson)) {
 			if (mode != DriveMode::kInactive) {
 				inertializer.Reset();
-				ResetPosePipeline(/*resetUpperBodyRelease=*/true, /*resetDynamics=*/true, /*resetArmClearance=*/true, /*softReleaseFeet=*/false);
+				ResetPosePipeline(/*resetUpperBodyRelease=*/true, /*resetDynamics=*/true, /*resetArms=*/true, /*softReleaseFeet=*/false);
 				offsetRoot.SyncCapsuleHeading(ctx.headingRad);
 				offsetRoot.SyncCapsulePosition(ctx.capsulePos.x, ctx.capsulePos.y);
 				mode = DriveMode::kInactive;
@@ -399,7 +400,7 @@ namespace OSF::Locomotion::Animation
 			}
 			releaseBankMode = activeBankMode;
 			CaptureLivePose(localBuf);
-			ResetPosePipeline(/*resetUpperBodyRelease=*/true, /*resetDynamics=*/false, /*resetArmClearance=*/false, /*softReleaseFeet=*/false);
+			ResetPosePipeline(/*resetUpperBodyRelease=*/true, /*resetDynamics=*/false, /*resetArms=*/false, /*softReleaseFeet=*/false);
 			offsetRoot.SyncCapsuleHeading(ctx.headingRad);
 			offsetRoot.SyncCapsulePosition(ctx.capsulePos.x, ctx.capsulePos.y);
 			if (externalFullBodyLease && releaseDurSec <= 0.001f) {
@@ -523,7 +524,7 @@ namespace OSF::Locomotion::Animation
 		m_impl->wallReach.Reset();
 		m_impl->wallStep.Reset();
 		m_impl->inertializer.Reset();
-		m_impl->ResetPosePipeline(/*resetUpperBodyRelease=*/true, /*resetDynamics=*/true, /*resetArmClearance=*/true, /*softReleaseFeet=*/false);
+		m_impl->ResetPosePipeline(/*resetUpperBodyRelease=*/true, /*resetDynamics=*/true, /*resetArms=*/true, /*softReleaseFeet=*/false);
 		m_impl->footstepCtrl.Reset();
 		m_impl->holsteredBank.airborne.Reset();
 		m_impl->combatBank.airborne.Reset();
