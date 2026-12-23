@@ -7,6 +7,7 @@
 #include "Input/InputObserver.h"
 #include "OSF/LocomotionAPI.h"
 #include "Movement/DirectionalController.h"
+#include "State/FurnitureStage.h"
 #include "Telemetry/RigMath.h"
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 #	include "Telemetry/BoneTrace.h"
@@ -61,7 +62,7 @@ namespace OSF::Locomotion::Animation
 		bool              isSneaking = false;
 		bool              isSprinting = false;
 		bool              isSittingOrSleeping = false;
-		bool              isSettledInFurniture = false;
+		State::FurnitureStage furnitureStage{};
 		bool              isFurnitureExit = false; // bIsFurnitureExit
 		bool              isPairedAnim = false;    // bPairedLead
 		bool              isBleedingOut = false;   // bIsBleedingOut || iState == 6

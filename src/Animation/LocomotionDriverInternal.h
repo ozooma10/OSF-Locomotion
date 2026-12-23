@@ -181,6 +181,7 @@ namespace OSF::Locomotion::Animation
 		std::uint32_t weaponLogCount = 0;
 		PackEquipment::Primary loggedWeapon{};
 		std::uint16_t loggedWeaponRig = UINT16_MAX;
+		FurniturePose loggedFurniturePose = FurniturePose::kForget;
 		AirbornePhase prevAirPhase = AirbornePhase::kGrounded;
 		bool          loggedIdle = false;
 		bool          loggedRun = false;

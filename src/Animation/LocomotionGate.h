@@ -9,6 +9,7 @@
 #include "Movement/DirectionalMath.h"
 #include "Movement/FacingBlockers.h"
 #include "OSF/LocomotionAPI.h"
+#include "State/FurnitureStage.h"
 
 #include <cstdint>
 
@@ -88,8 +89,8 @@ namespace OSF::Locomotion::Animation
 
 		// Interaction, scene, and Character Bus leases
 		bool          isSittingOrSleeping = false;
-		bool          isSettledInFurniture = false;  // Neither on the way in nor on the way out.
-		bool          starfieldShowsBody = false;    // In first person, as in a pilot seat.
+		State::FurnitureStage furnitureStage{};
+		bool          starfieldShowsBody = false;  // In first person, as in a pilot seat.
 		bool          isScannerOpen = false;
 		bool          isFurnitureExit = false;
 		bool          isPairedAnim = false;
@@ -221,7 +222,8 @@ namespace OSF::Locomotion::Animation
 	}
 
 	// Starfield stops animating the player model in first person. There are no clips for furniture, so the last pose
-	// that Starfield gave the player there stands in for them.
+	// that Starfield gave the player there stands in for them. It sits the player down in third person and returns to
+	// first person as soon as they are seated, so the pose has to be recorded on the way in.
 	enum class FurniturePose : std::uint8_t
 	{
 		kForget,
@@ -232,10 +234,12 @@ namespace OSF::Locomotion::Animation
 
 	[[nodiscard]] inline FurniturePose EvaluateFurniturePose(const LocomotionGateInput& in, const BankGateDecision& bank) noexcept
 	{
-		if (!in.isSettledInFurniture) return FurniturePose::kForget;
+		if (in.furnitureStage == State::FurnitureStage::kNone || in.furnitureStage == State::FurnitureStage::kGettingUp) return FurniturePose::kForget;
 		const bool wanted = in.driverEnabled && in.enableMotionMatching && (in.externalLeaseMask & kOSFLease_FirstPersonPose) != 0u;
 		if (!wanted || in.fullBodyActionHeld || in.osfBlocksLocomotion || bank.leaseYieldFullBody) return FurniturePose::kKeep;
-		if (in.firstPersonPose) return in.starfieldShowsBody ? FurniturePose::kKeep : FurniturePose::kHold;
+		if (in.firstPersonPose) {
+			return in.furnitureStage == State::FurnitureStage::kSeated && !in.starfieldShowsBody ? FurniturePose::kHold : FurniturePose::kKeep;
+		}
 		return in.isFirstPerson ? FurniturePose::kKeep : FurniturePose::kCapture;
 	}
 

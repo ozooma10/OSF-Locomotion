@@ -722,7 +722,7 @@ namespace OSF::Locomotion::Animation
 				.freeArms = freeArms,
 				.drawKeyHeld = ctx.input.IsHeld(Input::Action::kDraw),
 				.isSittingOrSleeping = ctx.isSittingOrSleeping,
-				.isSettledInFurniture = ctx.isSettledInFurniture,
+				.furnitureStage = ctx.furnitureStage,
 				.starfieldShowsBody = camera.starfieldShowsBody,
 				.isScannerOpen = ctx.isScannerOpen,
 				.isFurnitureExit = ctx.isFurnitureExit,
@@ -769,6 +769,14 @@ namespace OSF::Locomotion::Animation
 				m_impl->CaptureLivePose(localBuf);
 				m_impl->furniturePose = m_impl->livePose;
 			}
+#if OSF_LOCOMOTION_DEV_TELEMETRY
+			if (std::exchange(m_impl->diag.loggedFurniturePose, furniturePose) != furniturePose) {
+				static constexpr std::array kNames{ "forget", "keep", "capture", "hold" };
+				REX::INFO("[Locomotion] Furniture pose: {} (stage={}, cam={}, recorded={}, action={}, scene={})",
+					kNames[static_cast<std::size_t>(furniturePose)], static_cast<unsigned>(ctx.furnitureStage), ctx.cameraState,
+					!m_impl->furniturePose.empty(), interactYield.fullBodyActionHeld, ctx.osfBlocksLocomotion);
+			}
+#endif
 			const DriveMode prevMode = m_impl->mode;
 			const bool prevStampedUpper = m_impl->lastStampedUpperBody;
 

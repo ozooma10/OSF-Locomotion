@@ -2864,8 +2864,9 @@ namespace
 	{
 		using namespace OSF::Locomotion::Animation;
 		using In = LocomotionGateInput;
+		using enum OSF::Locomotion::State::FurnitureStage;
 		const auto thirdPerson = [](auto change) {
-			In in{ .driverEnabled = true, .enableMotionMatching = true, .isSittingOrSleeping = true, .isSettledInFurniture = true,
+			In in{ .driverEnabled = true, .enableMotionMatching = true, .isSittingOrSleeping = true, .furnitureStage = kSeated,
 				.externalLeaseMask = kOSFLease_FirstPersonPose };
 			change(in);
 			return EvaluateFurniturePose(in, EvaluateBankGate(in));
@@ -2879,14 +2880,19 @@ namespace
 		const auto asIs = [](In&) {};
 		Check(thirdPerson(asIs) == FurniturePose::kCapture, "Sitting in third person records the pose, whichever camera shows it");
 		Check(firstPerson(asIs) == FurniturePose::kHold, "First person holds the pose the player sat in");
+		Check(thirdPerson([](In& in) { in.furnitureStage = kSittingDown; }) == FurniturePose::kCapture,
+			"The way into the seat is recorded, because first person returns with the seated state");
+		Check(firstPerson([](In& in) { in.furnitureStage = kSittingDown; }) == FurniturePose::kKeep,
+			"Nothing is held before the player is seated");
 		Check(firstPerson([](In& in) { in.starfieldShowsBody = true; }) == FurniturePose::kKeep,
 			"Starfield animates the body in a pilot seat");
 		Check(thirdPerson([](In& in) { in.externalLeaseMask = 0u; }) == FurniturePose::kKeep, "Nothing is recorded without the pose lease");
 		Check(thirdPerson([](In& in) { in.isFirstPerson = true; }) == FurniturePose::kKeep,
 			"A model that Starfield no longer animates is not recorded");
 		for (const auto& view : { +[](In& in) { in.isFirstPerson = in.firstPersonPose = true; }, +[](In&) {} }) {
-			Check(thirdPerson([&](In& in) { view(in); in.isSettledInFurniture = false; }) == FurniturePose::kForget,
-				"Getting up drops the pose");
+			for (const auto stage : { kNone, kGettingUp }) {
+				Check(thirdPerson([&](In& in) { view(in); in.furnitureStage = stage; }) == FurniturePose::kForget, "Getting up drops the pose");
+			}
 			Check(thirdPerson([&](In& in) { view(in); in.osfBlocksLocomotion = true; }) == FurniturePose::kKeep &&
 			      thirdPerson([&](In& in) { view(in); in.fullBodyActionHeld = true; }) == FurniturePose::kKeep &&
 			      thirdPerson([&](In& in) { view(in); in.externalLeaseMask |= kOSFLease_YieldFullBodyPose; }) == FurniturePose::kKeep &&

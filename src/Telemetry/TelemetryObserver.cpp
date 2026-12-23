@@ -181,7 +181,7 @@ namespace OSF::Locomotion::Telemetry
 			ctx.isSneaking = s.isSneaking;
 			ctx.isSprinting = s.isSprinting;
 			ctx.isSittingOrSleeping = s.isSittingOrSleeping;
-			ctx.isSettledInFurniture = s.isSettledInFurniture;
+			ctx.furnitureStage = s.furnitureStage;
 			ctx.isFurnitureExit = s.isFurnitureExit;
 			ctx.isPairedAnim = s.isPairedAnim;
 			ctx.isBleedingOut = s.isBleedingOut;

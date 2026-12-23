@@ -189,7 +189,7 @@ namespace OSF::Locomotion::Telemetry
 
 		s.isSprinting = State::IsSprinting(*player);
 		s.isSittingOrSleeping = State::IsSittingOrSleeping(*player);
-		s.isSettledInFurniture = State::IsSettledInFurniture(*player);
+		s.furnitureStage = State::GetFurnitureStage(*player);
 		s.weaponState = State::WeaponState(*player);
 		const auto osfQuery = State::InterOp::QueryOSFPlaybackOn(player);
 		const auto osfDecision = Movement::EvaluateOsfPlayback(

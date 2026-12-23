@@ -1,5 +1,7 @@
 #pragma once
 
+#include "State/FurnitureStage.h"
+
 #include <cstddef>
 #include <cstdint>
 
@@ -15,17 +17,16 @@ namespace OSF::Locomotion::State
 		return (state.actorState1 & (1u << 8)) != 0;
 	}
 
-	// True from heading to the furniture until the player has stood up again.
 	// Verified 1.16.244.0: ActorState vtable[0x34] ID 100594, which GetSitting calls.
-	[[nodiscard]] inline bool IsSittingOrSleeping(const RE::ActorState& state) noexcept
+	[[nodiscard]] inline FurnitureStage GetFurnitureStage(const RE::ActorState& state) noexcept
 	{
-		return (state.actorState2 & (0x3u << 11)) != 0;
+		return static_cast<FurnitureStage>((state.actorState2 >> 11) & 0x3u);
 	}
 
-	// Only while the furniture holds the player, not on the way in or out.
-	[[nodiscard]] inline bool IsSettledInFurniture(const RE::ActorState& state) noexcept
+	// True from heading to the furniture until the player has stood up again.
+	[[nodiscard]] inline bool IsSittingOrSleeping(const RE::ActorState& state) noexcept
 	{
-		return ((state.actorState2 >> 11) & 0x3u) == 2u;
+		return GetFurnitureStage(state) != FurnitureStage::kNone;
 	}
 
 	[[nodiscard]] inline std::uint8_t WeaponState(const RE::ActorState& state) noexcept
