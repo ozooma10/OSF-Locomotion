@@ -187,8 +187,8 @@ namespace OSF::Locomotion::Animation
 			} else if (activeClip.isStop || activeClip.isMicroStep ||
 			           (!sampled.hasMoveInput && query.desiredSpeedXY < 0.15f)) {
 				leanWeight = 0.0f;
-			} else if (activeClip.isArcLoop) {
-				leanWeight *= 0.40f;
+			} else if (activeClip.isArcLoop && activeClip.gait != Matching::ClipGait::kWalk) {
+				leanWeight *= 0.40f;  // Running curves carry most of the lean. Walking ones are built level.
 			} else if (activeClip.isTurn) {
 				const float turnFloor = activeClip.isTurn180 ? 0.15f : 0.25f;
 				const float turnCap = turnFloor + (1.0f - turnFloor) * std::clamp(sampled.enableWarping, 0.0f, 1.0f);
