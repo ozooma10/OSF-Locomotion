@@ -15,9 +15,11 @@ namespace OSF::Locomotion::State
 		return (state.actorState1 & (1u << 8)) != 0;
 	}
 
+	// True from heading to the furniture until the player has stood up again.
+	// Verified 1.16.244.0: ActorState vtable[0x34] ID 100594, which GetSitting calls.
 	[[nodiscard]] inline bool IsSittingOrSleeping(const RE::ActorState& state) noexcept
 	{
-		return (state.actorState1 & (0x7u << 14)) != 0;
+		return (state.actorState2 & (0x3u << 11)) != 0;
 	}
 
 	[[nodiscard]] inline std::uint8_t WeaponState(const RE::ActorState& state) noexcept

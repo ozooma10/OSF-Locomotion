@@ -139,7 +139,16 @@ def verify(exe, library):
         require(op == b"\x80\x3d" and value == 0 and site + 7 + disp == rva(ids["kScreenSpaceSettingId"]) + 8,
                 "Unexpected screen-space setting reference")
         require(rva(ids["kEquippedWeapon"]) == 0x1FC7000, "Equipped weapon wrapper moved")
-        print(f"Verified {len(CALLS)} calls, {len(VIRTUALS)} vtable slots, {len(ENTRIES)} entries and 2 callers.")
+
+        # The engine's own seat getter, ActorState vtable[0x34], names the field and mask to read.
+        getter = rva(100594)
+        load, test, mask = pe.get_data(getter + 6, 3), *struct.unpack("<2sI", pe.get_data(getter + 0x12, 6))
+        require(load == b"\x8b\x51\x0c" and test == b"\xf7\xc2", "Unexpected seat state getter")
+        header = (ROOT / "src/State/ActorState.h").read_text(encoding="utf-8")
+        seat = re.search(r"IsSittingOrSleeping\(.*?return \(state\.(\w+) & \((\w+?)u << (\d+)\)\)", header, re.S)
+        require(seat and seat[1] == "actorState2" and int(seat[2], 0) << int(seat[3]) == mask,
+                f"Seat state must read actorState2 & {mask:#x}")
+        print(f"Verified {len(CALLS)} calls, {len(VIRTUALS)} vtable slots, {len(ENTRIES)} entries, 2 callers and the seat state.")
 
 
 if __name__ == "__main__":

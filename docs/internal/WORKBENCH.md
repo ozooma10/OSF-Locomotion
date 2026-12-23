@@ -120,7 +120,7 @@ $library = Join-Path $env:XSE_SF_MODS_PATH 'Address Library for SFSE Plugins\SFS
 python tools/workbench/verify_hooks.py $exe $library
 ```
 
-The [verifier](../../tools/workbench/verify_hooks.py) reads the plugin's hook declarations, [entry descriptions](../../src/State/EntryPoints.h) and pinned CommonLibSF vtable arrays. It checks 18 direct calls, 11 virtual slots and their receiver offsets, two entry prefixes, two caller filters, the screen-space setting reference and the optional weapon wrapper. A missing binding or mismatched file fails the check. Recheck any changed site against the executable before updating the expectations. The check cannot establish live mod load order or gameplay behavior.
+The [verifier](../../tools/workbench/verify_hooks.py) reads the plugin's hook declarations, [entry descriptions](../../src/State/EntryPoints.h) and pinned CommonLibSF vtable arrays. It checks 18 direct calls, 11 virtual slots and their receiver offsets, two entry prefixes, two caller filters, the screen-space setting reference, the optional weapon wrapper and the seat state field. A missing binding or mismatched file fails the check. Recheck any changed site against the executable before updating the expectations. The check cannot establish live mod load order or gameplay behavior.
 
 ## Live tests
 
