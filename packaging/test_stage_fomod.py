@@ -23,6 +23,9 @@ def _make_fake_dist(root: Path) -> Path:
     (dist / sf.PACK_REL).write_bytes(b"fake-locomotion-ozzpack")
     (dist / sf.FEMALE_PACK_REL).parent.mkdir(parents=True, exist_ok=True)
     (dist / sf.FEMALE_PACK_REL).write_bytes(b"fake-female-ozzpack")
+    for menu_rel in sf.MENU_RELS:
+        (dist / menu_rel).parent.mkdir(parents=True, exist_ok=True)
+        (dist / menu_rel).write_bytes(b"FWS-fake-menu")
     (dist / sf.INI_REL).parent.mkdir(parents=True, exist_ok=True)
     (dist / sf.INI_REL).write_bytes(ASSETS_INI.read_bytes())
     (dist / sf.SCHEMA_REL).parent.mkdir(parents=True, exist_ok=True)
@@ -87,7 +90,7 @@ class TestStageFomod(unittest.TestCase):
             stage = root / "fomod"
             files = sf.stage_fomod(dist, FOMOD_SRC, stage, "1.1.0")
             # 3 Core + 4*2 Presets + 3 fomod = 14 files
-            self.assertEqual(len(files), 14)
+            self.assertEqual(len(files), 16)
 
             archive = root / "OSF Locomotion-1.1.0.zip"
             _zip_dir(stage, archive)
