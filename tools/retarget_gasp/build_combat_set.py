@@ -51,8 +51,10 @@ def generate(args: argparse.Namespace, sk_path: Path, out: Path) -> int:
 
     (out / "clips").mkdir()
 
-    idle = load_gasp_clip(args.vault / "Animations/Idle/M_Neutral_Stand_Idle_Loop.uasset", uefn_sk)
-    posture = StandTall(sf_rig, retarget_clip(idle, uefn_sk, sf_rig, is_loop=True))
+    idle, walk = (
+        retarget_clip(load_gasp_clip(args.vault / f"Animations/{rel}.uasset", uefn_sk), uefn_sk, sf_rig, is_loop=True)
+        for rel in ("Idle/M_Neutral_Stand_Idle_Loop", "Walk/M_Neutral_Walk_Loop_F"))
+    posture = StandTall(sf_rig, idle, walk)
     built: List[Tuple[RetargetedClip, str]] = []
     for rel_path, is_loop in COMBAT_CLIPS:
         src = args.vault / "Animations" / rel_path

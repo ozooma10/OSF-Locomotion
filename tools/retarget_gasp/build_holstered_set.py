@@ -186,7 +186,7 @@ def generate(args: argparse.Namespace, sk_path: Path, out: Path) -> int:
     relaxed_idle = idle("Relaxed")
     neutral_to_relaxed_deltas = compute_mesh_space_lean_deltas(relaxed_idle, idle("Neutral"), sf_rig)
     walk = retarget_clip(load_gasp_clip(args.vault / f"Animations/{WALK}.uasset", uefn_sk), uefn_sk, sf_rig, is_loop=True)
-    level, posture = LevelWalk(sf_rig, walk), StandTall(sf_rig, relaxed_idle)
+    level, posture = LevelWalk(sf_rig, walk), StandTall(sf_rig, relaxed_idle, walk)
 
     built: List[Tuple[RetargetedClip, str]] = []
     for rel_path, is_loop in HOLSTERED_CLIPS:
