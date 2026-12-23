@@ -13,8 +13,11 @@
 
     -Workbench, -Stress and -SprintCurves use the instrumented DLL with loose
     clips or, with -Packed, the release pack. -Packed -Combat records combat
-    transitions and accepts -WithAnimation. -Wall checks four side-on contacts
-    from the pinned fixture. See docs/internal/WORKBENCH.md.
+    transitions and accepts -WithAnimation. Add -SkipBuild, -CaptureMode Visual
+    and a -CaptureId to film fists, a pistol, a rifle and a knife. -ReviewDll
+    films another workbench build on the same route for comparison. -Wall
+    checks four side-on contacts from the pinned fixture. See
+    docs/internal/WORKBENCH.md.
 
     -MeasureFeel Vanilla|Natural|Snappy|Weighted uses an independent
     recorder and requires -Packed -SkipBuild. Vanilla omits Locomotion.
@@ -51,6 +54,7 @@ param(
     [switch]$Wall,
     [ValidateSet('Standard','Visual','Precision')][string]$CaptureMode = 'Standard',
     [ValidatePattern('^[a-f0-9]{32}$')][string]$CaptureId,
+    [string]$ReviewDll,
     [switch]$SkipBuild,
     [switch]$KeepGame,
     [switch]$AttachDevSession,
@@ -78,10 +82,11 @@ if ($ReviewRoute -eq 'Settings') {
         throw 'Settings review requires a disposable Natural release with a capture ID and Visual or Precision video.'
     }
 } elseif ($CaptureId) {
-    if (!$Packed -or !$SkipBuild -or !$Wall -or $WithAnimation -or $AttachDevSession -or $KeepGame -or $MeasureFeel) {
-        throw 'Visual review requires an isolated packed workbench with -Wall and -SkipBuild.'
+    if (!$Packed -or !$SkipBuild -or !($Wall -or $Combat) -or $WithAnimation -or $AttachDevSession -or $KeepGame -or $MeasureFeel) {
+        throw 'Visual review requires an isolated packed workbench with -SkipBuild and either -Wall or -Combat.'
     }
 } elseif ($CaptureMode -ne 'Standard') { throw 'A visual test needs a unique capture ID.' }
+if ($ReviewDll -and (!$CaptureId -or !$Combat)) { throw 'Use -ReviewDll with a filmed -Combat run.' }
 if ($Wall) {
     if ($Stress -or $SprintCurves -or $Combat) { throw 'Use -Wall as a separate workbench route.' }
     $Workbench = $true
@@ -175,6 +180,7 @@ if ($Workbench) {
     $workbenchTarget = if ($Packed) { 'OSF Locomotion Packed Workbench' } else { 'OSF Locomotion Workbench' }
     $folder = if ($Packed) { 'packed-workbench' } else { 'workbench' }
     $workbenchSource = Join-Path $ProjectRoot "build\$folder\bin\OSF Locomotion.dll"
+    if ($ReviewDll) { $workbenchSource = (Resolve-Path -LiteralPath $ReviewDll).Path }
     Add-Type -Path (Join-Path $PSScriptRoot 'workbench\MovementInput.cs')
     . (Join-Path $PSScriptRoot 'workbench\RunLive.ps1')
 }
@@ -222,7 +228,7 @@ if ($AttachDevSession) {
     exit $exitCode
 }
 
-if ($MeasureFeel -or $Wall -or $AlignLane) {
+if ($MeasureFeel -or $Wall -or $AlignLane -or $CaptureId) {
     $observer = Join-Path $ProjectRoot 'build\bin\OSFFeelProbe.dll'
     if (-not (Test-Path -LiteralPath $observer)) { throw '[blocked] Build OSFFeelProbe first.' }
 }
@@ -390,7 +396,15 @@ try {
     if ($CaptureId -and $CaptureMode -ne 'Standard') {
         # Reserve a unique output directory and verify disk and codec availability
         # before staging a disposable profile or starting a game.
-        . (Join-Path $ProjectRoot 'media/Capture.ps1')
+        # Relay jobs carry the recorder. Local runs assemble it from the harness.
+        $media = Join-Path $ProjectRoot 'media'
+        if (!(Test-Path -LiteralPath $media)) {
+            $media = Join-Path $ProjectRoot 'build/media'
+            [IO.Directory]::CreateDirectory($media) | Out-Null
+            Copy-Item -Destination $media -LiteralPath (Join-Path $HarnessRoot 'tools/media/Capture.ps1'),
+                (Join-Path $HarnessRoot 'tools/media/record.py'), (Join-Path $HarnessRoot 'build/bin/OSFTestInput.exe')
+        }
+        . (Join-Path $media 'Capture.ps1')
         $script:ReviewCapture = New-ReviewCapture $HarnessRoot $script:Run.path $CaptureId $CaptureMode
         $script:Run.captureId = $CaptureId
     }
@@ -500,7 +514,7 @@ try {
     }
     $harnessPluginDir = Join-Path $script:ModRoot ($script:HarnessModName + '\SFSE\Plugins')
     [IO.Directory]::CreateDirectory($harnessPluginDir) | Out-Null
-    if ($MeasureFeel -or $Wall -or $AlignLane) { Copy-Item -LiteralPath $observer -Destination $harnessPluginDir }
+    if ($MeasureFeel -or $Wall -or $AlignLane -or $CaptureId) { Copy-Item -LiteralPath $observer -Destination $harnessPluginDir }
     if ($ReviewRoute -eq 'MenuResume') {
         Install-MenuResumeFixture $settingsStage $PayloadSource
     }
@@ -773,9 +787,13 @@ try {
         Invoke-LocomotionWorkbench -AlignLane:$AlignLane -Stress:$Stress -Wall:$Wall -SprintCurves:$SprintCurves -Combat:$Combat -WithAnimation:$WithAnimation
         $outcome = 'passed'
         $message = 'Input assertions passed. See workbench.md for coverage and observations.'
-        $review = (Read-JsonFile (Join-Path $script:Run.path 'workbench.json')).checks
-        foreach ($key in $review.Keys) {
-            if ($review[$key][0] -eq 'review') { $message += " Review $key ($($review[$key][1]))." }
+        if ($CaptureId -and $Combat) {
+            $message = 'Recorded the armed routes. Arm ownership and speed passed. Visual review pending.'
+        } else {
+            $review = (Read-JsonFile (Join-Path $script:Run.path 'workbench.json')).checks
+            foreach ($key in $review.Keys) {
+                if ($review[$key][0] -eq 'review') { $message += " Review $key ($($review[$key][1]))." }
+            }
         }
     } else {
     # --- Visual Side-by-Side Screenshot Suite (OSF Locomotion ON vs Vanilla F6 OFF) ---

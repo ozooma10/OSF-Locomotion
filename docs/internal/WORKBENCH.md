@@ -153,11 +153,14 @@ Omit `-SkipBuild` to build the selected targets and run tests first. In packed m
 | `-Packed -SprintCurves` | Packed workbench | Three sprint circles on a fresh save, numbered 1–3 |
 | `-Packed -Wall` | Packed workbench | Four wall impacts, diagonal movement both ways along the wall and a straight approach to the cargo followed by retreat |
 | `-Packed -Combat` | Packed workbench | Holstered movement, raised and lowered strafing, then recovery after sheathing |
+| `-Packed -Combat -SkipBuild -CaptureMode Visual -CaptureId <32 hex digits>` | Packed workbench | Eight videos of fists, a pistol, a rifle and a knife. Each is filmed once from the draw and once while attacking and blocking. Build the packed workbench and `OSFFeelProbe` first. `workbench.md` reports whose arms were used and how fast Starfield animated them. Judge the grip, clipping and handovers by eye |
 | `-Packed -Combat -WithAnimation` | Packed workbench | Adds playback at marker 5 and checks which plugin controls the lower body before, during and after the clip |
 
 The release has no F7 telemetry. Its movement checks use the external harness. Packed workbench runs substitute a private DLL and development INI in the temporary profile while keeping the same pack. For loose assets, drop `-Packed` from `-Workbench`, `-Stress`, `-Wall` or `-SprintCurves` and install the development mod first.
 
 The wall and travel routes need the [independent recorder](#compare-vanilla-movement-and-presets) built in advance. They use fresh camera samples to face the fixture's +Y axis within 0.01 radians after loading. Travel then moves left to the clear lane between the wall and the cargo. In the pinned test cell, travel also requests a pause for Sarah Morgan's AI so she cannot follow the return legs into the last turn. This applies only to that disposable game. Check `companionPauseRequested` under `feel` in the run result and inspect the measured turns. A command receipt alone cannot verify a clear lane. The wall route uses Natural with Matched or FastSprint jog speed for the timed crossover to the cargo. Other jog speeds can miss the fixture. Review the wall and cargo PNGs when available. The position and clip checks alone cannot establish hand, helmet or camera clearance.
+
+The armed videos and their timing index are saved under `OSF Test Harness/artifacts/media/<CaptureId>`, with the CSV in the run folder. To compare builds, repeat the run with a new ID and `-ReviewDll` set to the other packed workbench DLL.
 
 Standalone packed runs keep only the staged test mods and Address Library enabled in the temporary profile. Use `-WithAnimation` for integration checks. Workbench routes use Natural and the development INI's speed profile. Add `-SpeedProfile Matched`, `-SpeedProfile FastSprint` or `-SpeedProfile Vanilla` to override it in the temporary mod. The runner saves the INI and the startup configuration line before sending the first scenario input.
 

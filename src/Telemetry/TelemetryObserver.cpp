@@ -164,6 +164,7 @@ namespace OSF::Locomotion::Telemetry
 			ctx.cameraState = s.camState;
 			ctx.weaponState = s.weaponState;
 			ctx.isWeaponLowered = s.isWeaponLowered;
+			ctx.isAttackingOrBlocking = s.isAttackingOrBlocking;
 			ctx.isFirstPerson = (s.gvIsFirstPerson == 1);
 			ctx.inJumpState = s.inJumpState;
 			ctx.hasSyncJumpState = s.hasSyncJumpState;

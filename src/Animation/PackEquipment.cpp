@@ -45,10 +45,9 @@ namespace OSF::Locomotion::Animation::PackEquipment
 			// Steam .244 RTTI: WEAP keyword component +1E0. The keyword
 			// implementation at RVA 5C8ED0 walks its direct array at +20.
 			static_assert(offsetof(RE::TESObjectWEAP, keywords) == 0x200);
-			const auto type = types->Classify(weapon->keywords, [](const RE::BGSKeyword* keyword) {
+			return { id, types->Classify(weapon->keywords, [](const RE::BGSKeyword* keyword) {
 				return keyword ? keyword->GetFormID() : 0u;
-			});
-			return { id, type };
+			}) };
 		}
 
 		bool Submit(std::uint32_t ticket, const TypeKeywords* types) noexcept
@@ -67,7 +66,7 @@ namespace OSF::Locomotion::Animation::PackEquipment
 						static std::atomic_flag reported{};
 						if (!reported.test_and_set()) REX::WARN("[AnimPacks] Equipped weapon read failed");
 					}
-					g_cache.Publish(ticket, result.id, result.type);
+					g_cache.Publish(ticket, result);
 				});
 				return true;
 			} catch (...) {

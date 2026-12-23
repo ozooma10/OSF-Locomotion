@@ -12,6 +12,7 @@ from typing import List, Tuple
 from asset_paths import DEFAULT_RIG, DEFAULT_VAULT
 from bank_output import build_bank
 from base_slots import HOLSTERED
+from level_walk import LevelWalk
 from retarget_starfield import (
     AIM_OFFSET_PITCH_DEGS,
     AIM_OFFSET_STANCES,
@@ -34,6 +35,7 @@ from uasset_reader import load_gasp_clip, load_uefn_skeleton
 DEFAULT_OUT = Path(__file__).resolve().parents[2] / "assets" / "gasp_holstered"
 
 HOLSTERED_CLIPS = [(c.source, c.loop) for c in HOLSTERED]
+WALK = "Walk/M_Relaxed_Walk_Loop_F"
 
 
 # UE 5.8 GASP AAT_RotationOffsetMeshSpace additive lean pose sets (BS_Relaxed_{Walk,Run}_Leans).
@@ -146,7 +148,7 @@ def main() -> int:
     outputs = []
     if not (args.leans_only or args.aimoffset_only):
         required.extend(animations / rel for rel, _ in HOLSTERED_CLIPS)
-        required.append(animations / "Idle/M_Neutral_Stand_Idle_Loop.uasset")
+        required.extend(animations / f"{rel}.uasset" for rel in ("Idle/M_Neutral_Stand_Idle_Loop", WALK))
         outputs.extend(["holstered.mmdb", "holstered.mmdb.json"])
         if not args.mmdb_only:
             outputs.extend(f"clips/{Path(rel).stem}.glb" for rel, _ in HOLSTERED_CLIPS)
@@ -183,7 +185,8 @@ def generate(args: argparse.Namespace, sk_path: Path, out: Path) -> int:
 
     relaxed_idle = idle("Relaxed")
     neutral_to_relaxed_deltas = compute_mesh_space_lean_deltas(relaxed_idle, idle("Neutral"), sf_rig)
-    posture = StandTall(sf_rig, relaxed_idle)
+    walk = retarget_clip(load_gasp_clip(args.vault / f"Animations/{WALK}.uasset", uefn_sk), uefn_sk, sf_rig, is_loop=True)
+    level, posture = LevelWalk(sf_rig, walk), StandTall(sf_rig, relaxed_idle, walk)
 
     built: List[Tuple[RetargetedClip, str]] = []
     for rel_path, is_loop in HOLSTERED_CLIPS:
@@ -197,7 +200,7 @@ def generate(args: argparse.Namespace, sk_path: Path, out: Path) -> int:
         )
         if is_avoid_micro:
             apply_mesh_space_upper_body_deltas(ret, neutral_to_relaxed_deltas, sf_rig)
-        ret = posture.apply(ret)
+        ret = posture.apply(level.apply(ret))
         glb_rel = f"clips/{ret.name}.glb"
         if not args.mmdb_only:
             write_glb(ret, sf_rig, out / glb_rel)

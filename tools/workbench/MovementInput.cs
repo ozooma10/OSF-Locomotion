@@ -560,6 +560,43 @@ public sealed class MovementInput
         }
     });
 
+    // Fists, guns and melee weapons. Each route fits one 18 second recording.
+    // A trip goes right before left because the west wall is close to the lane.
+    // Weapons drop to the lowered pose about a second after the draw, so only
+    // the attacks in Fight keep them raised.
+    public long ArmedReview(string name)
+    {
+        if (name != "Draw" && name != "Fight")
+            throw new ArgumentException("Unknown armed route", nameof(name));
+        long trigger = 0;
+        void Leg(int key, int ms) { Press(key); Wait(ms); Release(key); }
+        void Hold(uint down, uint up, int ms)
+        {
+            Ready();
+            Emit(new Input { mouseFlags = down });
+            try { Wait(ms); } finally { Emit(new Input { mouseFlags = up }); }
+        }
+        void Attack() => Hold(0x02, 0x04, 80);
+        void Block(int ms) => Hold(0x08, 0x10, ms);
+        Owned(() => {
+            if (Down(1) || Down(2)) throw new InvalidOperationException("Unowned mouse button");
+            trigger = Stopwatch.GetTimestamp();
+            if (name == "Draw") {
+                Leg('R', 80); Wait(1600);
+                Leg('W', 2800); Leg('S', 2200);
+                Leg('D', 2000); Leg('A', 2000); Wait(700);
+                Press(Shift); Leg('W', 1600); Release(Shift); Wait(900);
+            } else {
+                Press('W'); Wait(800); Attack(); Wait(1900); Release('W');
+                Press('D'); Wait(500); Attack(); Wait(1200); Release('D');
+                Press('A'); Wait(400); Block(1000); Wait(1000); Release('A');
+                Wait(900); Attack(); Wait(1100);
+                Leg('S', 1700); Wait(700);
+            }
+        });
+        return trigger;
+    }
+
     public void ToggleMoving() => Owned(() => {
         Press('S'); Wait(900);
         const int f6 = 117;

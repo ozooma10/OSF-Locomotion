@@ -64,6 +64,7 @@ namespace OSF::Locomotion::Telemetry
 		bool                                               isPowerTargetAim = false;
 		bool                                               isExternalGlide = false;
 		bool                                               isWeaponLowered = false;
+		bool                                               isAttackingOrBlocking = false;
 		bool                                               isSneaking = false;
 		bool                                               wearingSpacesuit = false;
 	};

@@ -31,6 +31,7 @@ from base_slots import COMBAT, HOLSTERED, BaseClip
 from female_carriage import CarriageReference
 from female_gait import FemaleGait, GameReference, Skeleton
 from female_style import apply_female_style_to_clip
+from level_walk import LevelWalk
 from retarget_starfield import (
     RetargetedClip,
     apply_mesh_space_upper_body_deltas,
@@ -94,20 +95,22 @@ def _levels_gaze(source: str) -> bool:
     return "Stand_Idle_" not in source and "avoid_idle_move_" not in source
 
 
-def _init_worker(vault: Path, rig: Path, work_dir: Path, micro_deltas, gait: Optional[FemaleGait]) -> None:
+def _init_worker(vault: Path, rig: Path, work_dir: Path, micro_deltas, level: LevelWalk,
+                 gait: Optional[FemaleGait]) -> None:
     global _worker
     skeleton = load_uefn_skeleton(vault / "Meshes" / "SK_UEFN_Mannequin.uasset")
-    _worker = (vault, skeleton, load_starfield_rig(rig), work_dir, micro_deltas, gait)
+    _worker = (vault, skeleton, load_starfield_rig(rig), work_dir, micro_deltas, level, gait)
 
 
 def _build_clip(spec: BaseClip) -> Optional[RetargetedClip]:
-    vault, uefn_sk, sf_rig, work_dir, micro_deltas, gait = _worker
+    vault, uefn_sk, sf_rig, work_dir, micro_deltas, level, gait = _worker
     raw = load_gasp_clip(vault / "Animations" / spec.source, uefn_sk)
     # OSFA add-on validation requires >= 2 frames per clip (e.g. skip GASP's 1-frame stub).
     if raw.num_frames < 2:
         return None
     holstered_version = _clip_key(spec, gait is not None)[2]
     base = retarget_clip(raw, uefn_sk, sf_rig, is_loop=spec.loop, apply_gaze_leveling=_levels_gaze(spec.source))
+    base = level.apply(base)
     if gait is not None:
         # The crouch idle has to meet the crouch starts and stops of its set.
         fem = gait.apply(base, "Relaxed" if holstered_version and "_Crouch_" in base.name else None)
@@ -169,6 +172,7 @@ def main() -> int:
     # Compute Neutral -> Relaxed idle upper-body style delta for holstered micro-steps.
     neutral_to_relaxed = compute_mesh_space_lean_deltas(
         *(_base_loop(f"Idle/M_{style}_Stand_Idle_Loop.uasset") for style in ("Relaxed", "Neutral")), sf_rig)
+    level = LevelWalk(sf_rig, _base_loop("Walk/M_Relaxed_Walk_Loop_F.uasset"))
     gait = None
     if args.carriage:
         gait = FemaleGait(sf_rig, CarriageReference(sf_rig), _base_loop)
@@ -187,7 +191,7 @@ def main() -> int:
     for spec in slot_specs:
         unique.setdefault(_clip_key(spec, gait is not None), spec)
     with ProcessPoolExecutor(args.jobs, initializer=_init_worker,
-                             initargs=(args.vault, args.rig, work_dir, neutral_to_relaxed, gait)) as pool:
+                             initargs=(args.vault, args.rig, work_dir, neutral_to_relaxed, level, gait)) as pool:
         for key, fem in zip(unique, pool.map(_build_clip, unique.values(), chunksize=4)):
             if fem is not None:
                 built_by_key[key] = fem

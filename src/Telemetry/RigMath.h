@@ -211,6 +211,21 @@ namespace OSF::Locomotion::RigMath
 		};
 	}
 
+	// The local transform for which Compose(parent, local) gives child.
+	[[nodiscard]] inline Transform Relative(const Transform& parent, const Transform& child) noexcept
+	{
+		const auto unrotate = [&](const Vec3& v) noexcept -> Vec3 {
+			return { Dot(v, parent.row0), Dot(v, parent.row1), Dot(v, parent.row2) };
+		};
+		return {
+			.row0 = unrotate(child.row0),
+			.row1 = unrotate(child.row1),
+			.row2 = unrotate(child.row2),
+			.pos = InversePoint(parent, child.pos),
+			.scale = child.scale / parent.scale,
+		};
+	}
+
 	// Converts a 16-float Starfield NiTransform (row-vector 3x3 basis at [0..2], [4..6], [8..10])
 	// to a unit quaternion in (x, y, z, w) order matching ozz/glTF. Normalizes basis rows first
 	// so non-unit bone scale does not distort the rotation.

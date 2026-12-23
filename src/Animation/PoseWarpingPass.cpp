@@ -33,6 +33,17 @@ namespace OSF::Locomotion::Animation
 			};
 		}
 
+		// Starfield's armed upper body rides on our hips.
+		[[nodiscard]] bool CarriesArmedUpperBody(const Impl& self, const PosePassInput& pass) noexcept
+		{
+			return pass.lowerBodyOnly || self.curInteractYield.armsHeld;
+		}
+
+		[[nodiscard]] float LiveComHeight(const Impl& self, const PosePassInput& pass) noexcept
+		{
+			return pass.localBuf[static_cast<std::size_t>(self.binding.comRig) * 16u + 14u];
+		}
+
 		// Syncs live non-COM local translations, calibrates leg height scale once per rig,
 		// captures kPostBlend trace, and returns applied touchdown penetration compensation.
 		[[nodiscard]] float SyncLiveBoneTranslationsAndHeightScale(
@@ -152,7 +163,6 @@ namespace OSF::Locomotion::Animation
 			const auto& ctx = pass.ctx;
 			auto leanCfg = pass.feelCfg.leanAndLook;
 			const bool leaseYieldHeadNeck = (ctx.externalLeaseMask & kOSFLease_YieldHeadNeck) != 0u;
-			const bool leaseYieldUpper = (ctx.externalLeaseMask & kOSFLease_YieldUpperBody) != 0u;
 			if (leaseYieldHeadNeck) {
 				leanCfg.maxLookYawRad = 0.0f;
 				leanCfg.maxLookPitchUpRad = 0.0f;
@@ -177,8 +187,8 @@ namespace OSF::Locomotion::Animation
 			} else if (activeClip.isStop || activeClip.isMicroStep ||
 			           (!sampled.hasMoveInput && query.desiredSpeedXY < 0.15f)) {
 				leanWeight = 0.0f;
-			} else if (activeClip.isArcLoop) {
-				leanWeight *= 0.40f;
+			} else if (activeClip.isArcLoop && activeClip.gait != Matching::ClipGait::kWalk) {
+				leanWeight *= 0.40f;  // Running curves carry most of the lean. Walking ones are built level.
 			} else if (activeClip.isTurn) {
 				const float turnFloor = activeClip.isTurn180 ? 0.15f : 0.25f;
 				const float turnCap = turnFloor + (1.0f - turnFloor) * std::clamp(sampled.enableWarping, 0.0f, 1.0f);
@@ -192,9 +202,7 @@ namespace OSF::Locomotion::Animation
 			OSF_PERF_SCOPE(Telemetry::PerfStage::kDriverAdditiveLeanAndLook);
 			const bool lookTargetAllowed =
 				!pass.combatMode && !pass.lowerBodyOnly &&
-				!leaseYieldHeadNeck && !leaseYieldUpper &&
-				!self.curInteractYield.animObjHeld &&
-				!self.curInteractYield.powerCastHeld;
+				!leaseYieldHeadNeck && !self.YieldsUpperBody(ctx.externalLeaseMask);
 			API::ResolvedLookTarget lookOut{};
 			if (lookTargetAllowed) {
 				const auto busLook = API::CharacterBus::GetSingleton().QueryLookTarget();
@@ -272,10 +280,7 @@ namespace OSF::Locomotion::Animation
 			outGbd = {};
 			{
 				OSF_PERF_SCOPE(Telemetry::PerfStage::kDriverGroundedBodyDyn);
-				const bool leaseYieldUpper = (ctx.externalLeaseMask & kOSFLease_YieldUpperBody) != 0u;
-				const bool externalUpperYield = leaseYieldUpper ||
-				                                self.curInteractYield.animObjHeld ||
-				                                self.curInteractYield.powerCastHeld;
+				const bool externalUpperYield = self.YieldsUpperBody(ctx.externalLeaseMask);
 
 				GroundedBodyDynamicsInput gbdIn{};
 				gbdIn.dt = pass.deltaTime;
@@ -564,7 +569,7 @@ namespace OSF::Locomotion::Animation
 			ikCfg.travelSlopeRad = self.slopeEstimator.SmoothedSlopeRad();
 
 			// Match Starfield's live crouched COM height in lower-body combat crouch to avoid vertical bob.
-			const float wantCombatCrouchLift = (pass.lowerBodyOnly && ctx.isSneaking) ? 1.0f : 0.0f;
+			const float wantCombatCrouchLift = (CarriesArmedUpperBody(self, pass) && ctx.isSneaking) ? 1.0f : 0.0f;
 			if (sampled.entering) {
 				self.combatCrouchLiftAlpha = wantCombatCrouchLift;
 			} else if (wantCombatCrouchLift != self.combatCrouchLiftAlpha) {
@@ -573,11 +578,9 @@ namespace OSF::Locomotion::Animation
 					self.combatCrouchLiftAlpha = wantCombatCrouchLift;
 				}
 			}
-			if (self.combatCrouchLiftAlpha > 1e-3f && ctx.isSneaking && pass.localBuf &&
-			    self.binding.comRig < self.binding.rigBoneCount) {
-				const float liveComZ = pass.localBuf[static_cast<std::size_t>(self.binding.comRig) * 16u + 14u];
+			if (self.combatCrouchLiftAlpha > 1e-3f && ctx.isSneaking) {
 				(void)ApplyCombatCrouchComHeightLift(
-					self.displayedPose, self.leftLegChain, self.rightLegChain, liveComZ, self.combatCrouchLiftAlpha);
+					self.displayedPose, self.leftLegChain, self.rightLegChain, LiveComHeight(self, pass), self.combatCrouchLiftAlpha);
 			}
 
 			const LegFkSnapshot preL = ComputeLegFk(self.displayedPose, self.leftLegChain);
@@ -611,6 +614,19 @@ namespace OSF::Locomotion::Animation
 			return ikDbg;
 		}
 
+		// Runs after foot IK, so the hips settle over boots that are already placed.
+		void MatchHipBounce(Impl& self, const PosePassInput& pass, bool entering) noexcept
+		{
+			// The blend into a new pose already starts from the lowered hips.
+			if (entering) self.hipBounce.Reset();
+			// A crouch follows Starfield's hip height already. Jumps and landings keep their full travel.
+			const bool wanted = CarriesArmedUpperBody(self, pass) && !pass.ctx.isSneaking &&
+				!pass.airStep.isAirbornePose && !pass.airStep.isLandingPose;
+			const float offset = self.hipBounce.Update(
+				self.displayedPose[self.comOzzIndex].pos[2], LiveComHeight(self, pass), wanted, pass.deltaTime);
+			if (offset < -1e-4f) MoveHipsOverFeet(self.displayedPose, self.leftLegChain, self.rightLegChain, offset);
+		}
+
 		void ApplyUpperBodyWaistAndWallBracing(
 			Impl&                                         self,
 			const PosePassInput&                          pass,
@@ -628,9 +644,7 @@ namespace OSF::Locomotion::Animation
 			}
 
 			const bool leaseYieldUpper = (ctx.externalLeaseMask & kOSFLease_YieldUpperBody) != 0u;
-			const bool externalUpperYield = leaseYieldUpper ||
-			                                self.curInteractYield.animObjHeld ||
-			                                self.curInteractYield.powerCastHeld;
+			const bool externalUpperYield = self.YieldsUpperBody(ctx.externalLeaseMask);
 			outExternalHeadNeckYield = (ctx.externalLeaseMask & kOSFLease_YieldHeadNeck) != 0u;
 			outStampUpperBody = !pass.lowerBodyOnly && !externalUpperYield;
 
@@ -765,6 +779,7 @@ namespace OSF::Locomotion::Animation
 			*this, pass, query, activeClip, sampled,
 			offsetRootCw, appliedPenCompM,
 			slopeClipWeight, uphillSlopeClipWeight, downhillSlopeClipWeight);
+		MatchHipBounce(*this, pass, sampled.entering);
 
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 		if (!pass.combatMode && !pass.lowerBodyOnly && !diag.loggedIdle && query.actualSpeedXY < 0.15f && !inertializer.IsActive()) {
@@ -800,6 +815,7 @@ namespace OSF::Locomotion::Animation
 		bool stampUpperBody = true;
 		bool externalHeadNeckYield = false;
 		ApplyUpperBodyWaistAndWallBracing(*this, pass, query, activeClip, ikDbg, stampUpperBody, externalHeadNeckYield);
+		HoldWeapon(pass.ctx, pass.localBuf, stampUpperBody);
 
 		wasActiveLastFrame = true;
 		lastStampedUpperBody = stampUpperBody;

@@ -21,6 +21,7 @@ namespace OSF::Locomotion::Movement
 		bool            nativeMovementOverride = false;
 		bool            powerTargetAimActive = false;
 		bool            loweredWeapon360Blocked = false;
+		bool            loweredArmsRun = false;  // Starfield's run holds a lowered pistol steadier than its jog.
 		std::uint32_t   facingBlockers = 0;  // FacingBlocker
 		float           capsuleVelX = 0.0f;  // Smoothed capsule world velocity (m/s).
 		float           capsuleVelY = 0.0f;

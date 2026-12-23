@@ -15,6 +15,34 @@ function Wait-WorkbenchCaptureFocus {
     throw '[blocked] Lost foreground gameplay before the final F4 capture.'
 }
 
+# Fists come first because the pinned save starts with an empty weapon slot.
+# Weapons and their shared ammunition are added only to the disposable save.
+$script:ArmedRoutes = [ordered]@{
+    FistsDraw = ''; FistsFight = ''
+    PistolDraw = '000476C4'; PistolFight = '000476C4'
+    RifleDraw = '00028A02'; RifleFight = '00028A02'
+    KnifeDraw = '00035A48'; KnifeFight = '00035A48'
+}
+
+function Initialize-ArmedRoute([string]$Name, [string]$Equipped) {
+    $weapon = $script:ArmedRoutes[$Name]
+    if ($weapon -ne $Equipped) {
+        $null = Send-Key 82 850  # Holster.
+        Start-Sleep -Milliseconds 1300
+        foreach ($command in "player.additem $weapon 1", 'player.additem 0004AD3E 100', "player.equipitem $weapon") {
+            $null = Invoke-ConsoleCommand $command
+            Start-Sleep -Milliseconds 550
+        }
+    }
+    foreach ($command in 'player.setpos x -9', 'player.setpos y 8') { $null = Invoke-ConsoleCommand $command }
+    Start-Sleep -Milliseconds 900
+    $position = (Get-GameState).position
+    if ([Math]::Abs($position.x + 9) -gt .5 -or [Math]::Abs($position.y - 8) -gt .5) {
+        throw "[blocked] Wrong start for $Name."
+    }
+    return $weapon
+}
+
 # Called only by Test-Locomotion.ps1 after the fixture and native handshake.
 function Invoke-LocomotionWorkbench {
     param([switch]$Stress, [switch]$AlignLane, [switch]$Wall, [switch]$SprintCurves, [switch]$Combat, [switch]$WithAnimation)
@@ -28,7 +56,7 @@ function Invoke-LocomotionWorkbench {
         throw '[blocked] Need an unlocked desktop and the handshaken game in the foreground.'
     }
     $driver = [MovementInput]::new($game.Id, [long]$status.startFiletime, [long]$status.hwnd)
-    if ($Wall -or $AlignLane) {
+    if ($Wall -or $AlignLane -or $CaptureId) {
         $probe = @($game.Modules | Where-Object ModuleName -eq 'OSFFeelProbe.dll')
         Assert-Test ($probe.Count -eq 1 -and (Get-FileHash -LiteralPath $probe[0].FileName).Hash -eq
             (Get-FileHash -LiteralPath $observer).Hash) 'Camera observer matches selected build'
@@ -62,8 +90,11 @@ function Invoke-LocomotionWorkbench {
         if ($WithAnimation) { $scenarios += 'Playback' }
     }
     if ($CaptureId) {
-        $scenarios = 'AD','DA','JumpLeft','JumpRight','WallStop'
+        $scenarios = if ($Combat) { @($script:ArmedRoutes.Keys) } else { 'AD','DA','JumpLeft','JumpRight','WallStop' }
         $marker = 0
+        $equipped = ''
+        # The follower otherwise walks through the picture.
+        if ($Combat) { $null = Invoke-ConsoleCommand '00005986.tai' }
     }
     $captureError = $null
     foreach ($name in $scenarios) {
@@ -77,15 +108,18 @@ function Invoke-LocomotionWorkbench {
             Send-Key 117 80
             Start-Sleep -Milliseconds 500
         }
+        if ($CaptureId -and $Combat) { $equipped = Initialize-ArmedRoute $name $equipped }
         Drop-Marker
         if ($CaptureId) {
             $marker++
+            $action = if ($Combat) { { $driver.ArmedReview(($name -creplace '^.*(?=Draw|Fight)')) } }
+                else { { $driver.ReviewAction($name) } }
             if ($CaptureMode -eq 'Standard') {
                 Start-Sleep -Milliseconds 1800
-                $null = $driver.ReviewAction($name)
+                $null = & $action
                 Start-Sleep -Milliseconds 700
             } else {
-                try { Invoke-ReviewClip $script:ReviewCapture $name $marker { $driver.ReviewAction($name) } }
+                try { Invoke-ReviewClip $script:ReviewCapture $name $marker $action }
                 catch {
                     # Keep prior markers and the failing window. Never resume a failed action.
                     $captureError = $_
@@ -195,8 +229,8 @@ function Invoke-LocomotionWorkbench {
     if ($Stress) { $analysisArgs += '--stress' }
     if ($Wall) { $analysisArgs += '--wall' }
     if ($SprintCurves) { $analysisArgs += '--sprint-curves' }
-    if ($Combat) { $analysisArgs += $(if ($WithAnimation) { '--combat-animation' } else { '--combat' }) }
-    if ($CaptureId) {
+    if ($Combat) { $analysisArgs += $(if ($CaptureId) { '--armed' } elseif ($WithAnimation) { '--combat-animation' } else { '--combat' }) }
+    if ($CaptureId -and -not $Combat) {
         & python -B (Join-Path $PSScriptRoot 'review_motion.py') $csvPath $script:WorkbenchDll $CaptureMode | Out-Host
     } else {
         & python (Join-Path $PSScriptRoot 'analyze.py') @analysisArgs | Out-Host

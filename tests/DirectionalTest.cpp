@@ -2380,6 +2380,27 @@ namespace
 		auto c3 = guard.Update({ .nowSec = 31.14, .powerCastActive = false, .powerCastHoldSec = 0.12 });
 		Check(!c3.powerCastHeld, "Starborn powerCastHeld releases cleanly after 120ms");
 
+		// Free arms swing with the stride. Starfield poses them for the guard, punches and blocks.
+		{
+			InteractionYieldGuard fists;
+			double now = 50.0;
+			const auto held = [&](bool drawn, bool busy, bool swinging, double advance = 0.0) {
+				now += advance;
+				const auto out = fists.Update({ .nowSec = now, .freeArms = drawn, .armsBusy = busy, .armsSwinging = swinging });
+				Check(!out.animObjHeld && !out.powerCastHeld && !out.fullBodyActionHeld, "Fists never hold the other yields");
+				Check(out.YieldsUpperBody() == out.armsHeld, "Held fists yield the upper body");
+				return out.armsHeld;
+			};
+			Check(held(true, true, true), "Raising the fists belongs to Starfield");
+			Check(held(true, false, true, 0.5), "The guard stays up between punches");
+			Check(!held(true, false, true, 0.2), "The arms swing once the punches stop");
+			Check(held(true, true, true, 1.0), "A punch while running takes the arms at once");
+			Check(!held(true, false, true, 0.7), "The arms swing again after it");
+			Check(held(true, false, false, 0.1), "Standing still brings the guard back");
+			Check(held(true, false, true, 0.2) && !held(true, false, true, 0.2), "A short step finishes the guard before it swings");
+			Check(!held(false, true, false, 0.1), "Holstered or armed hands never use the fist yield");
+		}
+
 		// 4. Aimed Starborn Power (CastTarget) crosshair yaw steering (smooth, overshoot-free, converges <= 350ms).
 		Check(std::abs(ComputeTargetCastAimYawVel(1.20f, 1.205f, 1.0f / 60.0f)) < 1e-6f,
 			"ComputeTargetCastAimYawVel returns 0 inside deadband");
@@ -2824,8 +2845,38 @@ namespace
 		in.externalLeaseMask = kOSFLease_FirstPersonPose | kOSFLease_YieldFullBodyPose;
 		Check(EvaluateBankGate(in).targetBankMode == BankMode::kNone, "A full-body action takes over the first-person pose");
 		in.externalLeaseMask = kOSFLease_FirstPersonPose;
-		in.isScannerOpen = true;
-		Check(EvaluateBankGate(in).targetBankMode == BankMode::kNone, "The scanner ends the first-person pose");
+		for (const std::uint8_t weapon : { std::uint8_t{ 0 }, std::uint8_t{ 3 } }) {
+			in.weaponState = weapon;
+			in.isScannerOpen = true;
+			const auto bank = EvaluateBankGate(in);
+			const auto gate = EvaluateLocomotionGate(in, bank, {}, false, true);
+			Check(gate.wantsActive && bank.targetBankMode == BankMode::kHolsteredStrafeFullBody && !bank.lowerBodyOnly,
+				"The scanner keeps the full first-person pose, armed or not");
+			Check(!gate.allow360Smooth && !gate.allowCombatSmooth && !gate.allowDirectionalStops,
+				"The scanner leaves first-person movement to Starfield");
+			in.isScannerOpen = false;
+		}
+		in.isSittingOrSleeping = true;
+		Check(EvaluateBankGate(in).targetBankMode == BankMode::kNone, "Sitting ends the first-person pose, which only stands");
+	}
+
+	void TestFirstPersonInteractions()
+	{
+		InteractionYieldGuard guard;
+		const auto standing = guard.Update({ .nowSec = 1.0, .firstPersonPose = true, .animObjActive = true,
+			.powerCastActive = true, .staggered = true });
+		Check(!standing.fullBodyActionHeld && !standing.YieldsUpperBody(),
+			"Items, powers and staggers keep the first-person pose");
+		Check(guard.Update({ .nowSec = 1.1, .animObjActive = true }).YieldsUpperBody(),
+			"The same item hands back the arms once the view is third person");
+		using Input = InteractionYieldGuard::Input;
+		for (const auto& action : { Input{ .furnitureExit = true }, Input{ .pairedAnim = true },
+				 Input{ .paralyzed = true }, Input{ .bleedingOut = true } }) {
+			auto in = action;
+			in.nowSec = 1.2;
+			in.firstPersonPose = true;
+			Check(InteractionYieldGuard{}.Update(in).fullBodyActionHeld, "Actions that move the view still end the first-person pose");
+		}
 	}
 
 	void TestPairedAnimationHandoff()
@@ -2978,6 +3029,37 @@ namespace
 			const auto gateLowered = EvaluateLocomotionGate(in, bankLowered, groundedAir, false, true);
 			Check(gateLowered.wantsActive && gateLowered.allow360Smooth && gateLowered.allowCombatSmooth,
 				"Grounded WeaponLowered360LowerBody pre-authorizes paired combat SmoothMover");
+		}
+
+		// Fists and a lowered one-handed melee weapon travel like any other weapon, but the clips pose the arms too.
+		{
+			for (const bool lowered : { false, true }) {
+				auto armed = makeBase();
+				armed.weaponState = 3;
+				armed.loweredWeapon360Active = lowered;
+				auto fists = armed;
+				fists.freeArms = true;
+				const auto armedBank = EvaluateBankGate(armed);
+				const auto fistsBank = EvaluateBankGate(fists);
+				Check(fistsBank.targetBankMode == (lowered ? BankMode::kHolsteredFullBody : BankMode::kHolsteredStrafeFullBody) &&
+				      !fistsBank.lowerBodyOnly && fistsBank.combatMode == armedBank.combatMode,
+					"Fists use the full-body clips of the same movement");
+				const auto armedGate = EvaluateLocomotionGate(armed, armedBank, groundedAir, false, true);
+				const auto fistsGate = EvaluateLocomotionGate(fists, fistsBank, groundedAir, false, true);
+				Check(fistsBank.movementMode == armedBank.movementMode && fistsGate.wantsActive &&
+				      fistsGate.allow360Smooth == armedGate.allow360Smooth &&
+				      fistsGate.allowCombatSmooth == armedGate.allowCombatSmooth &&
+				      fistsGate.allowDirectionalStops == armedGate.allowDirectionalStops &&
+				      fistsGate.facingBlockers == armedGate.facingBlockers,
+					"Fists travel exactly like any other drawn weapon");
+				Check(!EvaluateWallProbeAllowed(fists, fistsBank, false), "Fists do not brace against walls");
+
+				fists.enableMotionMatching = false;
+				Check(EvaluateBankGate(fists).targetBankMode == BankMode::kNone, "Fists stay native with motion matching off");
+				fists.enableMotionMatching = true;
+				fists.enableCombatLocomotion = false;
+				Check(EvaluateBankGate(fists).targetBankMode == BankMode::kNone, "Fists stay native with combat footwork off");
+			}
 		}
 
 		// 4. Aimed Starborn Power cast forces holstered target-strafe and sets allowPowerTargetAim
@@ -3461,6 +3543,7 @@ int main()
 {
 	TestWrapParity();
 	TestFirstPersonPose();
+	TestFirstPersonInteractions();
 	TestFacingBlockers();
 	TestPairedAnimationHandoff();
 	TestBlockedRunWatch();

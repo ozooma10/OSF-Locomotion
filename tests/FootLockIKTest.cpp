@@ -3,6 +3,7 @@
 #include "Animation/ClipLoader.h"
 #include "Animation/FootLockIK.h"
 #include "Animation/HandbackFootIK.h"
+#include "Animation/HipBounce.h"
 #include "Animation/PoseWarping.h"
 #include "Animation/StopFootLock.h"
 #include "Audio/FootstepController.h"
@@ -5186,10 +5187,149 @@ namespace
 			checkSlopedNormal(5, -28.0f, 0.0f, 1.0f, "Walk_Slope_down -28d");
 		}
 	}
+	// Our strides under an upper body that Starfield animated for a smaller hip bounce.
+	void TestHipBounceOnClips()
+	{
+		struct Stride
+		{
+			const char* clip;
+			float       starfieldTravel;  // Metres from its lowest to its highest hip position.
+		};
+		static constexpr Stride kStrides[]{
+			{ "M_Neutral_Walk_Loop_F", 0.062f },
+			{ "M_Neutral_Run_Loop_F", 0.040f },
+			{ "M_Neutral_Run_Loop_B", 0.040f },
+			{ "M_Neutral_Sprint_Loop_F", 0.034f },
+		};
+
+		MotionDatabase db;
+		std::string err;
+		Check(db.LoadFromFile("assets/gasp_combat/combat.mmdb", err), "Load combat.mmdb for the hip bounce");
+		std::vector<std::string> paths;
+		std::vector<float> durations;
+		for (const auto& stride : kStrides) {
+			for (const auto& clip : db.clips) {
+				if (clip.name != stride.clip) continue;
+				paths.push_back(clip.glbRelPath);
+				durations.push_back(clip.DurationSec());
+				break;
+			}
+		}
+		Check(paths.size() == std::size(kStrides), "Find the armed walk, run and sprint loops");
+		if (paths.size() != std::size(kStrides)) return;
+		ClipLibrary lib;
+		Check(LoadClipLibrary(db.rootDir, paths, lib, err), "Load the armed loops");
+		if (!lib.Valid()) return;
+
+		std::unordered_map<std::string, int> byName;
+		const auto names = lib.skeleton->joint_names();
+		for (int i = 0; i < lib.NumJoints(); ++i) byName[ToLower(names[i])] = i;
+		const LegChainIndices left{ byName["com"], byName["c_hips"], byName["l_thigh"], byName["l_calf"], byName["l_foot"], byName["l_toe"] };
+		const LegChainIndices right{ byName["com"], byName["c_hips"], byName["r_thigh"], byName["r_calf"], byName["r_foot"], byName["r_toe"] };
+
+		ozz::animation::SamplingJob::Context ctx(lib.NumJoints());
+		std::vector<ozz::math::SoaTransform> soa(static_cast<std::size_t>(lib.skeleton->num_soa_joints()));
+		std::vector<JointTrs> trs;
+		std::vector<InertialPoseJoint> pose(static_cast<std::size_t>(lib.NumJoints()));
+		const auto reach = [](const LegFkSnapshot& leg) {
+			return Length(leg.footPos - leg.thighPos) / (leg.upperLen + leg.lowerLen);
+		};
+
+		for (std::size_t s = 0; s < std::size(kStrides); ++s) {
+			for (const float dt : { 1.0f / 30.0f, 1.0f / 60.0f, 1.0f / 144.0f }) {
+				HipBounce bounce;
+				float low = 10.0f, high = -10.0f, newLow = 10.0f, newHigh = -10.0f;
+				float footError = 0.0f, addedReach = 0.0f, largestStep = 0.0f, offset = 0.0f;
+				for (float t = 0.0f; t < 6.0f; t += dt) {
+					ozz::animation::SamplingJob job;
+					job.animation = lib.animations[s].get();
+					job.context = &ctx;
+					job.ratio = std::fmod(t, durations[s]) / durations[s];
+					job.output = ozz::make_span(soa);
+					(void)job.Run();
+					UnpackSoaToTrs(soa, lib.NumJoints(), trs);
+					for (std::size_t j = 0; j < pose.size(); ++j) {
+						for (int k = 0; k < 3; ++k) pose[j].pos[k] = trs[j].pos[k];
+						for (int k = 0; k < 4; ++k) pose[j].rot[k] = trs[j].rot[k];
+					}
+					const LegFkSnapshot before[]{ ComputeLegFk(pose, left), ComputeLegFk(pose, right) };
+					const float hipZ = pose[static_cast<std::size_t>(left.com)].pos[2];
+					// Starfield steps at its own rate and stands at its own height.
+					const float starfieldZ = 0.96f + 0.5f * kStrides[s].starfieldTravel * std::sin(6.2831853f * 2.6f * t);
+					const float previous = offset;
+					offset = bounce.Update(hipZ, starfieldZ, true, dt);
+					MoveHipsOverFeet(pose, left, right, offset);
+					const LegFkSnapshot after[]{ ComputeLegFk(pose, left), ComputeLegFk(pose, right) };
+					Check(offset <= 0.0f, "The hips are only ever lowered");
+					for (int leg = 0; leg < 2; ++leg) {
+						footError = std::max(footError, Length(after[leg].footPos - before[leg].footPos));
+						addedReach = std::max(addedReach, reach(after[leg]) - std::max(reach(before[leg]), 0.999f));
+					}
+					largestStep = std::max(largestStep, std::abs(offset - previous) / dt);
+					if (t < 3.0f) continue;
+					const float newZ = pose[static_cast<std::size_t>(left.com)].pos[2];
+					low = std::min(low, hipZ);
+					high = std::max(high, hipZ);
+					newLow = std::min(newLow, newZ);
+					newHigh = std::max(newHigh, newZ);
+				}
+				std::printf("  %s at %.0f fps: hips travel %.1f -> %.1f cm (Starfield %.1f), lowest %+.1f cm, foot error %.2f mm, fastest %.2f m/s\n",
+					kStrides[s].clip, 1.0f / dt, (high - low) * 100.0f, (newHigh - newLow) * 100.0f,
+					kStrides[s].starfieldTravel * 100.0f, (newLow - low) * 100.0f, footError * 1000.0f, largestStep);
+				const float extra = high - low - kStrides[s].starfieldTravel;
+				const float remaining = newHigh - newLow - kStrides[s].starfieldTravel;
+				Check(remaining < 0.5f * extra, "At least half of the extra bounce is gone");
+				Check(remaining > -0.01f, "The hips never bounce much less than Starfield's");
+				Check(low - newLow < 0.012f, "The low point of the stride stays where it was");
+				Check(footError < 0.002f && addedReach < 0.0005f, "The boots stay put and the legs never stretch further");
+			}
+		}
+	}
+
+	void TestHipBounceTracking()
+	{
+		constexpr float dt = 1.0f / 60.0f;
+		const auto wave = [](float t, float height, float travel) {
+			return height + 0.5f * travel * std::sin(6.2831853f * 2.8f * t);
+		};
+
+		HipBounce bounce;
+		float t = 0.0f;
+		for (; t < 2.0f; t += dt) {
+			Check(std::abs(bounce.Update(wave(t, 1.0f, 0.006f), 0.95f, true, dt)) < 0.002f, "Breathing is left alone");
+		}
+		bounce.Reset();
+		for (; t < 4.0f; t += dt) {
+			Check(std::abs(bounce.Update(wave(t, 1.0f, 0.04f), wave(t, 0.95f, 0.10f), true, dt)) < 1e-6f,
+				"A larger Starfield bounce is never copied");
+		}
+		bounce.Reset();
+		for (; t < 6.0f; t += dt) {
+			Check(bounce.Update(wave(t, 1.0f, 0.10f), 0.95f, false, dt) == 0.0f, "Our own upper body keeps the full bounce");
+		}
+
+		// The tracker runs while it is off, so turning it on only has to fade in.
+		float previous = 0.0f, fastest = 0.0f, deepest = 0.0f;
+		for (const bool wanted : { true, false }) {
+			for (const float end = t + 1.0f; t < end; t += dt) {
+				const float offset = bounce.Update(wave(t, 1.0f, 0.10f), 0.95f, wanted, dt);
+				fastest = std::max(fastest, std::abs(offset - previous) / dt);
+				deepest = std::min(deepest, offset);
+				previous = offset;
+			}
+		}
+		Check(deepest < -0.03f && fastest < 1.0f, "Drawing and holstering ease the hips");
+		Check(std::abs(previous) < 0.001f, "The hips return to their own height");
+
+		Check(bounce.Update(std::nanf(""), 0.95f, true, dt) == 0.0f, "A bad hip height moves nothing");
+		Check(bounce.Update(1.0f, 0.95f, true, dt) == 0.0f, "Tracking starts over after a bad hip height");
+	}
 }
 
 int main()
 {
+	TestHipBounceOnClips();
+	TestHipBounceTracking();
 	TestClipHandoffs();
 	TestHandbackFootIK();
 	TestReleasedFootLetsGoGradually();

@@ -752,7 +752,7 @@ namespace OSF::Locomotion::Animation
 				}
 			}
 
-			if (!combatMode && !pass.lowerBodyOnly && !sig.entering && outSwitched == SwitchReason::kNone) {
+			if (!combatMode && !pass.lowerBodyOnly && !pass.armsHeld && !sig.entering && outSwitched == SwitchReason::kNone) {
 				std::int32_t breakClip = -1;
 				const bool curCrouchIdle = sig.curClipPtr && sig.curClipPtr->isCrouch;
 				if (self.idleBreak.Tick(sig.curIsIdleLoop, sig.hasMoveIntent || pass.wallBlocked, query.actualSpeedXY, pass.deltaTime, breakClip, {}, curCrouchIdle)) {

@@ -24,7 +24,8 @@ namespace OSF::Locomotion::Animation
 	{
 		using Impl = LocomotionDriver::Impl;
 
-		void SeedCompositeLowerPose(Impl& self, const float* localBuf) noexcept
+		// The pose on screen while Starfield poses the arms: its upper body on our legs and waist.
+		void CaptureCompositePose(Impl& self, const float* localBuf) noexcept
 		{
 			self.CaptureLivePose(localBuf);
 			for (std::uint16_t idx : self.binding.lowerAndWaistOzzIndices) {
@@ -32,6 +33,11 @@ namespace OSF::Locomotion::Animation
 					self.livePose[idx] = self.displayedPose[idx];
 				}
 			}
+		}
+
+		void SeedCompositeLowerPose(Impl& self, const float* localBuf) noexcept
+		{
+			CaptureCompositePose(self, localBuf);
 			self.inertializer.SeedDisplayed(self.livePose);
 		}
 
@@ -45,7 +51,9 @@ namespace OSF::Locomotion::Animation
 			if (self.mode == DriveMode::kActive &&
 			    IsFullBodyBankMode(self.activeBankMode) &&
 			    IsLowerBodyOnlyBankMode(targetBankMode)) {
-				self.upperBodyRelease.Start(self.displayedPose, 0.12f);
+				// Arms that Starfield already poses have nothing to blend from.
+				if (prevStampedUpper) self.upperBodyRelease.Start(self.displayedPose, 0.12f);
+				else self.upperBodyRelease.Reset();
 				self.ResetTransientBankState(ctx.headingRad, ctx.capsulePos, /*resetUpperBodyRelease=*/false);
 			} else if (self.mode == DriveMode::kActive &&
 			           IsLowerBodyOnlyBankMode(self.activeBankMode) &&
@@ -316,6 +324,7 @@ namespace OSF::Locomotion::Animation
 		if ((ctx.externalLeaseMask & kOSFLease_YieldUpperBody) != 0u) return "external_lease";
 		if (curInteractYield.powerCastHeld) return "powerCast_vanilla";
 		if (curInteractYield.animObjHeld) return "animObj_vanilla";
+		if (curInteractYield.armsHeld) return "arms_vanilla";
 		if (lowerBodyOnly) return ctx.isScannerOpen ? "scanner_vanilla" : "weapon_vanilla";
 		if (mode == DriveMode::kReleasing) return "releasing";
 		return (activeBankMode == BankMode::kHolsteredStrafeFullBody) ? "gasp_strafe" : "gasp_360";
@@ -450,9 +459,7 @@ namespace OSF::Locomotion::Animation
 		if (mode == DriveMode::kReleasing) {
 			inertializer.Update(livePose, deltaTime, displayedPose);
 			const bool stampUpper = !IsLowerBodyOnlyBankMode(releaseBankMode) &&
-			                        ((ctx.externalLeaseMask & kOSFLease_YieldUpperBody) == 0u) &&
-			                        !curInteractYield.animObjHeld &&
-			                        !curInteractYield.powerCastHeld;
+			                        !YieldsUpperBody(ctx.externalLeaseMask);
 			const bool stampHeadNeck = !yieldHeadNeck;
 			if (!stampUpper) {
 				ApplyUpperBodyPreservation(displayedPose, livePose, waistBridge, 0.30f);
@@ -462,6 +469,7 @@ namespace OSF::Locomotion::Animation
 					/*combatLowerOnly=*/false, yieldHeadNeck,
 					/*applyLegTrail=*/false, /*applyAdditiveGaze=*/true);
 			}
+			HoldWeapon(ctx, localBuf, stampUpper);
 			lastStampedUpperBody = stampUpper;
 			lastStampedHeadNeck = stampHeadNeck;
 #if OSF_LOCOMOTION_DEV_TELEMETRY
@@ -558,6 +566,8 @@ namespace OSF::Locomotion::Animation
 		m_impl->rigIncompatible = false;
 		m_impl->interactionGuard.Reset();
 		m_impl->curInteractYield = {};
+		m_impl->primaryWeapon = {};
+		m_impl->confirmedWeapon = {};
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 		m_impl->diag.Reset();
 #endif
@@ -644,8 +654,37 @@ namespace OSF::Locomotion::Animation
 			m_impl->AdvanceClockAndZHistory(ctx, clampedDt, authMotion.hasSimDt, authMotion.simDt);
 			const auto& feelCfg = ctx.movement.settings->profile;
 
+			const float rawMoveMag = Math::FastHypot(ctx.input.moveX, ctx.input.moveY);
+			const bool rawHasMoveInput = Movement::HasActiveMoveInput(rawMoveMag);
+
+			// Sampled while holstered too, so the answer is ready when the weapon comes up.
+			m_impl->primaryWeapon = PackEquipment::Sample(ctx.nowSec, m_impl->weaponTypes);
+			if (m_impl->primaryWeapon.id != kUnknownWeapon) m_impl->confirmedWeapon = m_impl->primaryWeapon;
+#if OSF_LOCOMOTION_DEV_TELEMETRY
+			if (auto& diag = m_impl->diag; diag.weaponLogCount < 200u &&
+				(diag.loggedWeapon.id != m_impl->primaryWeapon.id || diag.loggedWeaponRig != m_impl->binding.weaponRig)) {
+				++diag.weaponLogCount;
+				diag.loggedWeapon = m_impl->primaryWeapon;
+				diag.loggedWeaponRig = m_impl->binding.weaponRig;
+				REX::INFO("[Locomotion] Primary weapon {:08X} (category={}, swings={}), weapon bone {}, rigBones={}, nodes={}",
+					diag.loggedWeapon.id, static_cast<unsigned>(diag.loggedWeapon.category.type), diag.loggedWeapon.category.swings,
+					diag.loggedWeaponRig, m_impl->binding.rigBoneCount, m_impl->binding.nodeCount);
+			}
+#endif
+			const bool loweredWeapon360 = ctx.weaponState != 0u && camera.loweredWeapon360;
+			const bool freeArms = ctx.weaponState != 0u && !firstPersonPose && !ctx.isScannerOpen &&
+				(m_impl->confirmedWeapon.id == 0u ||
+				 (loweredWeapon360 && m_impl->confirmedWeapon.category.swings && m_impl->binding.CanHoldWeapon()));
+			const bool armsBusy = ctx.weaponState != kWeaponDrawn || ctx.isAttackingOrBlocking ||
+				ctx.isPowerCasting || ctx.animObjActive ||
+				ctx.input.IsHeld(Input::Action::kPrimaryAttack) || ctx.input.IsHeld(Input::Action::kSecondaryAttack) ||
+				ctx.input.IsHeld(Input::Action::kMelee) || ctx.input.IsHeld(Input::Action::kAltAttack);
+			const bool armsSwinging = !ctx.isSneaking &&
+				(rawHasMoveInput || m_impl->trajectory.SmoothedSpeedXY() >= 0.25f);
+
 			const auto interactYield = m_impl->interactionGuard.Update({
 				.nowSec = ctx.nowSec,
+				.firstPersonPose = firstPersonPose,
 				.animObjActive = ctx.animObjActive,
 				.powerCastActive = ctx.isPowerCasting,
 				.furnitureExit = ctx.isFurnitureExit,
@@ -653,20 +692,21 @@ namespace OSF::Locomotion::Animation
 				.staggered = ctx.isStaggered,
 				.paralyzed = ctx.player && ctx.player->IsParalyzed(),
 				.bleedingOut = ctx.isBleedingOut,
+				.freeArms = freeArms,
+				.armsBusy = armsBusy,
+				.armsSwinging = armsSwinging,
 				.holdSec = 0.20,
 				.powerCastHoldSec = 0.12,
 			});
 			m_impl->curInteractYield = interactYield;
 
-			const float rawMoveMag = Math::FastHypot(ctx.input.moveX, ctx.input.moveY);
-			const bool rawHasMoveInput = Movement::HasActiveMoveInput(rawMoveMag);
 			const bool extDriveActive = API::CharacterBus::GetSingleton().QueryActiveMovementDrive().active;
 			const LocomotionGateInput gateIn{
 				.driverEnabled = status.enabled,
 				.enableMotionMatching = feelCfg.enableMotionMatching,
 				.enableCombatLocomotion = feelCfg.enableCombatLocomotion,
 				.directionalEnabled = camera.directionalEnabled,
-				.loweredWeapon360Active = (ctx.weaponState != 0) && camera.loweredWeapon360,
+				.loweredWeapon360Active = loweredWeapon360,
 				.holsteredBankLoaded = m_impl->holsteredBank.loaded,
 				.combatBankLoaded = m_impl->combatBank.loaded,
 				.hasPlayer = (ctx.player != nullptr),
@@ -675,6 +715,7 @@ namespace OSF::Locomotion::Animation
 				.isFirstPerson = ctx.isFirstPerson,
 				.firstPersonPose = firstPersonPose,
 				.weaponState = ctx.weaponState,
+				.freeArms = freeArms,
 				.drawKeyHeld = ctx.input.IsHeld(Input::Action::kDraw),
 				.isSittingOrSleeping = ctx.isSittingOrSleeping,
 				.isScannerOpen = ctx.isScannerOpen,
@@ -740,13 +781,20 @@ namespace OSF::Locomotion::Animation
 			// Start smooth upper-body yield/reacquire before SelectClip overwrites displayedPose.
 			if (targetBankMode != BankMode::kNone && !lowerBodyOnly && prevMode == DriveMode::kActive) {
 				const bool leaseYieldUpperNow = (ctx.externalLeaseMask & kOSFLease_YieldUpperBody) != 0u;
-				const bool vanillaUpperYieldNow = interactYield.animObjHeld || interactYield.powerCastHeld;
+				const bool vanillaUpperYieldNow = interactYield.YieldsUpperBody();
+				// A punch needs the arms at once. Coming to rest or setting off can take its time.
+				const bool easeArms = freeArms && !armsBusy;
 				const bool wantsUpperYieldNow = leaseYieldUpperNow || vanillaUpperYieldNow;
 				if (!leaseYieldUpperNow && vanillaUpperYieldNow && prevStampedUpper && !m_impl->upperBodyRelease.IsReleasing()) {
-					m_impl->upperBodyRelease.Start(m_impl->displayedPose, 0.09f);
-				} else if (!wantsUpperYieldNow && !prevStampedUpper && !m_impl->upperBodyRelease.IsReacquiring()) {
-					m_impl->CaptureLivePose(localBuf);
-					m_impl->upperBodyRelease.StartReacquire(m_impl->livePose, 0.16f);
+					m_impl->upperBodyRelease.Start(m_impl->displayedPose, easeArms ? 0.25f : 0.09f);
+				} else if (!wantsUpperYieldNow && !m_impl->upperBodyRelease.IsReacquiring()) {
+					const float reacquireSec = easeArms ? 0.25f : 0.16f;
+					if (m_impl->upperBodyRelease.IsReleasing()) {
+						m_impl->upperBodyRelease.StartReacquire(m_impl->displayedPose, reacquireSec);
+					} else if (!prevStampedUpper) {
+						CaptureCompositePose(*m_impl, localBuf);
+						m_impl->upperBodyRelease.StartReacquire(m_impl->livePose, reacquireSec);
+					}
 				}
 			}
 
@@ -946,6 +994,7 @@ namespace OSF::Locomotion::Animation
 			feedback.nativeMovementOverride = gate.realNativeOverride;
 			feedback.powerTargetAimActive = gate.allowPowerTargetAim;
 			feedback.loweredWeapon360Blocked = gate.blockLowered360Special;
+			feedback.loweredArmsRun = m_impl->confirmedWeapon.category.type == WeaponType::Pistol;
 			feedback.facingBlockers = gate.facingBlockers;
 			if (!gate.allowDirectionalStops) {
 				query.stopFacing = {};

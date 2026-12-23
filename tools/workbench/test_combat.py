@@ -1,6 +1,6 @@
 import unittest
 
-from combat import combat_checks
+from combat import ARMED_DRAWS, armed_checks, combat_checks
 
 
 def sample(marker, owner='gasp_360', x=0, y=0, playing=False):
@@ -20,6 +20,22 @@ def route():
     rows.extend(sample(5, 'vanilla', playing=True) for _ in range(20))
     rows.extend(sample(5, y=1) for _ in range(20))
     return rows
+
+
+class ArmedChecks(unittest.TestCase):
+    def test_requires_the_right_arms_and_speed(self):
+        def rows(marker=7, **wrong):
+            return [dict(marker=m, weapon_state=3, speed_xy=3.8, mm_lower_owner='gasp_360' if ours else 'gasp_360_lowered',
+                         mm_upper_owner='gasp_360' if ours else 'weapon_vanilla', gv_speed=3.8 if matched else 5) | (wrong if m == marker else {})
+                    for m, (_, ours, matched) in ARMED_DRAWS.items() for _ in range(80)]
+        self.assertTrue(all(v[0] == 'passed' for v in armed_checks(rows()).values()))
+        for wrong in (dict(mm_upper_owner='weapon_vanilla'), dict(gv_speed=5)):
+            checks = armed_checks(rows(**wrong))
+            self.assertEqual(checks['Knife arms'][0], 'failed')
+            self.assertEqual(checks['Pistol arms'][0], 'passed')
+        self.assertEqual(armed_checks(rows(speed_xy=0))['Knife arms'][0], 'blocked')
+        for wrong in (dict(mm_upper_owner='gasp_360'), dict(gv_speed=3.8)):
+            self.assertEqual(armed_checks(rows(3, **wrong))['Pistol arms'][0], 'failed')
 
 
 class CombatChecks(unittest.TestCase):

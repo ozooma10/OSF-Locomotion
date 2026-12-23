@@ -73,6 +73,13 @@ namespace OSF::Locomotion::Animation
 		RigMath::Vec3*                            outFootPos = nullptr,
 		float                                     outFootRot[4] = nullptr) noexcept;
 
+	// Raises or lowers the hips and bends both legs so the feet stay where they are.
+	void MoveHipsOverFeet(
+		std::vector<Matching::InertialPoseJoint>& ioPose,
+		const LegChainIndices&                    left,
+		const LegChainIndices&                    right,
+		float                                     offsetZ) noexcept;
+
 	// Raises a deep kneeling crouch lower-body COM smoothly up to match Starfield's crouched
 	// weapon-drawn upper-body COM height (~0.72..0.82 m) while re-solving both legs via 2-bone IK
 	// back to their exact original floor-planted ankle positions.

@@ -133,8 +133,9 @@ namespace OSF::Locomotion::Animation
 			// Transient dust/muzzle/VFX node attachments can grow or reallocate model->nodes
 			// without changing the underlying rig indices. Verify bound slots in-place to avoid
 			// full node-table scans, heap reallocations, and sampleCache invalidation.
-			bool allIntact = true;
 			const auto* const nodesPtr = model->nodes.data();
+			bool allIntact = !binding.CanHoldWeapon() ||
+				(binding.weaponNodeIndex < nodeCount && nodesPtr[binding.weaponNodeIndex].rigIndex == binding.weaponRig);
 			for (const auto& b : binding.bones) {
 				if (b.nodeIndex >= nodeCount || nodesPtr[b.nodeIndex].rigIndex != b.rigIndex) {
 					allIntact = false;
@@ -224,6 +225,10 @@ namespace OSF::Locomotion::Animation
 			if (it == ozzJointByLower.end()) {
 				continue;
 			}
+			constexpr std::array<std::string_view, 4> kWeaponArm{ "r_wrist", "r_forearm", "r_biceps", "r_clavicle" };
+			for (std::size_t i = 0; i < kWeaponArm.size(); ++i) {
+				if (lowerScratch == kWeaponArm[i]) binding.weaponArm[i] = { entry.rigIndex, it->second };
+			}
 			const BoneRegion region = ClassifyDrivenBoneRegion(lowerScratch);
 			binding.bones.push_back({
 				.nodeIndex = idx,
@@ -231,6 +236,7 @@ namespace OSF::Locomotion::Animation
 				.ozzIndex = it->second,
 				.writeTranslation = (it->second == comOzzIndex),
 				.isHeadNeck = IsHeadNeckBoneName(lowerScratch),
+				.isWeaponFinger = IsWeaponFingerBoneName(lowerScratch),
 				.region = region,
 			});
 			binding.drivenOzzIndices.push_back(it->second);
@@ -259,6 +265,29 @@ namespace OSF::Locomotion::Animation
 			const std::uint8_t t = boneTier(b);
 			if (t == 0u) ++binding.lowerWaistEnd;
 			if (t <= 1u) ++binding.bodyUpperEnd;
+		}
+
+		// The weapon can follow the hand only while both hang from the same bone.
+		// An equipped weapon can bring a bone of the same name, so the parent decides.
+		const auto* parents = rig->parents;
+		bool armIntact = parents != nullptr;
+		for (std::size_t i = 0; armIntact && i < binding.weaponArm.size(); ++i) {
+			const auto bone = binding.weaponArm[i].rigIndex;
+			armIntact = bone < binding.rigBoneCount &&
+				(i == 0u || parents[binding.weaponArm[i - 1u].rigIndex] == bone);
+		}
+		if (armIntact) {
+			const auto shoulder = parents[binding.weaponArm.back().rigIndex];
+			for (std::uint32_t idx = 0; idx < nodeCount && !binding.CanHoldWeapon(); ++idx) {
+				const auto& entry = model->nodes[idx];
+				if (!entry.node || entry.rigIndex >= binding.rigBoneCount || parents[entry.rigIndex] != shoulder) continue;
+				const char* name = entry.node->name.c_str();
+				if (!name) continue;
+				Math::ToLowerInto(name, lowerScratch);
+				if (lowerScratch != "weapon") continue;
+				binding.weaponRig = entry.rigIndex;
+				binding.weaponNodeIndex = idx;
+			}
 		}
 
 		// Skip the pose update if a required bone is missing.
@@ -319,8 +348,8 @@ namespace OSF::Locomotion::Animation
 					missing += name;
 				}
 			}
-			REX::INFO("[Locomotion] Bound player rig ({} driven bones, rigBones={}, L_Foot={}, R_Foot={}, C_Hips={}, missing=[{}])",
-				binding.bones.size(), binding.rigBoneCount, binding.lFootRig, binding.rFootRig, binding.hipsRig, missing);
+			REX::INFO("[Locomotion] Bound player rig ({} driven bones, rigBones={}, L_Foot={}, R_Foot={}, C_Hips={}, Weapon={}, missing=[{}])",
+				binding.bones.size(), binding.rigBoneCount, binding.lFootRig, binding.rFootRig, binding.hipsRig, binding.weaponRig, missing);
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 		} else if (diag.rebindCount < 20 &&
 		           (prevModelNode != model || binding.hipsRig != prevHipsRig || binding.bones.size() != prevBoneCount)) {
@@ -401,6 +430,40 @@ namespace OSF::Locomotion::Animation
 		readOne(waistBridge.chest, binding.chestRig);
 	}
 
+	// Starfield hangs the weapon from the chest and animates the hand to meet it, and our clips have open hands.
+	// Keep its fingers, and move the weapon with the hand on screen. Call before every new stamp.
+	void LocomotionDriver::Impl::HoldWeapon(const FrameContext& ctx, const float* localBuf, bool stampUpperBody) noexcept
+	{
+		heldWeapon.reset();
+		if (!stampUpperBody || ctx.weaponState == 0u || !confirmedWeapon.category.swings || !binding.CanHoldWeapon()) return;
+		for (std::size_t i = binding.lowerWaistEnd; i < binding.bodyUpperEnd; ++i) {
+			const auto& b = binding.bones[i];
+			if (!b.isWeaponFinger || b.ozzIndex >= displayedPose.size()) continue;
+			RigMath::MatrixToUnitQuat(localBuf + static_cast<std::size_t>(b.rigIndex) * 16u, displayedPose[b.ozzIndex].rot);
+		}
+
+		const auto readLocal = [localBuf](std::uint16_t rigIndex) noexcept {
+			return RigMath::ReadNiTransform(localBuf + static_cast<std::size_t>(rigIndex) * 16u);
+		};
+		RigMath::Transform nativeHand;
+		RigMath::Transform shownHand;
+		for (const auto& bone : binding.weaponArm) {
+			const auto native = readLocal(bone.rigIndex);
+			if (!native || bone.ozzIndex >= displayedPose.size()) return;
+			auto shown = *native;
+			float rows[12];
+			RigMath::QuatToMatrix3x3(displayedPose[bone.ozzIndex].rot, rows);
+			shown.row0 = { rows[0], rows[1], rows[2] };
+			shown.row1 = { rows[4], rows[5], rows[6] };
+			shown.row2 = { rows[8], rows[9], rows[10] };
+			nativeHand = RigMath::Compose(*native, nativeHand);
+			shownHand = RigMath::Compose(shown, shownHand);
+		}
+		if (const auto weapon = readLocal(binding.weaponRig)) {
+			heldWeapon = RigMath::Compose(shownHand, RigMath::Relative(nativeHand, *weapon));
+		}
+	}
+
 	bool LocomotionDriver::Impl::StampDisplayedPose(
 		const RE::BGSModelNode*          model,
 		float*                           localBuf,
@@ -467,6 +530,19 @@ namespace OSF::Locomotion::Animation
 				}
 			}
 			// Preserve live scale in slot[15] and nodeLocal[15] so character scaling/morphs stay intact.
+		}
+		if (heldWeapon && stampEnd > binding.lowerWaistEnd) {
+			const auto& w = *heldWeapon;
+			const float mat[15]{
+				w.row0.x, w.row0.y, w.row0.z, 0.0f,
+				w.row1.x, w.row1.y, w.row1.z, 0.0f,
+				w.row2.x, w.row2.y, w.row2.z, 0.0f,
+				w.pos.x, w.pos.y, w.pos.z
+			};
+			std::memcpy(localBuf + static_cast<std::size_t>(binding.weaponRig) * 16u, mat, sizeof(mat));
+			if (binding.weaponNodeIndex < nodeCount) {
+				if (auto* node = nodesPtr[binding.weaponNodeIndex].node) std::memcpy(&node->local, mat, sizeof(mat));
+			}
 		}
 		return true;
 	}

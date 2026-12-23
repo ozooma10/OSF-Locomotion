@@ -12,6 +12,7 @@
 #include "Animation/ClipSelection.h"
 #include "Animation/GroundContact.h"
 #include "Animation/HandbackFootIK.h"
+#include "Animation/HipBounce.h"
 #include "Animation/LocomotionGate.h"
 #include "Animation/LowerBodyMask.h"
 #include "Animation/PackEquipment.h"
@@ -43,6 +44,14 @@ namespace OSF::Locomotion::Animation
 		       lower == "c_head";
 	}
 
+	[[nodiscard]] inline bool IsWeaponFingerBoneName(std::string_view lower) noexcept
+	{
+		for (const std::string_view finger : { "r_thumb", "r_index", "r_middle", "r_ring", "r_pinky" }) {
+			if (lower.starts_with(finger)) return true;
+		}
+		return false;
+	}
+
 	struct BoundBone
 	{
 		std::uint32_t nodeIndex = 0;  // index in BGSModelNode::nodes for NiAVObject::local mirroring
@@ -50,7 +59,14 @@ namespace OSF::Locomotion::Animation
 		std::uint16_t ozzIndex = 0;
 		bool          writeTranslation = false;  // true only for COM
 		bool          isHeadNeck = false;        // C_Neck / C_Neck_Twist / C_Neck1 / C_Head
+		bool          isWeaponFinger = false;    // Right hand
 		BoneRegion    region = BoneRegion::kUpperBody;
+	};
+
+	struct ArmBone
+	{
+		std::uint16_t rigIndex = UINT16_MAX;
+		std::uint16_t ozzIndex = UINT16_MAX;
 	};
 
 	struct RigBinding
@@ -70,6 +86,9 @@ namespace OSF::Locomotion::Animation
 		std::uint16_t                spine1Rig = UINT16_MAX;
 		std::uint16_t                spine2Rig = UINT16_MAX;
 		std::uint16_t                chestRig = UINT16_MAX;
+		std::uint16_t                weaponRig = UINT16_MAX;  // Set only when it shares its parent with weaponArm.
+		std::uint32_t                weaponNodeIndex = UINT32_MAX;
+		std::array<ArmBone, 4>       weaponArm{};  // Right wrist up to the clavicle.
 		std::vector<BoundBone>       bones;
 		std::size_t                  lowerWaistEnd = 0;  // [0..lowerWaistEnd) = lower + waist
 		std::size_t                  bodyUpperEnd = 0;   // [lowerWaistEnd..bodyUpperEnd) = upper non-head
@@ -90,6 +109,8 @@ namespace OSF::Locomotion::Animation
 			       model->nodes[hipsNodeIndex].rigIndex == hipsRig;
 		}
 
+		[[nodiscard]] bool CanHoldWeapon() const noexcept { return weaponRig != UINT16_MAX; }
+
 		// Preserve vector heap capacity across rebinds so transient rig rebuilds never allocate.
 		void Invalidate() noexcept
 		{
@@ -108,6 +129,9 @@ namespace OSF::Locomotion::Animation
 			spine1Rig = UINT16_MAX;
 			spine2Rig = UINT16_MAX;
 			chestRig = UINT16_MAX;
+			weaponRig = UINT16_MAX;
+			weaponNodeIndex = UINT32_MAX;
+			weaponArm = {};
 			lowerWaistEnd = 0;
 			bodyUpperEnd = 0;
 			bones.clear();
@@ -154,6 +178,9 @@ namespace OSF::Locomotion::Animation
 		std::uint32_t stanceCount = 0;
 		std::uint32_t airborneCount = 0;
 		std::uint32_t rebindCount = 0;
+		std::uint32_t weaponLogCount = 0;
+		PackEquipment::Primary loggedWeapon{};
+		std::uint16_t loggedWeaponRig = UINT16_MAX;
 		AirbornePhase prevAirPhase = AirbornePhase::kGrounded;
 		bool          loggedIdle = false;
 		bool          loggedRun = false;
@@ -180,6 +207,9 @@ namespace OSF::Locomotion::Animation
 		std::atomic_bool                   comparing{ false };
 #endif
 		const PackEquipment::TypeKeywords* weaponTypes = nullptr;
+		PackEquipment::Primary             primaryWeapon{};
+		PackEquipment::Primary             confirmedWeapon{};  // Survives a dropped read.
+		std::optional<RigMath::Transform>  heldWeapon;         // Chest space, for the displayed pose.
 		BankMode                           releaseBankMode = BankMode::kNone;
 		bool                               lastStampedUpperBody = true;
 		bool                               lastStampedHeadNeck = true;
@@ -233,6 +263,7 @@ namespace OSF::Locomotion::Animation
 #endif
 		BrakeTracker  brake;
 		float         combatCrouchLiftAlpha = 0.0f;
+		HipBounce     hipBounce;
 		RigMath::Vec3 lastGroundNormalWorld{ 0.0f, 0.0f, 1.0f };
 		bool          hasLastGroundNormal = false;
 
@@ -251,6 +282,12 @@ namespace OSF::Locomotion::Animation
 		bool                  heightScaleComputed = false;
 		std::string           lowerScratch;
 		ExternalHandbackCache handback{};
+
+		// Starfield poses everything above the waist.
+		[[nodiscard]] bool YieldsUpperBody(std::uint32_t leaseMask) const noexcept
+		{
+			return (leaseMask & kOSFLease_YieldUpperBody) != 0u || curInteractYield.YieldsUpperBody();
+		}
 
 		struct PosePassInput
 		{
@@ -287,6 +324,7 @@ namespace OSF::Locomotion::Animation
 		void CaptureLivePose(const float* localBuf) noexcept;
 		void CaptureExternalHandbackSnapshot(const float* localBuf, double nowSec, float deltaTime) noexcept;
 		void CaptureWaistLivePose(const float* localBuf) noexcept;
+		void HoldWeapon(const FrameContext& ctx, const float* localBuf, bool stampUpperBody) noexcept;
 		bool StampDisplayedPose(const RE::BGSModelNode* model, float* localBuf,
 			bool stampUpperBody, bool stampHeadNeck,
 			const OSFLocomotionBlackboardV1* replay = nullptr) const noexcept;
