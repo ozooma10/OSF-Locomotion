@@ -698,6 +698,8 @@ class GameReference:
     rest_sway = 1.0   # share of the idle's side to side sway that stays
     crouches = True   # a crouched body changes as well
     max_pin = 0.03    # m, largest correction that keeps a planted foot still
+    rest_reach = MAX_PLANTED_REACH  # straightest planted leg in the idle
+    balance = np.inf  # m, how far a fidget may move the body past where the idle holds it. Finite if one leg rests it.
 
     def __init__(self, archive: Ba2Archive, skeleton: Skeleton) -> None:
         self.archive, self.skeleton = archive, skeleton
@@ -739,6 +741,7 @@ class FemaleGait:
         self.skeleton = Skeleton(rig)
         self.calm, self.rest_sway = reference.calm, reference.rest_sway
         self.crouches, self.max_pin = reference.crouches, reference.max_pin
+        self.rest_reach, self.balance = reference.rest_reach, reference.balance
         resting = reference.idle(self._motion(load_clip("Idle/M_Relaxed_Stand_Idle_Loop.uasset")))
         self.styles = {style: self._learn(style, reference, resting, load_clip) for style in ("Relaxed", "Neutral")}
 
@@ -798,10 +801,11 @@ class FemaleGait:
                 strength = smooth(ramp(*UPRIGHT, pos[:, skeleton.com, 2] / style.rest[2]), POSTURE_EASE_SEC * fps, keep_ends=True)
                 if strength.max() < 0.01:
                     return pos, rot
+        away = np.ones(n)  # 0 where the clip meets the idle
         for end, frames in ((0, np.arange(n)), (-1, np.arange(n)[::-1])):
-            # Small steps leave the idle pose at full speed.
             if np.abs(feet[end] - style.stance).max() < 0.02:
-                speed = speed * ramp(0, 0.2 * fps, frames)
+                away *= ramp(0, 0.2 * fps, frames)
+        speed = speed * away  # small steps leave the idle pose at full speed
         blend = style.blend(speed, direction, strength, fps)
         contact = np.stack([_without_flickers(foot, speed, fps) for foot in motion.contact])
         strides = np.cumsum(blend.value("strides_per_sec")) / fps
@@ -840,22 +844,36 @@ class FemaleGait:
         pos[:, skeleton.com] -= scale((1 - self.rest_sway) * blend.resting, idle_wander)
         pos[:, skeleton.com] += (blend.posture("com") + scale(fit[:, skeleton.hips], follow(lambda gait: gait.com, amount))
                                  - scale(steady, _small(com_wander, 0.05)))
+        if np.isfinite(self.balance):
+            self._keep_balance(pos, contact, style, blend.resting, away, fps)
 
         offsets = blend.posture("feet") - scale(steady, _small(foot_wander, 0.06))
         ankles, foot_rot = self._place_feet(motion, contact, offsets, blend.posture("foot_yaw"), feet, foot_rot)
         self._clear_hips(pos, rot, world_pos, fps)
-        self._reach_floor(pos, rot, contact, ankles, fps)
+        straighter = blend.resting * (self.rest_reach - MAX_PLANTED_REACH)
+        self._reach_floor(pos, rot, contact, ankles, MAX_PLANTED_REACH + straighter, fps)
         world_pos, world_rot = skeleton.world(pos, rot)
         knee_yaw = blend.posture("knee_yaw")
         for i in (0, 1):
             knee = np.concatenate([turn(-knee_yaw[:, i], knees[i][:, :2]), knees[i][:, 2:]], 1)
             planted = smooth(self._planted_share(contact[i], fps), EASE_CHANGE_SEC * fps, keep_ends=True).clip(0, 1)
             give = SWING_EASE + (PLANTED_EASE - SWING_EASE) * planted
-            _solve_leg(skeleton, world_pos, world_rot, rot, i, ankles[:, i], foot_rot[:, i], knee, give)
+            _solve_leg(skeleton, world_pos, world_rot, rot, i, ankles[:, i], foot_rot[:, i], knee, give,
+                       MAX_LEG_REACH + straighter)
         for helper, bone, share in skeleton.twists:
             roll = share * wrap(skeleton.roll(rot, bone) - skeleton.roll(motion.rot, bone))
             rot[:, helper] = q_unit(q_mul(rot[:, helper], q_exp(roll[:, None] * [1.0, 0.0, 0.0])))
         return pos, rot
+
+    def _keep_balance(self, pos, contact, style, resting, away, fps) -> None:
+        """Take the body off the leg it rests on while that foot is in the air, and stop fidgets swaying far past it."""
+        weight = style.idle.com[0]
+        side = np.sign(weight)
+        air = running_max((contact[1 if side > 0 else 0] < 0.5).astype(float), int(0.1 * fps))
+        air = away * smooth(air, 0.08 * fps, keep_ends=True).clip(0, 1)
+        beyond = np.maximum(0, side * (pos[:, self.skeleton.com, 0] - style.rest[0] - weight))
+        beyond -= self.balance * (1 - np.exp(-beyond / self.balance))
+        pos[:, self.skeleton.com, 0] -= resting * (weight * air + side * beyond * (1 - air))
 
     @staticmethod
     def _step_amount(contact, feet, direction, blend, fps):
@@ -944,7 +962,7 @@ class FemaleGait:
         """1 while the foot is down, easing to 0 just outside the step."""
         return np.clip(1.6 * smooth((contact >= 0.5).astype(float), 0.03 * fps), 0, 1)
 
-    def _reach_floor(self, pos, rot, contact, ankles, fps) -> None:
+    def _reach_floor(self, pos, rot, contact, ankles, reach, fps) -> None:
         """Lower the hips only as far as a planted leg needs."""
         skeleton = self.skeleton
         world_pos = skeleton.world(pos, rot)[0]
@@ -952,6 +970,6 @@ class FemaleGait:
         for i, leg in enumerate(skeleton.legs):
             hip = world_pos[:, leg[0]]
             across = ((ankles[:, i, :2] - hip[:, :2]) ** 2).sum(1)
-            highest = ankles[:, i, 2] + np.sqrt(np.maximum(0, (MAX_PLANTED_REACH * skeleton.leg_length[i]) ** 2 - across))
+            highest = ankles[:, i, 2] + np.sqrt(np.maximum(0, (reach * skeleton.leg_length[i]) ** 2 - across))
             need = np.maximum(need, self._planted_share(contact[i], fps) * (hip[:, 2] - highest))
         pos[:, skeleton.com, 2] -= smooth(running_max(need, int(0.05 * fps)), 0.05 * fps)

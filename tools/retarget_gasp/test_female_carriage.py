@@ -5,8 +5,8 @@ import numpy as np
 
 from asset_paths import DEFAULT_RIG, DEFAULT_VAULT
 from build_female_pack import _levels_gaze
-from female_carriage import IDLE, JOG, SPRINT, WALK, CarriageReference, carry
-from female_gait import FemaleGait, Skeleton, q_conj, q_log, q_mul
+from female_carriage import IDLE, JOG, REST, SPRINT, WALK, CarriageReference, carry, rest_on_right
+from female_gait import FemaleGait, Skeleton, q_conj, q_log, q_mul, unit
 from retarget_starfield import load_starfield_rig, retarget_clip
 from test_female_gait import TransferChecks
 from uasset_reader import load_gasp_clip, load_uefn_skeleton
@@ -97,11 +97,32 @@ class CarriageTests(unittest.TestCase):
                 with self.subTest(f"{name} {side}"):
                     self.assertGreater(hers, min(0.125, epic - 0.005))
 
+    def test_the_idle_rests_on_the_right_leg(self):
+        upright = self.pairs["idle"][1]
+        new = rest_on_right(upright, self.skeleton, self.index, REST)
+        np.testing.assert_array_equal(new.pos[0], new.pos[-1])
+        np.testing.assert_array_equal(new.rot[0], new.rot[-1])
+        world = self.world(new)[0]
+        left, right = (world[:, leg[:3]] for leg in self.skeleton.legs)
+        before = self.world(upright)[0]
+        for leg in self.skeleton.legs:
+            self.assertLess(np.ptp(world[:, leg[2]] - before[:, leg[2]], axis=0).max(), 0.004)
+        across = (world[:, self.skeleton.com, 0] - left[:, 2, 0]) / (right[:, 2, 0] - left[:, 2, 0])
+        self.assertGreater(across.min(), 0.7)
+        self.assertLess(across.max(), 0.95)
+        self.assertGreater((right[:, 0, 2] - left[:, 0, 2]).min(), 0.01)
+        knees = [np.degrees(np.arccos((unit(leg[:, 1] - leg[:, 0]) * unit(leg[:, 2] - leg[:, 1])).sum(1))).mean()
+                 for leg in (left, right)]
+        self.assertGreater(knees[0], knees[1] + 8)
+        self.assertLess(knees[1], 18)
+        self.assertLess(abs(self.turned(new, "C_Head")[:, 1].mean()), 2)
+
 
 @unittest.skipUnless(UEFN.is_file() and DEFAULT_RIG.is_file(), "needs the GASP vault and a Starfield rig")
 class CarriageTransferTests(TransferChecks, unittest.TestCase):
     @classmethod
     def learn(cls, load):
+        cls.load = staticmethod(load)
         return FemaleGait(cls.rig, CarriageReference(cls.rig), load)
 
     def test_the_walk_in_the_pack_keeps_its_hips_under_steady_shoulders(self):
@@ -112,6 +133,28 @@ class CarriageTransferTests(TransferChecks, unittest.TestCase):
         self.assertGreater(sway(hers, "COM"), 0.8 * sway(epic, "COM"))
         self.assertLess(sway(hers, "C_Head"), 0.55 * sway(epic, "C_Head"))
         self.assertLess(sway(hers, "L_Biceps", "R_Biceps"), 0.65 * sway(epic, "L_Biceps", "R_Biceps"))
+
+    def test_the_body_stays_over_the_feet_while_she_stands(self):
+        """The largest fidget sways as far as a foot. A left turn lifts the leg she rests on. Limits are in metres."""
+        ankles = [leg[2] for leg in self.gait.skeleton.legs]
+        for name, limit in (("Idle_Break_v12", 0.02), ("Turn_090_L", 0.055), ("Turn_180_L", 0.07)):
+            clip = self.load(f"Idle/M_Relaxed_Stand_{name}.uasset", False)
+            world = self.world(self.gait.apply(clip))[0]
+            feet, body = world[:, ankles, 0], world[:, self.gait.skeleton.com, 0]
+            with self.subTest(name):
+                self.assertLess(np.maximum(feet.min(1) - body, body - feet.max(1)).max(), limit)
+
+    def test_clips_meet_the_idle(self):
+        """Also those that lift the leg she rests on at once."""
+        epic, hers = (self.world(clips["M_Relaxed_Stand_Idle_Loop"])[0] for clips in (self.epic, self.hers))
+        for name, end in (("Walk/M_Relaxed_Walk_Start_F_Rfoot", 0), ("Walk/M_Relaxed_Walk_Start_F_Lfoot", 0),
+                          ("Idle/M_Relaxed_Stand_Turn_090_R", 0), ("Walk/M_Relaxed_Walk_Stop_F_Rfoot", -1)):
+            clip = self.load(f"{name}.uasset", False)
+            gaps = np.linalg.norm(epic - self.world(clip)[0][end], axis=2).max(1)
+            with self.subTest(name):
+                self.assertLess(gaps.min(), 0.01)
+                new = self.world(self.gait.apply(clip))[0][end]
+                self.assertLess(np.linalg.norm(hers[gaps.argmin()] - new, axis=1).max(), 0.02)
 
     def test_sneaking_stays_as_it_is(self):
         for name in ("M_Neutral_Crouch_Idle_Loop", "M_Neutral_Crouch_Loop_LL"):

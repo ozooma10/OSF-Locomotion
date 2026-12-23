@@ -1,4 +1,4 @@
-"""A female walk, run and idle that keep Epic's hips, torso turn, arm swing and footfalls.
+"""A female walk and run that keep Epic's hips, torso turn, arm swing and footfalls, and an idle that rests on one leg.
 
 The game's male and female skeletons share every leg, hip and spine bone, so nothing here corrects proportions.
 What reads as female is a steady head and shoulders over hips that move. Epic's walk already drops the hips and
@@ -15,8 +15,8 @@ from typing import Tuple
 import numpy as np
 
 from female_gait import (
-    DIRECTIONS, SPINE, Motion, Skeleton, Stride, _repeated, _solve_leg, q_conj, q_exp, q_log, q_mul, q_near, q_unit,
-    running_max, scale, smooth, turn, wrap)
+    DIRECTIONS, PLANTED_EASE, SPINE, Motion, Skeleton, Stride, _repeated, _solve_leg, ease, q_conj, q_exp, q_log, q_mul,
+    q_near, q_unit, running_max, scale, smooth, turn, wrap)
 
 TORSO = SPINE[2:6]  # C_Spine to C_Chest
 NECK = SPINE[6:]    # C_Neck to C_Head
@@ -49,9 +49,27 @@ WALK = Carriage(sway=0.8, hips_lead=0.6, bounce=0.7, chest_roll=0.25, head_roll=
 JOG = Carriage(sway=0.8, bounce=1.0, chest_roll=0.7, head_roll=0.3, head_turn=0.7, upright=3.5, gaze=3.0, stance=0.95,
                knees_in=3.0)
 SPRINT = replace(JOG, chest_roll=0.8, head_roll=0.5, upright=4.0, gaze=0.0)
-# Epic's idle already drops the right hip a little, so the body rests on the left leg.
+# rest_on_right then moves the idle's weight onto one leg.
 IDLE = Carriage(sway=0.6, bounce=1.0, chest_roll=0.6, head_roll=0.6, head_turn=0.7, upright=5.5, gaze=5.0,
-                stance=0.72, knees_in=5.0, lift=0.01, weight=-0.035, reach=0.9945)
+                stance=0.72, knees_in=0.0)
+
+
+@dataclass(frozen=True)
+class Rest:
+    """How she stands with her weight on the right leg, in metres and degrees. Epic's idle has the left foot in front."""
+    weight: float = 0.068        # body moved to the right
+    lift: float = 0.022          # body raised as far as the right leg allows
+    hip_drop: float = 6.5        # left hip lowered
+    waist: float = 0.45          # share of the hip drop that the lowest spine joint follows
+    shoulder_drop: float = 3.0   # right shoulder lowered
+    head_tip: float = 1.0        # head tipped to the right
+    front: Tuple[float, float] = (0.01, 0.06)  # left foot moved in and forward
+    toes: Tuple[float, float] = (14.0, -10.0)  # left and right foot turned, counter-clockwise
+    knees_in: Tuple[float, float] = (24.0, 12.0)  # each knee turned towards the other, on top of following its foot
+    reach: float = 0.9915        # just inside what the game's foot placement allows
+
+
+REST = Rest()
 
 
 class CarriageReference:
@@ -60,12 +78,14 @@ class CarriageReference:
     rest_sway = IDLE.sway
     crouches = False  # the game's sexes sneak alike
     max_pin = 0.0     # her steps are Epic's
+    rest_reach = REST.reach
+    balance = 0.045   # a fidget moves the body at most this far beyond the leg it rests on
 
     def __init__(self, rig) -> None:
         self.skeleton, self.index = Skeleton(rig), rig.name_to_idx
 
     def idle(self, epic: Motion) -> Motion:
-        return carry(epic, self.skeleton, self.index, IDLE)
+        return rest_on_right(carry(epic, self.skeleton, self.index, IDLE), self.skeleton, self.index, REST)
 
     def stride(self, epic: Motion, phase, epic_stride: Stride, pace: str, direction: str) -> Tuple[float, Stride]:
         carriage = {"walk": WALK, "jog": JOG, "sprint": SPRINT}[pace]
@@ -92,6 +112,59 @@ def carry(motion: Motion, skeleton: Skeleton, index, carriage: Carriage) -> Moti
     return Motion(pos, rot, motion.root, motion.yaw, motion.fps, motion.contact)
 
 
+def rest_on_right(motion: Motion, skeleton: Skeleton, index, rest: Rest) -> Motion:
+    """Move the weight of an idle onto its right leg. The left hip drops, the spine curves back over the feet."""
+    pos, rot, n = motion.pos.copy(), motion.rot.copy(), motion.frames
+    world_pos, world_rot = skeleton.world(pos, rot)
+    knees = [skeleton.knee(world_pos, world_rot, i) for i in (0, 1)]
+    ankles = np.stack([world_pos[:, leg[2]] for leg in skeleton.legs], 1)
+    ankles[:, 0, :2] += rest.front
+    pos[:, skeleton.com] += [rest.weight, 0, rest.lift]
+
+    def rolled(degrees):
+        """Positive lowers the right side."""
+        return q_exp(np.radians([[0.0, degrees, 0.0]]))
+
+    def missing(bone, wanted):
+        turned = q_log(q_mul(world_rot[:, bone], q_conj(skeleton.world_bind[bone])))
+        return wanted - np.degrees(turned[:, 1].mean())
+
+    chest, head = missing(index["C_Chest"], rest.shoulder_drop), missing(index["C_Head"], rest.head_tip)
+    low = -rest.waist * rest.hip_drop
+    rolls = [(skeleton.hips, -rest.hip_drop)]
+    rolls += [(index[name], low + (chest - low) * ease(i / (len(TORSO) - 1))) for i, name in enumerate(TORSO)]
+    rolls += [(index[name], chest + (head - chest) * i / len(NECK)) for i, name in enumerate(NECK, 1)]
+    curved = world_rot.copy()
+    for bone, degrees in rolls:
+        curved[:, bone] = q_mul(rolled(degrees), world_rot[:, bone])
+    for bone, _ in rolls:
+        rot[:, bone] = _local(skeleton, curved, bone, curved[:, bone])
+    # The arms keep hanging as the shoulders tip.
+    curved = skeleton.world(pos, rot)[1]
+    for _, biceps, _, _ in skeleton.arms:
+        rot[:, biceps] = _local(skeleton, curved, biceps, q_mul(rolled(-0.7 * chest), curved[:, biceps]))
+
+    _stay_in_reach(pos, rot, np.ones((2, n)), ankles, skeleton, rest.reach, motion.fps)
+    leg_pos, leg_rot = skeleton.world(pos, rot)
+    for i, inward in ((0, 1), (1, -1)):
+        toes = np.radians(rest.toes[i])
+        foot_rot = q_unit(q_mul(q_exp(np.array([[0.0, 0.0, toes]])), world_rot[:, skeleton.legs[i][2]]))
+        yaw = np.full(n, toes - inward * np.radians(rest.knees_in[i]))
+        knee = np.concatenate([turn(yaw, knees[i][:, :2]), knees[i][:, 2:]], 1)
+        _solve_leg(skeleton, leg_pos, leg_rot, rot, i, ankles[:, i], foot_rot, knee, reach=rest.reach + PLANTED_EASE)
+    _roll_helpers(skeleton, motion.rot, rot)
+    pos[-1], rot[-1] = pos[0], rot[0]
+    for f in range(1, n):
+        rot[f] = q_near(rot[f], rot[f - 1])
+    return replace(motion, pos=pos, rot=rot)
+
+
+def _roll_helpers(skeleton: Skeleton, before, rot) -> None:
+    for helper, bone, share in skeleton.twists:
+        roll = share * wrap(skeleton.roll(rot, bone) - skeleton.roll(before, bone))
+        rot[:, helper] = q_unit(q_mul(rot[:, helper], q_exp(roll[:, None] * [1.0, 0.0, 0.0])))
+
+
 def _carry(motion: Motion, skeleton: Skeleton, index, carriage: Carriage):
     pos, rot, fps = motion.pos.copy(), motion.rot.copy(), motion.fps
     world_pos, world_rot = skeleton.world(pos, rot)
@@ -114,9 +187,7 @@ def _carry(motion: Motion, skeleton: Skeleton, index, carriage: Carriage):
         yaw = np.full(len(pos), -inward * np.radians(carriage.knees_in))
         knee = np.concatenate([turn(yaw, knees[i][:, :2]), knees[i][:, 2:]], 1)
         _solve_leg(skeleton, world_pos, world_rot, rot, i, ankles[:, i], foot_rot[i], knee, reach=carriage.reach)
-    for helper, bone, share in skeleton.twists:
-        roll = share * wrap(skeleton.roll(rot, bone) - skeleton.roll(motion.rot, bone))
-        rot[:, helper] = q_unit(q_mul(rot[:, helper], q_exp(roll[:, None] * [1.0, 0.0, 0.0])))
+    _roll_helpers(skeleton, motion.rot, rot)
     return pos, rot
 
 

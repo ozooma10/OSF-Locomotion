@@ -36,7 +36,7 @@ The release packer checks clip counts, order, names, paths and loop flags agains
 
 Every clip of that pack needs its female version. The two sets hold the body 7 to 12 cm apart in idle, crouch and most moves, so a clip left at the standard pose would jump by that much wherever it meets a female one.
 
-`--carriage` builds the pack from [Epic's own loops with a steadier upper body](../../tools/retarget_gasp/female_carriage.py) instead. The hips keep their sway, drop and turn while the shoulders, head and bounce calm down. The same transfer carries that into the other clips. No Starfield pose goes into it. It covers the 252 holstered slots and leaves crouched poses as they are, since the game's sexes sneak and fight alike. Its idle is as far from the combat idle as the standard one.
+`--carriage` builds the pack from [Epic's own loops with a steadier upper body](../../tools/retarget_gasp/female_carriage.py) instead. The hips keep their sway, drop and turn while the shoulders, head and bounce calm down. The same transfer carries that into the other clips. No Starfield pose goes into it. It covers the 252 holstered slots and leaves crouched poses as they are, since the game's sexes sneak and fight alike. Its idle rests on the right leg with the left hip dropped, which puts it 11 cm from the combat idle on average, against 7 cm for the standard one.
 
 | Library | Clips | Frames | Files besides the GLBs and JSON manifests |
 | --- | ---: | ---: | --- |
