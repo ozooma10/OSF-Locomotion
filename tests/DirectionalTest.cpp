@@ -2865,6 +2865,34 @@ namespace
 		}
 	}
 
+	void TestBlockedRunWatch()
+	{
+		constexpr std::uint64_t kFrameNs = 20'000'000;
+		constexpr auto kFrames = static_cast<int>(BlockedRunWatch::kLimitNs / kFrameNs);
+		std::uint64_t now = 1;
+		BlockedRunWatch watch;
+		const auto run = [&](int frames, bool active, bool running, std::uint32_t blockers) {
+			int reports = 0;
+			for (int i = 0; i < frames; ++i) reports += watch.Update(now += kFrameNs, active, running, blockers);
+			return reports;
+		};
+		Check(run(kFrames * 3, true, true, 0u) == 0, "Working 360 movement is never reported");
+		Check(run(kFrames - 1, false, true, kBlockCover) == 0 && run(1, false, true, kBlockCover) == 1,
+			"Ten seconds of blocked running is reported");
+		Check(run(kFrames * 3, false, true, kBlockCover) == 0, "The same cause is reported once");
+		Check(run(kFrames, false, true, kBlockCover | kBlockStagger) == 1, "A second cause is reported too");
+
+		watch.Reset();
+		Check(run(1 + kFrames / 2, false, true, kBlockCover) == 0 && run(kFrames * 3, false, false, kBlockCover) == 0 &&
+		      run(kFrames / 2, false, true, kBlockCover) == 1, "Standing still neither counts nor clears short runs");
+		watch.Reset();
+		Check(run(kFrames - 5, false, true, kBlockSlide) == 0 && run(1, true, true, 0u) == 0 &&
+		      run(kFrames - 5, false, true, kBlockSlide) == 0, "A moment of 360 movement starts the count again");
+		watch.Reset();
+		(void)watch.Update(now, false, true, kBlockCover);
+		Check(!watch.Update(now += BlockedRunWatch::kLimitNs * 6, false, true, kBlockCover), "A load or hitch is not running");
+	}
+
 	void TestLocomotionGate()
 	{
 		using namespace OSF::Locomotion::Animation;
@@ -3366,6 +3394,7 @@ int main()
 	TestWrapParity();
 	TestFirstPersonPose();
 	TestFacingBlockers();
+	TestBlockedRunWatch();
 	TestLocomotionGate();
 	TestHudNotices();
 	for (unsigned mask = 0; mask < 32; ++mask) {

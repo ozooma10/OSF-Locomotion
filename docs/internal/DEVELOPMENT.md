@@ -71,7 +71,7 @@ The root file defines the development and release DLLs. Edit [plugin settings](.
 
 Enable only one build in MO2. Development builds cache compiled clips in `%LOCALAPPDATA%\OSF Locomotion\cache`. The release reads both databases, animations and additive poses from the pack. It has no CSV recorder or profiler.
 
-The **Detailed logging** setting works in every build. It adds up to 240 [`[Diag]` entries](../../src/Telemetry/DiagLog.h) per load with the camera, movement and pose stages, the animation values and the yield reason.
+Every build can explain a user's problem from `OSF Locomotion.log`. The camera hook writes `360 movement has been off` once per [cause](../../src/Movement/FacingBlockers.h) and load after 10 seconds of running without 360 movement. It covers holstered third person only, since facing the camera with a raised weapon is normal. **Detailed logging** adds up to 240 [`[Diag]` entries](../../src/Telemetry/DiagLog.h) per load with the camera, movement and pose stages, the animation values and the yield reason.
 
 The daily and packed Debug DLLs draw on the existing HUD. The advancing compose pass copies movement data under the driver lock. Offset Root reads the controller's final clockwise yaw, world XY offset and active translation limit after the pose pass. The input callback reprojects the snapshot with the current world camera after forwarding input. On Steam 1.16.244, Address Library ID 936470 is the scene pointer read at RVA `0x1E8BE14` before loading `SceneGraph::camera`. The pinned `Main::WorldRoot` ID is zero. See the OSF RE modules `camera.gpu_view` and `rendering.doorway_portals`. Run `xmake test "osf-locomotion-movement-view-test/*"` for the offline checks.
 

@@ -268,7 +268,9 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 			const bool powerTargetAimNow = Audio::Footsteps::IsPowerTargetAimActive();
 
 			const auto animation = rt.animation.Read();
-			out.facingBlocked = ReadFacingHandoff(isSittingOrSleeping, scannerOpen, animation, osfDecision).Blocked();
+			const auto facing = ReadFacingHandoff(isSittingOrSleeping, scannerOpen, animation, osfDecision);
+			out.facingBlocked = facing.Blocked();
+			std::uint32_t reportBlockers = 0u;
 			bool lowered360ActiveNow = false;
 			bool combatSmoothGateNow = false;
 			float preCamWorldYaw = 0.0f;
@@ -315,6 +317,16 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 				});
 				const bool wantsSettingOn = gate.wantsScreenSpaceSetting;
 				out.activeNow = gate.active;
+				if (player) {
+					const bool wants360 = feel.enabled && feel.enableDirectional && out.inThirdPersonNow &&
+					                      !out.paused && !out.weaponDrawn;
+					const auto blockers = facing.Blockers() |
+						BlockIf(!holstered && !out.weaponDrawn, kBlockDrawKey) |
+						BlockIf(!animation.rigCompatible, kBlockSkeleton);
+					const bool running = wants360 && HasActiveMoveInput(std::hypot(input.moveX, input.moveY));
+					const auto known = blockers != 0u ? blockers : kBlockUnknown;
+					if (rt.blockedRun.Update(nowNs, out.activeNow, running, known)) reportBlockers = known;
+				}
 				lowered360ActiveNow = out.activeNow && !holstered && out.lowered360Out.active;
 
 				if (!osfDecision.locksMovement && !osfScene) {
@@ -367,6 +379,11 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 			}
 
 			const bool steersPlayer = out.activeNow || combatSmoothGateNow;
+			if (reportBlockers != 0u) {
+				REX::INFO("[Directional] 360 movement has been off for {} s of running: {}. Animation state: {}",
+					BlockedRunWatch::kLimitNs / 1'000'000'000u, FacingBlockerNames(reportBlockers),
+					Telemetry::DiagLog::DescribeGraph(*player));
+			}
 			Telemetry::DiagLog::Count(Telemetry::DiagLog::k360Active, out.activeNow);
 			Telemetry::DiagLog::Count(Telemetry::DiagLog::kCombatSteering, combatSmoothGateNow);
 			if (Telemetry::DiagLog::Detailed()) {

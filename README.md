@@ -147,6 +147,7 @@ Check `Documents/My Games/Starfield/SFSE/Logs/OSF Locomotion.log` after loading 
 - **No log** - Enable the mod and launch through SFSE.
 - **Pack verification failed** - Reinstall the DLL and `Locomotion.ozzpack` from the same release.
 - **Missing settings** - Check that OSF Settings is installed and your mod manager loads the matching `SFSE/Plugins/OSF/Settings/schemas/osf.locomotion.json`.
+- **360 movement stays off** - Run around for a while in third person with your weapon holstered. After about 10 seconds of running, the log names the cause in a line starting with `360 movement has been off`.
 
 Hands and helmets can clip through walls in tight spaces. Feet may slide slightly when stopping at very low speeds.
 

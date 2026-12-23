@@ -196,6 +196,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 		CapsuleVelocityTracker       capsuleVel{};
 		ViewVelocityCarry            viewCarry{};
 		LoweredWeapon360Controller   lowered360Ctrl{};
+		BlockedRunWatch              blockedRun{};
 		bool                         wasScreenSpaceApplied = false;
 		bool                         was360ActiveIn3P = false;
 		bool                         wasSmoothDriving = false;

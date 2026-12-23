@@ -376,6 +376,7 @@ namespace OSF::Locomotion::Movement
 		rt.fpMover.Reset();
 		rt.capsuleVel.Reset();
 		rt.viewCarry.Clear();
+		rt.blockedRun.Reset();
 		ResetFirstPersonProbeCache();
 		rt.pendingGroundSync.store(0, std::memory_order_release);
 		rt.groundController = 0;
