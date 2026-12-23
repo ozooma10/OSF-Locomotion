@@ -3276,13 +3276,40 @@ namespace
 					MotionMatcher::Search(db, q, idx, 47).switched,
 					"Jog cut leaves the airborne handoff on the next plant");
 				FootLockController::Config lock{};
-				ConfigurePivotFootLock(lock, *turn, q);
+				ConfigurePivotFootLock(lock, *turn, q, 1.0f);
 				Check(lock.lockStrength > 0.95f, "High exit speed preserves support during a jog cut");
 				q.slopeState = 1;
 				FootLockController::Config slope{};
-				ConfigurePivotFootLock(slope, *turn, q);
+				ConfigurePivotFootLock(slope, *turn, q, 1.0f);
 				Check(slope.lockStrength == 0.0f, "Flat pivot support stays out of slope handling");
 				q.slopeState = 0;
+				const auto footLock = [&](ClipGait gait, bool half, float speed, float weight = 1.0f) {
+					const auto clip = std::find_if(db.clips.begin(), db.clips.end(), [&](const ClipEntry& c) {
+						return c.isTurn && c.isTurn180 == half && c.gait == gait;
+					});
+					Check(clip != db.clips.end(), "Turn foot lock fixture is available");
+					q.actualSpeedXY = speed;
+					FootLockController::Config cfg{};
+					if (clip != db.clips.end()) ConfigurePivotFootLock(cfg, *clip, q, weight);
+					return cfg;
+				};
+				using OSF::Locomotion::Movement::kSprintSpeedMps;
+				const float defaultDriftM = FootLockController::Config{}.maxHorizontalDriftM;
+				for (const bool half : { false, true }) {
+					const auto walk = footLock(ClipGait::kWalk, half, 1.2f);
+					Check(walk.lockStrength == 1.0f && walk.maxHorizontalDriftM == 0.35f,
+						"A walking turn keeps its planted foot through a wider drift");
+				}
+				Check(footLock(ClipGait::kSprint, false, kSprintSpeedMps).lockStrength == 1.0f, "A sprint cut locks its planted foot");
+				Check(footLock(ClipGait::kSprint, false, kSprintSpeedMps, 0.4f).lockStrength == 0.0f,
+					"A sprint cut leaves the swinging foot free until the turn owns the pose");
+				Check(footLock(ClipGait::kSprint, true, kSprintSpeedMps).lockStrength == 0.0f, "A sprint reversal stays unlocked at speed");
+				q.springStops = false;
+				Check(footLock(ClipGait::kWalk, true, 1.2f).maxHorizontalDriftM == defaultDriftM &&
+					footLock(ClipGait::kSprint, false, kSprintSpeedMps).lockStrength == 0.0f,
+					"Presets without spring stops keep the ordinary turn foot lock");
+				q.springStops = true;
+				q.actualSpeedXY = OSF::Locomotion::Movement::kJogSpeedMps;
 				q.desiredSpeedXY = 0;
 				q.isMoving = false;
 				q.stopFacing.style = StopStyle::kLeft90;

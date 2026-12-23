@@ -153,6 +153,8 @@ namespace OSF::Locomotion::Animation
 		const bool idleSettlingOrStill = isIdleClip &&
 		                                 (state.blendStack.ActiveCount() > 1u || state.stackInertializer.IsActive() ||
 		                                  query.actualSpeedXY < 0.08f);
+		const auto* primarySlot = state.blendStack.PrimarySlot();
+		const float primaryWeight = primarySlot ? primarySlot->weight : 1.0f;
 		if (activeClip.isIdleBreak || activeClip.isStanceTransition || turningInPlace ||
 		    state.inertializer.IsActive() || idleSettlingOrStill) {
 			cfg.lockStrength = 0.0f;
@@ -161,11 +163,10 @@ namespace OSF::Locomotion::Animation
 				? std::clamp((airStep.landingElapsedSec - 0.025f) / 0.055f, 0.0f, 1.0f)
 				: std::clamp((airStep.landingElapsedSec - 0.06f) / 0.08f, 0.0f, 1.0f);
 		} else if (activeClip.isStop) {
-			const auto* primSlot = state.blendStack.PrimarySlot();
-			ConfigureStopFootLock(cfg, db, activeClip, query, state.localTimeSec, primSlot ? primSlot->weight : 1.0f,
+			ConfigureStopFootLock(cfg, db, activeClip, query, state.localTimeSec, primaryWeight,
 				state.stopRotation.plan.SprintPivot());
 		} else if (activeClip.isMicroStep || activeClip.isTurn || activeClip.isPivot || activeClip.isBoxCut) {
-			ConfigurePivotFootLock(cfg, activeClip, query);
+			ConfigurePivotFootLock(cfg, activeClip, query, primaryWeight);
 			if (isTurn180 && !in.combatMode && !in.lowerBodyOnly) {
 				ConfigureSteeredPivot(cfg, db, activeClip, query, state.blendStack);
 			}

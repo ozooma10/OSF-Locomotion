@@ -255,7 +255,7 @@ namespace
 			FootLockController::Config cfg{};
 			cfg.minAnkleFloorZ = .095f;
 			if (active.weight < 1.f || clip.isTurn) cfg.swingClearance = kMovingBootClearanceM;
-			if (clip.isTurn) ConfigurePivotFootLock(cfg, clip, q);
+			if (clip.isTurn) ConfigurePivotFootLock(cfg, clip, q, active.weight);
 			if (clip.isTurn180) {
 				cfg.minStrideScale = cfg.maxStrideScale = 1.f;
 				ConfigureSteeredPivot(cfg, db, clip, q, stack);
