@@ -2845,8 +2845,38 @@ namespace
 		in.externalLeaseMask = kOSFLease_FirstPersonPose | kOSFLease_YieldFullBodyPose;
 		Check(EvaluateBankGate(in).targetBankMode == BankMode::kNone, "A full-body action takes over the first-person pose");
 		in.externalLeaseMask = kOSFLease_FirstPersonPose;
-		in.isScannerOpen = true;
-		Check(EvaluateBankGate(in).targetBankMode == BankMode::kNone, "The scanner ends the first-person pose");
+		for (const std::uint8_t weapon : { std::uint8_t{ 0 }, std::uint8_t{ 3 } }) {
+			in.weaponState = weapon;
+			in.isScannerOpen = true;
+			const auto bank = EvaluateBankGate(in);
+			const auto gate = EvaluateLocomotionGate(in, bank, {}, false, true);
+			Check(gate.wantsActive && bank.targetBankMode == BankMode::kHolsteredStrafeFullBody && !bank.lowerBodyOnly,
+				"The scanner keeps the full first-person pose, armed or not");
+			Check(!gate.allow360Smooth && !gate.allowCombatSmooth && !gate.allowDirectionalStops,
+				"The scanner leaves first-person movement to Starfield");
+			in.isScannerOpen = false;
+		}
+		in.isSittingOrSleeping = true;
+		Check(EvaluateBankGate(in).targetBankMode == BankMode::kNone, "Sitting ends the first-person pose, which only stands");
+	}
+
+	void TestFirstPersonInteractions()
+	{
+		InteractionYieldGuard guard;
+		const auto standing = guard.Update({ .nowSec = 1.0, .firstPersonPose = true, .animObjActive = true,
+			.powerCastActive = true, .staggered = true });
+		Check(!standing.fullBodyActionHeld && !standing.YieldsUpperBody(),
+			"Items, powers and staggers keep the first-person pose");
+		Check(guard.Update({ .nowSec = 1.1, .animObjActive = true }).YieldsUpperBody(),
+			"The same item hands back the arms once the view is third person");
+		using Input = InteractionYieldGuard::Input;
+		for (const auto& action : { Input{ .furnitureExit = true }, Input{ .pairedAnim = true },
+				 Input{ .paralyzed = true }, Input{ .bleedingOut = true } }) {
+			auto in = action;
+			in.nowSec = 1.2;
+			in.firstPersonPose = true;
+			Check(InteractionYieldGuard{}.Update(in).fullBodyActionHeld, "Actions that move the view still end the first-person pose");
+		}
 	}
 
 	void TestFacingBlockers()
@@ -3486,6 +3516,7 @@ int main()
 {
 	TestWrapParity();
 	TestFirstPersonPose();
+	TestFirstPersonInteractions();
 	TestFacingBlockers();
 	TestBlockedRunWatch();
 	TestLocomotionGate();

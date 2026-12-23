@@ -167,8 +167,8 @@ namespace OSF::Locomotion::Animation
 		out.leaseYieldAirborne = (in.externalLeaseMask & kOSFLease_YieldAirbornePose) != 0u;
 		out.externalMoveYield = out.leaseYieldMovement || in.extDriveActive || in.isGravDashing || in.isExternalGlide;
 
-		// The scanner aims with the view, so its only mode strafes under Starfield's own upper body.
-		const bool scannerAllowed = !in.isScannerOpen || (in.enableMotionMatching && !in.firstPersonPose);
+		// The scanner aims with the view, so its only mode strafes. In third person Starfield poses the arms.
+		const bool scannerAllowed = !in.isScannerOpen || in.enableMotionMatching;
 		out.baseCommon =
 			in.driverEnabled &&
 			(in.firstPersonPose || (in.isThirdPerson && !in.isFirstPerson)) &&
@@ -250,7 +250,7 @@ namespace OSF::Locomotion::Animation
 		if (in.weaponState != 0 && !in.enableCombatLocomotion) return "combatLocomotionOff";
 		if (in.weaponState != 0 && !in.loweredWeapon360Active && !in.combatBankLoaded) return "weaponDrawn(noCombatBank)";
 		if (in.isSittingOrSleeping) return "sitting";
-		if (in.isScannerOpen && (in.firstPersonPose || !in.combatBankLoaded)) return "scanner";
+		if (in.isScannerOpen && !in.combatBankLoaded) return "scanner";
 		if (in.isFurnitureExit) return "furnitureExit";
 		if (in.isPairedAnim) return "pairedAnim";
 		if (in.isBleedingOut) return "bleedout";

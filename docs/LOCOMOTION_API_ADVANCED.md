@@ -100,7 +100,7 @@ Starfield keeps updating the third-person player model in first person, but hide
 
 - **What you get.** The full body follows movement, crouching, jumping and turning with calm looping clips, armed or not. Starfield keeps movement, footsteps, the camera and its own first-person arms.
 - **What you do.** Show the model, hide the parts that would block the view and fit it under the camera. Locomotion does none of this.
-- **When to show it.** Only while the blackboard has both `kOSFBB_FirstPerson` and `locomotionActive`. The pose stops for sitting, the scanner, scenes, full-body actions and other states that Locomotion leaves alone. It also stays off when motion matching is off and on versions without this flag.
+- **When to show it.** Only while the blackboard has both `kOSFBB_FirstPerson` and `locomotionActive`. The pose stops for sitting, scenes, full-body actions, swimming, zero gravity and other states that Locomotion leaves alone. It continues while the player uses the scanner, an item or a power, or staggers, and `extFlags2` reports each of them. Starfield may draw its own arms then, so hide the model's. Versions up to 1.2.0 stop for all of these. The pose also stays off when motion matching is off and on versions without this flag.
 
 The flag does nothing in third person and never blocks an exclusive action, so you can hold one lease with no timeout and `kOSFLeaseOpt_PersistAcrossLoads`.
 

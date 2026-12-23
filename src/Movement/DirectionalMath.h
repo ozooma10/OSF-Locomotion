@@ -772,6 +772,7 @@ namespace OSF::Locomotion::Movement
 		struct Input
 		{
 			double nowSec = 0.0;
+			bool   firstPersonPose = false;  // kOSFLease_FirstPersonPose held in first person.
 			bool   animObjActive = false;
 			bool   powerCastActive = false;
 			bool   furnitureExit = false;
@@ -820,13 +821,17 @@ namespace OSF::Locomotion::Movement
 			}
 			m_lastNowSec = in.nowSec;
 
-			if (in.animObjActive) {
+			// Starfield does not animate this model in first person, so it has no pose for these to hand back to.
+			const bool animObjNow = in.animObjActive && !in.firstPersonPose;
+			const bool powerCastNow = in.powerCastActive && !in.firstPersonPose;
+			const bool staggerNow = in.staggered && !in.firstPersonPose;
+			if (animObjNow) {
 				m_animObjHoldUntil = in.nowSec + hold;
 			}
-			if (in.powerCastActive) {
+			if (powerCastNow) {
 				m_powerCastHoldUntil = in.nowSec + castHold;
 			}
-			const bool fullBodyNow = in.furnitureExit || in.pairedAnim || in.staggered || in.paralyzed || in.bleedingOut;
+			const bool fullBodyNow = in.furnitureExit || in.pairedAnim || staggerNow || in.paralyzed || in.bleedingOut;
 			if (fullBodyNow) {
 				m_fullBodyHoldUntil = in.nowSec + hold;
 			}
@@ -836,8 +841,8 @@ namespace OSF::Locomotion::Movement
 				m_armsHoldUntil = std::max(m_armsHoldUntil, in.nowSec + kRestHoldSec);
 			}
 			return {
-				.animObjHeld = in.animObjActive || (m_animObjHoldUntil > 0.0 && in.nowSec < m_animObjHoldUntil),
-				.powerCastHeld = in.powerCastActive || (m_powerCastHoldUntil > 0.0 && in.nowSec < m_powerCastHoldUntil),
+				.animObjHeld = animObjNow || (m_animObjHoldUntil > 0.0 && in.nowSec < m_animObjHoldUntil),
+				.powerCastHeld = powerCastNow || (m_powerCastHoldUntil > 0.0 && in.nowSec < m_powerCastHoldUntil),
 				.fullBodyActionHeld = fullBodyNow || (m_fullBodyHoldUntil > 0.0 && in.nowSec < m_fullBodyHoldUntil),
 				.armsHeld = in.freeArms && in.nowSec < m_armsHoldUntil,
 			};

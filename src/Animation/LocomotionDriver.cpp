@@ -684,6 +684,7 @@ namespace OSF::Locomotion::Animation
 
 			const auto interactYield = m_impl->interactionGuard.Update({
 				.nowSec = ctx.nowSec,
+				.firstPersonPose = firstPersonPose,
 				.animObjActive = ctx.animObjActive,
 				.powerCastActive = ctx.isPowerCasting,
 				.furnitureExit = ctx.isFurnitureExit,
