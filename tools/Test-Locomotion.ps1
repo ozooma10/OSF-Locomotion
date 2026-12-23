@@ -788,7 +788,7 @@ try {
         $outcome = 'passed'
         $message = 'Input assertions passed. See workbench.md for coverage and observations.'
         if ($CaptureId -and $Combat) {
-            $message = 'Recorded the armed routes. Visual review pending.'
+            $message = 'Recorded the armed routes. Arm ownership and speed passed. Visual review pending.'
         } else {
             $review = (Read-JsonFile (Join-Path $script:Run.path 'workbench.json')).checks
             foreach ($key in $review.Keys) {

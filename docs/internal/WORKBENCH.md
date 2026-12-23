@@ -153,7 +153,7 @@ Omit `-SkipBuild` to build the selected targets and run tests first. In packed m
 | `-Packed -SprintCurves` | Packed workbench | Three sprint circles on a fresh save, numbered 1–3 |
 | `-Packed -Wall` | Packed workbench | Four wall impacts, diagonal movement both ways along the wall and a straight approach to the cargo followed by retreat |
 | `-Packed -Combat` | Packed workbench | Holstered movement, raised and lowered strafing, then recovery after sheathing |
-| `-Packed -Combat -SkipBuild -CaptureMode Visual -CaptureId <32 hex digits>` | Packed workbench | Eight videos of fists, a pistol, a rifle and a knife. Each is filmed once from the draw and once while attacking and blocking. Build the packed workbench and `OSFFeelProbe` first. Judge the footage by eye |
+| `-Packed -Combat -SkipBuild -CaptureMode Visual -CaptureId <32 hex digits>` | Packed workbench | Eight videos of fists, a pistol, a rifle and a knife. Each is filmed once from the draw and once while attacking and blocking. Build the packed workbench and `OSFFeelProbe` first. `workbench.md` reports whose arms were used and how fast Starfield animated them. Judge the grip, clipping and handovers by eye |
 | `-Packed -Combat -WithAnimation` | Packed workbench | Adds playback at marker 5 and checks which plugin controls the lower body before, during and after the clip |
 
 The release has no F7 telemetry. Its movement checks use the external harness. Packed workbench runs substitute a private DLL and development INI in the temporary profile while keeping the same pack. For loose assets, drop `-Packed` from `-Workbench`, `-Stress`, `-Wall` or `-SprintCurves` and install the development mod first.

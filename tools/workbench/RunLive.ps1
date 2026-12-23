@@ -225,13 +225,12 @@ function Invoke-LocomotionWorkbench {
     Copy-Item -LiteralPath $csv, $perfPath -Destination $script:Run.path
     $csvPath = Join-Path $script:Run.path ([IO.Path]::GetFileName($csv))
     if ($captureError) { throw $captureError }
-    if ($CaptureId -and $Combat) { return }  # Judged by eye.
     $analysisArgs = @($csvPath, '--dll', $script:WorkbenchDll)
     if ($Stress) { $analysisArgs += '--stress' }
     if ($Wall) { $analysisArgs += '--wall' }
     if ($SprintCurves) { $analysisArgs += '--sprint-curves' }
-    if ($Combat) { $analysisArgs += $(if ($WithAnimation) { '--combat-animation' } else { '--combat' }) }
-    if ($CaptureId) {
+    if ($Combat) { $analysisArgs += $(if ($CaptureId) { '--armed' } elseif ($WithAnimation) { '--combat-animation' } else { '--combat' }) }
+    if ($CaptureId -and -not $Combat) {
         & python -B (Join-Path $PSScriptRoot 'review_motion.py') $csvPath $script:WorkbenchDll $CaptureMode | Out-Host
     } else {
         & python (Join-Path $PSScriptRoot 'analyze.py') @analysisArgs | Out-Host
