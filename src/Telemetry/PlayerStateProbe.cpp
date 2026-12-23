@@ -297,24 +297,14 @@ namespace OSF::Locomotion::Telemetry
 				(s.hasSyncJumpState && s.syncJumpState != 0) ||
 				(s.hasIsTouchingGround && !s.isTouchingGround));
 
-			std::int32_t curStateVal = -1;
-			if (holder->GetGraphVariableImplInt(vars.state, iv)) {
-				curStateVal = iv;
-				if (iv == 6) s.isBleedingOut = true;
-				if (iv == 7) s.isZeroG = true;
-				if (iv == 8) s.isSwimming = true;
-			}
-			const bool stateChanged = g_graphVarCache.StateChanged(curStateVal);
+			const auto environment = g_graphVarCache.ReadEnvironment(*holder, vars, gvFrame);
+			const bool stateChanged = environment.stateChanged;
 			const bool forceAll = stateChanged || actionTrigger;
-
-			const bool pollGravity = !g_graphVarCache.HasCachedGravity() || stateChanged || s.isZeroG || ((gvFrame & 15u) == 0u);
-			if (pollGravity && holder->GetGraphVariableImplFloat(vars.gravityScale, fv) && std::isfinite(fv)) {
-				g_graphVarCache.SetCachedGravityScale(fv);
-			}
-			if (g_graphVarCache.HasCachedGravity()) {
-				s.hasGravityScale = true;
-				s.nativeGravityScale = g_graphVarCache.CachedGravityScale();
-			}
+			s.isBleedingOut = environment.isBleedingOut;
+			s.isZeroG = environment.isZeroG;
+			s.isSwimming = environment.isSwimming;
+			s.hasGravityScale = environment.hasGravityScale;
+			s.nativeGravityScale = environment.nativeGravityScale;
 
 			if (s.weaponState != 0u) {
 				if (g_graphVarCache.ReadFloat(kSlotSpeed, *holder, vars.speed, fv, gvFrame, weaponChanged) && std::isfinite(fv)) {
@@ -325,26 +315,6 @@ namespace OSF::Locomotion::Telemetry
 
 			if (g_graphVarCache.ReadBool(kSlotIsMantling, *holder, vars.isMantling, bv, gvFrame, airTrigger || forceAll, kAbsentSlowReprobePeriod)) {
 				s.isMantling = bv;
-			}
-
-			if (s.isZeroG || stateChanged || g_graphVarCache.CachedSyncGravity() == 1 || ((gvFrame & 7u) == 0u)) {
-				if (holder->GetGraphVariableImplInt(vars.syncGravity, iv)) {
-					g_graphVarCache.SetCachedSyncGravity(iv);
-				}
-			}
-			if (g_graphVarCache.CachedSyncGravity() == 1 || (s.hasGravityScale && s.nativeGravityScale <= 0.02f)) {
-				s.isZeroG = true;
-				s.nativeGravityScale = 0.0f;
-				s.hasGravityScale = true;
-			}
-
-			if (s.isSwimming || stateChanged || g_graphVarCache.CachedSyncSwim() != 0 || ((gvFrame & 7u) == 1u)) {
-				if (holder->GetGraphVariableImplInt(vars.syncSwimState, iv)) {
-					g_graphVarCache.SetCachedSyncSwim(iv);
-				}
-			}
-			if (g_graphVarCache.CachedSyncSwim() != 0) {
-				s.isSwimming = true;
 			}
 
 			if (g_graphVarCache.ReadFlag(kSlotIsInCover, *holder, vars.isInCover, gvFrame, forceAll, kAbsentSlowReprobePeriod) ||
@@ -429,7 +399,7 @@ namespace OSF::Locomotion::Telemetry
 	{
 		g_graphVarCache.Reset();
 		g_prevSliding.store(false);
-		Movement::DirectionalDetail::InvalidateFirstPersonGraphSnapshot();
+		Movement::DirectionalDetail::ResetFirstPersonGraphCache();
 	}
 
 #if OSF_LOCOMOTION_DEV_TELEMETRY

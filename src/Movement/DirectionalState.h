@@ -233,7 +233,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 		const RE::PlayerCharacter* player,
 		std::uint64_t              nowNs,
 		FirstPersonGraphSnapshot&  out) noexcept;
-	void InvalidateFirstPersonGraphSnapshot() noexcept;
+	void ResetFirstPersonGraphCache() noexcept;
 	void ResetFirstPersonProbeCache() noexcept;
 	[[nodiscard]] float FirstPersonStyleScale(Config::FeelPreset preset) noexcept;
 	[[nodiscard]] float ReadPlayerSpeedMultScale(RE::PlayerCharacter* player, std::uint64_t nowNs = 0) noexcept;

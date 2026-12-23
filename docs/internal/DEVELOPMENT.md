@@ -73,6 +73,8 @@ The daily and packed Debug DLLs draw on the existing HUD. The advancing compose 
 
 When diagnosing a `pairedAnim` yield, check `pairedActive=true` on the graph line. Adaptive first person and third person both read `actorState2` bit 14, which Starfield sets for either participant and clears on a failed start or teardown. Third person keeps the usual 200 ms interaction hold after it clears. The other two readings are diagnostic only. The `bPairedLead` role can persist during ordinary running, and `killMove` covers a narrower set of actions. See the OSF RE module `engine.animation_graphs`.
 
+For a zero-G or swimming yield, compare `iState` (7 or 8), `iSyncGravity`, `fGravityScale` and `iSyncSwimState` on the graph line. Both camera modes recheck active blockers on every sample. Missing or nonfinite values lose their effect immediately. A valid independent signal still hands movement to Starfield. A model change resets both probe caches.
+
 ## Animation slots
 
 See [animation packs](../ANIMATION_PACKS.md) for slot names, manifest examples and selection rules. Run `xmake pack-tool` to create `build/OSF Locomotion Pack Tool-<version>.zip`. Staging needs the generated holstered clips for the skeleton.

@@ -155,6 +155,10 @@ namespace OSF::Locomotion::Telemetry::DiagLog
 			std::int32_t value = 0;
 			if (graph.GetGraphVariableImplInt(RE::BSFixedString{ name }, value)) text += std::format("{}={} ", name, value);
 		}
+		float scale = 0.0f;
+		if (graph.GetGraphVariableImplFloat(RE::BSFixedString{ "fGravityScale" }, scale)) {
+			text += std::format("fGravityScale={:.3f} ", scale);
+		}
 		text += std::format("ladderTraversal={} paralyzed={} killMove={} pairedActive={}",
 			State::LadderTraversal(player) != 0u, player.IsParalyzed(),
 			player.boolFlags.all(RE::Actor::BOOL_FLAGS::kIsInKillMove), State::IsInPairedAnimation(player));

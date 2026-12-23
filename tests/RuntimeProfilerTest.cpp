@@ -7,7 +7,9 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <memory>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -303,6 +305,88 @@ namespace
 		Check(cache.ReadFlag(2, h, 2, 11, /*forceProbe=*/true, 16u), "forceProbe wakes kAbsent slot on frame 0");
 		Check(cache.SlotKind(2) == GraphVarKind::kBool, "Woken slot promoted to kBool");
 	}
+
+	void TestEnvironmentBlockers()
+	{
+		struct Variables
+		{
+			std::optional<std::int32_t> state{ 0 };
+			std::optional<std::int32_t> syncGravity{ 1 };
+			std::optional<std::int32_t> syncSwimState{ 2 };
+			std::optional<float>        gravityScale{ 0.91f };
+		} vars;
+		struct Holder
+		{
+			mutable int intCalls = 0;
+			mutable int floatCalls = 0;
+
+			bool GetGraphVariableImplInt(std::optional<std::int32_t> value, std::int32_t& out) const noexcept
+			{
+				++intCalls;
+				out = value.value_or(1);
+				return value.has_value();
+			}
+			bool GetGraphVariableImplFloat(std::optional<float> value, float& out) const noexcept
+			{
+				++floatCalls;
+				out = value.value_or(0.0f);
+				return value.has_value();
+			}
+		} holder;
+		GraphVarCache<1> cache;
+		const auto sample = [&] { return cache.ReadEnvironment(holder, vars, cache.NextFrame()); };
+
+		const auto active = sample();
+		Check(active.isZeroG && active.isSwimming && active.hasGravityScale && active.nativeGravityScale == 0.0f,
+			"Sync signals can override ordinary state and positive gravity");
+		const auto sustained = sample();
+		Check(sustained.isZeroG && sustained.isSwimming, "Valid sync signals keep control with Starfield");
+		vars.syncGravity.reset();
+		vars.syncSwimState.reset();
+		const auto detached = sample();
+		Check(!detached.stateChanged && !detached.isZeroG && !detached.isSwimming &&
+		      detached.hasGravityScale && detached.nativeGravityScale == 0.91f,
+			"Missing sync variables release both blockers without a state change");
+		holder.intCalls = holder.floatCalls = 0;
+		const auto running = sample();
+		Check(!running.isZeroG && !running.isSwimming && running.nativeGravityScale == 0.91f &&
+		      holder.intCalls == 1 && holder.floatCalls == 0, "Ordinary movement keeps sparse polling");
+		for (int frame = 4; frame < 8; ++frame) (void)sample();
+		vars.syncGravity = 1;
+		Check(sample().isZeroG, "The periodic sync probe detects zero-G between scale reads");
+		vars.syncGravity = 0;
+		vars.gravityScale = 0.38f;
+		const auto landed = sample();
+		Check(!landed.isZeroG && landed.nativeGravityScale == 0.38f, "Leaving zero-G refreshes the scale immediately");
+
+		cache.Reset();
+		vars.gravityScale = 0.02f;
+		Check(sample().isZeroG, "A low gravity scale alone blocks movement at the threshold");
+		vars.gravityScale.reset();
+		const auto missing = sample();
+		Check(!missing.isZeroG && !missing.hasGravityScale && missing.nativeGravityScale == 1.0f,
+			"A failed scale read cannot preserve zero gravity");
+		vars.gravityScale = 0.0f;
+		Check(sample().isZeroG, "A newly readable scale takes effect immediately");
+		vars.gravityScale = std::numeric_limits<float>::quiet_NaN();
+		const auto invalid = sample();
+		Check(!invalid.isZeroG && !invalid.hasGravityScale, "Nonfinite scale releases a stale zero-G block");
+
+		vars.state = 7;
+		Check(sample().isZeroG, "Zero-G state still wins with missing sync and invalid scale");
+		vars.state = 8;
+		const auto swim = sample();
+		Check(swim.isSwimming && !swim.isZeroG, "Swim state survives a missing sync variable");
+		vars.state = 6;
+		const auto bleedout = sample();
+		Check(bleedout.isBleedingOut && !bleedout.isSwimming, "Bleedout remains independent of swim state");
+		vars.state.reset();
+		vars.syncSwimState = 1;
+		cache.Reset();
+		Check(sample().isSwimming, "The first sample after reset checks sync even without iState");
+		vars.syncSwimState = 0;
+		Check(!sample().isSwimming, "An explicit swim exit releases immediately");
+	}
 }
 
 int main()
@@ -312,6 +396,7 @@ int main()
 	TestInclusiveExclusiveSelfTimeAndAllocations();
 	TestConcurrentLockFreeTraceRecording();
 	TestGraphVarCacheTypeAndBackoff();
+	TestEnvironmentBlockers();
 	if (g_failures == 0) {
 		std::printf("RuntimeProfilerTest: ALL PASSED\n");
 		return 0;

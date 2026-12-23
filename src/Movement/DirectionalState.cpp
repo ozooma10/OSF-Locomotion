@@ -320,8 +320,10 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 		}
 	}
 
-	void InvalidateFirstPersonGraphSnapshot() noexcept
+	void ResetFirstPersonGraphCache() noexcept
 	{
+		g_fpVarCache.Reset();
+		g_fpPrevSliding.store(false, std::memory_order_relaxed);
 		std::scoped_lock l{ g_fpGraphShared.lock };
 		g_fpGraphShared.valid = false;
 		g_fpGraphShared.player = nullptr;
@@ -329,9 +331,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 
 	void ResetFirstPersonProbeCache() noexcept
 	{
-		g_fpVarCache.Reset();
 		g_postureVarCache.Reset();
-		g_fpPrevSliding.store(false, std::memory_order_relaxed);
 		g_scannerCache.lastProbeNs.store(0ull, std::memory_order_relaxed);
 		g_speedMultCache.fastValid.store(false, std::memory_order_release);
 		{
@@ -343,7 +343,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 			std::scoped_lock l{ g_ladderClimb.lock };
 			g_ladderClimb.climb.Reset();
 		}
-		InvalidateFirstPersonGraphSnapshot();
+		ResetFirstPersonGraphCache();
 	}
 
 	bool TryReadFreshFirstPersonGraph(
@@ -412,7 +412,6 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 
 			bool bv = false;
 			std::int32_t iv = 0;
-			float fv = 0.0f;
 
 			if (g_fpVarCache.ReadBool(kFpInJumpState, *holder, vars.inJumpState, bv, gvFrame, airTrigger)) {
 				inJumpState = bv;
@@ -439,44 +438,14 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 				(hasSyncJumpState && syncJumpState != 0) ||
 				(hasIsTouchingGround && !isTouchingGround));
 
-			std::int32_t curStateVal = -1;
-			if (holder->GetGraphVariableImplInt(vars.state, iv)) {
-				curStateVal = iv;
-				if (iv == 6) isBleedingOut = true;
-				if (iv == 7) isZeroG = true;
-				if (iv == 8) isSwimming = true;
-			}
-			const bool stateChanged = g_fpVarCache.StateChanged(curStateVal);
+			const auto environment = g_fpVarCache.ReadEnvironment(*holder, vars, gvFrame);
+			const bool stateChanged = environment.stateChanged;
 			const bool forceAll = stateChanged || actionTrigger;
-
-			const bool pollGravity = !g_fpVarCache.HasCachedGravity() || stateChanged || isZeroG || ((gvFrame & 15u) == 0u);
-			if (pollGravity && holder->GetGraphVariableImplFloat(vars.gravityScale, fv) && std::isfinite(fv)) {
-				g_fpVarCache.SetCachedGravityScale(fv);
-			}
-			if (isZeroG || stateChanged || g_fpVarCache.CachedSyncGravity() == 1 || ((gvFrame & 7u) == 0u)) {
-				if (holder->GetGraphVariableImplInt(vars.syncGravity, iv)) {
-					g_fpVarCache.SetCachedSyncGravity(iv);
-				}
-			}
-			if (g_fpVarCache.HasCachedGravity()) {
-				hasGravityScale = true;
-				nativeGravityScale = g_fpVarCache.CachedGravityScale();
-			}
-			if (g_fpVarCache.CachedSyncGravity() == 1 ||
-			    (hasGravityScale && nativeGravityScale <= 0.02f)) {
-				isZeroG = true;
-				nativeGravityScale = 0.0f;
-				hasGravityScale = true;
-			}
-
-			if (isSwimming || stateChanged || g_fpVarCache.CachedSyncSwim() != 0 || ((gvFrame & 7u) == 1u)) {
-				if (holder->GetGraphVariableImplInt(vars.syncSwimState, iv)) {
-					g_fpVarCache.SetCachedSyncSwim(iv);
-				}
-			}
-			if (g_fpVarCache.CachedSyncSwim() != 0) {
-				isSwimming = true;
-			}
+			isBleedingOut = environment.isBleedingOut;
+			isZeroG = environment.isZeroG;
+			isSwimming = environment.isSwimming;
+			hasGravityScale = environment.hasGravityScale;
+			nativeGravityScale = environment.nativeGravityScale;
 
 			if (g_fpVarCache.ReadBool(kFpIsMantling, *holder, vars.isMantling, bv, gvFrame, airTrigger || forceAll, kAbsentSlowReprobePeriod)) {
 				isMantling = bv;
