@@ -475,6 +475,39 @@ namespace OSF::Locomotion::Math
 		out[3] = std::cos(h);
 	}
 
+	// Poses COM on the visual body's axes for the current scope, then restores the root yaw offset.
+	// Rotations made in between act along the body's forward and right instead of the capsule's.
+	class BodyFrameScope
+	{
+	public:
+		BodyFrameScope(float (&comRot)[4], float offsetRootYawCw) noexcept :
+			m_comRot(comRot),
+			m_active(std::isfinite(offsetRootYawCw) && std::abs(offsetRootYawCw) >= 1e-5f)
+		{
+			if (m_active) {
+				// The offset is clockwise, so the same angle counterclockwise removes it.
+				QuatYawZ(offsetRootYawCw, m_turn);
+				QuatMul(m_turn, m_comRot, m_comRot);
+			}
+		}
+
+		~BodyFrameScope()
+		{
+			if (m_active) {
+				m_turn[2] = -m_turn[2];
+				QuatMul(m_turn, m_comRot, m_comRot);
+			}
+		}
+
+		BodyFrameScope(const BodyFrameScope&) = delete;
+		BodyFrameScope& operator=(const BodyFrameScope&) = delete;
+
+	private:
+		float (&m_comRot)[4];
+		float m_turn[4]{ 0.0f, 0.0f, 0.0f, 1.0f };
+		bool  m_active;
+	};
+
 	inline void QuatPitchX(float angleRad, float out[4]) noexcept
 	{
 		const float h = 0.5f * angleRad;

@@ -989,7 +989,8 @@ namespace
 				lean.UpdateAndApply(
 					dispPose, upper, orb.VisualWorldHeading(hdg),
 					smOut.velX, smOut.velY, 0.0f, 0.0f, desYaw, true, dt,
-					feel.leanAndLook, &leanLib, 1.0f, &aoLib, false, 1.0f);
+					feel.leanAndLook, &leanLib, 1.0f, &aoLib, false, 1.0f,
+					false, 0.0f, 0.0f, 0.0f, orb.VisualYawOffsetCw());
 
 				Transform actorWorld{};
 				const float cH = std::cos(hdg);

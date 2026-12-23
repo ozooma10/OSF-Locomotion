@@ -1982,6 +1982,45 @@ namespace
 					}
 					Check(aoLib.MatchesLeanTopology(leanLib) && maxFusedErr < 1e-5f,
 						"Fused ApplyCombinedWithLean matches sequential Lean+AimOffset to < 1e-5");
+
+					// While the root is offset, lean and look follow the body. The capsule's facing must not change them.
+					for (const bool captured : { true, false }) {
+						const auto curve = [&](float offsetCw) {
+							AdditiveLeanAndLookController ctrl;
+							auto start = basePose;
+							float turn[4];
+							OSF::Locomotion::Math::QuatYawZ(-offsetCw, turn);
+							OSF::Locomotion::Math::QuatMul(turn, basePose[ub.com].rot, start[ub.com].rot);
+							auto pose = start;
+							float heading = 0.0f;
+							for (int s = 0; s < 40; ++s) {
+								pose = start;
+								heading += 2.0f / 60.0f;
+								ctrl.UpdateAndApply(pose, ub, heading, std::sin(heading) * 4.25f, std::cos(heading) * 4.25f,
+									heading + 0.3f, -0.4f, heading, true, 1.0f / 60.0f, {},
+									captured ? &leanLib : nullptr, 1.0f, captured ? &aoLib : nullptr, false, 1.0f,
+									false, 0.0f, 0.0f, 0.0f, offsetCw);
+							}
+							for (int k = 0; k < 4; ++k)
+								Check(std::abs(pose[ub.com].rot[k] - start[ub.com].rot[k]) < 1e-5f, "Lean and look leave the offset COM in place");
+							return pose;
+						};
+						const auto aligned = curve(0.0f);
+						float alignedChest[4], alignedHead[4];
+						evalBoneW(aligned, chestChain, alignedChest);
+						evalBoneW(aligned, headChain, alignedHead);
+						Check(angleDegBetween(baseChestW, alignedChest) > 3.0f && angleDegBetween(baseHeadW, alignedHead) > 8.0f,
+							"The curve leans the chest and turns the head");
+						for (const float offset : { -1.2f, -0.4f, 0.4f, 1.2f }) {
+							const auto turned = curve(offset);
+							float worst = 0.0f;
+							for (std::size_t j = 0; j < turned.size(); ++j) {
+								if (static_cast<int>(j) == ub.com) continue;
+								for (int k = 0; k < 4; ++k) worst = std::max(worst, std::abs(turned[j].rot[k] - aligned[j].rot[k]));
+							}
+							Check(worst < 1e-3f, "Lean and look keep their direction on the body while the capsule faces elsewhere");
+						}
+					}
 				}
 				}
 			}

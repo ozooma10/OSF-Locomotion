@@ -28,7 +28,8 @@ namespace OSF::Locomotion::Animation
 		bool                                      hasLookTarget,
 		float                                     lookTargetYawDeg,
 		float                                     lookTargetPitchDeg,
-		float                                     lookTargetWeight) noexcept
+		float                                     lookTargetWeight,
+		float                                     offsetRootYawCw) noexcept
 	{
 		const float dt = std::clamp(deltaTime, 0.0f, 0.1f);
 		const float leanMask = std::clamp(leanWeight, 0.0f, 1.0f);
@@ -393,6 +394,7 @@ namespace OSF::Locomotion::Animation
 		if (!chain.Valid() || static_cast<std::size_t>(chain.com) >= ioPose.size()) {
 			return;
 		}
+		const Math::BodyFrameScope bodyFrame(ioPose[static_cast<std::size_t>(chain.com)].rot, offsetRootYawCw);
 
 		const float appliedHeadLookYawCw = useMocapAimOffset
 			? 0.0f
@@ -445,7 +447,7 @@ namespace OSF::Locomotion::Animation
 			return;
 		}
 
-		// Snapshot pre-lean actor-space world rotations along COM -> Spine[0..3] -> Head[0..2].
+		// Snapshot pre-lean body-frame rotations along COM -> Spine[0..3] -> Head[0..2].
 		// CRITICAL (Starfield skeleton_female.rig): C_Spine's direct parent is COM, NOT C_Hips.
 		// Multiplying C_Hips (which is rotated 90/180 deg downward for legs) would swap +Z yaw into X pitch.
 		float comW[4];
@@ -493,7 +495,7 @@ namespace OSF::Locomotion::Animation
 			for (int k = 0; k < 4; ++k) curW[k] = oldW[i][k];
 		}
 
-		// Apply cumulative actor-space pitch (+X), roll (+Y), and look-ahead yaw (+Z) in
+		// Apply cumulative body-frame pitch (+X), roll (+Y), and look-ahead yaw (+Z) in
 		// qYaw * qRoll * qPitch order (pitch first in sagittal plane, then yaw around vertical +Z
 		// so combined yaw+pitch gaze keeps a level horizon with zero unintended head roll),
 		// converting cleanly back into each bone's local frame via inv(newParentW).

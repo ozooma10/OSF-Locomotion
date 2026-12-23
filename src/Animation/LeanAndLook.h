@@ -24,7 +24,7 @@ namespace OSF::Locomotion::Animation
 	};
 
 	// UE 5.8 GASP-style Additive Banking/Acceleration Leans (BS_Relaxed_Run_Leans + BS_Relaxed_Lean_Head)
-	// and smooth Head/Chest Look-Ahead (AimOffset equivalent). Operates strictly in actor-space
+	// and smooth Head/Chest Look-Ahead (AimOffset equivalent). Operates in the visual body's frame
 	// above C_Hips so lower-body Foot-Lock IK & Stride Warping are completely unaffected.
 	class AdditiveLeanAndLookController
 	{
@@ -71,6 +71,8 @@ namespace OSF::Locomotion::Animation
 		// Camera pitch is positive looking up. Both weights range from 0 to 1.
 		// The lean mask accounts for turn damping and disable_additiveleans.
 		// An external head lease sets the aim weight to zero.
+		// The lean and look angles are relative to visualWorldHeading. Pass the root yaw offset
+		// already on the pose so they act on the body's axes while the capsule faces elsewhere.
 		void UpdateAndApply(
 			std::vector<Matching::InertialPoseJoint>& ioPose,
 			const UpperBodyChainIndices&              chain,
@@ -91,7 +93,8 @@ namespace OSF::Locomotion::Animation
 			bool                                      hasLookTarget = false,
 			float                                     lookTargetYawDeg = 0.0f,
 			float                                     lookTargetPitchDeg = 0.0f,
-			float                                     lookTargetWeight = 0.0f) noexcept;
+			float                                     lookTargetWeight = 0.0f,
+			float                                     offsetRootYawCw = 0.0f) noexcept;
 
 		[[nodiscard]] float BankRollRad() const noexcept { return m_bankRoll; }
 		[[nodiscard]] float AccelPitchRad() const noexcept { return m_accelPitch; }

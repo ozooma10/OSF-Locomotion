@@ -5,6 +5,7 @@
 #include "Animation/AerialBodyDynamics.h"
 #include "OSF/LocomotionAPI.h"
 
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -119,6 +120,45 @@ namespace
 		Math::QuatRotVec(lThighW, downVec, legDir);
 		EXPECT(legDir[1] < -0.10f);  // trails backward (-Y)
 		EXPECT(legDir[0] < -0.05f);  // trails left (-X)
+	}
+
+	// The body faces one way and flies diagonally. Which way the capsule faces must not change the pose in the world.
+	void TestLeanFollowsBodyWhenCapsuleFacesElsewhere()
+	{
+		constexpr float kBodyHeading = 0.6f;
+		const auto pose = [&](float offsetCw) {
+			AerialDynamicsInput in{ .mode = AerialDynamicsMode::kFreefall, .headingRad = kBodyHeading, .offsetRootYawCw = offsetCw,
+				.velX = 7.0f, .velY = 6.0f, .velZ = -1.5f };
+			AerialBodyDynamicsController ctrl;
+			AerialDynamicsOutput out{};
+			for (int i = 0; i < 40; ++i) out = ctrl.Update(in);
+			TestRig rig;
+			Math::QuatPitchX(-0.1f, rig.pose[2].rot);
+			Math::QuatYawZ(-offsetCw, rig.pose[0].rot);
+			AerialBodyDynamicsController::ApplyToPose(rig.pose, rig.chain, out);
+			// Turn the actor-local pose into the world by the capsule's heading.
+			float capsule[4], com[4];
+			Math::QuatYawZ(-(kBodyHeading - offsetCw), capsule);
+			Math::QuatMul(capsule, rig.pose[0].rot, com);
+			for (int k = 0; k < 4; ++k) rig.pose[0].rot[k] = com[k];
+			std::array<std::array<float, 4>, 3> bones{};
+			rig.ComputeWorldRots(bones[0].data(), bones[1].data(), bones[2].data());
+			return bones;
+		};
+		const auto aligned = pose(0.0f);
+		// Flying to the world's right and forward, the chest tilts that way.
+		const float up[3]{ 0.0f, 0.0f, 1.0f };
+		float chestUp[3];
+		Math::QuatRotVec(aligned[0].data(), up, chestUp);
+		EXPECT(chestUp[0] > 0.05f && chestUp[1] > 0.05f);
+		for (float offset : { -1.2f, -0.4f, 0.4f, 1.2f }) {
+			const auto turned = pose(offset);
+			for (std::size_t bone = 0; bone < aligned.size(); ++bone) {
+				float dot = 0.0f;
+				for (int k = 0; k < 4; ++k) dot += aligned[bone][k] * turned[bone][k];
+				EXPECT(std::abs(dot) > 0.99999f);
+			}
+		}
 	}
 
 	void TestBoostIgnitionKickZeroGAndHeadNeckLease()
@@ -245,6 +285,7 @@ namespace
 int main()
 {
 	TestFreefallBankingForwardPitchAndTrailingLegs();
+	TestLeanFollowsBodyWhenCapsuleFacesElsewhere();
 	TestBoostIgnitionKickZeroGAndHeadNeckLease();
 	TestAdditiveFlightEligibilityGate();
 

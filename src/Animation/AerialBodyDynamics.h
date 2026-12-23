@@ -36,7 +36,8 @@ namespace OSF::Locomotion::Animation
 	{
 		AerialDynamicsMode mode = AerialDynamicsMode::kOff;
 		float              dt = 1.0f / 60.0f;
-		float              headingRad = 0.0f;         // CW from +Y
+		float              headingRad = 0.0f;         // CW from +Y; the lean is relative to this
+		float              offsetRootYawCw = 0.0f;    // headingRad minus the capsule heading, already on the pose
 		float              cameraYawRad = 0.0f;       // CW from +Y
 		float              cameraPitchRad = 0.0f;     // + up, - down
 		float              velX = 0.0f;               // World vel X (m/s)
@@ -73,6 +74,7 @@ namespace OSF::Locomotion::Animation
 		float thrustKickRad = 0.0f;    // transient boost/dash acceleration pitch kick
 		float headLookYawCw = 0.0f;    // subtle horizon gaze yaw (additive mode only)
 		float headLookPitch = 0.0f;    // subtle vertical gaze pitch (additive mode only)
+		float offsetRootYawCw = 0.0f;  // yaw of the lean's axes relative to the capsule
 
 		[[nodiscard]] bool IsNonZero() const noexcept
 		{
@@ -370,11 +372,12 @@ namespace OSF::Locomotion::Animation
 				.thrustKickRad = m_thrustKick * m_blendAlpha,
 				.headLookYawCw = m_headLookYawCw * m_blendAlpha,
 				.headLookPitch = m_headLookPitch * m_blendAlpha,
+				.offsetRootYawCw = in.offsetRootYawCw,
 			};
 			return m_lastOut;
 		}
 
-		// Convert actor-space adjustments to each joint's local frame using the new
+		// Convert body-frame adjustments to each joint's local frame using the new
 		// parent rotation. In combat, apply the tilt only to COM and the legs.
 		static void ApplyToPose(
 			std::vector<Matching::InertialPoseJoint>& ioPose,
@@ -393,6 +396,8 @@ namespace OSF::Locomotion::Animation
 			if (static_cast<std::size_t>(chain.com) >= n) {
 				return;
 			}
+
+			const Math::BodyFrameScope bodyFrame(ioPose[static_cast<std::size_t>(chain.com)].rot, out.offsetRootYawCw);
 
 			// 1. Apply 42% of total bank & pitch at COM so pelvis + legs carve organically with torso.
 			constexpr float kComShare = 0.42f;
@@ -416,7 +421,7 @@ namespace OSF::Locomotion::Animation
 				ioPose[static_cast<std::size_t>(chain.com)].rot[k] = newComW[k];
 			}
 
-			// 2. Apply subtle secondary trailing inertia to L_Thigh & R_Thigh in actor-space (under COM -> C_Hips).
+			// 2. Apply subtle secondary trailing inertia to L_Thigh & R_Thigh in the body frame (under COM -> C_Hips).
 			if (applyLegTrail &&
 			    (std::abs(out.legTrailPitchRad) > 1e-4f || std::abs(out.legTrailRollRad) > 1e-4f) &&
 			    chain.hips >= 0 && static_cast<std::size_t>(chain.hips) < n) {
@@ -427,7 +432,7 @@ namespace OSF::Locomotion::Animation
 				Math::QuatNormalize(hipsNewW);
 
 				// Remember: COM already received kComShare of bank/pitch (which swings legs backward/left).
-				// Layer the incremental secondary leg trail cleanly in actor-space on top of hipsNewW.
+				// Layer the incremental secondary leg trail cleanly in the body frame on top of hipsNewW.
 				float qLegRoll[4], qLegPitch[4], qLegAdd[4];
 				Math::QuatRollY(out.legTrailRollRad, qLegRoll);
 				Math::QuatPitchX(-out.legTrailPitchRad, qLegPitch);
@@ -490,7 +495,7 @@ namespace OSF::Locomotion::Animation
 				return;
 			}
 
-			// Snapshot pre-dynamics actor-space world rotations along oldComW -> Spine -> Head.
+			// Snapshot pre-dynamics body-frame rotations along oldComW -> Spine -> Head.
 			float oldW[7][4]{};
 			float curW[4]{ oldComW[0], oldComW[1], oldComW[2], oldComW[3] };
 			for (int i = 0; i < count; ++i) {
@@ -499,7 +504,7 @@ namespace OSF::Locomotion::Animation
 				for (int k = 0; k < 4; ++k) curW[k] = oldW[i][k];
 			}
 
-			// Apply cumulative desired actor-space orientation starting from newComW.
+			// Apply cumulative desired body-frame orientation starting from newComW.
 			float newParentW[4]{ newComW[0], newComW[1], newComW[2], newComW[3] };
 			for (int i = 0; i < count; ++i) {
 				const float roll = out.bankRollRad * (totalFrac[i] - cfg.headCounterRollFrac * headCounter[i]);

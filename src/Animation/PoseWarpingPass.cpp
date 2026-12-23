@@ -141,7 +141,8 @@ namespace OSF::Locomotion::Animation
 			const Matching::QueryFeatures& query,
 			const Matching::ClipEntry&     activeClip,
 			const SampledFrame&            sampled,
-			float                          postVisualHeading) noexcept
+			float                          postVisualHeading,
+			float                          offsetRootCw) noexcept
 		{
 			if (pass.combatMode) return;
 			if (pass.lowerBodyOnly) {
@@ -217,7 +218,8 @@ namespace OSF::Locomotion::Animation
 				lookOut.active,
 				lookOut.yawDeg,
 				lookOut.pitchDeg,
-				lookOut.weight);
+				lookOut.weight,
+				offsetRootCw);
 		}
 
 		void ComputeSlopeClipWeights(
@@ -337,6 +339,7 @@ namespace OSF::Locomotion::Animation
 				airDynIn.mode = airStep.isAirbornePose ? AerialDynamicsMode::kFreefall : AerialDynamicsMode::kOff;
 				airDynIn.dt = pass.deltaTime;
 				airDynIn.headingRad = pass.combatMode ? ctx.headingRad : postVisualHeading;
+				airDynIn.offsetRootYawCw = pass.combatMode ? 0.0f : offsetRootCw;
 				airDynIn.cameraYawRad = ctx.cameraYawRad;
 				airDynIn.cameraPitchRad = ctx.cameraPitchRad;
 				airDynIn.velX = self.trajectory.SmoothedVelX();
@@ -747,7 +750,7 @@ namespace OSF::Locomotion::Animation
 		float postVisualHeading = 0.0f;
 		float offsetRootPosM = 0.0f;
 		ApplyRootPoseAndTranslationWarp(*this, pass, query, activeClip, sampled, offsetRootCw, postVisualHeading, offsetRootPosM);
-		ApplyAdditiveLeansAndLook(*this, pass, query, activeClip, sampled, postVisualHeading);
+		ApplyAdditiveLeansAndLook(*this, pass, query, activeClip, sampled, postVisualHeading, offsetRootCw);
 
 		float slopeClipWeight = 0.0f;
 		float uphillSlopeClipWeight = 0.0f;

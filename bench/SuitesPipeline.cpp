@@ -500,7 +500,8 @@ namespace OSF::Locomotion::Bench
 						m_fx.leanLib.IsReady() ? &m_fx.leanLib : nullptr,
 						std::clamp(1.0f - m_sampled.disableAdditiveLeans, 0.0f, 1.0f),
 						m_fx.aimOffsetLib.IsReady() ? &m_fx.aimOffsetLib : nullptr,
-						in.crouch, in.inAir ? 0.45f : 1.0f);
+						in.crouch, in.inAir ? 0.45f : 1.0f,
+						false, 0.0f, 0.0f, 0.0f, offsetRootCw);
 					col.Record(E2EStage::kAdditiveLeanAndLook, mark() - t0, usPerTick);
 				}
 
@@ -546,6 +547,7 @@ namespace OSF::Locomotion::Bench
 				aIn.mode = in.inAir ? AerialDynamicsMode::kFreefall : AerialDynamicsMode::kOff;
 				aIn.dt = deltaTime;
 				aIn.headingRad = m_combatMode ? m_heading : postVisualHeading;
+				aIn.offsetRootYawCw = m_combatMode ? 0.0f : offsetRootCw;
 				aIn.cameraYawRad = in.camYaw;
 				aIn.cameraPitchRad = in.camPitch;
 				aIn.velX = m_sel.trajectory.SmoothedVelX();
