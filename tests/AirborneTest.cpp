@@ -503,19 +503,20 @@ namespace
 		constexpr float dt = 1.0f / 60.0f;
 		double t = 0.0;
 
-		// 1. Native Boostpack (iSyncJumpState == 3) yields cleanly, respects 180ms cooldown,
-		//    and smoothly re-enters kFallLoop when freefalling afterwards!
+		// 1. Native Boostpack (iSyncJumpState == 3) keeps Starfield's pose through every pulse
+		//    and the fall between them, on whichever bank is active, until touchdown.
+		JumpHandoff flight;
 		AirborneInput jump{};
 		jump.nowSec = t; jump.dt = dt; jump.capsuleZ = 0.2f;
 		jump.inJumpState = true; jump.hasSyncJumpState = true; jump.syncJumpState = 1;
 		jump.hasGravityScale = true; jump.nativeGravityScale = 1.0f;
-		auto st = ctrl.Update(db, jump, -1, 0.0f);
+		auto st = ctrl.Update(db, jump, -1, 0.0f, {}, &flight);
 		Check(st.phase == AirbornePhase::kJumpStart && !st.shouldYieldToVanilla, "Normal jump starts owned");
 
 		t += dt;
 		AirborneInput boost = jump;
 		boost.nowSec = t; boost.capsuleZ = 0.5f; boost.syncJumpState = 3;
-		st = ctrl.Update(db, boost, st.clipIndex, st.entryTimeSec);
+		st = ctrl.Update(db, boost, st.clipIndex, st.entryTimeSec, {}, &flight);
 		Check(st.shouldYieldToVanilla && st.yieldReason == AirborneYieldReason::kBoostPack,
 			"iSyncJumpState == 3 immediately yields to vanilla as kBoostPack");
 
@@ -534,22 +535,49 @@ namespace
 		Check(settings.Select(after, false, false), "Boost release clears the hold without a clip lookup");
 		Check(!HoldsMovementSettings(nullptr, true), "A landing flag without a sample cannot defer settings");
 
-		// 50ms later (inside 180ms cooldown) still yields
-		t += 0.05;
-		AirborneInput postBoost = jump;
-		postBoost.nowSec = t; postBoost.capsuleZ = 1.2f; postBoost.syncJumpState = 2;
-		postBoost.enteringFromYield = true;
-		st = ctrl.Update(db, postBoost, -1, 0.0f);
-		Check(st.shouldYieldToVanilla && st.yieldReason == AirborneYieldReason::kBoostPack,
-			"Boost cooldown holds yield for 180ms to avoid boost chatter");
+		AirborneController otherBank;
+		otherBank.Configure(db);
+		float z = 0.5f;
+		const auto fly = [&](AirborneController& bank, std::int32_t state, float vz, auto mutate) {
+			t += dt;
+			z = std::max(0.0f, z + vz * dt);
+			AirborneInput in = jump;
+			in.nowSec = t;
+			in.capsuleZ = z;
+			in.syncJumpState = state;
+			in.inJumpState = state != 0;
+			in.enteringFromYield = true;
+			mutate(in);
+			return bank.Update(db, in, st.clipIndex, st.entryTimeSec, {}, &flight);
+		};
+		const auto plain = [](AirborneInput&) {};
+		bool native = true;
+		for (int pulse = 0; pulse < 4; ++pulse) {
+			for (int i = 0; i < 12; ++i) native &= fly(ctrl, 3, 5.0f, plain).yieldReason == AirborneYieldReason::kBoostPack;
+			for (int i = 0; i < 30; ++i) native &= fly(ctrl, 2, -1.5f, plain).yieldReason == AirborneYieldReason::kBoostPack;
+		}
+		Check(native, "Half-second falls between boost pulses never take the pose back");
+		native = true;
+		for (int i = 0; i < 20; ++i) native &= fly(otherBank, 2, -1.5f, plain).yieldReason == AirborneYieldReason::kBoostPack;
+		Check(native, "Drawing a weapon in flight keeps the boosted fall native");
 
-		// 220ms after boost ends -> clean re-entry straight into kFallLoop!
-		t += 0.20;
-		postBoost.nowSec = t; postBoost.capsuleZ = 1.0f; postBoost.syncJumpState = 2;
-		postBoost.enteringFromYield = true;
-		st = ctrl.Update(db, postBoost, -1, 0.0f);
+		// Contact ends the flight even while iSyncJumpState still reads falling.
+		while (z > 0.2f) (void)fly(ctrl, 2, -4.0f, plain);
+		st = fly(ctrl, 2, -4.0f, [](AirborneInput& in) { in.hasGroundDistance = true; in.groundDistanceM = 0.08f; });
+		Check(!st.shouldYieldToVanilla && st.phase == AirbornePhase::kLanding && st.justTouchedDown && !flight.boosted,
+			"Floor contact after a boost lands without a fall loop first");
+		Check(fly(ctrl, 0, 0.0f, plain).phase == AirbornePhase::kLanding, "The landing continues once the graph agrees");
+		for (int i = 0; i < 60; ++i) (void)fly(ctrl, 0, 0.0f, plain);
+		Check(fly(ctrl, 1, 4.0f, plain).phase == AirbornePhase::kJumpStart, "The next jump is owned again");
+
+		// Another native state ends the flight, so a later fall is owned.
+		(void)fly(ctrl, 3, 5.0f, plain);
+		Check(fly(ctrl, 2, 1.0f, [](AirborneInput& in) { in.isMantling = true; }).yieldReason == AirborneYieldReason::kMantling &&
+			!flight.boosted, "A mantle ends the boosted flight");
+		ctrl.OnYielded();
+		st = fly(ctrl, 2, -3.0f, plain);
 		Check(!st.shouldYieldToVanilla && st.phase == AirbornePhase::kFallLoop && st.switchedClip,
-			"After boostpack cooldown ends in freefall, re-enters cleanly into kFallLoop");
+			"A fall after the mantle re-enters cleanly into kFallLoop");
 		Check(static_cast<std::size_t>(st.clipIndex) < db.clips.size() &&
 			!HoldsMovementSettings(&db.clips[st.clipIndex], st.isLandingPose),
 			"Sampling the resumed fall loop allows settings changes");
@@ -581,6 +609,26 @@ namespace
 		const auto thrustSt = modCtrl.Update(db, thrustIn, mClip, mTime);
 		Check(thrustSt.shouldYieldToVanilla && thrustSt.yieldReason == AirborneYieldReason::kModdedJetpack,
 			"Mid-air upward velocity surge triggers kModdedJetpack yield");
+		// It has no boost state to watch, so only the flight itself keeps the pose native. Climbing out of
+		// an 8 m fall restarts the drop, and the soft descent lands Light.
+		bool moddedNative = true;
+		AirborneStepResult modLanding{};
+		const auto modFly = [&](std::int32_t state, float vz) {
+			mt += dt;
+			mz = std::max(0.0f, mz + vz * dt);
+			AirborneInput fIn = thrustIn;
+			fIn.nowSec = mt; fIn.capsuleZ = mz; fIn.syncJumpState = state; fIn.inJumpState = state != 0;
+			modLanding = modCtrl.Update(db, fIn, -1, 0.0f);
+			return modLanding.shouldYieldToVanilla;
+		};
+		for (int i = 0; i < 40; ++i) moddedNative &= modFly(2, 9.0f);
+		for (int i = 0; i < 30; ++i) moddedNative &= modFly(2, -9.0f);
+		for (int i = 0; i < 20; ++i) moddedNative &= modFly(2, 2.0f);
+		for (int i = 0; i < 60; ++i) moddedNative &= modFly(2, -2.0f);
+		Check(moddedNative, "A modded jetpack keeps the pose native between surges");
+		(void)modFly(0, -2.0f);
+		Check(modLanding.phase == AirbornePhase::kLanding && !modLanding.isHeavyLanding,
+			"A modded jetpack's cushioned descent lands Light");
 
 		// 3. All other special-state yield guards
 		AirborneController earthbound;
@@ -1081,8 +1129,8 @@ namespace
 		const float dt = 1.0f / 60.0f;
 		double t = 0.0;
 
-		// 1. Boost straight into ground touchdown (3 -> 0 inside 180ms cooldown window):
-		//    Should immediately cancel boost cooldown and trigger cushioned GASP Landing!
+		// 1. Boost straight into ground touchdown (3 -> 0):
+		//    Should end the boosted flight and trigger cushioned GASP Landing!
 		float z = 0.0f;
 		for (int i = 0; i < 20; ++i) {
 			t += dt;
@@ -1125,13 +1173,13 @@ namespace
 			in.hasMoveIntent = true;
 			in.sprintHeld = true;
 			in.hasSyncJumpState = true;
-			in.syncJumpState = 0;  // Touchdown right after boost (inside 180ms cooldown!)
+			in.syncJumpState = 0;  // Touchdown right after boost
 			in.isInAir = false;
 			in.isTouchingGround = true;
 			in.hasIsTouchingGround = true;
 			const auto r = ctrl.Update(db, in, -1, 0.0f);
 			Check(!r.shouldYieldToVanilla && r.phase == AirbornePhase::kLanding && r.justTouchedDown,
-				"Post-boost 3->0 touchdown cancels cooldown immediately and enters cushioned GASP Landing");
+				"Post-boost 3->0 touchdown ends the flight immediately and enters cushioned GASP Landing");
 			Check(static_cast<std::size_t>(r.clipIndex) < db.clips.size() &&
 				HoldsMovementSettings(&db.clips[r.clipIndex], r.isLandingPose),
 				"A sampled landing after boost still defers settings");

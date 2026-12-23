@@ -68,6 +68,9 @@ namespace OSF::Locomotion::Animation
 		bool active = false;
 		bool native = false;
 		bool landed = false;
+		// Starfield blends each boost pulse into its own directional fall. Taking the pose back
+		// between pulses would swap owners on every tap, so a boosted flight stays native until touchdown.
+		bool boosted = false;
 
 		bool Update(bool animations, bool airborne, bool grounded, bool landing, bool& touchdown) noexcept
 		{
@@ -177,7 +180,6 @@ namespace OSF::Locomotion::Animation
 			float moddedBoostMinAirSec = 0.16f;
 			float moddedBoostDeltaVzMps = 2.0f;
 			float moddedBoostPostApexVzMps = 2.2f;
-			float boostYieldCooldownSec = 0.18f;
 			// Pre-landing is off by default. An early landing pose bends the knees in
 			// mid-air and can be triggered by a one-frame floor penetration.
 			bool  enablePredictivePreLand = false;
@@ -392,10 +394,10 @@ namespace OSF::Locomotion::Animation
 			m_prevInJumpState = false;
 			m_measuredGravityG = 1.0f;
 			m_effectiveGravityG = 1.0f;
-			m_boostYieldUntilSec = -1.0;
 			m_wasYieldedAirborne = false;
 			m_yieldedPeakZ = 0.0f;
 			m_yieldedMinVz = 0.0f;
+			m_handoff = {};
 			m_zHistHead = 0;
 			m_zHistCount = 0;
 		}
@@ -438,9 +440,10 @@ namespace OSF::Locomotion::Animation
 			std::int32_t                    currentClip,
 			float                           currentLocalTimeSec,
 			const Config&                   cfg = {},
-			JumpHandoff*                    handoff = nullptr) noexcept
+			JumpHandoff*                    sharedHandoff = nullptr) noexcept
 		{
 			AirborneStepResult out{};
+			auto& handoff = sharedHandoff ? *sharedHandoff : m_handoff;
 			const float dt = std::clamp(in.dt, 0.001f, 0.1f);
 
 			// 1. Update vertical kinematics & rolling Z history (always runs, even when yielding).
@@ -513,7 +516,7 @@ namespace OSF::Locomotion::Animation
 			out.verticalVelMps = m_smoothedVz;
 
 			// Track height and descent even during an external handoff so touchdown
-			// can end boost cooldown. Prefer iSyncJumpState when available. The graph
+			// can end a boosted flight. Prefer iSyncJumpState when available. The graph
 			// booleans can still report ground contact during takeoff or free fall.
 			bool nativeJumpStart = false;
 			bool nativeJumpFall = false;
@@ -549,19 +552,19 @@ namespace OSF::Locomotion::Animation
 					moddedBoost = true;
 				}
 			}
-			if (nativeBoost || moddedBoost) {
-				m_boostYieldUntilSec = in.nowSec + static_cast<double>(cfg.boostYieldCooldownSec);
-			}
-			const bool rawBoostCooldown = (in.nowSec < m_boostYieldUntilSec);
-			// Immediately release boost cooldown on confirmed touchdown so post-boost landings always
-			// trigger cushioned GASP landing compression + Foot-Lock IK instead of 180ms stiff vanilla.
-			const bool boostTouchdownExit =
-				rawBoostCooldown && !nativeBoost && !moddedBoost &&
-				(nativeTouchdown || (in.hasGroundDistance && in.groundDistanceM <= 0.12f && m_smoothedVz <= 0.4f));
-			if (boostTouchdownExit) {
-				m_boostYieldUntilSec = -1.0;
-			}
-			const bool boostCooldown = (in.nowSec < m_boostYieldUntilSec);
+			const bool thrust = nativeBoost || moddedBoost;
+			const auto fellWhileYielded = [&]() noexcept {
+				const float dropM = std::max(0.0f, m_yieldedPeakZ - in.capsuleZ);
+				const float impactSpd = std::max(-m_yieldedMinVz, -m_smoothedVz);
+				return m_wasYieldedAirborne && (dropM >= 0.35f || impactSpd >= 1.8f);
+			};
+			// iSyncJumpState can trail floor contact by two frames. End a real fall on contact so
+			// its landing compresses on time. Skimming a ledge keeps the flight native.
+			const bool boostContact =
+				in.hasGroundDistance && in.groundDistanceM <= 0.12f && m_smoothedVz <= 0.4f && fellWhileYielded();
+			const bool boostLanded = handoff.boosted && !thrust && (nativeTouchdown || boostContact);
+			const bool boosted = thrust || (handoff.boosted && !boostLanded);
+			handoff.boosted = boosted;
 
 			AirborneYieldReason yieldReason = AirborneYieldReason::kNone;
 			if (zeroG)                               yieldReason = AirborneYieldReason::kZeroG;
@@ -573,29 +576,27 @@ namespace OSF::Locomotion::Animation
 			else if (in.isGravDashing)                yieldReason = AirborneYieldReason::kGravDash;
 			else if (in.isExternalGlide)              yieldReason = AirborneYieldReason::kExternalGlide;
 			else if (moddedBoost)                       yieldReason = AirborneYieldReason::kModdedJetpack;
-			else if (nativeBoost || boostCooldown)      yieldReason = AirborneYieldReason::kBoostPack;
+			else if (boosted)                           yieldReason = AirborneYieldReason::kBoostPack;
 
-			if (handoff) {
-				// Native traversal and external leases retain priority. A boost
-				// during an ordinary jump must not change the selected landing.
-				const bool boost = nativeBoost || moddedBoost || boostCooldown;
-				if (in.externalYieldAirborne || (yieldReason != AirborneYieldReason::kNone && !boost)) {
-					*handoff = {};
-				} else if (handoff->Update(in.jumpAnimations, anyAirborneSignal || boost,
-					nativeTouchdown, in.isLandingGraph, out.justTouchedDown) && !boost) {
-					yieldReason = AirborneYieldReason::kNativeJump;
-				}
+			// Native traversal and external leases retain priority. A boost
+			// during an ordinary jump must not change the selected landing.
+			const bool boostYield =
+				yieldReason == AirborneYieldReason::kBoostPack || yieldReason == AirborneYieldReason::kModdedJetpack;
+			if (in.externalYieldAirborne || (yieldReason != AirborneYieldReason::kNone && !boostYield)) {
+				handoff = {};
+			} else if (handoff.Update(in.jumpAnimations, anyAirborneSignal || boosted,
+				nativeTouchdown, in.isLandingGraph, out.justTouchedDown) && !boosted) {
+				yieldReason = AirborneYieldReason::kNativeJump;
 			}
 
 			if (yieldReason != AirborneYieldReason::kNone) {
 				const bool trackAerialYield =
-					(yieldReason == AirborneYieldReason::kBoostPack ||
-					 yieldReason == AirborneYieldReason::kModdedJetpack ||
+					(boostYield ||
 					 yieldReason == AirborneYieldReason::kGravDash ||
 					 yieldReason == AirborneYieldReason::kExternalGlide);
 				if (trackAerialYield) {
 					const bool offGround =
-						nativeBoost || moddedBoost || in.isExternalGlide || anyAirborneSignal ||
+						boosted || in.isExternalGlide || anyAirborneSignal ||
 						in.isInAir || (in.hasGroundDistance && in.groundDistanceM > 0.25f) ||
 						m_phase != AirbornePhase::kGrounded;
 					if (offGround) {
@@ -606,9 +607,10 @@ namespace OSF::Locomotion::Animation
 							m_yieldedMinVz = (m_phase != AirbornePhase::kGrounded)
 								? std::min(m_minVz, m_smoothedVz)
 								: std::min(0.0f, m_smoothedVz);
-						} else if ((nativeBoost || moddedBoost) && m_smoothedVz > -0.5f) {
-							// Active boost thrust arrested the fall: reset drop peak to current apex
-							// so cushioning a cliff drop with a boostpack lands Light instead of Heavy.
+						} else if ((nativeBoost && m_smoothedVz > -0.5f) || m_smoothedVz > 0.5f) {
+							// Thrust arrested the fall: reset drop peak to current apex so cushioning a
+							// cliff drop with a boostpack lands Light instead of Heavy. A modded jetpack
+							// has no graph state here, but climbing again shows the same thing.
 							m_yieldedPeakZ = in.capsuleZ;
 							m_yieldedMinVz = std::min(0.0f, m_smoothedVz);
 						} else {
@@ -803,26 +805,19 @@ namespace OSF::Locomotion::Animation
 				if (nativeJumpStart) {
 					m_wasYieldedAirborne = false;
 					enterJumpStart();
-				} else if (nativeJumpFall || safeSustainedFall) {
+				} else if (!boostLanded && (nativeJumpFall || safeSustainedFall)) {
 					const bool recentFallLoopExit =
 						(m_lastFallLoopFastExitSec > -1.0) &&
 						((in.nowSec - m_lastFallLoopFastExitSec) >= 0.0) &&
 						((in.nowSec - m_lastFallLoopFastExitSec) < 0.18);
 					enterStepOffOrFall(/*forceFallLoop=*/recentFallLoopExit);
 				} else if (m_wasYieldedAirborne) {
-					const float yieldDropM = std::max(0.0f, m_yieldedPeakZ - in.capsuleZ);
-					const float yieldImpactSpd = std::max(-m_yieldedMinVz, -m_smoothedVz);
-					const bool landedFromAir =
-						(nativeTouchdown || in.isLandingGraph) &&
-						(yieldDropM >= 0.35f || yieldImpactSpd >= 1.8f);
-					if (landedFromAir) {
+					if ((boostLanded || nativeTouchdown || in.isLandingGraph) && fellWhileYielded()) {
 						m_peakZ = std::max(m_yieldedPeakZ, in.capsuleZ);
 						m_minVz = std::min(m_yieldedMinVz, m_smoothedVz);
-						m_wasYieldedAirborne = false;
 						enterLanding(/*predictivePreLand=*/false);
-					} else {
-						m_wasYieldedAirborne = false;
 					}
+					m_wasYieldedAirborne = false;
 				}
 				break;
 
@@ -1291,7 +1286,7 @@ namespace OSF::Locomotion::Animation
 		bool                    m_prevInJumpState = false;
 		float                   m_measuredGravityG = 1.0f;
 		float                   m_effectiveGravityG = 1.0f;
-		double                  m_boostYieldUntilSec = -1.0;
+		JumpHandoff             m_handoff{};  // Stands in when no bank shares one.
 		bool                    m_wasYieldedAirborne = false;
 		float                   m_yieldedPeakZ = 0.0f;
 		float                   m_yieldedMinVz = 0.0f;
