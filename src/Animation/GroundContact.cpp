@@ -162,6 +162,10 @@ namespace OSF::Locomotion::Animation
 			cfg.lockStrength = (activeClip.jumpTargetGait == 0u)
 				? std::clamp((airStep.landingElapsedSec - 0.025f) / 0.055f, 0.0f, 1.0f)
 				: std::clamp((airStep.landingElapsedSec - 0.06f) / 0.08f, 0.0f, 1.0f);
+			if (activeClip.jumpTargetGait == 1u && query.walkMode && !query.inReversal) {
+				// The body can still be turning into its travel over the planted feet.
+				cfg.maxHorizontalDriftM = 0.50f;
+			}
 		} else if (activeClip.isStop) {
 			ConfigureStopFootLock(cfg, db, activeClip, query, state.localTimeSec, primaryWeight,
 				state.stopRotation.plan.SprintPivot());

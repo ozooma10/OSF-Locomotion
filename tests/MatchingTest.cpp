@@ -4243,6 +4243,8 @@ namespace
 		airborne.Configure(db);
 		JumpHandoff handoff{};
 		JumpArc arc{};
+		OSF::Locomotion::Movement::DirectionalMath airTurn;
+		bool airbornePose = false;
 		SampledFrame sampled{};
 		BrakeTracker brake;
 		FootSlipTracker slipTracker;
@@ -4278,7 +4280,18 @@ namespace
 
 			const bool walking = (walk || rows[i].walk) && mag > 0.08f;
 			const bool sprinting = !walking && rows[i].sprint && mag > 0.08f;
-			const auto out = sm.Step(mx, my, sprinting, walking, camYaw, hdg, dt, feel.mover, rows[i].crouch, sampled.rootMotion);
+			OSF::Locomotion::Movement::SmoothMover::StepOutput out{};
+			if (airbornePose) {
+				// Starfield carries the body through the air while the mod only turns it.
+				out.velX = sm.VelX();
+				out.velY = sm.VelY();
+				out.speed = std::hypot(out.velX, out.velY);
+				out.yawVelRadS = airTurn.Step(mx, my, sprinting, camYaw, hdg, out.velX, out.velY, dt).deltaHeadingRad / dt;
+				sm.SyncFromActual(capX + out.velX * dt, capY + out.velY * dt, out.velX, out.velY);
+			} else {
+				airTurn.Reset();
+				out = sm.Step(mx, my, sprinting, walking, camYaw, hdg, dt, feel.mover, rows[i].crouch, sampled.rootMotion);
+			}
 			const float prevHdg = hdg;
 			float commitYaw = out.stopHeading.Active() ? 0.0f : out.yawVelRadS * dt;
 			float localX = 0.0f, localY = 0.0f;
@@ -4354,6 +4367,7 @@ namespace
 			std::copy_n(q.lFootLocal, 3, air.liveLFootLocal);
 			std::copy_n(q.rFootLocal, 3, air.liveRFootLocal);
 			const auto airStep = airborne.Update(db, air, prevC, prevT, {}, &handoff);
+			airbornePose = airStep.isAirbornePose;
 			const ClipSelectionInput input{
 				.feelCfg = feel,
 				.airStep = airStep,
@@ -5530,54 +5544,64 @@ namespace
 	}
 
 	// A walk landing ends with both feet behind the hips. Whichever boot is standing must hold still while the walk loop takes over.
+	// Pressing sideways just before touchdown also turns the body over the boots as they take weight.
 	void TestWalkLandings(const ResolvedBank& bank)
 	{
 		using namespace OSF::Locomotion::Config;
 		const auto& db = bank.Database();
+		struct Turn { float side; int leadMs; };
+		constexpr Turn turns[] = { { 0, 0 }, { -1, 30 }, { -1, 80 }, { 1, 30 }, { 1, 80 } };
 		bool landed[2][2]{};  // light or heavy, then left or right foot
 		for (int hz : { 30, 60, 144 }) {
 			const float dt = 1.0f / hz;
 			const int window = hz / 10;
 			for (float drop : { 0.0f, 1.6f, 5.0f, 7.0f }) {
+				const int jump = 5 * hz / 2;
+				int ground = jump;
+				for (JumpArc arc{}; ground == jump || arc.inAir; ++ground) arc.Step(ground == jump, -drop, dt);
 				for (float walkSpeed : { 1.09f, 1.69f, 2.0f }) {
 					Preferences prefs{};
 					prefs.options.speedProfile = SpeedProfile::kCustom;
 					prefs.options.customSpeeds.walk = walkSpeed;
 					const auto feel = prefs.Resolve();
-					const int jump = 5 * hz / 2;
-					std::vector<ReplayRow> rows;
-					for (int i = 0; i <= jump + 4 * hz; ++i) {
-						rows.push_back({ dt, 0, i * dt < 0.2f ? 0.0f : 1.0f, 0, 0, 0, 0, i * double(dt),
-							false, true, false, i == jump, i < jump ? 0.0f : -drop });
-					}
-					std::vector<ReplayFacing> frames;
-					if (ReplayMovement(bank, rows, false, &frames, {}, false, {}, feel) || frames.size() != rows.size()) {
-						Check(false, "Walking jump returned an incomplete pose trace");
-						continue;
-					}
-					const auto touchdown = std::ranges::find(frames, true, &ReplayFacing::landing);
-					if (touchdown == frames.end() || db.clips[touchdown->clip].jumpTargetGait != 1u) {
-						Check(false, "A walking jump lands in a walk landing");
-						continue;
-					}
-					const auto& clip = db.clips[touchdown->clip];
-					landed[clip.jumpKind == JumpClipKind::kLandHeavy][clip.jumpFootSide > 0] = true;
-
-					// How far a loaded boot travels in 100 ms, once the landing itself has settled.
-					float slide = 0.0f;
-					for (int foot : { 0, 1 }) {
-						int planted = 0;
-						for (auto i = touchdown - frames.begin() + window; i < std::ssize(frames); ++i) {
-							const auto& now = frames[i];
-							planted = now.contact[foot] >= 0.99f && now.ankle[foot].z < 0.14f && now.toe[foot].z < 0.05f ? planted + 1 : 0;
-							if (planted <= window) continue;
-							const auto& then = frames[i - window];
-							slide = std::max(slide, std::min(LengthXY(now.ankle[foot] - then.ankle[foot]), LengthXY(now.toe[foot] - then.toe[foot])));
+					for (const auto& turn : turns) {
+						std::vector<ReplayRow> rows;
+						for (int i = 0; i <= jump + 4 * hz; ++i) {
+							const bool turned = turn.side && i >= ground - turn.leadMs * hz / 1000;
+							rows.push_back({ dt, turned ? turn.side : 0.0f, turned || i * dt < 0.2f ? 0.0f : 1.0f, 0, 0, 0, 0, i * double(dt),
+								false, true, false, i == jump, i < jump ? 0.0f : -drop });
 						}
+						std::vector<ReplayFacing> frames;
+						if (ReplayMovement(bank, rows, false, &frames, {}, false, {}, feel) || frames.size() != rows.size()) {
+							Check(false, "Walking jump returned an incomplete pose trace");
+							continue;
+						}
+						const auto touchdown = std::ranges::find(frames, true, &ReplayFacing::landing);
+						if (touchdown == frames.end() || db.clips[touchdown->clip].jumpTargetGait != 1u) {
+							Check(false, "A walking jump lands in a walk landing");
+							continue;
+						}
+						const auto& clip = db.clips[touchdown->clip];
+						if (!turn.side) landed[clip.jumpKind == JumpClipKind::kLandHeavy][clip.jumpFootSide > 0] = true;
+
+						// How far a loaded boot travels in 100 ms, once the landing itself has settled.
+						float slide = 0.0f;
+						for (int foot : { 0, 1 }) {
+							int planted = 0;
+							for (auto i = touchdown - frames.begin() + window; i < std::ssize(frames); ++i) {
+								const auto& now = frames[i];
+								planted = now.contact[foot] >= 0.99f && now.ankle[foot].z < 0.14f && now.toe[foot].z < 0.05f ? planted + 1 : 0;
+								if (planted <= window) continue;
+								const auto& then = frames[i - window];
+								slide = std::max(slide, std::min(LengthXY(now.ankle[foot] - then.ankle[foot]), LengthXY(now.toe[foot] - then.toe[foot])));
+							}
+						}
+						const float limit = turn.side ? 0.03f : 0.02f;
+						if (slide > limit)
+							std::printf("Landing skate: %d Hz, %.1f m drop, %.2f m/s, side %.0f %d ms early, %s, %.1f cm\n",
+								hz, drop, walkSpeed, turn.side, turn.leadMs, clip.name.c_str(), 100.0f * slide);
+						Check(slide <= limit, "The standing boot holds still when a walk landing hands over to the walk");
 					}
-					if (slide > 0.02f)
-						std::printf("Landing skate: %d Hz, %.1f m drop, %.2f m/s, %s, %.1f cm\n", hz, drop, walkSpeed, clip.name.c_str(), 100.0f * slide);
-					Check(slide <= 0.02f, "The standing boot holds still when a walk landing hands over to the walk");
 				}
 			}
 		}

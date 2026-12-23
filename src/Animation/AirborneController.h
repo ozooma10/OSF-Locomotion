@@ -12,6 +12,7 @@
 
 #include "Matching/MotionDatabase.h"
 #include "Math/LocomotionMath.h"
+#include "Movement/DirectionalMath.h"
 
 #include <algorithm>
 #include <array>
@@ -750,7 +751,13 @@ namespace OSF::Locomotion::Animation
 				outHeavy = (impactSpd >= heavySpdThresh) || (dropM >= heavyDropThresh);
 				outGait = SelectLandGait(in);
 
-				const auto dir = m_jumpTravel.Transition(in.travel);
+				auto dir = m_jumpTravel.Transition(in.travel);
+				if (outGait == 1u && (dir == Direction::kLeft || dir == Direction::kRight) &&
+					in.hasMoveIntent && Movement::HasActiveMoveInput(std::hypot(in.travel.moveX, in.travel.moveY))) {
+					// A held stick finishes turning the body before the feet take weight.
+					// A sideways step would swing round with it and skate.
+					dir = Direction::kForward;
+				}
 				if (dir != Direction::kForward) {
 					const auto& slots = m_directional[static_cast<std::size_t>(dir)];
 					const auto& lands = outHeavy ? slots.heavy : slots.light;

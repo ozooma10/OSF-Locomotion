@@ -1943,6 +1943,9 @@ namespace
 			replay(database, turnLeft, reverse, 4, false, "LL_Start_", "B_Land_Run_Light", "", "", fps);
 			replay(database, reverse, turnLeft, 4, false, "B_Start_", "LL_Land_Run_Light", "", "", fps);
 			replay(database, turnLeft, {true, 0, 0, 4, 0, 0.21f, 0}, 4, false, "LL_Start_", "F_Land_Run_Light", "", "", fps);
+			// A held stick turns a walk into its new direction before the feet settle.
+			replay(database, { true, 0, 0, 1.5f }, { true, 0, 0, 1.5f, 0, -1, 0 }, 1.5f, false, "F_Start_", "F_Land_Walk_Light", "", "", fps);
+			replay(database, { true, 0, 0, 1.5f }, { true, quarter, 0, 1.5f, 0, 0.3f, 0 }, 1.5f, false, "F_Start_", "F_Land_Walk_Light", "", "", fps);
 			replay(database, left, back, 3, false, "LL_Start_", "B_Land_Run_Light", "", "", fps);
 			replay(database, back, {}, 3, false, "B_Start_", "F_Land_Run_Light", "", "", fps);
 			replay(database, { true, quarter, 0, 0, quarter, 0, 1 }, turned, 3, true,
