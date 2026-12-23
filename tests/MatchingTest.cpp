@@ -4287,6 +4287,8 @@ namespace
 				f.visualHeadingRad = orb.VisualWorldHeading(hdg);
 				f.cameraYawRad = camYaw;
 				f.offsetRootYawCw = sampled.offsetRootCw;
+				f.offsetRootPosX = orb.WorldPosOffsetX();
+				f.offsetRootPosY = orb.WorldPosOffsetY();
 				f.orientWarpCw = sampled.orientWarpCw;
 				f.lockWeightL = ikDbg.lockWeightL;
 				f.lockWeightR = ikDbg.lockWeightR;
@@ -4296,6 +4298,9 @@ namespace
 				f.actorRoot.rot[2] = -std::sin(0.5f * hdg);
 				f.actorRoot.rot[3] = std::cos(0.5f * hdg);
 				f.activeBlendSlots = static_cast<std::uint8_t>(bs.ActiveCount());
+				if (const auto* primary = bs.PrimarySlot()) {
+					f.primarySlotWeight255 = static_cast<std::uint8_t>(std::lround(std::clamp(primary->weight, 0.0f, 1.0f) * 255.0f));
+				}
 				bones->PlaceInWorld();
 			}
 
