@@ -147,7 +147,7 @@ enum OSFBlackboardExtFlags2 : uint32_t
 	kOSFBBExt2_ExternalPoseActive  = 1u << 9, // External full-body pose lease (kOSFLease_YieldFullBodyPose) active
 	kOSFBBExt2_PowerCasting        = 1u << 10,// Starborn Power cast active (bLeftHandCasting / CastSelf / CastTarget)
 	kOSFBBExt2_FurnitureExit       = 1u << 11,// Native furniture exit transition active (bIsFurnitureExit)
-	kOSFBBExt2_PairedAnim          = 1u << 12,// Native paired kill move active (IsInKillMove)
+	kOSFBBExt2_PairedAnim          = 1u << 12,// Participating in a native paired animation
 	kOSFBBExt2_WeaponLowered       = 1u << 13,// Weapon is drawn but in relaxed/lowered gun-down posture
 };
 

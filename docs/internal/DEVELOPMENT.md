@@ -71,7 +71,7 @@ Every build can explain a user's problem from `OSF Locomotion.log`. The camera h
 
 The daily and packed Debug DLLs draw on the existing HUD. The advancing compose pass copies movement data under the driver lock. Offset Root reads the controller's final clockwise yaw, world XY offset and active translation limit after the pose pass. The input callback reprojects the snapshot with the current world camera after forwarding input. On Steam 1.16.244, Address Library ID 936470 is the scene pointer read at RVA `0x1E8BE14` before loading `SceneGraph::camera`. The pinned `Main::WorldRoot` ID is zero. See the OSF RE modules `camera.gpu_view` and `rendering.doorway_portals`. Run `xmake test "osf-locomotion-movement-view-test/*"` for the offline checks.
 
-When diagnosing a `pairedAnim` yield, check `killMove=true` on the graph line. The player can keep the `bPairedLead` role during ordinary running. It appears in detailed logs only. Both Adaptive first person and third person use the actor's kill-move flag. Third person keeps the usual 200 ms interaction hold after it clears. See the OSF RE module `engine.animation_graphs`.
+When diagnosing a `pairedAnim` yield, check `pairedActive=true` on the graph line. Adaptive first person and third person both read `actorState2` bit 14, which Starfield sets for either participant and clears on a failed start or teardown. Third person keeps the usual 200 ms interaction hold after it clears. The other two readings are diagnostic only. The `bPairedLead` role can persist during ordinary running, and `killMove` covers a narrower set of actions. See the OSF RE module `engine.animation_graphs`.
 
 ## Animation slots
 

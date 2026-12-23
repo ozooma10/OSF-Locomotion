@@ -558,7 +558,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 		       (hasIsTouchingGround && !isTouchingGround) ||
 		       isInAir || isLanding || isMantling || isZeroG || isSwimming ||
 		       isClimbingLadder || guarded.inCover || guarded.sliding ||
-		       isBleedingOut || isStaggered || isFurnitureExit || State::IsInKillMove(*player) ||
+		       isBleedingOut || isStaggered || isFurnitureExit || State::IsInPairedAnimation(*player) ||
 		       animObjActive || castBlocks || gvIsCasting;
 	}
 

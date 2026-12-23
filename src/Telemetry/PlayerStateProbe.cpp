@@ -181,7 +181,7 @@ namespace OSF::Locomotion::Telemetry
 
 		s.isSprinting = State::IsSprinting(*player);
 		s.isSittingOrSleeping = State::IsSittingOrSleeping(*player);
-		s.isPairedAnim = State::IsInKillMove(*player);
+		s.isPairedAnim = State::IsInPairedAnimation(*player);
 		s.weaponState = State::WeaponState(*player);
 		const auto osfQuery = State::InterOp::QueryOSFPlaybackOn(player);
 		const auto osfDecision = Movement::EvaluateOsfPlayback(

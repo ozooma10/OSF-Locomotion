@@ -5,8 +5,8 @@
 
 namespace OSF::Locomotion::State
 {
-	// The pin exposes both state words but has no named sprint, furniture or
-	// weapon masks. Read the same packed fields in movement and pose sampling.
+	// The pin exposes both state words but lacks names for these masks.
+	// Read the same packed fields in movement and pose sampling.
 	static_assert(offsetof(RE::Actor, actorState1) == 0xF8);
 	static_assert(offsetof(RE::Actor, actorState2) == 0xFC);
 
@@ -15,11 +15,13 @@ namespace OSF::Locomotion::State
 		return (state.actorState1 & (1u << 8)) != 0;
 	}
 
-	// bPairedLead can stay set during ordinary movement. Use the actor state
-	// queried by Papyrus IsInKillMove for either participant.
-	[[nodiscard]] inline bool IsInKillMove(const RE::Actor& actor) noexcept
+	// Verified on 1.16.244.0 in OSF RE engine.animation_graphs. ID 73188 sets
+	// this for both actors and clears it on failed registration. ID 73165
+	// clears it on teardown. The bPairedLead role can outlive the pair.
+	[[nodiscard]] inline bool IsInPairedAnimation(const RE::ActorState& state) noexcept
 	{
-		return actor.boolFlags.all(RE::Actor::BOOL_FLAGS::kIsInKillMove);
+		constexpr std::uint32_t kPairedAnimation = 1u << 14;
+		return (state.actorState2 & kPairedAnimation) != 0;
 	}
 
 	// True from heading to the furniture until the player has stood up again.

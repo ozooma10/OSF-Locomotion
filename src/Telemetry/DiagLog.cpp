@@ -155,8 +155,9 @@ namespace OSF::Locomotion::Telemetry::DiagLog
 			std::int32_t value = 0;
 			if (graph.GetGraphVariableImplInt(RE::BSFixedString{ name }, value)) text += std::format("{}={} ", name, value);
 		}
-		text += std::format("ladderTraversal={} paralyzed={} killMove={}",
-			State::LadderTraversal(player) != 0u, player.IsParalyzed(), State::IsInKillMove(player));
+		text += std::format("ladderTraversal={} paralyzed={} killMove={} pairedActive={}",
+			State::LadderTraversal(player) != 0u, player.IsParalyzed(),
+			player.boolFlags.all(RE::Actor::BOOL_FLAGS::kIsInKillMove), State::IsInPairedAnimation(player));
 		return text;
 	}
 
