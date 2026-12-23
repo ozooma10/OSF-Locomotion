@@ -65,6 +65,7 @@ namespace OSF::Locomotion::Animation
 		bool              isPairedAnim = false;    // bPairedLead
 		bool              isBleedingOut = false;   // bIsBleedingOut || iState == 6
 		bool              isStaggered = false;     // bIsStaggered
+		bool              isAttackingOrBlocking = false; // iAttackState0 or iAttackState2 != 0, or bIsBlocking
 		bool              animObjActive = false;   // AnimObjActive != 0 || bHasAnimObjectVisible != 0 (aid/food/helmet/prop PlayIdles)
 		bool              isPowerCasting = false;  // Starborn Power cast active (bLeftHandCasting / CastSelfStart / CastTargetStart -> CastEnd)
 		bool              isPowerTargetAim = false;// Aimed Starborn Power cast windup+fire window (CastTargetStart -> SpellFireLeftHand + follow-through)

@@ -2380,6 +2380,27 @@ namespace
 		auto c3 = guard.Update({ .nowSec = 31.14, .powerCastActive = false, .powerCastHoldSec = 0.12 });
 		Check(!c3.powerCastHeld, "Starborn powerCastHeld releases cleanly after 120ms");
 
+		// Drawn fists swing with the stride. Starfield poses them for the guard, punches and blocks.
+		{
+			InteractionYieldGuard fists;
+			double now = 50.0;
+			const auto held = [&](bool drawn, bool busy, bool swinging, double advance = 0.0) {
+				now += advance;
+				const auto out = fists.Update({ .nowSec = now, .fistsDrawn = drawn, .fistsBusy = busy, .fistsSwinging = swinging });
+				Check(!out.animObjHeld && !out.powerCastHeld && !out.fullBodyActionHeld, "Fists never hold the other yields");
+				Check(out.YieldsUpperBody() == out.fistArmsHeld, "Held fists yield the upper body");
+				return out.fistArmsHeld;
+			};
+			Check(held(true, true, true), "Raising the fists belongs to Starfield");
+			Check(held(true, false, true, 0.5), "The guard stays up between punches");
+			Check(!held(true, false, true, 0.2), "The arms swing once the punches stop");
+			Check(held(true, true, true, 1.0), "A punch while running takes the arms at once");
+			Check(!held(true, false, true, 0.7), "The arms swing again after it");
+			Check(held(true, false, false, 0.1), "Standing still brings the guard back");
+			Check(held(true, false, true, 0.2) && !held(true, false, true, 0.2), "A short step finishes the guard before it swings");
+			Check(!held(false, true, false, 0.1), "Holstered or armed hands never use the fist yield");
+		}
+
 		// 4. Aimed Starborn Power (CastTarget) crosshair yaw steering (smooth, overshoot-free, converges <= 350ms).
 		Check(std::abs(ComputeTargetCastAimYawVel(1.20f, 1.205f, 1.0f / 60.0f)) < 1e-6f,
 			"ComputeTargetCastAimYawVel returns 0 inside deadband");
@@ -2951,6 +2972,37 @@ namespace
 			const auto gateLowered = EvaluateLocomotionGate(in, bankLowered, groundedAir, false, true);
 			Check(gateLowered.wantsActive && gateLowered.allow360Smooth && gateLowered.allowCombatSmooth,
 				"Grounded WeaponLowered360LowerBody pre-authorizes paired combat SmoothMover");
+		}
+
+		// Fists travel like a drawn weapon, but the clips pose the arms too.
+		{
+			for (const bool lowered : { false, true }) {
+				auto armed = makeBase();
+				armed.weaponState = 3;
+				armed.loweredWeapon360Active = lowered;
+				auto fists = armed;
+				fists.fistsDrawn = true;
+				const auto armedBank = EvaluateBankGate(armed);
+				const auto fistsBank = EvaluateBankGate(fists);
+				Check(fistsBank.targetBankMode == (lowered ? BankMode::kHolsteredFullBody : BankMode::kHolsteredStrafeFullBody) &&
+				      !fistsBank.lowerBodyOnly && fistsBank.combatMode == armedBank.combatMode,
+					"Fists use the full-body clips of the same movement");
+				const auto armedGate = EvaluateLocomotionGate(armed, armedBank, groundedAir, false, true);
+				const auto fistsGate = EvaluateLocomotionGate(fists, fistsBank, groundedAir, false, true);
+				Check(fistsBank.movementMode == armedBank.movementMode && fistsGate.wantsActive &&
+				      fistsGate.allow360Smooth == armedGate.allow360Smooth &&
+				      fistsGate.allowCombatSmooth == armedGate.allowCombatSmooth &&
+				      fistsGate.allowDirectionalStops == armedGate.allowDirectionalStops &&
+				      fistsGate.facingBlockers == armedGate.facingBlockers,
+					"Fists travel exactly like any other drawn weapon");
+				Check(!EvaluateWallProbeAllowed(fists, fistsBank, false), "Fists do not brace against walls");
+
+				fists.enableMotionMatching = false;
+				Check(EvaluateBankGate(fists).targetBankMode == BankMode::kNone, "Fists stay native with motion matching off");
+				fists.enableMotionMatching = true;
+				fists.enableCombatLocomotion = false;
+				Check(EvaluateBankGate(fists).targetBankMode == BankMode::kNone, "Fists stay native with combat footwork off");
+			}
 		}
 
 		// 4. Aimed Starborn Power cast forces holstered target-strafe and sets allowPowerTargetAim

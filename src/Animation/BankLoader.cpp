@@ -462,9 +462,8 @@ namespace OSF::Locomotion::Animation
 		state.weaponDrawn = ctx.weaponState != 0;
 		state.lowGravity = PackState::LowGravity(ctx.hasGravityScale, ctx.nativeGravityScale, ctx.isZeroG);
 		if (packs.NeedsEquipment()) {
-			const auto primary = PackEquipment::Sample(ctx.nowSec, m_impl->weaponTypes);
-			state.weapon = primary.id;
-			state.weaponType = primary.type;
+			state.weapon = m_impl->primaryWeapon.id;
+			state.weaponType = m_impl->primaryWeapon.type;
 		}
 		state.surface = surface;
 		const auto selected = packs.Select(state);

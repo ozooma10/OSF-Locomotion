@@ -34,9 +34,9 @@ namespace OSF::Locomotion::Animation
 		}
 
 		// Starfield's armed upper body rides on our hips.
-		[[nodiscard]] bool CarriesArmedUpperBody(const PosePassInput& pass) noexcept
+		[[nodiscard]] bool CarriesArmedUpperBody(const Impl& self, const PosePassInput& pass) noexcept
 		{
-			return pass.lowerBodyOnly;
+			return pass.lowerBodyOnly || self.curInteractYield.fistArmsHeld;
 		}
 
 		[[nodiscard]] float LiveComHeight(const Impl& self, const PosePassInput& pass) noexcept
@@ -163,7 +163,6 @@ namespace OSF::Locomotion::Animation
 			const auto& ctx = pass.ctx;
 			auto leanCfg = pass.feelCfg.leanAndLook;
 			const bool leaseYieldHeadNeck = (ctx.externalLeaseMask & kOSFLease_YieldHeadNeck) != 0u;
-			const bool leaseYieldUpper = (ctx.externalLeaseMask & kOSFLease_YieldUpperBody) != 0u;
 			if (leaseYieldHeadNeck) {
 				leanCfg.maxLookYawRad = 0.0f;
 				leanCfg.maxLookPitchUpRad = 0.0f;
@@ -203,9 +202,7 @@ namespace OSF::Locomotion::Animation
 			OSF_PERF_SCOPE(Telemetry::PerfStage::kDriverAdditiveLeanAndLook);
 			const bool lookTargetAllowed =
 				!pass.combatMode && !pass.lowerBodyOnly &&
-				!leaseYieldHeadNeck && !leaseYieldUpper &&
-				!self.curInteractYield.animObjHeld &&
-				!self.curInteractYield.powerCastHeld;
+				!leaseYieldHeadNeck && !self.YieldsUpperBody(ctx.externalLeaseMask);
 			API::ResolvedLookTarget lookOut{};
 			if (lookTargetAllowed) {
 				const auto busLook = API::CharacterBus::GetSingleton().QueryLookTarget();
@@ -283,10 +280,7 @@ namespace OSF::Locomotion::Animation
 			outGbd = {};
 			{
 				OSF_PERF_SCOPE(Telemetry::PerfStage::kDriverGroundedBodyDyn);
-				const bool leaseYieldUpper = (ctx.externalLeaseMask & kOSFLease_YieldUpperBody) != 0u;
-				const bool externalUpperYield = leaseYieldUpper ||
-				                                self.curInteractYield.animObjHeld ||
-				                                self.curInteractYield.powerCastHeld;
+				const bool externalUpperYield = self.YieldsUpperBody(ctx.externalLeaseMask);
 
 				GroundedBodyDynamicsInput gbdIn{};
 				gbdIn.dt = pass.deltaTime;
@@ -575,7 +569,7 @@ namespace OSF::Locomotion::Animation
 			ikCfg.travelSlopeRad = self.slopeEstimator.SmoothedSlopeRad();
 
 			// Match Starfield's live crouched COM height in lower-body combat crouch to avoid vertical bob.
-			const float wantCombatCrouchLift = (CarriesArmedUpperBody(pass) && ctx.isSneaking) ? 1.0f : 0.0f;
+			const float wantCombatCrouchLift = (CarriesArmedUpperBody(self, pass) && ctx.isSneaking) ? 1.0f : 0.0f;
 			if (sampled.entering) {
 				self.combatCrouchLiftAlpha = wantCombatCrouchLift;
 			} else if (wantCombatCrouchLift != self.combatCrouchLiftAlpha) {
@@ -626,7 +620,7 @@ namespace OSF::Locomotion::Animation
 			// The blend into a new pose already starts from the lowered hips.
 			if (entering) self.hipBounce.Reset();
 			// A crouch follows Starfield's hip height already. Jumps and landings keep their full travel.
-			const bool wanted = CarriesArmedUpperBody(pass) && !pass.ctx.isSneaking &&
+			const bool wanted = CarriesArmedUpperBody(self, pass) && !pass.ctx.isSneaking &&
 				!pass.airStep.isAirbornePose && !pass.airStep.isLandingPose;
 			const float offset = self.hipBounce.Update(
 				self.displayedPose[self.comOzzIndex].pos[2], LiveComHeight(self, pass), wanted, pass.deltaTime);
@@ -650,9 +644,7 @@ namespace OSF::Locomotion::Animation
 			}
 
 			const bool leaseYieldUpper = (ctx.externalLeaseMask & kOSFLease_YieldUpperBody) != 0u;
-			const bool externalUpperYield = leaseYieldUpper ||
-			                                self.curInteractYield.animObjHeld ||
-			                                self.curInteractYield.powerCastHeld;
+			const bool externalUpperYield = self.YieldsUpperBody(ctx.externalLeaseMask);
 			outExternalHeadNeckYield = (ctx.externalLeaseMask & kOSFLease_YieldHeadNeck) != 0u;
 			outStampUpperBody = !pass.lowerBodyOnly && !externalUpperYield;
 

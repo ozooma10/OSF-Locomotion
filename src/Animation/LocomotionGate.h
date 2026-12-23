@@ -38,6 +38,19 @@ namespace OSF::Locomotion::Animation
 		return mode == BankMode::kCombatLowerBody || mode == BankMode::kWeaponLowered360LowerBody;
 	}
 
+	// Starfield's weapon state once the draw has finished. 1 and 2 are drawing, 4 and 5 sheathing.
+	inline constexpr std::uint8_t kWeaponDrawn = 3;
+
+	// The same travel with the clips posing the arms as well.
+	[[nodiscard]] inline BankMode FullBodyBankMode(BankMode mode) noexcept
+	{
+		switch (mode) {
+		case BankMode::kCombatLowerBody: return BankMode::kHolsteredStrafeFullBody;
+		case BankMode::kWeaponLowered360LowerBody: return BankMode::kHolsteredFullBody;
+		default: return mode;
+		}
+	}
+
 	[[nodiscard]] inline std::uint8_t ToPublicBankMode(BankMode mode) noexcept
 	{
 		switch (mode) {
@@ -70,6 +83,7 @@ namespace OSF::Locomotion::Animation
 		bool         isFirstPerson = false;
 		bool         firstPersonPose = false;  // kOSFLease_FirstPersonPose held in first person.
 		std::uint8_t weaponState = 0;
+		bool         fistsDrawn = false;  // Drawn with nothing in the primary weapon slot.
 		bool         drawKeyHeld = false;
 
 		// Interaction, scene, and Character Bus leases
@@ -195,7 +209,10 @@ namespace OSF::Locomotion::Animation
 			}
 		}
 
-		if (in.enableMotionMatching) out.targetBankMode = out.movementMode;
+		if (in.enableMotionMatching) {
+			// Fists have nothing to aim, and Starfield's wide arm swing clashes with our stride.
+			out.targetBankMode = in.fistsDrawn ? FullBodyBankMode(out.movementMode) : out.movementMode;
+		}
 		out.combatMode = IsStrafeBankMode(out.targetBankMode);
 		out.lowerBodyOnly = IsLowerBodyOnlyBankMode(out.targetBankMode);
 		return out;
@@ -206,7 +223,7 @@ namespace OSF::Locomotion::Animation
 		const BankGateDecision&    bank,
 		bool                       activeBankAirborneOrLanding) noexcept
 	{
-		return bank.targetBankMode == BankMode::kHolsteredFullBody &&
+		return bank.targetBankMode == BankMode::kHolsteredFullBody && in.weaponState == 0 &&
 			in.hasPlayer && in.hasAuthVelocity &&
 			!bank.leaseYieldMovement && !bank.leaseYieldAirborne && !in.extDriveActive &&
 			!(in.externalLeaseMask & (kOSFLease_YieldUpperBody | kOSFLease_PreserveTeleportVel)) &&
@@ -335,7 +352,7 @@ namespace OSF::Locomotion::Animation
 			smoothGrounded;
 		out.allowCombatSmooth =
 			(out.combatSmoothActive ||
-			 (out.wantsActive && bank.targetBankMode == BankMode::kWeaponLowered360LowerBody && in.combatBankLoaded)) &&
+			 (out.wantsActive && bank.movementMode == BankMode::kWeaponLowered360LowerBody && in.combatBankLoaded)) &&
 			smoothGrounded;
 
 		out.allowDirectionalStops =

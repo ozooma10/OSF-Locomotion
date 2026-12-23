@@ -181,6 +181,8 @@ namespace OSF::Locomotion::Animation
 		std::atomic_bool                   comparing{ false };
 #endif
 		const PackEquipment::TypeKeywords* weaponTypes = nullptr;
+		PackEquipment::Primary             primaryWeapon{};
+		bool                               weaponSlotEmpty = false;  // Last confirmed answer.
 		BankMode                           releaseBankMode = BankMode::kNone;
 		bool                               lastStampedUpperBody = true;
 		bool                               lastStampedHeadNeck = true;
@@ -253,6 +255,12 @@ namespace OSF::Locomotion::Animation
 		bool                  heightScaleComputed = false;
 		std::string           lowerScratch;
 		ExternalHandbackCache handback{};
+
+		// Starfield poses everything above the waist.
+		[[nodiscard]] bool YieldsUpperBody(std::uint32_t leaseMask) const noexcept
+		{
+			return (leaseMask & kOSFLease_YieldUpperBody) != 0u || curInteractYield.YieldsUpperBody();
+		}
 
 		struct PosePassInput
 		{

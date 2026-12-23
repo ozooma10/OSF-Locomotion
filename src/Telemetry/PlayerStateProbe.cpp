@@ -61,6 +61,9 @@ namespace OSF::Locomotion::Telemetry
 			RE::BSFixedString syncGunDown{ "iSyncGunDown" };
 			RE::BSFixedString syncRelaxedReadyAlert{ "iSyncRelaxedReadyAlert" };
 			RE::BSFixedString isSighted{ "iIsSighted" };
+			RE::BSFixedString attackState{ "iAttackState0" };  // Punches, swings and shots
+			RE::BSFixedString throwState{ "iAttackState2" };   // Grenades and mines
+			RE::BSFixedString isBlocking{ "bIsBlocking" };
 		};
 
 		enum GraphSlot : std::size_t
@@ -88,6 +91,9 @@ namespace OSF::Locomotion::Telemetry
 			kSlotIsGunDown,
 			kSlotSyncGunDown,
 			kSlotSyncRelaxedReadyAlert,
+			kSlotAttackState,
+			kSlotThrowState,
+			kSlotIsBlocking,
 			kSlotCount
 		};
 
@@ -395,6 +401,13 @@ namespace OSF::Locomotion::Telemetry
 					gunPosture.hasRelaxedReadyAlert = true;
 					gunPosture.relaxedReadyAlert = iv;
 				}
+				const auto isSet = [&](GraphSlot slot, const RE::BSFixedString& name) {
+					std::int32_t state = 0;
+					return g_graphVarCache.ReadInt(slot, *holder, name, state, gvFrame, weaponChanged, kAbsentSlowReprobePeriod) && state != 0;
+				};
+				s.isAttackingOrBlocking =
+					isSet(kSlotAttackState, vars.attackState) || isSet(kSlotThrowState, vars.throwState) ||
+					g_graphVarCache.ReadFlag(kSlotIsBlocking, *holder, vars.isBlocking, gvFrame, weaponChanged, kAbsentSlowReprobePeriod);
 			}
 			if (!hasCachedSneaking) {
 				s.isSneaking = QueryGraphSneakingFallback(holder);

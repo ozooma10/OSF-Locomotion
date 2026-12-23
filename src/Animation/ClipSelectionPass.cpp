@@ -103,6 +103,7 @@ namespace OSF::Locomotion::Animation
 			.combatMode = pass.combatMode,
 			.lowerBodyOnly = pass.lowerBodyOnly,
 			.loweredWeapon = (ctx.weaponState != 0u) && ctx.isWeaponLowered,
+			.fistArmsHeld = curInteractYield.fistArmsHeld,
 			.cameraFreeOrbiting = ctx.movement.camera.freeOrbiting,
 			.combatSnapAlign = pass.combatSnapAlign,
 			.wallBlocked = wall.Blocked(),
