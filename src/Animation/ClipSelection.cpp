@@ -55,6 +55,8 @@ namespace OSF::Locomotion::Animation
 			float yawRateCcw = 0.0f;
 			float dispX = 0.0f;
 			float dispY = 0.0f;
+			float turnVelX = 0.0f;  // Authored travel of a turning clip at its playback rate (root frame, m/s).
+			float turnVelY = 0.0f;
 			float enableWarping = 0.0f;
 		};
 
@@ -779,6 +781,15 @@ namespace OSF::Locomotion::Animation
 				const auto& p0 = db.frames[take.startFrameIndex + std::min(sf0, take.frameCount - 1)];
 				const auto& p1 = db.frames[take.startFrameIndex + std::min(sf1, take.frameCount - 1)];
 				sf.yawRateCcw = p0.rootYawRate + (p1.rootYawRate - p0.rootYawRate) * sfrac;
+				if (TurnTravel::Follows(sc)) {
+					// Halfway through the step, so a long frame covers the authored distance.
+					const float mid = std::clamp(ef - 0.5f * slot.playRate * pass.deltaTime * sc.fps, 0.0f, static_cast<float>(take.frameCount - 1u));
+					const auto i = static_cast<std::uint32_t>(mid);
+					const auto& v0 = db.frameRootVelXY[take.startFrameIndex + i];
+					const auto& v1 = db.frameRootVelXY[take.startFrameIndex + std::min(i + 1u, take.frameCount - 1u)];
+					sf.turnVelX = std::lerp(v0[0], v1[0], mid - static_cast<float>(i)) * slot.playRate;
+					sf.turnVelY = std::lerp(v0[1], v1[1], mid - static_cast<float>(i)) * slot.playRate;
+				}
 				out.contactL += (p0.contactL + (p1.contactL - p0.contactL) * sfrac) * w;
 				out.contactR += (p0.contactR + (p1.contactR - p0.contactR) * sfrac) * w;
 				out.enableWarping += sf.enableWarping * w;
@@ -1115,6 +1126,8 @@ namespace OSF::Locomotion::Animation
 			auto& slots = self.blendStack.MutableSlots();
 			OSF_PERF_SCOPE(Telemetry::PerfStage::kDriverOffsetRootAndOrientWarp);
 			OrientationWarper::Config slotOrientCfg{};
+			// The upper body belongs to the game while a weapon is out, so the body stays close to the capsule.
+			const bool followTurns = !sig.entering && !pass.combatMode && !pass.lowerBodyOnly && !pass.airStep.ownsPose && !pass.wallBlocked;
 			if (pass.combatMode) slotOrientCfg.maxWarpRad = 0.26f;
 			else if (pass.lowerBodyOnly) slotOrientCfg.maxWarpRad = 0.45f;
 			for (std::size_t slotIdx = 0; slotIdx < BlendStack::kMaxSlots; ++slotIdx) {
@@ -1140,9 +1153,14 @@ namespace OSF::Locomotion::Animation
 				ApplySteeringWarpToSoa(self.slotSoa[slotIdx], numJoints, self.spineChain, slotWarpCw - tangent,
 					*slots[slotIdx].hipWarpCw);
 				out.orientWarpCw += slotWarpCw * slots[slotIdx].weight;
+				if (followTurns && TurnTravel::Follows(sc)) {
+					out.turnTravel.Add(slotsState.slotFeat[slotIdx].turnVelX, slotsState.slotFeat[slotIdx].turnVelY,
+						out.postVisualHeading + slotWarpCw, slots[slotIdx].weight);
+				}
 			}
 			if (slotsState.featureWeightSum > 1e-4f) {
 				out.orientWarpCw /= slotsState.featureWeightSum;
+				out.turnTravel.Normalize(slotsState.featureWeightSum);
 			}
 		}
 

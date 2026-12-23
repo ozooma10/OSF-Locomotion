@@ -4161,6 +4161,43 @@ namespace
 			}
 			std::printf("  OffsetRoot turn slowdown: peakFwd=%.2fcm\n", peakFwdCm);
 			Check(peakFwdCm < 9.5f, "OffsetRootBone bounds forward lead during turn slowdown (< 9.5 cm vs 14.2 cm recoil)");
+
+			// A turning clip swings wide while the capsule runs straight on. Two slots facing
+			// different ways describe the same world travel here.
+			TurnTravel swing;
+			swing.Add(1.2f, 2.0f, 0.0f, 0.3f);
+			swing.Add(-2.0f, 1.2f, OSF::Locomotion::Math::kPi * 0.5f, 0.3f);
+			swing.Normalize(0.6f);
+			Check(std::abs(swing.velX - 1.2f) < 1e-4f && std::abs(swing.velY - 2.0f) < 1e-4f && std::abs(swing.weight - 1.0f) < 1e-4f,
+				"TurnTravel turns each slot's root travel into the same world velocity");
+			const OffsetRootBoneController::Config follow{ .followTurnTravel = true };
+			OffsetRootBoneController orbTurn;
+			orbTurn.SyncCapsulePosition(0.0f, 0.0f);
+			float ty = 0.0f, lastX = 0.0f, maxReturnStepCm = 0.0f;
+			for (int s = 0; s < 12; ++s) {
+				ty += 2.0f * dt;
+				(void)orbTurn.UpdateTranslation(0.0f, ty, 2.0f, 1.0f, OffsetRootMode::kInterpolate, true, dt, follow, false, swing);
+			}
+			const float swungCm = orbTurn.WorldPosOffsetX() * 100.0f;
+			Check(swungCm > 15.0f && swungCm < 24.0f && std::abs(orbTurn.WorldPosOffsetY()) < 0.002f,
+				"OffsetRootBone follows a turning clip sideways without moving along the capsule's path");
+			lastX = orbTurn.WorldPosOffsetX();
+			for (int s = 0; s < 90; ++s) {
+				ty += 2.0f * dt;
+				(void)orbTurn.UpdateTranslation(0.0f, ty, 2.0f, 1.0f, OffsetRootMode::kInterpolate, false, dt);
+				maxReturnStepCm = std::max(maxReturnStepCm, std::abs(orbTurn.WorldPosOffsetX() - lastX) * 100.0f);
+				lastX = orbTurn.WorldPosOffsetX();
+			}
+			std::printf("  OffsetRoot turn: swung=%.1fcm, largest return step=%.2fcm\n", swungCm, maxReturnStepCm);
+			Check(maxReturnStepCm < 2.0f && std::abs(lastX) < 0.005f, "OffsetRootBone eases home after a turn");
+
+			// An obstacle pins the capsule while the turn keeps walking.
+			OffsetRootBoneController orbPinned;
+			orbPinned.SyncCapsulePosition(0.0f, 0.0f);
+			float pinnedCm = 0.0f;
+			for (int s = 0; s < 30; ++s)
+				pinnedCm = std::max(pinnedCm, orbPinned.UpdateTranslation(0.0f, 0.0f, 2.0f, 1.0f, OffsetRootMode::kAccumulate, true, dt, follow, false, swing) * 100.0f);
+			Check(pinnedCm < 0.1f, "A turning clip never walks the body off a pinned capsule");
 		}
 
 		// 3. AdditiveLeanAndLook mid-turn input-release & +-180 deg seam head-whip regression (reproduces 220326 f=606..610).

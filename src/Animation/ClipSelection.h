@@ -212,6 +212,7 @@ namespace OSF::Locomotion::Animation
 		float                              enableWarping = 0.0f;
 		float                              disableAdditiveLeans = 0.0f;
 		float                              offsetRootCw = 0.0f;
+		TurnTravel                         turnTravel{};
 		float                              postVisualHeading = 0.0f;
 		float                              orientWarpCw = 0.0f;
 		float                              desiredWorldYaw = 0.0f;

@@ -42,6 +42,24 @@ namespace OSF::Locomotion::Animation
 			bool sprintPlant = false) noexcept;
 	};
 
+	// World-space travel of the turning clips in the blend. A turn's root swings wide of the capsule's
+	// path, so matching its speed along that path would still drag the planted foot sideways.
+	struct TurnTravel
+	{
+		float velX = 0.0f;    // m/s, already scaled by weight
+		float velY = 0.0f;
+		float weight = 0.0f;  // Share of the blend that turns
+
+		// A sprint reversal travels over a metre wide. Trailing it part of the way only roughens the motion.
+		[[nodiscard]] static bool Follows(const Matching::ClipRole& clip) noexcept
+		{
+			return clip.isTurn && !(clip.isTurn180 && clip.gait == Matching::ClipGait::kSprint);
+		}
+
+		void Add(float rightMps, float forwardMps, float headingRad, float slotWeight) noexcept;
+		void Normalize(float weightSum) noexcept;
+	};
+
 	class OffsetRootBoneController
 	{
 	public:
@@ -65,6 +83,9 @@ namespace OSF::Locomotion::Animation
 			float posAccumulateHalfLifeSec = 0.14f;   // critically-damped elastic catch-up during moving transitions
 			float posInterpolateHalfLifeSec = 0.09f;  // smooth spring release back to capsule center during cruise/Turn_180
 			float posIdleStopHalfLifeSec = 0.075f;    // UE 5.8 Get_OffsetRootTranslationHalfLife crisp settle on idle/stops
+			bool followTurnTravel = false;            // let turning clips carry the body along their own path
+			float maxPosOffsetTravelM = 0.40f;        // room for them to do so
+			float posTravelHalfLifeSec = 0.30f;       // catch-up meanwhile, and how fast that room closes afterwards
 		};
 
 		void Reset() noexcept
@@ -137,7 +158,8 @@ namespace OSF::Locomotion::Animation
 			bool           allowWideLimit,
 			float          deltaTime,
 			const Config&  cfg = {},
-			bool           isIdleOrStopping = false) noexcept;
+			bool           isIdleOrStopping = false,
+			const TurnTravel& turn = {}) noexcept;
 
 		// Applies visual yaw offset to COM (before OrientationWarper so lower-body warp rotates around pelvis).
 		void ApplyToPose(std::vector<Matching::InertialPoseJoint>& ioPose, int comJoint) const noexcept;
@@ -193,5 +215,6 @@ namespace OSF::Locomotion::Animation
 		bool  m_hasPrevCapMotion = false;
 		float m_wallSlideHoldSec = 0.0f;
 		float m_activePosLimitM = 0.0f;
+		float m_turnRoom = 0.0f;  // Share of the turning allowance still open
 	};
 }

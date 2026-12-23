@@ -198,6 +198,7 @@ namespace OSF::Locomotion::Config
 			p.mover.inputDirHalfLifeSec = 0.016f;     // subtle ~16 ms WASD diagonal turn slew (0 ms on starts & 180s)
 			p.stopDebounceSec = 0.045f;
 			p.offsetRoot = {};
+			p.offsetRoot.followTurnTravel = true;
 			p.leanAndLook = {};
 			p.blendScale = 1.00f;
 			p.turn180SpeedScale = 1.00f;

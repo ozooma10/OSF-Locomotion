@@ -54,6 +54,21 @@ namespace OSF::Locomotion::Animation
 		}
 	}
 
+	void TurnTravel::Add(float rightMps, float forwardMps, float headingRad, float slotWeight) noexcept
+	{
+		const float c = std::cos(headingRad), s = std::sin(headingRad);
+		velX += (rightMps * c + forwardMps * s) * slotWeight;
+		velY += (forwardMps * c - rightMps * s) * slotWeight;
+		weight += slotWeight;
+	}
+
+	void TurnTravel::Normalize(float weightSum) noexcept
+	{
+		velX /= weightSum;
+		velY /= weightSum;
+		weight /= weightSum;
+	}
+
 	float OffsetRootBoneController::Update(
 		float          capsuleHeadingRad,
 		float          clipYawRateCcw,
@@ -264,7 +279,8 @@ namespace OSF::Locomotion::Animation
 		bool           allowWideLimit,
 		float          deltaTime,
 		const Config&  cfg,
-		bool           isIdleOrStopping) noexcept
+		bool           isIdleOrStopping,
+		const TurnTravel& turn) noexcept
 	{
 		const float dt = std::clamp(deltaTime, 0.0f, 0.1f);
 		if (!std::isfinite(capX) || !std::isfinite(capY)) {
@@ -295,6 +311,7 @@ namespace OSF::Locomotion::Animation
 			m_hasPrevCapMotion = false;
 			m_wallSlideHoldSec = 0.0f;
 			m_activePosLimitM = 0.0f;
+			m_turnRoom = 0.0f;
 			return 0.0f;
 		}
 
@@ -326,6 +343,16 @@ namespace OSF::Locomotion::Animation
 			m_hasPrevCapMotion = false;
 		}
 
+		// A blocked capsule releases the body instead of letting the clip walk on. After an ordinary
+		// turn the allowance closes gradually, or the next stride would snap back to the capsule.
+		const bool blocked = m_wallSlideHoldSec > 0.0f || (capDist <= 1e-4f && Math::FastHypot(turn.velX, turn.velY) > 1.0f);
+		const float turnShare = blocked || !cfg.followTurnTravel ? 0.0f : std::clamp(turn.weight, 0.0f, 1.0f);
+		m_turnRoom = blocked ? 0.0f : std::max(turnShare, m_turnRoom * std::exp(-Math::kLn2 * dt / std::max(0.04f, cfg.posTravelHalfLifeSec)));
+		if (turnShare > 0.0f) {
+			m_worldPosOffX += turn.velX * dt - dCapX * turnShare;
+			m_worldPosOffY += turn.velY * dt - dCapY * turnShare;
+		}
+
 		if (mode == OffsetRootMode::kAccumulate && dt > 1e-5f) {
 			// Wall-safe accumulation: only absorb clip-vs-capsule speed difference while the
 			// capsule is actually translating; bound forward lead (clipDist > capDist) so sliding
@@ -342,10 +369,10 @@ namespace OSF::Locomotion::Animation
 						deltaDist = std::min({ deltaDist, 0.80f * dt, capDist * 1.15f }) * fwdHeadroom;
 					}
 				}
-				m_worldPosOffX += curDirX * deltaDist;
-				m_worldPosOffY += curDirY * deltaDist;
+				m_worldPosOffX += curDirX * deltaDist * (1.0f - turnShare);
+				m_worldPosOffY += curDirY * deltaDist * (1.0f - turnShare);
 			}
-			const float hl = isIdleOrStopping ? cfg.posIdleStopHalfLifeSec : cfg.posAccumulateHalfLifeSec;
+			const float hl = std::lerp(isIdleOrStopping ? cfg.posIdleStopHalfLifeSec : cfg.posAccumulateHalfLifeSec, cfg.posTravelHalfLifeSec, m_turnRoom);
 			if (m_worldPosOffX != 0.0f || m_worldPosVelX != 0.0f || m_worldPosOffY != 0.0f || m_worldPosVelY != 0.0f) {
 				const auto cPos = Math::CritDampCoeffs::Make(hl, dt);
 				Math::ApproachCriticallyDamped(m_worldPosOffX, m_worldPosVelX, 0.0f, cPos);
@@ -354,7 +381,7 @@ namespace OSF::Locomotion::Animation
 		} else if (dt > 1e-5f) {
 			// Steady cruise / idle / settled stop (Interpolate mode): bleed any residual offset cleanly to (0, 0).
 			if (m_worldPosOffX != 0.0f || m_worldPosVelX != 0.0f || m_worldPosOffY != 0.0f || m_worldPosVelY != 0.0f) {
-				const float hl = isIdleOrStopping ? cfg.posIdleStopHalfLifeSec : cfg.posInterpolateHalfLifeSec;
+				const float hl = std::lerp(isIdleOrStopping ? cfg.posIdleStopHalfLifeSec : cfg.posInterpolateHalfLifeSec, cfg.posTravelHalfLifeSec, m_turnRoom);
 				const auto cPos = Math::CritDampCoeffs::Make(hl, dt);
 				Math::ApproachCriticallyDamped(m_worldPosOffX, m_worldPosVelX, 0.0f, cPos);
 				Math::ApproachCriticallyDamped(m_worldPosOffY, m_worldPosVelY, 0.0f, cPos);
@@ -363,9 +390,10 @@ namespace OSF::Locomotion::Animation
 
 		// Radial C1-continuous soft-knee clamp with smooth downward limit contraction so
 		// leaving a wide-limit turn/stop into cruise/idle never causes a 1-frame snap.
-		const float targetLimit = allowWideLimit
+		const float restLimit = allowWideLimit
 			? cfg.maxPosOffsetTurnM
 			: (isIdleOrStopping ? cfg.maxPosOffsetIdleM : cfg.maxPosOffsetNormalM);
+		const float targetLimit = std::lerp(restLimit, std::max(restLimit, cfg.maxPosOffsetTravelM), m_turnRoom);
 		if (m_activePosLimitM <= 1e-4f || targetLimit >= m_activePosLimitM) {
 			m_activePosLimitM = targetLimit;
 		} else if (dt > 1e-5f) {

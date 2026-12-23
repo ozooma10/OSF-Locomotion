@@ -115,6 +115,8 @@ Natural recognizes a sustained sharp walk or jog cut after 32 ms. A walking loop
 
 Releasing a walking quarter turn with less than 65° left lets the planted step finish with a forward brake. A sharp cut out of a brake can enter a turn immediately.
 
+A turning clip's root swings wide of the path the capsule takes. Natural lets [OffsetRootBone](../../src/Animation/OffsetRootBone.h) carry the body up to 40 cm along the clip's own path, then eases it back with a 0.30 s half-life. `MotionDatabase` recovers that path at load from the root positions already stored in each frame. Sprint reversals stay on the capsule because their path is over a metre wide, and following it part of the way made the motion rougher without reducing foot sliding. Combat, airborne and blocked movement also stay on the capsule. Weighted and Snappy leave it off: Snappy slid more in walking reversals, and Weighted gained little outside them.
+
 On a fresh reversal near 180°, the controller preserves ongoing rotation or takes the shorter arc. Within 0.005 radians of a tie from straight travel, the dominant camera-relative input decides the side. Backward and left inputs turn left. Forward and right inputs turn right. The matcher uses that direction even below the walking pivot threshold.
 
 Natural ramps up braking on head-on reversals over 160 ms at sprint speed and 120 ms in the other gaits. From steady travel it targets zero forward speed after 417 ms at a sprint, 300 ms at a jog, 267 ms at a walk and 220 ms when crouched. Trajectory prediction shares that clock. When opposite input interrupts a sprint stop, the remaining approach speed shortens the braking stride.

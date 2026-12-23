@@ -92,7 +92,8 @@ namespace OSF::Locomotion::Animation
 				translationSpeed, 1.0f,
 				accumulatePosOffset ? OffsetRootMode::kAccumulate : OffsetRootMode::kInterpolate,
 				allowWidePosOffset, in.deltaTime, posOffCfg,
-				isIdleOrStopping || stoppingDecel || (airStep.isLandingPose && !isMovingLand));
+				isIdleOrStopping || stoppingDecel || (airStep.isLandingPose && !isMovingLand),
+				sampled.turnTravel);
 		}
 		state.offsetRoot.ApplyTranslationToPose(state.displayedPose, static_cast<int>(state.comOzzIndex), in.headingRad);
 		return offsetM;
