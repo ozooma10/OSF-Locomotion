@@ -58,7 +58,6 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 			RE::BSFixedString isBleedingOut{ "bIsBleedingOut" };
 			RE::BSFixedString isStaggered{ "bIsStaggered" };
 			RE::BSFixedString isFurnitureExit{ "bIsFurnitureExit" };
-			RE::BSFixedString pairedLead{ "bPairedLead" };
 			RE::BSFixedString animObjActive{ "AnimObjActive" };
 			RE::BSFixedString hasAnimObjVisible{ "bHasAnimObjectVisible" };
 			RE::BSFixedString leftHandCasting{ "bLeftHandCasting" };
@@ -78,8 +77,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 			kFpIsBleedingOut,
 			kFpIsStaggered,
 			kFpIsFurnitureExit,
-			kFpPairedLead,
-			kFpAnimObjActive,
+			kFpAnimObjActive = 12,  // Preserve absent-variable polling phases.
 			kFpHasAnimObjVisible,
 			kFpLeftHandCasting,
 			kFpRightHandCasting,
@@ -399,7 +397,6 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 		bool isBleedingOut = false;
 		bool isStaggered = false;
 		bool isFurnitureExit = false;
-		bool isPairedAnim = false;
 		bool animObjActive = false;
 		bool gvIsCasting = false;
 
@@ -509,9 +506,6 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 			if (g_fpVarCache.ReadFlag(kFpIsFurnitureExit, *holder, vars.isFurnitureExit, gvFrame, forceAll, kAbsentSlowReprobePeriod)) {
 				isFurnitureExit = true;
 			}
-			if (g_fpVarCache.ReadFlag(kFpPairedLead, *holder, vars.pairedLead, gvFrame, forceAll, kAbsentSlowReprobePeriod)) {
-				isPairedAnim = true;
-			}
 			if (g_fpVarCache.ReadFlag(kFpAnimObjActive, *holder, vars.animObjActive, gvFrame, forceAll, kAbsentSlowReprobePeriod) ||
 			    g_fpVarCache.ReadFlag(kFpHasAnimObjVisible, *holder, vars.hasAnimObjVisible, gvFrame, forceAll, kAbsentSlowReprobePeriod)) {
 				animObjActive = true;
@@ -546,7 +540,6 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 				.isBleedingOut = isBleedingOut,
 				.isStaggered = isStaggered,
 				.isFurnitureExit = isFurnitureExit,
-				.isPairedAnim = isPairedAnim,
 				.animObjActive = animObjActive,
 				.gvIsCasting = gvIsCasting,
 			};
@@ -565,7 +558,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 		       (hasIsTouchingGround && !isTouchingGround) ||
 		       isInAir || isLanding || isMantling || isZeroG || isSwimming ||
 		       isClimbingLadder || guarded.inCover || guarded.sliding ||
-		       isBleedingOut || isStaggered || isFurnitureExit || isPairedAnim ||
+		       isBleedingOut || isStaggered || isFurnitureExit || State::IsInKillMove(*player) ||
 		       animObjActive || castBlocks || gvIsCasting;
 	}
 

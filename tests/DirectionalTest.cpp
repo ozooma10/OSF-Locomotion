@@ -2367,7 +2367,7 @@ namespace
 		auto f3 = guard.Update({ .nowSec = 11.25, .furnitureExit = false, .holdSec = 0.20 });
 		Check(!f3.fullBodyActionHeld, "FurnitureExit releases cleanly after 200ms");
 		auto p1 = guard.Update({ .nowSec = 12.00, .pairedAnim = true, .holdSec = 0.20 });
-		Check(p1.fullBodyActionHeld, "PairedAnim (bPairedLead) triggers fullBodyActionHeld");
+		Check(p1.fullBodyActionHeld, "An active kill move triggers fullBodyActionHeld");
 		auto pJump = guard.Update({ .nowSec = 30.00, .pairedAnim = false, .holdSec = 0.20 });
 		Check(!pJump.fullBodyActionHeld && !pJump.animObjHeld && !pJump.powerCastHeld, "Large time jump resets hysteresis timers cleanly");
 
@@ -2826,6 +2826,30 @@ namespace
 		in.externalLeaseMask = kOSFLease_FirstPersonPose;
 		in.isScannerOpen = true;
 		Check(EvaluateBankGate(in).targetBankMode == BankMode::kNone, "The scanner ends the first-person pose");
+	}
+
+	void TestKillMoveHandoff()
+	{
+		using namespace OSF::Locomotion::Animation;
+		InteractionYieldGuard guard;
+		LocomotionGateInput in{};
+		in.driverEnabled = in.enableMotionMatching = in.directionalEnabled = true;
+		in.holsteredBankLoaded = in.isThirdPerson = in.rawHasMoveInput = true;
+		in.smoothedSpeedXY = 5.0f;
+		const auto step = [&](double nowSec, bool killMove) {
+			in.isPairedAnim = killMove;
+			in.fullBodyActionHeld = guard.Update({ .nowSec = nowSec, .pairedAnim = killMove }).fullBodyActionHeld;
+			return EvaluateLocomotionGate(in, EvaluateBankGate(in), {}, false, true);
+		};
+		const auto active = step(1.0, true);
+		Check(!active.wantsActive && !active.allow360Smooth && active.facingBlockers == kBlockPairedAnimation,
+			"Movement input cannot take over an active kill move");
+		const auto ending = step(1.1, false);
+		Check(!ending.wantsActive && ending.facingBlockers == kBlockInteractionEnd,
+			"Kill move exit keeps the short full-body hold");
+		const auto running = step(1.21, false);
+		Check(running.wantsActive && running.allow360Smooth && running.facingBlockers == 0u,
+			"Motion matching and 360 movement resume together after the hold");
 	}
 
 	void TestFacingBlockers()
@@ -3435,6 +3459,7 @@ int main()
 	TestWrapParity();
 	TestFirstPersonPose();
 	TestFacingBlockers();
+	TestKillMoveHandoff();
 	TestBlockedRunWatch();
 	TestLocomotionGate();
 	TestHudNotices();

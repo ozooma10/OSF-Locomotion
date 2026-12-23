@@ -140,7 +140,6 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 		bool          isBleedingOut = false;
 		bool          isStaggered = false;
 		bool          isFurnitureExit = false;
-		bool          isPairedAnim = false;
 		bool          animObjActive = false;
 		bool          gvIsCasting = false;
 	};

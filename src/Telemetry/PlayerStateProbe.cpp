@@ -50,7 +50,6 @@ namespace OSF::Locomotion::Telemetry
 			RE::BSFixedString isBleedingOut{ "bIsBleedingOut" };
 			RE::BSFixedString isStaggered{ "bIsStaggered" };
 			RE::BSFixedString isFurnitureExit{ "bIsFurnitureExit" };
-			RE::BSFixedString pairedLead{ "bPairedLead" };
 			RE::BSFixedString animObjActive{ "AnimObjActive" };
 			RE::BSFixedString hasAnimObjVisible{ "bHasAnimObjectVisible" };
 			RE::BSFixedString leftHandCasting{ "bLeftHandCasting" };
@@ -79,8 +78,7 @@ namespace OSF::Locomotion::Telemetry
 			kSlotIsBleedingOut,
 			kSlotIsStaggered,
 			kSlotIsFurnitureExit,
-			kSlotPairedLead,
-			kSlotAnimObjActive,
+			kSlotAnimObjActive = 21,
 			kSlotHasAnimObjVisible,
 			kSlotLeftHandCasting,
 			kSlotRightHandCasting,
@@ -183,6 +181,7 @@ namespace OSF::Locomotion::Telemetry
 
 		s.isSprinting = State::IsSprinting(*player);
 		s.isSittingOrSleeping = State::IsSittingOrSleeping(*player);
+		s.isPairedAnim = State::IsInKillMove(*player);
 		s.weaponState = State::WeaponState(*player);
 		const auto osfQuery = State::InterOp::QueryOSFPlaybackOn(player);
 		const auto osfDecision = Movement::EvaluateOsfPlayback(
@@ -223,7 +222,6 @@ namespace OSF::Locomotion::Telemetry
 			s.isBleedingOut = fpSnap.isBleedingOut;
 			s.isStaggered = fpSnap.isStaggered;
 			s.isFurnitureExit = fpSnap.isFurnitureExit;
-			s.isPairedAnim = fpSnap.isPairedAnim;
 			s.animObjActive = fpSnap.animObjActive;
 			gvIsCasting = fpSnap.gvIsCasting;
 			if (const auto* holder = static_cast<const RE::IAnimationGraphManagerHolder*>(player)) {
@@ -370,9 +368,6 @@ namespace OSF::Locomotion::Telemetry
 			}
 			if (g_graphVarCache.ReadFlag(kSlotIsFurnitureExit, *holder, vars.isFurnitureExit, gvFrame, forceAll, kAbsentSlowReprobePeriod)) {
 				s.isFurnitureExit = true;
-			}
-			if (g_graphVarCache.ReadFlag(kSlotPairedLead, *holder, vars.pairedLead, gvFrame, forceAll, kAbsentSlowReprobePeriod)) {
-				s.isPairedAnim = true;
 			}
 			if (g_graphVarCache.ReadFlag(kSlotAnimObjActive, *holder, vars.animObjActive, gvFrame, forceAll, kAbsentSlowReprobePeriod) ||
 			    g_graphVarCache.ReadFlag(kSlotHasAnimObjVisible, *holder, vars.hasAnimObjVisible, gvFrame, forceAll, kAbsentSlowReprobePeriod)) {

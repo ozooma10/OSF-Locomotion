@@ -15,6 +15,13 @@ namespace OSF::Locomotion::State
 		return (state.actorState1 & (1u << 8)) != 0;
 	}
 
+	// bPairedLead can stay set during ordinary movement. Use the actor state
+	// queried by Papyrus IsInKillMove for either participant.
+	[[nodiscard]] inline bool IsInKillMove(const RE::Actor& actor) noexcept
+	{
+		return actor.boolFlags.all(RE::Actor::BOOL_FLAGS::kIsInKillMove);
+	}
+
 	// True from heading to the furniture until the player has stood up again.
 	// Verified 1.16.244.0: ActorState vtable[0x34] ID 100594, which GetSitting calls.
 	[[nodiscard]] inline bool IsSittingOrSleeping(const RE::ActorState& state) noexcept

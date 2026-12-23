@@ -762,8 +762,7 @@ namespace OSF::Locomotion::Movement
 		double m_lastNowSec = 0.0;
 	};
 
-	// Release-hysteresis guard for transient Starfield graph interaction flags
-	// (AnimObjActive, bIsFurnitureExit, bPairedLead, bIsStaggered, bIsBleedingOut).
+	// Release-hysteresis guard for transient graph and actor interaction states.
 	// Prevents frame-to-frame pose chatter when multi-stage interactions or animation mods
 	// briefly drop a graph variable for 1-3 frames between sub-animations.
 	class InteractionYieldGuard
