@@ -9,15 +9,15 @@ namespace OSF::Locomotion::Animation::PackEquipment
 	struct Category
 	{
 		WeaponType type{};
-		bool oneHanded = false;
+		bool swings = false;  // Carried at the side, so it can follow our arm swing.
 	};
 
 	// Starfield.esm KYWD local IDs, independent of individual WEAP records.
 	struct TypeKeywords
 	{
-		struct Entry { std::uint32_t local; WeaponType type; bool oneHanded = false; };
+		struct Entry { std::uint32_t local; WeaponType type; bool swings = false; };
 		static constexpr Entry entries[]{
-			{ 0x04A0A0, WeaponType::Pistol, true },
+			{ 0x04A0A0, WeaponType::Pistol },
 			{ 0x04A0A1, WeaponType::Rifle },
 			{ 0x226455, WeaponType::Rifle },  // WeaponTypeAssaultRifle
 			{ 0x1E325D, WeaponType::Rifle },  // WeaponTypeSniper
@@ -50,7 +50,7 @@ namespace OSF::Locomotion::Animation::PackEquipment
 					// A conflicting set has no reliable category, regardless of order.
 					const bool first = result.type == WeaponType::Unknown;
 					if (!first && result.type != entries[i].type) return {};
-					result = { entries[i].type, entries[i].oneHanded && (first || result.oneHanded) };
+					result = { entries[i].type, entries[i].swings && (first || result.swings) };
 					break;
 				}
 			}
@@ -114,7 +114,7 @@ namespace OSF::Locomotion::Animation::PackEquipment
 		static constexpr std::uint64_t Pack(std::uint32_t ticket, const Primary& primary) noexcept
 		{
 			return (static_cast<std::uint64_t>(ticket) << 40) |
-				(static_cast<std::uint64_t>(primary.category.oneHanded) << 39) |
+				(static_cast<std::uint64_t>(primary.category.swings) << 39) |
 				(static_cast<std::uint64_t>(primary.category.type) << 32) | primary.id;
 		}
 		std::atomic<std::uint64_t> m_result{ kUnknownWeapon };

@@ -3,7 +3,7 @@
 from statistics import median
 
 # Marker of each filmed draw, and whether our clips pose its arms on the move.
-ARMED_DRAWS = {1: ('Fists', True), 3: ('Pistol', True), 5: ('Rifle', False), 7: ('Knife', True)}
+ARMED_DRAWS = {1: ('Fists', True), 3: ('Pistol', False), 5: ('Rifle', False), 7: ('Knife', True)}
 
 
 def armed_checks(rows):

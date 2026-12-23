@@ -435,7 +435,7 @@ namespace OSF::Locomotion::Animation
 	void LocomotionDriver::Impl::HoldWeapon(const FrameContext& ctx, const float* localBuf, bool stampUpperBody) noexcept
 	{
 		heldWeapon.reset();
-		if (!stampUpperBody || ctx.weaponState == 0u || !confirmedWeapon.category.oneHanded || !binding.CanHoldWeapon()) return;
+		if (!stampUpperBody || ctx.weaponState == 0u || !confirmedWeapon.category.swings || !binding.CanHoldWeapon()) return;
 		for (std::size_t i = binding.lowerWaistEnd; i < binding.bodyUpperEnd; ++i) {
 			const auto& b = binding.bones[i];
 			if (!b.isWeaponFinger || b.ozzIndex >= displayedPose.size()) continue;

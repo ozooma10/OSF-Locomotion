@@ -779,7 +779,7 @@ namespace OSF::Locomotion::Movement
 			bool   staggered = false;
 			bool   paralyzed = false;
 			bool   bleedingOut = false;
-			bool   freeArms = false;        // Fists, or a one-handed weapon at the side.
+			bool   freeArms = false;        // Fists, or a one-handed melee weapon at the side.
 			bool   armsBusy = false;        // Attacking, blocking, throwing, casting, drawing or holstering.
 			bool   armsSwinging = false;    // Travelling upright, so the arms can swing with the stride.
 			double holdSec = 0.20;

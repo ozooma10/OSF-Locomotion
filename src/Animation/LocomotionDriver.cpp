@@ -666,15 +666,15 @@ namespace OSF::Locomotion::Animation
 				++diag.weaponLogCount;
 				diag.loggedWeapon = m_impl->primaryWeapon;
 				diag.loggedWeaponRig = m_impl->binding.weaponRig;
-				REX::INFO("[Locomotion] Primary weapon {:08X} (category={}, oneHanded={}), weapon bone {}, rigBones={}, nodes={}",
-					diag.loggedWeapon.id, static_cast<unsigned>(diag.loggedWeapon.category.type), diag.loggedWeapon.category.oneHanded,
+				REX::INFO("[Locomotion] Primary weapon {:08X} (category={}, swings={}), weapon bone {}, rigBones={}, nodes={}",
+					diag.loggedWeapon.id, static_cast<unsigned>(diag.loggedWeapon.category.type), diag.loggedWeapon.category.swings,
 					diag.loggedWeaponRig, m_impl->binding.rigBoneCount, m_impl->binding.nodeCount);
 			}
 #endif
 			const bool loweredWeapon360 = ctx.weaponState != 0u && camera.loweredWeapon360;
 			const bool freeArms = ctx.weaponState != 0u && !firstPersonPose && !ctx.isScannerOpen &&
 				(m_impl->confirmedWeapon.id == 0u ||
-				 (loweredWeapon360 && m_impl->confirmedWeapon.category.oneHanded && m_impl->binding.CanHoldWeapon()));
+				 (loweredWeapon360 && m_impl->confirmedWeapon.category.swings && m_impl->binding.CanHoldWeapon()));
 			const bool armsBusy = ctx.weaponState != kWeaponDrawn || ctx.isAttackingOrBlocking ||
 				ctx.isPowerCasting || ctx.animObjActive ||
 				ctx.input.IsHeld(Input::Action::kPrimaryAttack) || ctx.input.IsHeld(Input::Action::kSecondaryAttack) ||

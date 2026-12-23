@@ -98,8 +98,8 @@ namespace
 		auto classify = [&](std::initializer_list<std::uint32_t> keywords) {
 			return keys.Classify(keywords, [](auto id) { return id; }).type;
 		};
-		auto oneHanded = [&](std::initializer_list<std::uint32_t> keywords) {
-			return keys.Classify(keywords, [](auto id) { return id; }).oneHanded;
+		auto swings = [&](std::initializer_list<std::uint32_t> keywords) {
+			return keys.Classify(keywords, [](auto id) { return id; }).swings;
 		};
 		Require(classify({ 0x0104a0a0, 0 }) == WeaponType::Pistol &&
 			classify({ 0x0104a0a1, 0x011e325d }) == WeaponType::Rifle &&
@@ -109,10 +109,10 @@ namespace
 			classify({ 0x0104a0a4 }) == WeaponType::Melee && classify({ 0x0104a0a5 }) == WeaponType::Melee &&
 			classify({ 0x0204a0a0 }) == WeaponType::Unknown && classify({}) == WeaponType::Unknown &&
 			classify({ 0x0104a0a1, 0x0104a0a0 }) == WeaponType::Unknown, "base category keyword mismatch");
-		Require(oneHanded({ 0x0104a0a0 }) && oneHanded({ 0, 0x0104a0a4 }) && !oneHanded({ 0x0104a0a5 }) &&
-			!oneHanded({ 0x0104a0a4, 0x0104a0a5 }) && !oneHanded({ 0x0104a0a5, 0x0104a0a4 }) &&
-			!oneHanded({ 0x0104a0a1 }) && !oneHanded({ 0x0104a0a1, 0x0104a0a0 }) && !oneHanded({}),
-			"one-handed weapon mismatch");
+		Require(swings({ 0, 0x0104a0a4 }) && !swings({ 0x0104a0a5 }) &&
+			!swings({ 0x0104a0a4, 0x0104a0a5 }) && !swings({ 0x0104a0a5, 0x0104a0a4 }) &&
+			!swings({ 0x0104a0a0 }) && !swings({ 0x0104a0a1 }) && !swings({}),
+			"only one-handed melee weapons swing with our arms");
 		SampleCache cache;
 		unsigned submissions = 0;
 		std::uint32_t token = 0;
@@ -121,10 +121,10 @@ namespace
 		const auto old = token;
 		cache.Publish(token, { 73, { WeaponType::Melee, true } });
 		const auto primary = cache.Poll(1.05, post);
-		Require(primary.id == 73 && primary.category.type == WeaponType::Melee && primary.category.oneHanded && submissions == 1,
+		Require(primary.id == 73 && primary.category.type == WeaponType::Melee && primary.category.swings && submissions == 1,
 			"equipment sample missed or polled per frame");
 		Require(cache.Poll(1.2, post).id == 73 && cache.Pending(token) && old != token, "refresh failed");
-		cache.Publish(old, { 62, { WeaponType::Pistol, true } });
+		cache.Publish(old, { 62, { WeaponType::Pistol } });
 		Require(cache.Poll(1.4, post).category.type == WeaponType::Melee && submissions == 2, "stale callback or overlapping poll");
 		const auto pending = token;
 		Require(cache.Poll(1.8, post).id == kUnknownWeapon && token != pending, "dropped read never expired");

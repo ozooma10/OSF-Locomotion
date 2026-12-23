@@ -159,7 +159,7 @@ namespace OSF::Locomotion::Animation
 				return keys;
 			}();
 			if (types) m_impl->weaponTypes = &*types;
-			else REX::WARN("[Locomotion] Missing base category keywords, ignoring weaponType conditions and one-handed arm swing");
+			else REX::WARN("[Locomotion] Missing base category keywords, ignoring weaponType conditions and melee arm swing");
 		}
 
 		// Optional providers never gate the base install. Resolve before the

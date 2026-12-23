@@ -2974,7 +2974,7 @@ namespace
 				"Grounded WeaponLowered360LowerBody pre-authorizes paired combat SmoothMover");
 		}
 
-		// Fists and a lowered one-handed weapon travel like any other weapon, but the clips pose the arms too.
+		// Fists and a lowered one-handed melee weapon travel like any other weapon, but the clips pose the arms too.
 		{
 			for (const bool lowered : { false, true }) {
 				auto armed = makeBase();

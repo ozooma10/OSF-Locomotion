@@ -83,7 +83,7 @@ namespace OSF::Locomotion::Animation
 		bool         isFirstPerson = false;
 		bool         firstPersonPose = false;  // kOSFLease_FirstPersonPose held in first person.
 		std::uint8_t weaponState = 0;
-		bool         freeArms = false;  // Drawn with nothing to aim: fists, or a one-handed weapon at the side.
+		bool         freeArms = false;  // Drawn with nothing to aim: fists, or a one-handed melee weapon at the side.
 		bool         drawKeyHeld = false;
 
 		// Interaction, scene, and Character Bus leases

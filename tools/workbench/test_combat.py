@@ -26,14 +26,14 @@ class ArmedChecks(unittest.TestCase):
     def test_requires_the_right_arms_and_speed(self):
         def rows(**wrong):
             return [dict(marker=m, weapon_state=3, speed_xy=3.8, mm_lower_owner='gasp_360' if ours else 'gasp_360_lowered',
-                         mm_upper_owner='gasp_360' if ours else 'weapon_vanilla', gv_speed=3.8) | (wrong if m == 3 else {})
+                         mm_upper_owner='gasp_360' if ours else 'weapon_vanilla', gv_speed=3.8) | (wrong if m == 7 else {})
                     for m, (_, ours) in ARMED_DRAWS.items() for _ in range(80)]
         self.assertTrue(all(v[0] == 'passed' for v in armed_checks(rows()).values()))
         for wrong in (dict(mm_upper_owner='weapon_vanilla'), dict(gv_speed=5)):
             checks = armed_checks(rows(**wrong))
-            self.assertEqual(checks['Pistol arms'][0], 'failed')
-            self.assertEqual(checks['Rifle arms'][0], 'passed')
-        self.assertEqual(armed_checks(rows(speed_xy=0))['Pistol arms'][0], 'blocked')
+            self.assertEqual(checks['Knife arms'][0], 'failed')
+            self.assertEqual(checks['Pistol arms'][0], 'passed')
+        self.assertEqual(armed_checks(rows(speed_xy=0))['Knife arms'][0], 'blocked')
 
 
 class CombatChecks(unittest.TestCase):
