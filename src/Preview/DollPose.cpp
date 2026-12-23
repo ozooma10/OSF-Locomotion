@@ -28,7 +28,6 @@ namespace OSF::Locomotion::Preview::DollPose
 
 		std::mutex                 g_lock;  // guards everything below
 		Look                       g_look;
-		PosePreview                g_preview;
 		RigMath::RigIdentity       g_rig{};
 		std::vector<Bone>          g_bones;
 		std::vector<BoneOffset>    g_offsets;
@@ -37,6 +36,14 @@ namespace OSF::Locomotion::Preview::DollPose
 		std::array<float, 12>      g_writtenHips{};
 		const PosePreview::Pose*   g_pose = nullptr;
 		Clock::time_point          g_updated{};
+
+		// ozz's allocator is destroyed at exit before this file's globals, and the preview frees through it.
+		// Creating the preview on first use makes it go first.
+		[[nodiscard]] PosePreview& GetPreview()
+		{
+			static PosePreview preview;
+			return preview;
+		}
 
 		[[nodiscard]] float* Slot(const RE::BGSModelNode& model, std::uint16_t rig) noexcept
 		{
@@ -48,26 +55,27 @@ namespace OSF::Locomotion::Preview::DollPose
 		{
 			const RigMath::RigIdentity rig{ &model, model.rig, model.rig->local->data, model.nodes.data(),
 				model.rigBoneCount, model.nodes.size() };
-			if (rig == g_rig && g_vanilla.size() == g_preview.JointCount()) return true;
+			const auto& preview = GetPreview();
+			if (rig == g_rig && g_vanilla.size() == preview.JointCount()) return true;
 			g_rig = {};
 			g_bones.clear();
 			g_offsets.clear();
-			g_vanilla.assign(g_preview.JointCount(), {});
+			g_vanilla.assign(preview.JointCount(), {});
 
-			std::vector<bool> found(g_preview.JointCount());
+			std::vector<bool> found(preview.JointCount());
 			for (std::uint32_t i = 0; i < model.nodes.size(); ++i) {
 				const auto& entry = model.nodes[i];
 				const char* name = entry.node ? entry.node->name.c_str() : nullptr;
 				if (!name || entry.rigIndex >= model.rigBoneCount) continue;
 				const auto lower = Math::ToLower(name);
-				const int joint = g_preview.FindJoint(lower);
+				const int joint = preview.FindJoint(lower);
 				if (joint < 0 || found[joint] || !Animation::IsDrivenLocomotionBoneName(lower)) continue;
 				found[joint] = true;
 				g_bones.push_back({ i, entry.rigIndex, static_cast<std::uint16_t>(joint) });
 				if (lower == "c_hips") g_hipsRig = entry.rigIndex;
 			}
 			for (const char* name : { "com", "c_hips", "l_thigh", "l_calf", "l_foot", "r_thigh", "r_calf", "r_foot" }) {
-				const int joint = g_preview.FindJoint(name);
+				const int joint = preview.FindJoint(name);
 				if (joint < 0 || !found[joint]) return false;
 			}
 			g_offsets.reserve(g_bones.size());
@@ -92,6 +100,7 @@ namespace OSF::Locomotion::Preview::DollPose
 
 		void Write(RE::BGSModelNode& model)
 		{
+			const int rootJoint = GetPreview().RootJoint();
 			for (const auto& bone : g_bones) {
 				const auto& joint = (*g_pose)[bone.joint];
 				float* slot = Slot(model, bone.rig);
@@ -100,7 +109,7 @@ namespace OSF::Locomotion::Preview::DollPose
 				rotation[3] = rotation[7] = rotation[11] = 0.0f;
 				std::memcpy(slot, rotation, sizeof(rotation));
 				// Slot 15 is the bone's scale, which stays the character's own.
-				const bool root = bone.joint == g_preview.RootJoint();
+				const bool root = bone.joint == rootJoint;
 				if (root) std::copy_n(joint.pos, 3, slot + 12);
 				if (auto* node = model.nodes[bone.node].node) {
 					std::memcpy(&node->local.rotate, rotation, sizeof(rotation));
@@ -117,7 +126,7 @@ namespace OSF::Locomotion::Preview::DollPose
 		std::scoped_lock lock{ g_lock };
 		g_look = look;
 		if (g_model.load() == model) return;
-		if (!g_model.load()) g_preview.Restart();
+		if (!g_model.load()) GetPreview().Restart();
 		g_rig = {};
 		g_pose = nullptr;
 		g_model.store(model);
@@ -148,13 +157,14 @@ namespace OSF::Locomotion::Preview::DollPose
 			std::scoped_lock lock{ g_lock };
 			if (!IsDoll(model) || !model->rig || !model->rig->local || !model->rig->local->data) return;
 			const auto set = Animation::LocomotionDriver::GetSingleton().PreviewMotions(g_look.female, g_look.spacesuit);
-			if (!g_preview.Use(set) || !Bind(*model)) return;
+			auto& preview = GetPreview();
+			if (!preview.Use(set) || !Bind(*model)) return;
 
 			ReadVanilla(*model);
 			const auto now = Clock::now();
 			if (!g_pose || now - g_updated >= kSameFrame) {
 				const float dt = g_pose ? std::chrono::duration<float>(now - g_updated).count() : 0.0f;
-				g_pose = &g_preview.Update(g_look.motion, g_look.feel, {
+				g_pose = &preview.Update(g_look.motion, g_look.feel, {
 					.female = g_look.female,
 					.spacesuit = g_look.spacesuit,
 					.bulk = g_look.bulk,
