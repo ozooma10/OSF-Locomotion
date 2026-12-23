@@ -24,9 +24,8 @@ INI_REL = "SFSE/Plugins/OSF Locomotion.ini"
 SCHEMA_REL = "SFSE/Plugins/OSF/Settings/schemas/osf.locomotion.json"
 PACK_REL = "SFSE/Plugins/OSF/Locomotion/Locomotion.ozzpack"
 FEMALE_PACK_REL = "SFSE/Plugins/OSF/Locomotion/Packs/OSF_Locomotion_Female.ozzpack"
-MENU_RELS: Tuple[str, ...] = ("Interface/OSFLocomotionBodyMenu.swf", "Interface/OSFLocomotionBodyMenu_LRG.swf")
 
-CORE_FILES: Tuple[str, ...] = (DLL_REL, PACK_REL, FEMALE_PACK_REL) + MENU_RELS
+CORE_FILES: Tuple[str, ...] = (DLL_REL, PACK_REL, FEMALE_PACK_REL)
 PRESET_FILES: Tuple[str, ...] = (INI_REL, SCHEMA_REL)
 INSTALLED_FILES: Tuple[str, ...] = CORE_FILES + PRESET_FILES
 FOMOD_FILES: Tuple[str, ...] = (
@@ -192,8 +191,7 @@ def _schema_defaults(text: str) -> Dict[str, object]:
     defaults: Dict[str, object] = {}
     for group_entries in data.get("groups", {}).values():
         for entry in group_entries:
-            if entry.get("type") != "action":  # Buttons store no value.
-                defaults[entry["key"]] = entry["default"]
+            defaults[entry["key"]] = entry["default"]
     return defaults
 
 

@@ -51,12 +51,6 @@ The holstered bank adds 30 directional jumps and landings at 198–227, two angl
 
 Both DLLs embed the four wall reach poses from [wall_reach.json](../../assets/gasp_holstered/wall_reach.json). Each approach has nine samples of 48 arm and hand joints in local XYZW order, scaled by 32767. The [build step](../../tools/retarget_gasp/wall_poses.py) checks the rotations and emits `WallPoses.inc`. The hands adjust to the wall plane at runtime. The support foot correction requires a flat floor. No extra animation pack or separate build target is needed.
 
-### Body preview page
-
-[build-body-menu.py](../../tools/build-body-menu.py) compiles [the page](../../scaleform/BodyMenuPanel.as) into `build/Interface`, once per text size. The daily build and `xmake release` run it. It needs the Flex SDK and JDK 8 from `../OSF Settings/external`, or from `OSF_FLEX_ROOT` and `OSF_JDK_ROOT`.
-
-[PreviewMenu](../../src/Preview/PreviewMenu.h) owns the page and the game's paperdoll. [PreviewSession](../../src/Preview/PreviewSession.h) holds the unsaved values and [BodyControls](../../src/Preview/BodyControls.h) lists the sliders, which `SettingsTest` compares with the settings schema. [PosePreview](../../src/Preview/PosePreview.h) plays the installed clips through the same lean, posture, arm and foot passes as the player, and [DollPose](../../src/Preview/DollPose.h) writes the result to the paperdoll in the shared model update. The player's own driver and clock are untouched.
-
 ### Choose a build
 
 [The build script](../../xmake.lua) uses `XSE_SF_MODS_PATH` for deployment. Point it at the MO2 `mods` directory if you want automatic installation.

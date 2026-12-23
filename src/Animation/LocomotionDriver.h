@@ -24,11 +24,6 @@ namespace RE
 	class PlayerCharacter;
 }
 
-namespace OSF::Locomotion::Preview
-{
-	struct PreviewMotionSet;
-}
-
 namespace OSF::Locomotion::Animation
 {
 	struct FrameContext
@@ -163,9 +158,6 @@ namespace OSF::Locomotion::Animation
 		// PostLocomotion layer holding kOSFLease_YieldFullBodyPose) so releasing the lease
 		// dead-blends smoothly from that exact pose & foot phase back into GASP locomotion.
 		void CaptureExternalHandbackPose(RE::BGSModelNode* modelNode, double nowSec, float deltaTime) noexcept;
-
-		// The clips the player moves with while holstered, for the body preview page. Empty until loaded.
-		[[nodiscard]] Preview::PreviewMotionSet PreviewMotions(bool female, bool spacesuit) const;
 
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 		// Swaps Packs with ComparePacks for the rest of the session and returns the new set's pack IDs.

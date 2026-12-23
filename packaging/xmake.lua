@@ -60,14 +60,10 @@ task("release")
         os.vrunv("python", {"tools/retarget_gasp/build_female_pack.py", "--carriage", "--out", femaledir, "--pack-exe", packtool})
         local femalepack = path.join(femaledir, "OSF_Locomotion_Female.ozzpack")
 
-        os.vrunv("python", {"tools/build-body-menu.py"})
-
         local manifest = {
             { reltarget:targetfile(), "SFSE/Plugins/OSF Locomotion.dll" },
             { "assets/OSF Locomotion.ini", "SFSE/Plugins/OSF Locomotion.ini" },
             { "assets/settings/osf.locomotion.json", "SFSE/Plugins/OSF/Settings/schemas/osf.locomotion.json" },
-            { "build/Interface/OSFLocomotionBodyMenu.swf", "Interface/OSFLocomotionBodyMenu.swf" },
-            { "build/Interface/OSFLocomotionBodyMenu_LRG.swf", "Interface/OSFLocomotionBodyMenu_LRG.swf" },
             { packfile, "SFSE/Plugins/OSF/Locomotion/Locomotion.ozzpack" },
             { femalepack, "SFSE/Plugins/OSF/Locomotion/Packs/OSF_Locomotion_Female.ozzpack" },
         }

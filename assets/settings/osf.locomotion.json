@@ -158,13 +158,6 @@
     ],
     "Animations": [
       {
-        "type": "action",
-        "id": "openBodyPreview",
-        "label": "Body and posture",
-        "hint": "Adjust your arms and leans on a live preview of your character.",
-        "button": "Open"
-      },
-      {
         "key": "locomotion.combatLocomotion",
         "type": "bool",
         "label": "Combat footwork",
@@ -332,13 +325,6 @@
     "cycleStyle": {
       "label": "Cycle movement style",
       "group": "Shortcuts"
-    }
-  },
-  "menus": {
-    "bodyPreview": {
-      "title": "Body and posture",
-      "menu": "OSFLocomotionBodyMenu",
-      "description": "Adjust your arms and leans on a live preview of your character."
     }
   }
 }

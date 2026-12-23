@@ -14,17 +14,7 @@ end
 generated_header("locomotion.pack_catalog", "pack_catalog.py", "PackClips.inc")
 generated_header("locomotion.wall_poses", "wall_poses.py", "WallPoses.inc")
 
--- The body preview page. Needs the Flex and JDK 8 toolchain that OSF Settings uses.
-rule("locomotion.body_menu")
-    before_build(function (target)
-        os.vrunv("python", {path.join(os.projectdir(), "tools/build-body-menu.py")})
-    end)
-rule_end()
-
 function add_development_assets()
-    add_rules("locomotion.body_menu")
-    add_installfiles("build/Interface/OSFLocomotionBodyMenu.swf", "build/Interface/OSFLocomotionBodyMenu_LRG.swf",
-                     {prefixdir = "Interface"})
     add_installfiles("assets/dev/OSF Locomotion.ini", {prefixdir = "SFSE/Plugins"})
     add_installfiles("assets/dev/osf_powers.txt", "assets/dev/osf_loco_skills.txt", "assets/dev/osf_movement.txt",
                      {prefixdir = "."})

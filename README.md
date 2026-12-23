@@ -24,7 +24,7 @@ Requires [SFSE](https://www.nexusmods.com/starfield/mods/106) and [Address Libra
 1. Install the ZIP with a mod manager and choose whether **Motion matching** and **360 movement** start enabled in the FOMOD installer (both are enabled by default; all animation packs are installed so you can change either toggle later without reinstalling). For manual installation, copy `Core/SFSE` and one preset's `SFSE` folder from `Presets/` into `Starfield/Data`.
 2. Launch through SFSE
 
-[OSF Settings](https://www.nexusmods.com/starfield/mods/18326) adds an optional in-game settings menu, including a [live preview](#body-movement) for the body sliders.
+[OSF Settings](https://www.nexusmods.com/starfield/mods/18326) adds an optional in-game settings menu.
 
 ## Compatibility
 
@@ -105,8 +105,6 @@ These sliders adjust the selected style during grounded 360° movement.
 | Sprint turning | `SprintTurnPct` | 90–110% | Take tighter sprint curves |
 
 #### Body movement
-
-Open **Body and posture** from the OSF Settings **Home** tab or the **Animations** section to adjust these sliders while your own character demonstrates them. Each slider picks a motion that shows its effect, such as turning for **Turn lean**. You can also choose the motion, preview a spacesuit and turn or zoom the view. Changes save as you make them, and **Undo changes** restores the values from when you opened the page.
 
 Lower **Arm spread** to bring the arms closer to the body. Setting a slider to 0% removes the added motion without affecting foot placement or the base animation. Heavy and muscular characters hold their arms farther out automatically.
 

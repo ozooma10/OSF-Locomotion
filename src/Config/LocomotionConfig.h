@@ -287,13 +287,6 @@ namespace OSF::Locomotion::Config
 			return m_snapshot->profile;
 		}
 
-		// The choices behind the current profile.
-		[[nodiscard]] Preferences CurrentPreferences() const
-		{
-			std::scoped_lock lock{ m_lock };
-			return m_preferences;
-		}
-
 		[[nodiscard]] SettingsSnapshot Latest() const
 		{
 			std::scoped_lock lock{ m_lock };

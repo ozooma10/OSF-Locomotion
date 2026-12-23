@@ -1,10 +1,8 @@
 #include "Config/LocomotionConfig.h"
 #include "Config/SettingsInput.h"
-#include "Preview/BodyControls.h"
 
 #include <nlohmann/json.hpp>
 
-#include <algorithm>
 #include <fstream>
 #include <iostream>
 #include <limits>
@@ -15,7 +13,6 @@
 namespace
 {
 	using namespace OSF::Locomotion::Config;
-	namespace Preview = OSF::Locomotion::Preview;
 	using Json = nlohmann::json;
 
 	int g_failures = 0;
@@ -137,26 +134,6 @@ namespace
 		for (const auto& setting : kBodySettings) checkRow(setting.key, "Advanced - Body");
 	}
 
-	// The preview page edits the same settings as the menu, so both must describe them alike.
-	void PreviewPage(const Json& schema, const Json& entries)
-	{
-		const auto& launcher = schema.at("menus").at("bodyPreview");
-		Check(launcher.at("menu") == "OSFLocomotionBodyMenu" && !launcher.at("title").empty(), "The Home tab opens the preview page");
-		const auto& animations = schema.at("groups").at("Animations");
-		Check(std::ranges::count_if(animations, [](const Json& row) {
-			return row.value("type", "") == "action" && row.value("id", "") == "openBodyPreview" && !row.contains("key");
-		}) == 1, "Animations has one button for the preview page");
-		for (const auto& control : Preview::kBodyControls) {
-			const auto& row = entries.at(control.key);
-			const auto label = std::string(control.label) + (control.percentField ? " (%)" : " (deg)");
-			Check((row.at("label") == label || row.at("label") == control.label) && row.at("hint") == control.hint,
-				"The preview page and the menu name each slider alike");
-			Check(row.at("min") == control.min && row.at("max") == control.max && row.at("step") == control.step &&
-				row.at("default") == control.initial, "The preview page and the menu share each slider's range");
-		}
-		Check(std::size(kBodySettings) + 1 == Preview::kBodyControls.size(), "The preview page covers every body percentage and arm spread");
-	}
-
 	void Menu()
 	{
 		std::ifstream file("assets/settings/osf.locomotion.json");
@@ -164,7 +141,6 @@ namespace
 		Json values, entries, groupFor;
 		for (const auto& [name, group] : schema.at("groups").items()) {
 			for (const auto& entry : group) {
-				if (entry.value("type", "") == "action") continue;
 				const auto key = entry.at("key").get<std::string>();
 				Check(!entries.contains(key) && !entry.at("label").empty(), "Unique labeled setting");
 				groupFor[key] = name;
@@ -173,7 +149,6 @@ namespace
 			}
 		}
 		CheckMenuConditions(schema, entries, groupFor);
-		PreviewPage(schema, entries);
 		const auto& actions = schema.at("hotkeys");
 		Check(actions.size() == 2 && actions.at("toggleLocomotion").at("label") == "Toggle locomotion" &&
 			actions.at("cycleStyle").at("label") == "Cycle movement style" &&
