@@ -24,6 +24,18 @@ $script:ArmedRoutes = [ordered]@{
     KnifeDraw = '00035A48'; KnifeFight = '00035A48'
 }
 
+# Start of each filmed walk, clear of the west wall and the cargo.
+$script:WalkRoutes = [ordered]@{ WalkArms = -9,14; WalkCurves = -6,8; WalkTurns = -6,8 }
+
+function Move-ToStart([double]$X, [double]$Y) {
+    foreach ($command in "player.setpos x $X", "player.setpos y $Y") { $null = Invoke-ConsoleCommand $command }
+    Start-Sleep -Milliseconds 900
+    $position = (Get-GameState).position
+    if ([Math]::Abs($position.x - $X) -gt .5 -or [Math]::Abs($position.y - $Y) -gt .5) {
+        throw "[blocked] Could not start the route at $X, $Y."
+    }
+}
+
 function Initialize-ArmedRoute([string]$Name, [string]$Equipped) {
     $weapon = $script:ArmedRoutes[$Name]
     if ($weapon -ne $Equipped) {
@@ -34,18 +46,13 @@ function Initialize-ArmedRoute([string]$Name, [string]$Equipped) {
             Start-Sleep -Milliseconds 550
         }
     }
-    foreach ($command in 'player.setpos x -9', 'player.setpos y 8') { $null = Invoke-ConsoleCommand $command }
-    Start-Sleep -Milliseconds 900
-    $position = (Get-GameState).position
-    if ([Math]::Abs($position.x + 9) -gt .5 -or [Math]::Abs($position.y - 8) -gt .5) {
-        throw "[blocked] Wrong start for $Name."
-    }
+    Move-ToStart -9 8
     return $weapon
 }
 
 # Called only by Test-Locomotion.ps1 after the fixture and native handshake.
 function Invoke-LocomotionWorkbench {
-    param([switch]$Stress, [switch]$AlignLane, [switch]$Wall, [switch]$SprintCurves, [switch]$Combat, [switch]$WithAnimation)
+    param([switch]$Stress, [switch]$AlignLane, [switch]$Wall, [switch]$SprintCurves, [switch]$Combat, [switch]$Walk, [switch]$WithAnimation)
     $game = Get-OwnedGame
     $state = Get-GameState
     $status = Invoke-Input 'status'
@@ -90,11 +97,11 @@ function Invoke-LocomotionWorkbench {
         if ($WithAnimation) { $scenarios += 'Playback' }
     }
     if ($CaptureId) {
-        $scenarios = if ($Combat) { @($script:ArmedRoutes.Keys) } else { 'AD','DA','JumpLeft','JumpRight','WallStop' }
+        $scenarios = if ($Combat) { @($script:ArmedRoutes.Keys) } elseif ($Walk) { @($script:WalkRoutes.Keys) } else { 'AD','DA','JumpLeft','JumpRight','WallStop' }
         $marker = 0
         $equipped = ''
         # The follower otherwise walks through the picture.
-        if ($Combat) { $null = Invoke-ConsoleCommand '00005986.tai' }
+        if ($Combat -or $Walk) { $null = Invoke-ConsoleCommand '00005986.tai' }
     }
     $captureError = $null
     foreach ($name in $scenarios) {
@@ -109,11 +116,15 @@ function Invoke-LocomotionWorkbench {
             Start-Sleep -Milliseconds 500
         }
         if ($CaptureId -and $Combat) { $equipped = Initialize-ArmedRoute $name $equipped }
+        if ($Walk) {
+            $x, $y = $script:WalkRoutes[$name]
+            Move-ToStart $x $y
+        }
         Drop-Marker
         if ($CaptureId) {
             $marker++
             $action = if ($Combat) { { $driver.ArmedReview(($name -creplace '^.*(?=Draw|Fight)')) } }
-                else { { $driver.ReviewAction($name) } }
+                elseif ($Walk) { { $driver.WalkReview($name) } } else { { $driver.ReviewAction($name) } }
             if ($CaptureMode -eq 'Standard') {
                 Start-Sleep -Milliseconds 1800
                 $null = & $action
@@ -230,7 +241,8 @@ function Invoke-LocomotionWorkbench {
     if ($Wall) { $analysisArgs += '--wall' }
     if ($SprintCurves) { $analysisArgs += '--sprint-curves' }
     if ($Combat) { $analysisArgs += $(if ($CaptureId) { '--armed' } elseif ($WithAnimation) { '--combat-animation' } else { '--combat' }) }
-    if ($CaptureId -and -not $Combat) {
+    if ($Walk) { $analysisArgs += '--walk' }
+    if ($CaptureId -and -not ($Combat -or $Walk)) {
         & python -B (Join-Path $PSScriptRoot 'review_motion.py') $csvPath $script:WorkbenchDll $CaptureMode | Out-Host
     } else {
         & python (Join-Path $PSScriptRoot 'analyze.py') @analysisArgs | Out-Host

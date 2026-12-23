@@ -1,6 +1,6 @@
 import unittest
 
-from combat import ARMED_DRAWS, armed_checks, combat_checks
+from combat import ARMED_DRAWS, armed_checks, combat_checks, walk_checks
 
 
 def sample(marker, owner='gasp_360', x=0, y=0, playing=False):
@@ -36,6 +36,15 @@ class ArmedChecks(unittest.TestCase):
         self.assertEqual(armed_checks(rows(speed_xy=0))['Knife arms'][0], 'blocked')
         for wrong in (dict(mm_upper_owner='gasp_360'), dict(gv_speed=3.8)):
             self.assertEqual(armed_checks(rows(3, **wrong))['Pistol arms'][0], 'failed')
+
+
+class WalkChecks(unittest.TestCase):
+    def test_requires_our_clips_at_walking_speed(self):
+        def rows(**wrong):
+            return [sample(m) | dict(speed_xy=1.7) | (wrong if m == 2 else {}) for m in (1, 2, 3) for _ in range(150)]
+        self.assertTrue(all(v[0] == 'passed' for v in walk_checks(rows()).values()))
+        for wrong, outcome in ((dict(speed_xy=3.8), 'failed'), (dict(mm_upper_owner='vanilla'), 'failed'), (dict(speed_xy=0), 'blocked')):
+            self.assertEqual(walk_checks(rows(**wrong))['Curves'][0], outcome)
 
 
 class CombatChecks(unittest.TestCase):

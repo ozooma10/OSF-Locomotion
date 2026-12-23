@@ -597,6 +597,53 @@ public sealed class MovementInput
         return trigger;
     }
 
+    // Holstered walks for judging arms and lean. Each stays within about 6 m
+    // of its start.
+    public long WalkReview(string name)
+    {
+        if (name != "WalkArms" && name != "WalkCurves" && name != "WalkTurns")
+            throw new ArgumentException("Unknown walking route", nameof(name));
+        const int WalkToggle = 0x14;
+        long trigger = 0;
+        void Leg(int key, int ms) { Press(key); Wait(ms); Release(key); }
+        void Sweep(int counts, int ms)
+        {
+            // Absolute deadlines keep the turn rate steady. One count turns the camera about 0.0019 rad.
+            var timer = Stopwatch.StartNew();
+            for (int sent = 0; sent < counts * Math.Sign(counts);) {
+                Wait(8);
+                int due = (int)Math.Min(Math.Abs(counts), Math.Abs(counts) * timer.Elapsed.TotalMilliseconds / ms);
+                if (due == sent) continue;
+                Emit(new Input { dx = (due - sent) * Math.Sign(counts), mouseFlags = 1 });
+                sent = due;
+            }
+        }
+        Owned(() => {
+            Leg(WalkToggle, 85); Wait(200);
+            try {
+                trigger = Stopwatch.GetTimestamp();
+                if (name == "WalkArms") {
+                    Leg('S', 3200); Wait(800);  // toward the camera
+                    Leg('D', 3500); Leg('A', 3500);
+                } else if (name == "WalkCurves") {
+                    // One circle each way at about 90 degrees per second.
+                    Press('W'); Wait(1500);
+                    Sweep(3300, 4000); Wait(1200);
+                    Sweep(-3300, 4000); Wait(700);
+                    Release('W');
+                } else {
+                    Leg('W', 1800); Leg('D', 1600); Leg('W', 1600);
+                    Leg('S', 1800); Leg('W', 1800);
+                }
+                Wait(700);
+            } finally {
+                foreach (int key in new List<int>(held.Keys)) Release(key);
+                Leg(WalkToggle, 85);
+            }
+        });
+        return trigger;
+    }
+
     public void ToggleMoving() => Owned(() => {
         Press('S'); Wait(900);
         const int f6 = 117;

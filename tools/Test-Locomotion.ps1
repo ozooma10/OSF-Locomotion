@@ -15,7 +15,8 @@
     clips or, with -Packed, the release pack. -Packed -Combat records combat
     transitions and accepts -WithAnimation. Add -SkipBuild, -CaptureMode Visual
     and a -CaptureId to film fists, a pistol, a rifle and a knife. -ReviewDll
-    films another workbench build on the same route for comparison. -Wall
+    films another workbench build on the same route for comparison. Use -Walk
+    instead of -Combat to film holstered walks. -TurnLean sets that slider. -Wall
     checks four side-on contacts from the pinned fixture. See
     docs/internal/WORKBENCH.md.
 
@@ -43,6 +44,8 @@ param(
     [switch]$Packed,
     [ValidateSet('Movement','Casting','Stacking','Impacts')][string]$Powers,
     [switch]$Combat,
+    [switch]$Walk,
+    [ValidateRange(0,125)][int]$TurnLean = 100,
     [switch]$WithAnimation,
     [switch]$BundledFixtures,
     [switch]$MultiActor,
@@ -82,11 +85,15 @@ if ($ReviewRoute -eq 'Settings') {
         throw 'Settings review requires a disposable Natural release with a capture ID and Visual or Precision video.'
     }
 } elseif ($CaptureId) {
-    if (!$Packed -or !$SkipBuild -or !($Wall -or $Combat) -or $WithAnimation -or $AttachDevSession -or $KeepGame -or $MeasureFeel) {
-        throw 'Visual review requires an isolated packed workbench with -SkipBuild and either -Wall or -Combat.'
+    if (!$Packed -or !$SkipBuild -or !($Wall -or $Combat -or $Walk) -or $WithAnimation -or $AttachDevSession -or $KeepGame -or $MeasureFeel) {
+        throw 'Visual review requires an isolated packed workbench with -SkipBuild and one of -Wall, -Combat or -Walk.'
     }
 } elseif ($CaptureMode -ne 'Standard') { throw 'A visual test needs a unique capture ID.' }
-if ($ReviewDll -and (!$CaptureId -or !$Combat)) { throw 'Use -ReviewDll with a filmed -Combat run.' }
+if ($ReviewDll -and (!$CaptureId -or !($Combat -or $Walk))) { throw 'Use -ReviewDll with a filmed -Combat or -Walk run.' }
+if ($Walk) {
+    if (!$CaptureId -or $CaptureMode -eq 'Standard' -or $Combat -or $Wall -or $Stress -or $SprintCurves) { throw 'Use -Walk alone, with -CaptureMode Visual and a capture ID.' }
+    $Workbench = $true
+} elseif ($PSBoundParameters.ContainsKey('TurnLean')) { throw 'Use -TurnLean with -Walk.' }
 if ($Wall) {
     if ($Stress -or $SprintCurves -or $Combat) { throw 'Use -Wall as a separate workbench route.' }
     $Workbench = $true
@@ -152,7 +159,7 @@ $PayloadSource = Join-Path $script:ModRoot 'OSF Locomotion'
 $scenarioName = if ($Workbench) { 'LocomotionWorkbench' } else { 'LocomotionTelemetry' }
 if ($Packed) {
     $PayloadSource = Join-Path $ProjectRoot 'build\release\dist'
-    $scenarioName = if ($Combat) { 'LocomotionPackedCombat' } elseif ($Workbench) { 'LocomotionPackedWorkbench' } else { 'LocomotionRelease' }
+    $scenarioName = if ($Combat) { 'LocomotionPackedCombat' } elseif ($Walk) { 'LocomotionPackedWalk' } elseif ($Workbench) { 'LocomotionPackedWorkbench' } else { 'LocomotionRelease' }
     if ($WithAnimation) {
         $scenarioName += 'Animation'
         . (Join-Path $PSScriptRoot 'workbench\AnimationInterop.ps1')
@@ -208,7 +215,7 @@ if ($AttachDevSession) {
         $attached = $true
         $locoMod = Assert-DevLoadedModule -DevSession $devSession -DllName 'OSF Locomotion.dll'
         $script:WorkbenchDll = [string]$locoMod.path
-        Invoke-LocomotionWorkbench -AlignLane:$AlignLane -Stress:$Stress -Wall:$Wall -SprintCurves:$SprintCurves -Combat:$Combat -WithAnimation:$WithAnimation
+        Invoke-LocomotionWorkbench -AlignLane:$AlignLane -Stress:$Stress -Wall:$Wall -SprintCurves:$SprintCurves -Combat:$Combat -Walk:$Walk -WithAnimation:$WithAnimation
         $outcome = 'passed'
         $exitCode = 0
         $message = 'Shared-dev Locomotion workbench assertions passed.'
@@ -552,7 +559,11 @@ try {
                 }
             }
         }
-        if (($MeasureFeel -and !$ReviewRoute) -or $SpeedProfile) { [IO.File]::WriteAllText($ini, $presetText) }
+        if ($Walk) {
+            if ($presetText -notmatch '(?m)^TurnLeanPct[ \t]*=') { throw '[blocked] No turn lean setting in the INI.' }
+            $presetText = $presetText -replace '(?m)^TurnLeanPct[ \t]*=[ \t]*\d+', "TurnLeanPct = $TurnLean"
+        }
+        if (($MeasureFeel -and !$ReviewRoute) -or $SpeedProfile -or $Walk) { [IO.File]::WriteAllText($ini, $presetText) }
         Copy-Item -LiteralPath $ini -Destination $script:Run.path
     }
     foreach ($f in @('OSFTestHarness.dll', 'OSFTestHarness.pdb')) {
@@ -784,10 +795,12 @@ try {
         $outcome = 'passed'
         $message = "Release pack loaded in $($script:Run.packLoadMs) ms. Both banks, rig and movement checks passed."
     } elseif ($Workbench) {
-        Invoke-LocomotionWorkbench -AlignLane:$AlignLane -Stress:$Stress -Wall:$Wall -SprintCurves:$SprintCurves -Combat:$Combat -WithAnimation:$WithAnimation
+        Invoke-LocomotionWorkbench -AlignLane:$AlignLane -Stress:$Stress -Wall:$Wall -SprintCurves:$SprintCurves -Combat:$Combat -Walk:$Walk -WithAnimation:$WithAnimation
         $outcome = 'passed'
         $message = 'Input assertions passed. See workbench.md for coverage and observations.'
-        if ($CaptureId -and $Combat) {
+        if ($Walk) {
+            $message = "Recorded the walks with Turn lean at $TurnLean%. Visual review pending."
+        } elseif ($CaptureId -and $Combat) {
             $message = 'Recorded the armed routes. Arm ownership and speed passed. Visual review pending.'
         } else {
             $review = (Read-JsonFile (Join-Path $script:Run.path 'workbench.json')).checks
