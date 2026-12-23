@@ -28,6 +28,7 @@ from retarget_starfield import (
     write_lean_poses_mmlp,
     write_mmdb,
 )
+from stand_tall import StandTall
 from uasset_reader import load_gasp_clip, load_uefn_skeleton
 
 DEFAULT_OUT = Path(__file__).resolve().parents[2] / "assets" / "gasp_holstered"
@@ -180,7 +181,9 @@ def generate(args: argparse.Namespace, sk_path: Path, out: Path) -> int:
         src = args.vault / f"Animations/Idle/M_{style}_Stand_Idle_Loop.uasset"
         return retarget_clip(load_gasp_clip(src, uefn_sk), uefn_sk, sf_rig, is_loop=True, apply_gaze_leveling=False)
 
-    neutral_to_relaxed_deltas = compute_mesh_space_lean_deltas(idle("Relaxed"), idle("Neutral"), sf_rig)
+    relaxed_idle = idle("Relaxed")
+    neutral_to_relaxed_deltas = compute_mesh_space_lean_deltas(relaxed_idle, idle("Neutral"), sf_rig)
+    posture = StandTall(sf_rig, relaxed_idle)
 
     built: List[Tuple[RetargetedClip, str]] = []
     for rel_path, is_loop in HOLSTERED_CLIPS:
@@ -194,6 +197,7 @@ def generate(args: argparse.Namespace, sk_path: Path, out: Path) -> int:
         )
         if is_avoid_micro:
             apply_mesh_space_upper_body_deltas(ret, neutral_to_relaxed_deltas, sf_rig)
+        ret = posture.apply(ret)
         glb_rel = f"clips/{ret.name}.glb"
         if not args.mmdb_only:
             write_glb(ret, sf_rig, out / glb_rel)

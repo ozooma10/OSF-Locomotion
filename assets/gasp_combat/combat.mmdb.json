@@ -2006,7 +2006,7 @@
       "durationSec": 3.8,
       "startFrame": 15478,
       "isLoop": false,
-      "peakRootSpeedMps": 3.202,
+      "peakRootSpeedMps": 3.203,
       "minFootZ": 0.1154,
       "maxFootZ": 0.3087,
       "entryWindow": [
@@ -2455,7 +2455,7 @@
       "startFrame": 18340,
       "isLoop": false,
       "peakRootSpeedMps": 3.603,
-      "minFootZ": 0.1114,
+      "minFootZ": 0.1113,
       "maxFootZ": 0.3754
     },
     {
@@ -2726,7 +2726,7 @@
       "durationSec": 4.7,
       "startFrame": 20040,
       "isLoop": false,
-      "peakRootSpeedMps": 7.158,
+      "peakRootSpeedMps": 7.159,
       "minFootZ": 0.1154,
       "maxFootZ": 0.7401
     },
@@ -2738,7 +2738,7 @@
       "durationSec": 4.7,
       "startFrame": 20182,
       "isLoop": false,
-      "peakRootSpeedMps": 7.158,
+      "peakRootSpeedMps": 7.159,
       "minFootZ": 0.1149,
       "maxFootZ": 0.7367
     },
@@ -2988,7 +2988,7 @@
       "isLoop": false,
       "peakRootSpeedMps": 2.323,
       "minFootZ": 0.1096,
-      "maxFootZ": 0.3086
+      "maxFootZ": 0.3085
     },
     {
       "name": "M_Neutral_Crouch_Start_FL_Lfoot",
@@ -3202,7 +3202,7 @@
       "durationSec": 5.6,
       "startFrame": 24138,
       "isLoop": false,
-      "peakRootSpeedMps": 2.355,
+      "peakRootSpeedMps": 2.356,
       "minFootZ": 0.1044,
       "maxFootZ": 0.2872
     },
@@ -3534,7 +3534,7 @@
       "durationSec": 4.333,
       "startFrame": 27780,
       "isLoop": false,
-      "peakRootSpeedMps": 2.343,
+      "peakRootSpeedMps": 2.344,
       "minFootZ": 0.1084,
       "maxFootZ": 0.2852,
       "entryWindow": [

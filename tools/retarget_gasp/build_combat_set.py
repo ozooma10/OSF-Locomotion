@@ -19,6 +19,7 @@ from retarget_starfield import (
     write_glb,
     write_mmdb,
 )
+from stand_tall import StandTall
 from uasset_reader import load_gasp_clip, load_uefn_skeleton
 
 DEFAULT_OUT = Path(__file__).resolve().parents[2] / "assets" / "gasp_combat"
@@ -50,11 +51,13 @@ def generate(args: argparse.Namespace, sk_path: Path, out: Path) -> int:
 
     (out / "clips").mkdir()
 
+    idle = load_gasp_clip(args.vault / "Animations/Idle/M_Neutral_Stand_Idle_Loop.uasset", uefn_sk)
+    posture = StandTall(sf_rig, retarget_clip(idle, uefn_sk, sf_rig, is_loop=True))
     built: List[Tuple[RetargetedClip, str]] = []
     for rel_path, is_loop in COMBAT_CLIPS:
         src = args.vault / "Animations" / rel_path
         raw = load_gasp_clip(src, uefn_sk)
-        ret = retarget_clip(raw, uefn_sk, sf_rig, is_loop=is_loop)
+        ret = posture.apply(retarget_clip(raw, uefn_sk, sf_rig, is_loop=is_loop))
         glb_rel = f"clips/{ret.name}.glb"
         if len(ret.name.encode("utf-8")) >= 64 or len(glb_rel.encode("utf-8")) >= 64:
             print(f"ERROR: clip name/path exceeds 63 bytes: {ret.name} / {glb_rel}", file=sys.stderr)
