@@ -135,6 +135,8 @@ Starfield owns the pose for a whole boosted flight, from the first boost pulse t
 
 Starfield turns the raw stick by the actor's heading when a boost pulse starts. In 360 movement the body faces its travel, so holding back boosted the player forward. [JetpackThrustHeading](../../src/Movement/HavokTraversalHooks.cpp) supplies the camera's yaw instead. The two zero-G thrust states do the same turn, but 360 movement is off there.
 
+A forward walk landing with the weapon holstered ends with both feet behind the hips, a pose the walk loop never holds. The airborne controller waits for the next foot to step down before it hands over, and the loop starts where its standing foot meets the locked one. Letting go, reversing or changing gait still hands over at the usual time. `TestWalkLandings` in the [matching replay](../../tests/MatchingTest.cpp) checks that the planted boot stays put.
+
 Natural and Weighted give the [foot lock](../../src/Animation/StopFootLock.h) more room on level turns. A planted foot can trail the clip by 35 cm in a walking turn and 33 cm in a jog or sprint quarter turn, where the default is 25 cm. A sprint quarter turn locks at any speed, but only as the turn takes over most of the blend. Before that the outgoing sprint still reports contact and the lock would catch a foot in mid-swing.
 
 On a fresh reversal near 180°, the controller preserves ongoing rotation or takes the shorter arc. Within 0.005 radians of a tie from straight travel, the dominant camera-relative input decides the side. Backward and left inputs turn left. Forward and right inputs turn right. The matcher uses that direction even below the walking pivot threshold.

@@ -1,3 +1,4 @@
+#include "Animation/AirborneController.h"
 #include "Animation/AnimPacks.h"
 #include "Animation/ArmClearance.h"
 #include "Animation/BlendStack.h"
@@ -3867,6 +3868,8 @@ namespace
 		bool sprint = false;
 		bool walk = false;
 		bool crouch = false;
+		bool jump = false;
+		float floor = 0.0f;
 	};
 	struct ReplayFacing
 	{
@@ -3876,6 +3879,29 @@ namespace
 		float kneeWidth, thighGap;
 		float pelvis, shoulders;
 		float forwardSpeed;
+		std::int32_t clip;
+		bool landing;
+		float contact[2];
+	};
+
+	// Stands in for Starfield's character during a jump: 1.92 m high and 1.15 s long at 1 g.
+	struct JumpArc
+	{
+		bool  inAir = false;
+		float height = 0.0f;
+		float velocity = 0.0f;
+
+		void Step(bool jump, float floor, float dt)
+		{
+			if (jump && !inAir) {
+				inAir = true;
+				velocity = 6.1f;
+			}
+			if (!inAir) return;
+			velocity -= (velocity > 0.0f ? 9.7f : 14.0f) * dt;
+			height += velocity * dt;
+			if (velocity < 0.0f && height <= floor) *this = { .height = floor };
+		}
 	};
 
 	// The shipped clip selection on one bank, ready to take over on its first frame.
@@ -3938,6 +3964,11 @@ namespace
 		out.actorWorld.row2 = { 0.0f, 0.0f, 1.0f };
 		out.actorWorld.pos = in.capsulePos;
 		out.footLock = MakeFootLockConfig(state, contact, q, clip, sampled);
+		if (in.airStep.isAirbornePose) {
+			brake.Reset();
+			state.footLock.ApplyAirborneRelease(pose, state.leftLegChain, state.rightLegChain, out.actorWorld, in.deltaTime);
+			return out;
+		}
 		brake.Update(q.actualSpeedXY, in.deltaTime);
 		const auto pelvis = MakePelvisInput(contact, q, clip, sampled, brake.DecelMps2());
 		out.ik = state.footLock.Apply(pose, state.leftLegChain, state.rightLegChain, out.actorWorld, {
@@ -4208,7 +4239,10 @@ namespace
 		auto& disp = state->displayedPose;
 		const auto trajectoryCfg = TrajectoryFor(feel, bank);
 		const auto allJoints = AllJoints(lib);
-		const AirborneStepResult noAir{};
+		AirborneController airborne;
+		airborne.Configure(db);
+		JumpHandoff handoff{};
+		JumpArc arc{};
 		SampledFrame sampled{};
 		BrakeTracker brake;
 		FootSlipTracker slipTracker;
@@ -4278,13 +4312,51 @@ namespace
 				.outgoing = db.FindPlayableClip(curC),
 			}, q, trajectoryCfg);
 			CarryWalkSupport(q, footLock);
-			(void)state->CopyFootPoseFeatures(q);
+			const bool liveFeet = state->CopyFootPoseFeatures(q);
 
 			const std::int32_t prevC = curC;
 			const float prevT = curT + dt * playR;
+			arc.Step(rows[i].jump, rows[i].floor, dt);
+			AirborneInput air{
+				.nowSec = now,
+				.dt = dt,
+				.capsuleZ = arc.height,
+				.actualSpeedXY = q.actualSpeedXY,
+				.desiredSpeedXY = q.desiredSpeedXY,
+				.hasMoveIntent = q.isMoving,
+				.walkMode = walking,
+				.sprintHeld = sprinting,
+				.isSneaking = rows[i].crouch,
+				.jumpPressed = rows[i].jump,
+				.inReversal = out.inReversalPivot || q.inReversal,
+				.travel = {
+					.enabled = !rows[i].crouch,
+					.visualHeading = preVis,
+					.velX = state->trajectory.SmoothedVelX(),
+					.velY = state->trajectory.SmoothedVelY(),
+					.cameraYaw = camYaw,
+					.moveX = mx,
+					.moveY = my,
+				},
+				.inJumpState = arc.inAir,
+				.hasSyncJumpState = true,
+				.syncJumpState = !arc.inAir ? 0 : arc.velocity > 0.0f ? 1 : 2,
+				.hasIsTouchingGround = true,
+				.isTouchingGround = !arc.inAir,
+				.isInAir = arc.inAir,
+				.hasGravityScale = true,
+				.hasGroundDistance = true,
+				.groundDistanceM = arc.height - rows[i].floor,
+				.liveLFootY = q.lFootLocal[1],
+				.liveRFootY = q.rFootLocal[1],
+				.hasLiveFeet3D = liveFeet,
+			};
+			std::copy_n(q.lFootLocal, 3, air.liveLFootLocal);
+			std::copy_n(q.rFootLocal, 3, air.liveRFootLocal);
+			const auto airStep = airborne.Update(db, air, prevC, prevT, {}, &handoff);
 			const ClipSelectionInput input{
 				.feelCfg = feel,
-				.airStep = noAir,
+				.airStep = airStep,
 				.nowSec = now,
 				.deltaTime = dt,
 				.capsulePos = { capX, capY, 0.0f },
@@ -4415,7 +4487,8 @@ namespace
 					actClip.isTurn, actClip.isStandTurn, actClip.RefacingStop(),
 					{ WorldToe(aw, postL, disp[left.toe]), WorldToe(aw, postR, disp[right.toe]) },
 					{ curWL, curWR }, kneeWidth, thighGap,
-					pelvisYaw, shoulderYaw, out.velY });
+					pelvisYaw, shoulderYaw, out.velY,
+					curC, airStep.isLandingPose, { cL, cR } });
 			}
 			if (pose.is_open()) {
 				const auto* primary = bs.PrimarySlot();
@@ -5456,6 +5529,61 @@ namespace
 		}
 	}
 
+	// A walk landing ends with both feet behind the hips. Whichever boot is standing must hold still while the walk loop takes over.
+	void TestWalkLandings(const ResolvedBank& bank)
+	{
+		using namespace OSF::Locomotion::Config;
+		const auto& db = bank.Database();
+		bool landed[2][2]{};  // light or heavy, then left or right foot
+		for (int hz : { 30, 60, 144 }) {
+			const float dt = 1.0f / hz;
+			const int window = hz / 10;
+			for (float drop : { 0.0f, 1.6f, 5.0f, 7.0f }) {
+				for (float walkSpeed : { 1.09f, 1.69f, 2.0f }) {
+					Preferences prefs{};
+					prefs.options.speedProfile = SpeedProfile::kCustom;
+					prefs.options.customSpeeds.walk = walkSpeed;
+					const auto feel = prefs.Resolve();
+					const int jump = 5 * hz / 2;
+					std::vector<ReplayRow> rows;
+					for (int i = 0; i <= jump + 4 * hz; ++i) {
+						rows.push_back({ dt, 0, i * dt < 0.2f ? 0.0f : 1.0f, 0, 0, 0, 0, i * double(dt),
+							false, true, false, i == jump, i < jump ? 0.0f : -drop });
+					}
+					std::vector<ReplayFacing> frames;
+					if (ReplayMovement(bank, rows, false, &frames, {}, false, {}, feel) || frames.size() != rows.size()) {
+						Check(false, "Walking jump returned an incomplete pose trace");
+						continue;
+					}
+					const auto touchdown = std::ranges::find(frames, true, &ReplayFacing::landing);
+					if (touchdown == frames.end() || db.clips[touchdown->clip].jumpTargetGait != 1u) {
+						Check(false, "A walking jump lands in a walk landing");
+						continue;
+					}
+					const auto& clip = db.clips[touchdown->clip];
+					landed[clip.jumpKind == JumpClipKind::kLandHeavy][clip.jumpFootSide > 0] = true;
+
+					// How far a loaded boot travels in 100 ms, once the landing itself has settled.
+					float slide = 0.0f;
+					for (int foot : { 0, 1 }) {
+						int planted = 0;
+						for (auto i = touchdown - frames.begin() + window; i < std::ssize(frames); ++i) {
+							const auto& now = frames[i];
+							planted = now.contact[foot] >= 0.99f && now.ankle[foot].z < 0.14f && now.toe[foot].z < 0.05f ? planted + 1 : 0;
+							if (planted <= window) continue;
+							const auto& then = frames[i - window];
+							slide = std::max(slide, std::min(LengthXY(now.ankle[foot] - then.ankle[foot]), LengthXY(now.toe[foot] - then.toe[foot])));
+						}
+					}
+					if (slide > 0.02f)
+						std::printf("Landing skate: %d Hz, %.1f m drop, %.2f m/s, %s, %.1f cm\n", hz, drop, walkSpeed, clip.name.c_str(), 100.0f * slide);
+					Check(slide <= 0.02f, "The standing boot holds still when a walk landing hands over to the walk");
+				}
+			}
+		}
+		Check(landed[0][0] && landed[0][1] && landed[1][0] && landed[1][1], "Walk landings cover both feet, light and heavy");
+	}
+
 	void TestSprintSteering(const ResolvedBank& bank)
 	{
 		using namespace OSF::Locomotion::Math;
@@ -6071,6 +6199,7 @@ namespace
 		TestSprintPivotClearance(bank);
 		TestMovingBootClearance(bank);
 		TestLowStepClearance(bank);
+		TestWalkLandings(bank);
 		TestWalkCutEntry(bank);
 		TestTurnPoseSelection();
 		TestReversalMomentum(bank);

@@ -13,6 +13,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <limits>
 #include <optional>
 #include <string>
 #include <unordered_map>
@@ -428,6 +429,53 @@ namespace OSF::Locomotion::Animation
 			return blendDur;
 		}
 
+		// Start a loop where its standing foot meets the one the ground lock is holding, within a few
+		// frames of the match. The search weighs both feet alike, but only the standing one can skate.
+		[[nodiscard]] float StandingFootEntrySec(
+			const ClipSelectionState&       self,
+			const ClipSelectionInput&       pass,
+			const Matching::MotionDatabase& db,
+			const Matching::ClipEntry&      clip,
+			std::uint32_t                   matchFrame) noexcept
+		{
+			const float matchSec = static_cast<float>(matchFrame) / std::max(clip.fps, 1.0f);
+			if (!clip.isLoop || clip.frameCount < 2u) return matchSec;
+
+			// With both feet down the leading one stands longest.
+			int side = -1;
+			float footX = 0.0f, footY = 0.0f;
+			for (int i = 0; i < 2; ++i) {
+				float worldX = 0.0f, worldY = 0.0f, x = 0.0f, y = 0.0f;
+				if (!self.footLock.TryGetLockedFootWorldXY(static_cast<std::size_t>(i), worldX, worldY)) continue;
+				Math::WorldDeltaToActorLocal(worldX - pass.capsulePos.x, worldY - pass.capsulePos.y, pass.preVisualHeading, x, y);
+				if (side >= 0 && y <= footY) continue;
+				side = i;
+				footX = x;
+				footY = y;
+			}
+			if (side < 0) return matchSec;
+
+			constexpr int kReachFrames = 4;
+			const int span = static_cast<int>(clip.frameCount) - 1;
+			float bestSec = matchSec, bestDist2 = std::numeric_limits<float>::max();
+			for (int step = -kReachFrames; step < kReachFrames; ++step) {
+				const int first = (static_cast<int>(matchFrame) + step + span) % span;
+				const auto& from = db.frames[clip.startFrameIndex + first];
+				const auto& to = db.frames[clip.startFrameIndex + first + 1];
+				if ((side == 0 ? std::min(from.contactL, to.contactL) : std::min(from.contactR, to.contactR)) < 0.5f) continue;
+				const float* a = side == 0 ? from.lFootLocal : from.rFootLocal;
+				const float* b = side == 0 ? to.lFootLocal : to.rFootLocal;
+				const float dx = b[0] - a[0], dy = b[1] - a[1];
+				const float t = std::clamp(((footX - a[0]) * dx + (footY - a[1]) * dy) / std::max(dx * dx + dy * dy, 1e-6f), 0.0f, 1.0f);
+				const float ex = a[0] + dx * t - footX, ey = a[1] + dy * t - footY;
+				if (const float dist2 = ex * ex + ey * ey; dist2 < bestDist2) {
+					bestDist2 = dist2;
+					bestSec = (static_cast<float>(first) + t) / clip.fps;
+				}
+			}
+			return bestSec;
+		}
+
 		[[nodiscard]] bool CommitGroundedMatch(
 			ClipSelectionState&                self,
 			const ClipSelectionInput&          pass,
@@ -447,7 +495,9 @@ namespace OSF::Locomotion::Animation
 			const auto* selected = match.Resolve(db);
 			if (!selected) return false;
 			const auto& nextClip = *selected;
-			const float startSec = static_cast<float>(match.localFrame) / std::max(nextClip.fps, 1.0f);
+			const float startSec = (pass.airStep.justFinishedLanding && !pass.combatMode)
+				? StandingFootEntrySec(self, pass, db, nextClip, match.localFrame)
+				: static_cast<float>(match.localFrame) / std::max(nextClip.fps, 1.0f);
 			if (nextClip.isStandTurn) {
 				self.standTurnStartHeading = pass.headingRad;
 				self.standTurnStartVisualHeading = pass.preVisualHeading;

@@ -383,6 +383,7 @@ namespace OSF::Locomotion::Animation
 			m_fallLoopGroundConfirmSec = 0.0f;
 			m_lastFallLoopFastExitSec = -10.0;
 			m_landingGait = 0;
+			m_landingStepSec = 0.0f;
 			m_peakZ = 0.0f;
 			m_minVz = 0.0f;
 			m_reachedApex = false;
@@ -773,6 +774,9 @@ namespace OSF::Locomotion::Animation
 				m_landingIsHeavy = isHeavy;
 				m_lowStepOffLand = !predictivePreLand && lowStepOff && !isHeavy;
 				m_landingGait = gait;
+				m_landingStepSec = (gait == 1u && in.travel.enabled)
+					? ForwardStepSec(db, clip, isHeavy ? cfg.heavyLandMoveHoldSec : cfg.lightLandMoveHoldSec)
+					: 0.0f;
 				m_activeClip = clip;
 
 				if (predictivePreLand) {
@@ -981,6 +985,7 @@ namespace OSF::Locomotion::Animation
 				}
 
 				const bool standLand = (m_landingGait == 0);
+				bool midStep = false;
 				float holdSec = m_lowStepOffLand
 					? cfg.lowStepOffStandHoldSec
 					: (m_landingIsHeavy
@@ -998,10 +1003,14 @@ namespace OSF::Locomotion::Animation
 					// Player released WASD on landing and SmoothMover already braked to near-stop:
 					// hand off cleanly to Stop/Idle instead of striding in place for the full moving hold.
 					holdSec = m_landingIsHeavy ? 0.30f : 0.22f;
+				} else {
+					// A walk landing leaves both feet behind the hips, a pose the walk loop never holds.
+					// Handing over there drags the standing foot, so let the other one step through first.
+					midStep = currentLocalTimeSec < m_landingStepSec && SelectLandGait(in) == m_landingGait;
 				}
 
 				const float rem = currentClipRemainingSec();
-				if (m_landingTimeSec >= holdSec || rem <= 0.12f || in.isSneaking) {
+				if ((m_landingTimeSec >= holdSec && !midStep) || rem <= 0.12f || in.isSneaking) {
 					m_phase = AirbornePhase::kGrounded;
 					m_activeClip = -1;
 					m_lowStepOffLand = false;
@@ -1171,6 +1180,32 @@ namespace OSF::Locomotion::Animation
 			return static_cast<float>(frame) / std::max(c.fps, 1.0f);
 		}
 
+		// Clip time when a foot has first stepped down after holdSec of a forward landing.
+		// One more frame lets the ground lock take hold of it at low frame rates.
+		[[nodiscard]] static float ForwardStepSec(
+			const Matching::MotionDatabase& db,
+			std::int32_t                    clipIndex,
+			float                           holdSec) noexcept
+		{
+			if (clipIndex < 0 || static_cast<std::size_t>(clipIndex) >= db.clips.size()) {
+				return 0.0f;
+			}
+			const auto& c = db.clips[static_cast<std::size_t>(clipIndex)];
+			if (c.jumpDirection != Direction::kForward) {
+				return 0.0f;
+			}
+			const float fps = std::max(c.fps, 1.0f);
+			const auto  held = static_cast<std::uint32_t>(holdSec * fps);
+			for (std::uint32_t f = ComputeEntryFrame(db, clipIndex, 0u) + held + 1u; f < c.frameCount; ++f) {
+				const auto& prev = db.frames[c.startFrameIndex + f - 1u];
+				const auto& cur = db.frames[c.startFrameIndex + f];
+				if ((prev.contactL < 0.5f && cur.contactL >= 0.5f) || (prev.contactR < 0.5f && cur.contactR >= 0.5f)) {
+					return static_cast<float>(f + 1u) / fps;
+				}
+			}
+			return 0.0f;
+		}
+
 		// True pose-matched Lfoot vs Rfoot selection against each candidate's actual entry frame in the
 		// MotionDatabase. GASP names clips by the *contact/takeoff* foot rather than the forward swing foot,
 		// so comparing live actor-local feet directly against `mf.lFootLocal` / `mf.rFootLocal` prevents
@@ -1275,6 +1310,7 @@ namespace OSF::Locomotion::Animation
 		float                   m_fallLoopGroundConfirmSec = 0.0f;
 		double                  m_lastFallLoopFastExitSec = -10.0;
 		std::uint8_t            m_landingGait = 0;
+		float                   m_landingStepSec = 0.0f;  // Earliest clip time a walk landing hands over.
 		float                   m_peakZ = 0.0f;
 		float                   m_minVz = 0.0f;
 		bool                    m_reachedApex = false;
