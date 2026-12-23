@@ -89,8 +89,8 @@ class TestStageFomod(unittest.TestCase):
             dist = _make_fake_dist(root)
             stage = root / "fomod"
             files = sf.stage_fomod(dist, FOMOD_SRC, stage, "1.1.0")
-            # 3 Core + 4*2 Presets + 3 fomod = 14 files
-            self.assertEqual(len(files), 16)
+            # 5 Core + 4*2 Presets + 3 fomod + 11 licenses = 27 files
+            self.assertEqual(len(files), 27)
 
             archive = root / "OSF Locomotion-1.1.0.zip"
             _zip_dir(stage, archive)

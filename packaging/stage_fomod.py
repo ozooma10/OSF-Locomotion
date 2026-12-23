@@ -1,7 +1,7 @@
 """Stage and verify the OSF Locomotion FOMOD release tree and archive.
 
 Generates the four feature-default presets (INI + OSF Settings schema) from the
-canonical release files in `build/release/dist`, copies `Core/` and `fomod/`,
+canonical release files in `build/release/dist`, copies `Core/`, `fomod/` and `licenses/`,
 stamps the project version into `fomod/info.xml`, and verifies all four FOMOD
 install combinations (plus the finished ZIP archive when supplied).
 """
@@ -34,6 +34,16 @@ FOMOD_FILES: Tuple[str, ...] = (
     "fomod/ModuleConfig.xml",
     "fomod/images/header.jpg",
 )
+
+# Notices for everything linked into the DLL. The installer leaves them in the archive.
+REPO_ROOT = Path(__file__).resolve().parents[1]
+LICENSES: Dict[str, Path] = {
+    "licenses/LICENSE.txt": REPO_ROOT / "LICENSE",
+    "licenses/EXCEPTIONS.txt": REPO_ROOT / "EXCEPTIONS",
+    **{f"licenses/{name}.txt": REPO_ROOT / "packaging/licenses" / f"{name}.txt" for name in (
+        "CommonLibSF-EXCEPTIONS", "CommonLibSSE", "CommonLibShared-EXCEPTIONS", "fastgltf", "fmt",
+        "ozz-animation", "simdjson-Apache", "simdjson-MIT", "spdlog")},
+}
 
 
 @dataclass(frozen=True)
@@ -229,7 +239,7 @@ def _dependencies_match(deps_elem: ET.Element, flags: Dict[str, str]) -> bool:
 
 
 def stage_fomod(dist_dir: Path, fomod_src_dir: Path, stage_dir: Path, version: str) -> List[str]:
-    """Stage Core/, Presets/*, and fomod/ into stage_dir and verify the result."""
+    """Stage Core/, Presets/*, fomod/ and licenses/ into stage_dir and verify the result."""
     if stage_dir.exists():
         shutil.rmtree(stage_dir)
     stage_dir.mkdir(parents=True, exist_ok=True)
@@ -260,6 +270,9 @@ def stage_fomod(dist_dir: Path, fomod_src_dir: Path, stage_dir: Path, version: s
         else:
             _copy_required(src, dst)
 
+    for rel, src in LICENSES.items():
+        _copy_required(src, stage_dir / rel)
+
     verify_stage(stage_dir, dist_dir=dist_dir, version=version)
     return sorted(p.relative_to(stage_dir).as_posix() for p in stage_dir.rglob("*") if p.is_file())
 
@@ -272,7 +285,7 @@ def verify_stage(
     zip_path: Optional[Path] = None,
 ) -> None:
     """Validate FOMOD XML, all four install presets, allowlist, and optional ZIP archive."""
-    expected_stage_files: Set[str] = set(FOMOD_FILES)
+    expected_stage_files: Set[str] = {*FOMOD_FILES, *LICENSES}
     expected_stage_files.update(f"Core/{rel}" for rel in CORE_FILES)
     for preset in PRESETS:
         expected_stage_files.update(f"{preset.folder}/{rel}" for rel in PRESET_FILES)
