@@ -11,8 +11,9 @@
 
 namespace OSF::Locomotion::Animation
 {
-	// Gives our standing idle the torso and arms Starfield is animating on the live rig. The legs and hips stay
-	// ours, because vanilla stands with its feet elsewhere. So does the gaze, in case vanilla turns the head too.
+	// Gives our standing idle, and the clips that settle into it, the torso and arms Starfield is animating on the
+	// live rig. The legs and hips stay ours, because vanilla stands with its feet elsewhere, and the torso faces the
+	// way they do. The gaze stays ours too, in case vanilla turns the head.
 	class VanillaIdle
 	{
 	public:
@@ -23,10 +24,18 @@ namespace OSF::Locomotion::Animation
 		void Update(bool wanted, bool entering, float deltaTime) noexcept;
 		[[nodiscard]] bool Active() const noexcept { return m_amount > 0.0f; }
 
-		void Apply(std::vector<Math::PoseJoint>& ioIdle, const std::vector<Math::PoseJoint>& vanilla) const noexcept;
+		// How far a clip has settled. The torso straightens around the moment the body comes to rest, because our
+		// stops follow through with the chest far forward and take another second or two to stand up.
+		[[nodiscard]] static float Settled(float clipSec, float restSec) noexcept
+		{
+			return Math::Smoothstep(-0.35f, 0.25f, clipSec - restSec);
+		}
 
-		// Follows how much of the blended pose the idle makes up, without jumping when a clip is cut short.
-		void Follow(float idleWeight, bool entering, float deltaTime) noexcept;
+		void Apply(std::vector<Math::PoseJoint>& ioPose, const std::vector<Math::PoseJoint>& vanilla,
+			float settled = 1.0f) const noexcept;
+
+		// Follows how much of the blended pose is Starfield's, without jumping when a clip is cut short.
+		void Follow(float settledWeight, bool entering, float deltaTime) noexcept;
 		[[nodiscard]] float Weight() const noexcept { return m_weight; }
 
 	private:

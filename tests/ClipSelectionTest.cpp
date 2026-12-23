@@ -688,6 +688,17 @@ namespace
 			return DegBetween(qa, qb);
 		}
 
+		// Tilt of the chest from upright in degrees, whichever way it goes.
+		[[nodiscard]] float Lean(const Pose& pose) const
+		{
+			float chest[4];
+			std::ranges::copy(pose[Find("com")].rot, chest);
+			for (const char* bone : { "c_spine", "c_spine1", "c_spine2", "c_chest" }) Math::QuatMul(chest, pose[Find(bone)].rot, chest);
+			const auto& neck = pose[Find("c_neck")].pos;
+			const auto up = RigMath::QuatRotate(chest, { neck[0], neck[1], neck[2] });
+			return std::acos(std::clamp(up.z / RigMath::Length(up), -1.0f, 1.0f)) * Math::kRadToDeg;
+		}
+
 		[[nodiscard]] float Arms(const Pose& a, const Pose& b) const
 		{
 			float worst = 0.0f;
@@ -709,16 +720,16 @@ namespace
 		std::vector<std::string> m_names;
 	};
 
-	// Standing still hands the torso and arms to Starfield's idle. The legs, the gaze and the clips stay ours.
+	// Coming to rest hands the torso and arms to Starfield's idle. The legs, the gaze and the clips stay ours.
 	void TestVanillaIdle(const Banks& banks)
 	{
 		const PoseProbe probe(banks.holstered.clips);
-		// An upright stance on other feet with the arms elsewhere and the head turned to track something.
-		const auto vanilla = [&] {
+		// An upright stance, side on, with the feet and arms elsewhere and the head turned to track something.
+		const auto stance = [&](float facing) {
 			Player player(banks, FeelPreset::kNatural, false);
 			for (int i = 0; i < 90; ++i) (void)player.Step({});
 			auto pose = player.state.displayedPose;
-			probe.Turn(pose, "com", { 0.0f, 0.0f, 1.0f }, 8.0f);
+			probe.Turn(pose, "com", { 0.0f, 0.0f, 1.0f }, facing);
 			probe.Turn(pose, "l_thigh", { 1.0f, 0.0f, 0.0f }, 15.0f);
 			probe.Turn(pose, "c_spine1", { 1.0f, 0.0f, 0.0f }, 9.0f);
 			probe.Turn(pose, "c_neck", { 0.0f, 0.0f, 1.0f }, 20.0f);
@@ -726,11 +737,23 @@ namespace
 			for (const char* bone : { "l_clavicle", "r_clavicle", "l_forearm", "r_wrist" }) probe.Turn(pose, bone, { 0.0f, 1.0f, 0.0f }, 9.0f);
 			for (const char* bone : { "l_biceps", "r_biceps" }) probe.Turn(pose, bone, { 1.0f, 0.0f, 0.0f }, 12.0f);
 			return pose;
-		}();
+		};
+		const auto vanilla = stance(-25.0f);
+		const float upright = probe.Lean(vanilla);
+		// Its chest, turned to face the way our hips do.
+		const auto chestOff = [&](const Pose& pose) {
+			const auto hips = [&](const Pose& of, float out[4]) { Math::QuatMul(of[probe.Find("com")].rot, of[probe.Find("c_hips")].rot, out); };
+			float ours[4], theirs[4];
+			hips(pose, ours);
+			hips(vanilla, theirs);
+			auto faced = vanilla;
+			probe.Turn(faced, "com", { 0.0f, 0.0f, 1.0f }, SignedTwistZRad(ours, theirs) * Math::kRadToDeg);
+			return probe.Aim(pose, faced, false);
+		};
 		const auto standsLikeVanilla = [&](const Player& player, const Player& own, const std::string& label) {
 			const auto& pose = player.state.displayedPose;
 			const float arms = probe.Arms(pose, vanilla);
-			const float chest = probe.Aim(pose, vanilla, false);
+			const float chest = chestOff(pose);
 			const float gaze = probe.Aim(pose, own.state.displayedPose, true);
 			const float legs = probe.Difference(pose, own.state.displayedPose, false);
 			if (arms > 0.1f || chest > 0.1f || gaze > 0.2f || legs > 0.01f || player.sampled.vanillaIdle != 1.0f) {
@@ -749,8 +772,11 @@ namespace
 				player->vanillaPose = vanilla;
 				if (strafe) player->HolsterStrafe();
 			}
-			// How far each joint is from our own idle: now, at most, and its largest change in one frame.
-			std::vector<float> gap(vanilla.size()), widest(vanilla.size()), step(vanilla.size());
+			// How far each joint gets from our own pose, and how much faster than ours it ever turns in one frame.
+			std::vector<float> widest(vanilla.size()), extra(vanilla.size());
+			Pose lastOwn, last;
+			int rest = 0;                      // When the body stopped,
+			int ownLean = 0, blendedLean = 0;  // and the last frame each leaned more than 4 degrees off Starfield's stance.
 			// Stand, move, stop and stand for under 3 s, before our own idle would play a gesture. Then move off again.
 			for (int i = 0; i < 432; ++i) {
 				const float t = static_cast<float>(i) * kDt;
@@ -762,24 +788,55 @@ namespace
 				}
 				const auto& pose = blended.state.displayedPose;
 				if (probe.Difference(pose, own.state.displayedPose, false) > 0.01f) return Fail(label + " moved the legs on frame " + std::to_string(i));
+				const auto& ownPose = own.state.displayedPose;
 				for (std::size_t joint = 0; joint < pose.size(); ++joint) {
-					const float now = PoseProbe::DegBetween(pose[joint].rot, own.state.displayedPose[joint].rot);
-					if (i > 0) step[joint] = std::max(step[joint], std::abs(now - gap[joint]));
-					widest[joint] = std::max(widest[joint], now);
-					gap[joint] = now;
+					widest[joint] = std::max(widest[joint], PoseProbe::DegBetween(pose[joint].rot, ownPose[joint].rot));
+					if (i > 0) {
+						extra[joint] = std::max(extra[joint], PoseProbe::DegBetween(pose[joint].rot, last[joint].rot) -
+							PoseProbe::DegBetween(ownPose[joint].rot, lastOwn[joint].rot));
+					}
 				}
+				lastOwn = ownPose;
+				last = pose;
 				if ((i == 150 || i == 431) &&
 				    (blended.sampled.vanillaIdle != 0.0f || probe.Difference(pose, own.state.displayedPose, true) > 0.01f)) {
 					Fail(label + ": moving still shows it on frame " + std::to_string(i));
 				}
 				if (i == 34 || i == 370) standsLikeVanilla(blended, own, label);
+				if (i > 156 && i < 370) {
+					if (blended.sampled.effectiveRootSpeed > 0.05f) rest = i;
+					if (std::abs(probe.Lean(own.state.displayedPose) - upright) > 4.0f) ownLean = i;
+					if (std::abs(probe.Lean(pose) - upright) > 4.0f) blendedLean = i;
+				}
 			}
 			float largest = 0.0f;
-			for (std::size_t joint = 0; joint < gap.size(); ++joint) {
-				if (widest[joint] > 2.0f) largest = std::max(largest, step[joint] / widest[joint]);
+			for (std::size_t joint = 0; joint < widest.size(); ++joint) {
+				if (widest[joint] > 2.0f) largest = std::max(largest, extra[joint] / widest[joint]);
 			}
-			std::printf("  %s: a joint covers at most %.0f%% of the way in one frame\n", label.c_str(), 100.0f * largest);
+			std::printf("  %s: upright %.2f s after coming to rest (our own idle: %.2f s), adding at most %.0f%% of the way in one frame\n",
+				label.c_str(), static_cast<float>(blendedLean - rest) * kDt, static_cast<float>(ownLean - rest) * kDt, 100.0f * largest);
+			if (rest == 0 || blendedLean - rest > 18) Fail(label + " stays hunched");
 			if (largest > 0.3f) Fail(label + " pops");
+		}
+
+		// Every clip that leads into the standing idle knows when it gets there, and no other clip does.
+		for (const auto* source : { &banks.holstered, &banks.combat }) {
+			ResolvedBank bank;
+			Matching::MotionDatabase db = source->db;
+			ClipLibrary clips = source->clips;
+			bank.BindBase(source == &banks.holstered ? BankKind::Holstered : BankKind::Combat, std::move(db), std::move(clips));
+			int settling = 0;
+			for (std::size_t i = 0; i < bank.Database().clips.size(); ++i) {
+				const auto& clip = bank.Database().clips[i];
+				const float rest = bank.RestSec(static_cast<std::int32_t>(i));
+				const bool ends = !clip.isCrouch && (clip.isStop || clip.isStanceTransition || clip.name.contains("_Land_Stand_"));
+				const bool stands = !clip.isCrouch && (clip.isStandTurn || clip.isMicroStep || (clip.gait == Matching::ClipGait::kIdle && clip.isLoop));
+				const bool right = ends ? rest > 0.0f && VanillaIdle::Settled(clip.DurationSec(), rest) == 1.0f && VanillaIdle::Settled(0.0f, rest) < 0.5f
+					: stands ? VanillaIdle::Settled(0.0f, rest) == 1.0f : VanillaIdle::Settled(clip.DurationSec(), rest) == 0.0f;
+				if (!right) Fail(clip.name + " settles at " + std::to_string(rest) + " of " + std::to_string(clip.DurationSec()) + " s");
+				settling += ends;
+			}
+			if (settling == 0) Fail("no clip settles into the standing idle");
 		}
 
 		// Changing the setting while standing eases across.

@@ -43,14 +43,6 @@ namespace OSF::Locomotion::Animation
 			SwitchReason reason = SwitchReason::kNone;  // Why this frame must switch, if it must.
 		};
 
-		// Packs that replace the standing idle keep their own.
-		[[nodiscard]] bool StandsLikeVanilla(const ResolvedBank& bank, std::int32_t clipIndex) noexcept
-		{
-			const auto* clip = bank.Database().FindPlayableClip(clipIndex);
-			return clip && clip->gait == Matching::ClipGait::kIdle && clip->isLoop && !clip->isCrouch &&
-				bank.IsBuiltIn(static_cast<std::size_t>(clipIndex));
-		}
-
 		void Raise(SwitchReason& reason, bool applies, SwitchReason candidate) noexcept
 		{
 			if (applies) reason = std::max(reason, candidate);
@@ -713,9 +705,9 @@ namespace OSF::Locomotion::Animation
 			if (!combatMode && !pass.lowerBodyOnly && !sig.entering && outSwitched == SwitchReason::kNone) {
 				std::int32_t breakClip = -1;
 				const bool curCrouchIdle = sig.curClipPtr && sig.curClipPtr->isCrouch;
-				// The gestures start and end in our own stance.
+				// The standing gestures start and end in our own stance.
 				const bool gestures = sig.curIsIdleLoop &&
-					!(pass.vanillaIdle && StandsLikeVanilla(bank.Motion(), self.currentClip));
+					(curCrouchIdle || !pass.vanillaIdle || !bank.Motion().HasBuiltInIdle());
 				if (self.idleBreak.Tick(gestures, sig.hasMoveIntent || pass.wallBlocked, query.actualSpeedXY, pass.deltaTime, breakClip, {}, curCrouchIdle)) {
 					const auto* nextClip = db.FindPlayableClip(breakClip);
 					if (!nextClip) return false;
@@ -753,12 +745,15 @@ namespace OSF::Locomotion::Animation
 				if (!SampleClipIntoSoa(self, clips, slotIdx, slot.poseIndex, slot.localTimeSec, interrupted, self.slotSoa[slotIdx])) {
 					return false;
 				}
-				if (self.vanillaIdle.Active() && pass.vanillaPose &&
-				    StandsLikeVanilla(self.ActiveBank().Motion(), slot.poseIndex)) {
-					UnpackSoaToAoS(self.slotSoa[slotIdx], clips.NumJoints(), self.targetPose);
-					self.vanillaIdle.Apply(self.targetPose, *pass.vanillaPose);
-					PackRotationsToSoa(self.targetPose, self.slotSoa[slotIdx]);
-					out.vanillaIdle += outSlots.useBlendProfile ? slot.upperWeight : slot.weight;
+				if (self.vanillaIdle.Active() && pass.vanillaPose) {
+					const float settled = VanillaIdle::Settled(
+						slot.localTimeSec, self.ActiveBank().Motion().RestSec(slot.poseIndex));
+					if (settled > 0.0f) {
+						UnpackSoaToAoS(self.slotSoa[slotIdx], clips.NumJoints(), self.targetPose);
+						self.vanillaIdle.Apply(self.targetPose, *pass.vanillaPose, settled);
+						PackRotationsToSoa(self.targetPose, self.slotSoa[slotIdx]);
+						out.vanillaIdle += settled * (outSlots.useBlendProfile ? slot.upperWeight : slot.weight);
+					}
 				}
 				outSlots.blendLayers[outSlots.sampledCount].transform = ozz::make_span(self.slotSoa[slotIdx]);
 				if (outSlots.useBlendProfile) {

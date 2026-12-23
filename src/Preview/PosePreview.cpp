@@ -253,7 +253,7 @@ namespace OSF::Locomotion::Preview
 
 		// Packs that replace the standing idle keep their own.
 		const bool vanillaIdle = feel.standingIdle == Config::StandingIdle::kVanilla && character.vanillaPose &&
-			m_set.bank->IsBuiltIn(static_cast<std::size_t>(m_loops[kIdle].clip - m_set.bank->Database().clips.data()));
+			m_set.bank->HasBuiltInIdle();
 		m_vanillaIdle.Update(vanillaIdle, false, dt);
 
 		float total = 0.0f;

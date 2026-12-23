@@ -84,7 +84,7 @@ To replay a grounded turn offline with the installed holstered clips, run `osf-l
 | Fastest sprint, tightest turn, maximum bank and abrupt reversal | Foot crossing, hip snap, speed spike or repeated pivot selection |
 | Slowest walk, longest stop, tiny stick input and camera orbit | Idle chatter, doubled step, unstable gaze or forced rotation |
 | Maximum arm spread and suit clearance at a wall, then draw and aim | Shoulder pop, torso clipping or residual arm pose |
-| **Standing idle** on Vanilla: walk, jog and sprint stops into a long idle, then start again, in clothing and a spacesuit. Orbit the camera while standing | Arms or chest settling twice after the stop, a pop on either hand-over, hands in the hips or suit, or the head turning too far |
+| **Standing idle** on Vanilla: walk, jog and sprint stops into a long idle, landings on the spot and rising from a crouch, then start again, in clothing and a spacesuit. Orbit the camera while standing | Leaning on after the body has stopped, arms or chest settling twice, a twisted waist, a pop on either hand-over, hands in the hips or suit, or the head turning too far |
 | Heaviest body of each sex, idle, walk, run and sprint in clothing and a spacesuit | Hands or forearms sinking into the belly or hips, or arms held unnaturally wide |
 | Maximum slope, lean and pelvis response on stairs and landing | Knee overextension, penetration, oscillation or duplicate touchdown |
 | Rapid changes during a plant, weapon swap, jump, pause or scene takeover | Mixed settings revisions, stale pose, lost input or doubled audio |
