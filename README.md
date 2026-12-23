@@ -21,14 +21,14 @@ Safe to Install/Update/Uninstall mid-save
 
 Requires [SFSE](https://www.nexusmods.com/starfield/mods/106) and [Address Library for SFSE Plugins](https://www.nexusmods.com/starfield/mods/3256).
 
-1. Install the ZIP with a mod manager and choose whether **Motion matching** and **360 movement** start enabled in the FOMOD installer (both are enabled by default; all animation packs are installed so you can change either toggle later without reinstalling). For manual installation, copy `Core/SFSE` and one preset's `SFSE` folder from `Presets/` into `Starfield/Data`.
+1. Install the ZIP with a mod manager or copy its `SFSE` folder into `Starfield/Data`.
 2. Launch through SFSE
 
 [OSF Settings](https://www.nexusmods.com/starfield/mods/18326) adds an optional in-game settings menu.
 
 ## Compatibility
 
-- **Stride and other 360 movement mods** - If another mod controls facing, disable **360 movement** in the FOMOD installer or turn it off later (`DirectionalMovement = false`). Locomotion leaves it enabled until you change it.
+- **Stride and other 360 movement mods** - If another mod controls facing, turn off **360 movement** (`DirectionalMovement = false`). Locomotion leaves it enabled until you change it.
 - **SFHeels** - Use its SFSE version. Its lift and foot adjustments are applied on top of Locomotion's movement. The Creations version raises the vanilla animations, which Locomotion replaces, so heels sink into the ground.
 - **OSF Animation** - Locomotion yields when a scene takes control of your character and resumes when the scene ends.
 

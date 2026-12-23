@@ -13,7 +13,6 @@ python -m unittest discover -s tools/workbench/feel -v
 python -m unittest discover -s tools -p "test_*.py" -v
 python -m unittest discover -s tools/profiling -v
 python -m unittest discover -s tools/retarget_gasp -p "test_*.py" -v
-python -m unittest discover -s packaging -v
 ```
 
 The C++ tests exercise movement, poses, matching, integration and pack loading. Run `--body-stops` from the repository root for the [full weight transfer sweep](archive/SETTINGS_BASELINE.md#phase-3-body-controls). It applies the normal stop limits at every slider step, with and without a spacesuit. The Python suites test movement analysis, profiling reports and asset generation. The retargeting suite skips its integration cases when the sample or skeleton is missing.
