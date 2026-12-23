@@ -107,17 +107,6 @@ namespace OSF::Locomotion::Config
 		bool operator==(const BodyPercentages&) const = default;
 	};
 
-	// Degrees added to the pose of every clip.
-	struct BodyPosition
-	{
-		float shoulderHeight = 0.0f;
-		float shoulderForward = 0.0f;
-		float chestTilt = 0.0f;  // forward
-		float headTilt = 0.0f;   // down
-
-		bool operator==(const BodyPosition&) const = default;
-	};
-
 	template <class Group>
 	struct NumericSetting
 	{
@@ -153,14 +142,6 @@ namespace OSF::Locomotion::Config
 		{ "locomotion.cameraLookPct", "cameralookpct", &BodyPercentages::cameraLook, 0, 100 },
 	};
 
-	// The clips carry the shoulders about 10 degrees lower than Starfield's idle, so there is more room upward.
-	inline constexpr NumericSetting<BodyPosition> kPositionSettings[]{
-		{ "locomotion.shoulderHeightDeg", "shoulderheightdeg", &BodyPosition::shoulderHeight, -8, 12 },
-		{ "locomotion.shoulderForwardDeg", "shoulderforwarddeg", &BodyPosition::shoulderForward, -10, 10 },
-		{ "locomotion.chestTiltDeg", "chesttiltdeg", &BodyPosition::chestTilt, -10, 10 },
-		{ "locomotion.headTiltDeg", "headtiltdeg", &BodyPosition::headTilt, -10, 10 },
-	};
-
 	struct IniIssues
 	{
 		bool general = false;
@@ -181,7 +162,6 @@ namespace OSF::Locomotion::Config
 		std::optional<bool>                combatLocomotion;
 		std::optional<double>              armCarriageDeg;
 		std::optional<BodyPercentages>     body;
-		std::optional<BodyPosition>        position;
 		std::optional<bool>                jumpAnimations;
 		std::optional<bool>                wallBracing;
 		std::optional<StandingIdle>        standingIdle;
@@ -206,8 +186,7 @@ namespace OSF::Locomotion::Config
 				(!firstPersonMode || *firstPersonMode <= FirstPersonMode::kAdaptive) &&
 				(!standingIdle || *standingIdle <= StandingIdle::kOsf) &&
 				(!armCarriageDeg || ValidArm(*armCarriageDeg)) &&
-				valid(kBodySettings, body) && valid(kPositionSettings, position) &&
-				valid(kMovementSettings, movement) && valid(kSpeedSettings, customSpeeds);
+				valid(kBodySettings, body) && valid(kMovementSettings, movement) && valid(kSpeedSettings, customSpeeds);
 		}
 	};
 

@@ -69,7 +69,6 @@ namespace OSF::Locomotion::Config
 		Animation::GroundedBodyDynamicsController::Config bodyDynamics{};
 		float                                            pelvisDynamicsScale = 1.0f;
 		float                                            suitClearanceScale = 1.0f;
-		BodyPosition                                     position{};
 
 		float                                            blendScale = 1.00f;
 		float                                            turn180SpeedScale = 1.00f;
@@ -187,7 +186,6 @@ namespace OSF::Locomotion::Config
 		TuningOverrides      tuning;
 		std::optional<float> liveArm;
 		BodyPercentages      body;
-		BodyPosition         position;
 		MovementPercentages  movement;
 
 		bool operator==(const Preferences&) const = default;
@@ -346,7 +344,6 @@ namespace OSF::Locomotion::Config
 			if (update.combatLocomotion) options.enableCombatLocomotion = *update.combatLocomotion;
 			if (update.armCarriageDeg) prefs.liveArm = static_cast<float>(*update.armCarriageDeg);
 			if (update.body) prefs.body = *update.body;
-			if (update.position) prefs.position = *update.position;
 			if (update.jumpAnimations) options.jumpAnimations = *update.jumpAnimations;
 			if (update.wallBracing) options.wallBracing = *update.wallBracing;
 			if (update.standingIdle) options.standingIdle = *update.standingIdle;

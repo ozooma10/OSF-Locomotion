@@ -270,14 +270,14 @@ namespace OSF::Locomotion::Animation
 			const auto& feelCfg = pass.feelCfg;
 			const auto& airStep = pass.airStep;
 			const bool yieldHeadNeck = (ctx.externalLeaseMask & kOSFLease_YieldHeadNeck) != 0u;
-			const bool leaseYieldUpper = (ctx.externalLeaseMask & kOSFLease_YieldUpperBody) != 0u;
-			const bool externalUpperYield = leaseYieldUpper ||
-			                                self.curInteractYield.animObjHeld ||
-			                                self.curInteractYield.powerCastHeld;
 
 			outGbd = {};
 			{
 				OSF_PERF_SCOPE(Telemetry::PerfStage::kDriverGroundedBodyDyn);
+				const bool leaseYieldUpper = (ctx.externalLeaseMask & kOSFLease_YieldUpperBody) != 0u;
+				const bool externalUpperYield = leaseYieldUpper ||
+				                                self.curInteractYield.animObjHeld ||
+				                                self.curInteractYield.powerCastHeld;
 
 				GroundedBodyDynamicsInput gbdIn{};
 				gbdIn.dt = pass.deltaTime;
@@ -323,14 +323,9 @@ namespace OSF::Locomotion::Animation
 
 			if (!pass.lowerBodyOnly) {
 				OSF_PERF_SCOPE(Telemetry::PerfStage::kDriverArmClearance);
-				// Both correct the posture of our clips, so they leave Starfield's idle alone.
-				const float ownPosture = 1.0f - vanillaIdle;
-				// First, so that the arms keep clear of the body where it ends up.
-				if (!externalUpperYield) {
-					self.bodyPosition.UpdateAndApply(self.displayedPose, feelCfg.position, pass.deltaTime, yieldHeadNeck, ownPosture);
-				}
 				auto armCfg = pass.isFemalePlayer ? ArmClearanceController::Config::Female() : ArmClearanceController::Config{};
-				armCfg.strength = ownPosture;
+				// Arm clearance is fitted to our clips, so it leaves Starfield's idle alone.
+				armCfg.strength = 1.0f - vanillaIdle;
 				armCfg.userAbductDeg = feelCfg.armCarriageDeg;
 				armCfg.suitClearanceScale = feelCfg.suitClearanceScale;
 				armCfg.bodyBulk = pass.bodyBulk;

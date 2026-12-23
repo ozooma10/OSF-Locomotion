@@ -303,7 +303,6 @@ namespace OSF::Locomotion::Config
 			movement.turnResponse / 100, movement.sprintTurn / 100
 		};
 
-		profile.position = position;
 		profile.suitClearanceScale = body.suitClearance / 100.0f;
 		profile.leanAndLook.turnLeanScale *= body.turnLean / 100.0f;
 		profile.leanAndLook.accelLeanScale *= body.accelLean / 100.0f;

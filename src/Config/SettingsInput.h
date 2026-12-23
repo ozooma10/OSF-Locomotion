@@ -88,7 +88,6 @@ namespace OSF::Locomotion::Config
 			result = values;
 		};
 		group(kBodySettings, update.body);
-		group(kPositionSettings, update.position);
 		group(kMovementSettings, update.movement);
 		group(kSpeedSettings, update.customSpeeds, update.speedProfile == SpeedProfile::kCustom);
 		if (update.speedProfile == SpeedProfile::kCustom && !update.customSpeeds) update.speedProfile.reset();

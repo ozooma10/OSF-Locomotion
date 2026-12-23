@@ -1921,6 +1921,17 @@ namespace
 			const float deg = measureRightAbductDeg(p);
 			Check(deg > 4.0f && deg < 5.5f, "ArmCarriage -5 deg tucks hanging arms closer cleanly");
 		}
+		// Starfield's own standing idle keeps its arms, and the adjustment fades in as it goes.
+		for (const bool suit : { false, true }) {
+			const auto adjusted = [&](float strength) {
+				auto p = makePose(32.0f);
+				ArmClearanceController ctrl;
+				ctrl.UpdateAndApply(p, chain, suit, 1.0f / 60.0f, { .strength = strength, .userAbductDeg = -5.0f, .bodyBulk = 1.0f });
+				return measureRightAbductDeg(p);
+			};
+			Check(Near(adjusted(0.0f), 32.0f, 0.01f), "Starfield's idle keeps its own arm spread");
+			Check(adjusted(1.0f) < 27.0f && Near(adjusted(0.5f), 0.5f * (32.0f + adjusted(1.0f)), 0.5f), "Arm clearance fades in proportion");
+		}
 		// 4. Anti-clipping floors: civilian clamps >= 3.5 deg, spacesuit clamps >= 13.5 deg (clears hip pouches).
 		{
 			auto pCloth = makePose(5.0f);

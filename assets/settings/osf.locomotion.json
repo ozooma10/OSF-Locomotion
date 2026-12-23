@@ -275,46 +275,6 @@
         "step": 5
       },
       {
-        "key": "locomotion.shoulderHeightDeg",
-        "type": "float",
-        "label": "Shoulder height (deg)",
-        "hint": "Lower (negative) or raise (positive) your shoulders.",
-        "default": 0.0,
-        "min": -8.0,
-        "max": 12.0,
-        "step": 1.0
-      },
-      {
-        "key": "locomotion.shoulderForwardDeg",
-        "type": "float",
-        "label": "Shoulder position (deg)",
-        "hint": "Pull your shoulders back (negative) or forward (positive).",
-        "default": 0.0,
-        "min": -10.0,
-        "max": 10.0,
-        "step": 1.0
-      },
-      {
-        "key": "locomotion.chestTiltDeg",
-        "type": "float",
-        "label": "Chest tilt (deg)",
-        "hint": "Tilt your upper body back (negative) or forward (positive). Your gaze stays level.",
-        "default": 0.0,
-        "min": -10.0,
-        "max": 10.0,
-        "step": 1.0
-      },
-      {
-        "key": "locomotion.headTiltDeg",
-        "type": "float",
-        "label": "Head tilt (deg)",
-        "hint": "Tilt your head up (negative) or down (positive).",
-        "default": 0.0,
-        "min": -10.0,
-        "max": 10.0,
-        "step": 1.0
-      },
-      {
         "key": "locomotion.turnLeanPct",
         "type": "float",
         "label": "Turn lean (%)",

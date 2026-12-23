@@ -115,17 +115,13 @@ Lower **Arm spread** to bring the arms closer to the body. Setting a slider to 0
 | --- | --- | --- | --- |
 | Arm spread | `ArmCarriageDeg` | −6° to +6° | Arm angle in clothing and suits |
 | Spacesuit arm clearance | `SuitClearancePct` | 75–125% | Extra arm room with a visible suit |
-| Shoulder height | `ShoulderHeightDeg` | −8° to +12° | Lower or higher shoulders |
-| Shoulder position | `ShoulderForwardDeg` | −10° to +10° | Shoulders pulled back or forward |
-| Chest tilt | `ChestTiltDeg` | −10° to +10° | Upper body tilted back or forward, with a level gaze |
-| Head tilt | `HeadTiltDeg` | −10° to +10° | Head tilted up or down |
 | Turn lean | `TurnLeanPct` | 0–125% | Sideways lean into turns |
 | Start and stop lean | `AccelLeanPct` | 0–125% | Forward and backward lean when changing speed |
 | Weight transfer | `WeightTransferPct` | 0–105% | Hip dip on steps, stops and landings |
 | Slope posture | `SlopePosturePct` | 0–125% | Upper-body balance on hills and stairs |
 | Head tracking | `CameraLookPct` | 0–100% | Camera-driven head and chest turns. Looking into turns and following other mods’ targets still work. |
 
-The shoulder, chest and head sliders start at 0°, which keeps the animations' own posture. They apply to every third-person movement animation. While **Standing idle** shows Starfield's stance, these four, **Arm spread** and **Spacesuit arm clearance** fade out, so adjust them while moving. Starfield still poses the upper body while you raise a weapon. The standard animations hold the shoulders lower than Starfield does. For a height close to Starfield's idle, try **Shoulder height** at +9°, or +12° with the female animations.
+While **Standing idle** shows Starfield's stance, **Arm spread** and **Spacesuit arm clearance** fade out, so adjust them while moving.
 
 At 100%, both lean sliders use the selected style's default. Snappy applies 15% less lean and Weighted applies 10% more than Natural.
 
