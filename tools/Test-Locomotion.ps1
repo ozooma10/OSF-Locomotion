@@ -29,6 +29,7 @@
 [CmdletBinding()]
 param(
     [switch]$Interactive,
+    [switch]$Handoffs,
     [ValidateSet('Vanilla','Natural','Snappy','Weighted')]
     [string]$MeasureFeel,
     [ValidateSet('Lateral','Recovery','Gym','Parkour','Neon','Settings','MenuResume')]
@@ -68,6 +69,10 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+if ($Handoffs -and (!$SkipBuild -or $Packed -or $Workbench -or $Stress -or $SprintCurves -or $Combat -or $Walk -or
+    $Wall -or $AttachDevSession -or $KeepGame -or $WithAnimation -or $MeasureFeel -or $Powers)) {
+    throw 'Use -Handoffs with -Interactive -SkipBuild alone for the deployed DLL and private step probe.'
+}
 if ($Powers -and (!$Packed -or $Workbench -or $Stress -or $Combat -or $Wall -or $SprintCurves -or $WithAnimation -or $MeasureFeel -or $FeelArchive)) {
     throw 'Use -Powers with the standalone packed release.'
 }
@@ -258,6 +263,13 @@ if ($MeasureFeel) {
         }
         if (!$vanilla) { $SpeedProfile = 'FastSprint' }
     }
+}
+if ($Handoffs) {
+    $scenarioName = 'LocomotionHandoffs'
+    $probe = Join-Path $ProjectRoot 'build/step-probe/ZLocomotionStepProbe.dll'
+    if (!(Test-Path -LiteralPath $probe -PathType Leaf)) { throw '[blocked] Build ZLocomotionStepProbe first.' }
+    Add-Type -Path (Join-Path $PSScriptRoot 'workbench\MovementInput.cs')
+    . (Join-Path $PSScriptRoot 'workbench\Handoffs.ps1')
 }
 if ($Powers) {
     $scenarioName = "LocomotionPowers$Powers"
@@ -525,7 +537,10 @@ try {
     if ($ReviewRoute -eq 'MenuResume') {
         Install-MenuResumeFixture $settingsStage $PayloadSource
     }
-    if ($Powers) {
+    if ($Handoffs) {
+        $script:Run.deployedSha256 = (Get-FileHash -LiteralPath (Join-Path $PayloadSource 'SFSE\Plugins\OSF Locomotion.dll')).Hash
+    }
+    if ($Powers -or $Handoffs) {
         Copy-Item -LiteralPath $probe -Destination $harnessPluginDir
         $script:Run.probeSha256 = (Get-FileHash -LiteralPath $probe).Hash
         if ($Powers -eq 'Impacts') {
@@ -624,7 +639,7 @@ try {
     if ($WithAnimation -and !$BundledFixtures) { $enabledMods += 'OSF Animation' }
     $sourceLines = @(Get-Content -LiteralPath (Join-Path $sourceProfileDir 'modlist.txt'))
     $standalone = $Packed -and -not $WithAnimation
-    $isolated = $standalone -or $BundledFixtures
+    $isolated = $standalone -or $BundledFixtures -or $Handoffs
     if ($isolated) {
         # MO2 folder names vary by archive version. Keep the enabled runtime provider.
         $libraries = @(foreach ($line in $sourceLines) {
@@ -765,6 +780,10 @@ try {
             if ($TraceOnly) { $message += ' No images requested.' }
             else { $message += ' Visual review pending.' }
         }
+    } elseif ($Handoffs) {
+        Invoke-HandoffCourse
+        $outcome = 'passed'
+        $message = 'Deployed movement handoffs passed. See handoffs.json.'
     } elseif ($Powers) {
         Invoke-PowerCourse
         $outcome = 'passed'

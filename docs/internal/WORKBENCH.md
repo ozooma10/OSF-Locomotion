@@ -178,6 +178,23 @@ The default run (`-Interactive` alone) uses the development mod to record seven 
 - Use `-BundledFixtures` only in a disposable integration run. Under `build/integration`, mirror the relative paths of the sibling builds below. Put the required MO2 files under `build/integration/mods/<mod name>/`. The temporary profile enables the selected Address Library and the test mods. It copies the bundled dependencies into the temporary harness.
 - For `-WithAnimation`, include the compose probe, the Animation and Settings DLLs and the compiled Animation scripts. For `-MultiActor`, add the smoke script and Locomotion’s pair probe and source. For `-ReviewRoute Gym` include `OSF Parkour/assets/dev/OSFParkourGym.esm`. For `Parkour` also supply its DLL, INI and `SFSE/Plugins/OSF/Parkour` assets. Local runs without `-BundledFixtures` use the installed mods and sibling builds.
 
+### First-person handoffs and vertical drives
+
+Use this route with permission for desktop input, the deployed development DLL, Adaptive first-person movement and the validated save in cell 2876329. It stages the deployed mod unchanged and adds a test-only provider to the disposable profile. The runner checks both loaded DLL hashes.
+
+```powershell
+xmake build -j 4 ZLocomotionStepProbe
+$plugin = Join-Path $env:XSE_SF_MODS_PATH 'OSF Locomotion/SFSE/Plugins'
+$payload = @("$plugin/OSF Locomotion.dll", "$plugin/OSF Locomotion.ini", 'build/step-probe/ZLocomotionStepProbe.dll', 'tools/workbench/handoffs.py')
+& '../OSF Test Harness/Submit-GameRun.ps1' -Script 'OSF Locomotion\tools\Test-Locomotion.ps1' -ScriptArgs '-Interactive','-SkipBuild','-Handoffs' -Payload $payload -Purpose 'Check first-person movement and AdditiveZ' -Wait
+```
+
+The [provider](../../tools/workbench/StepProbe.cpp) requests a second Locomotion pass on the same live player update once with a lease and once with release during replay. Only one call reaches native composition. These controlled samples are separate from the menu pause, which may suspend composition altogether. The route also checks recovery after a stationary and a moving cast. For each braking scale, three trials measure horizontal movement delivered to the engine after the last full-speed step. A speed increase during a stop fails the check.
+
+The provider submits a vertical drive for the duration of a player move. Observers on both sides of the arbiter and commit record incoming and outgoing deltas. For the arbiter path, the added distance must survive the final commit unchanged. A direct commit must add the distance itself. The tolerance is 0.00001 m. Missing paths block coverage.
+
+Each run saves `handoffs.bin`, `handoffs.json` and the scorer with the ordinary harness result. To rescore without launching Starfield, run `python -B tools/workbench/handoffs.py <run>/handoffs.bin <run>/rescore.json`. Keep the harness result for cleanup status.
+
 ### Starborn powers
 
 Use the standalone packed release, the pinned third-person test save in cell `2876329`, default keyboard bindings (Z for powers) and explicit permission for foreground input on the selected machine. These tests grant powers and change ranks, position and gravity only in disposable sessions. The incoming tests also move Sarah, increase player health and use a temporary Papyrus script. Never run the course on a personal save.

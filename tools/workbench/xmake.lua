@@ -12,6 +12,17 @@ end
 add_workbench("OSF Locomotion Workbench", "workbench", false)
 add_workbench("OSF Locomotion Packed Workbench", "packed-workbench", true)
 
+-- A separate provider and observer, loaded only in the disposable handoff route.
+target("ZLocomotionStepProbe")
+    set_default(false)
+    set_values("commonlib.plugin.install", false)
+    set_targetdir("$(builddir)/step-probe")
+    add_rules("commonlibsf.plugin", {name = "ZLocomotionStepProbe", author = "OSF", description = "Private movement handoff test"})
+    add_files("StepProbe.cpp")
+    add_includedirs("../../include", "../../src")
+    set_pcxxheader("../../src/pch.h")
+target_end()
+
 -- Read-only Character Bus observer for the unmodified release DLL.
 target("OSFPowerProbe")
     set_default(false)
