@@ -1,0 +1,145 @@
+--- a/src/animation/runtime/sampling_job.cc
++++ b/src/animation/runtime/sampling_job.cc
+@@ -334,94 +334,50 @@
+ }
+-
+-// Defines a mapping table that defines components assignation in the output
+-// quaternion.
+-static constexpr uint8_t kCpntMapping[4][4] = {
+-    {0, 0, 1, 2}, {0, 0, 1, 2}, {0, 1, 0, 2}, {0, 1, 2, 0}};
+-
+-inline void DecompressQuaternion(const internal::QuaternionKey& _k0,
+-                                 const internal::QuaternionKey& _k1,
+-                                 const internal::QuaternionKey& _k2,
+-                                 const internal::QuaternionKey& _k3,
+-                                 math::SoaQuaternion* _quaternion) {
+-  int largests[4], signs[4], values[4][3];
+-  internal::unpack(_k0, largests[0], signs[0], values[0]);
+-  internal::unpack(_k1, largests[1], signs[1], values[1]);
+-  internal::unpack(_k2, largests[2], signs[2], values[2]);
+-  internal::unpack(_k3, largests[3], signs[3], values[3]);
+-
+-  // Selects proper mapping for each key.
+-  const uint8_t* m0 = kCpntMapping[largests[0]];
+-  const uint8_t* m1 = kCpntMapping[largests[1]];
+-  const uint8_t* m2 = kCpntMapping[largests[2]];
+-  const uint8_t* m3 = kCpntMapping[largests[3]];
+-
+-  // Prepares an array of input values, according to the mapping required to
+-  // restore quaternion largest component.
+-  alignas(16) int cmp_keys[4][4] = {
+-      {values[0][m0[0]], values[1][m1[0]], values[2][m2[0]], values[3][m3[0]]},
+-      {values[0][m0[1]], values[1][m1[1]], values[2][m2[1]], values[3][m3[1]]},
+-      {values[0][m0[2]], values[1][m1[2]], values[2][m2[2]], values[3][m3[2]]},
+-      {values[0][m0[3]], values[1][m1[3]], values[2][m2[3]], values[3][m3[3]]},
+-  };
+-
+-  // Rebuilds quaternion from quantized values.
+-  const math::SimdFloat4 kScale =
+-      math::simd_float4::Load1(math::kSqrt2 / internal::QuaternionKey::kfScale);
+-  const math::SimdFloat4 kOffset = math::simd_float4::Load1(-math::kSqrt2_2);
+-  math::SimdFloat4 cpnt[4] = {
+-      kScale * math::simd_float4::FromInt(
+-                   math::simd_int4::LoadPtr(cmp_keys[0])) +
+-          kOffset,
+-      kScale * math::simd_float4::FromInt(
+-                   math::simd_int4::LoadPtr(cmp_keys[1])) +
+-          kOffset,
+-      kScale * math::simd_float4::FromInt(
+-                   math::simd_int4::LoadPtr(cmp_keys[2])) +
+-          kOffset,
+-      kScale * math::simd_float4::FromInt(
+-                   math::simd_int4::LoadPtr(cmp_keys[3])) +
+-          kOffset};
+-
+-  // Zeroed largest components so they're not part of the dot.
+-  const math::SimdInt4 mask_f000 = math::simd_int4::mask_f000();
+-  const math::SimdInt4 mask_0f00 = math::simd_int4::mask_0f00();
+-  const math::SimdInt4 mask_00f0 = math::simd_int4::mask_00f0();
+-  const math::SimdInt4 mask_000f = math::simd_int4::mask_000f();
+-  cpnt[largests[0]] = math::AndNot(cpnt[largests[0]], mask_f000);
+-  cpnt[largests[1]] = math::AndNot(cpnt[largests[1]], mask_0f00);
+-  cpnt[largests[2]] = math::AndNot(cpnt[largests[2]], mask_00f0);
+-  cpnt[largests[3]] = math::AndNot(cpnt[largests[3]], mask_000f);
+-
+-  // Get back length of 4th component. Favors performance over accuracy by using
+-  // x * RSqrtEst(x) instead of Sqrt(x).
+-  // ww0 cannot be 0 because we 're recomputing the largest component.
+-  const math::SimdFloat4 dot = cpnt[0] * cpnt[0] + cpnt[1] * cpnt[1] +
+-                               cpnt[2] * cpnt[2] + cpnt[3] * cpnt[3];
+-  // dot cannot be >= 1, because it does not include the largest component.
+-  const math::SimdFloat4 ww0 = math::simd_float4::one() - dot;
+-  const math::SimdFloat4 w0 = ww0 * math::RSqrtEst(ww0);
+-
+-  // Re-applies 4th component's sign.
+-  const math::SimdInt4 sign = math::ShiftL(
+-      math::simd_int4::Load(signs[0], signs[1], signs[2], signs[3]), 31);
+-  const math::SimdFloat4 restored = math::Or(w0, sign);
+-
+-  // Re-injects the largest component inside the SoA structure.
+-  // Note that largest component is already 0.
+-  cpnt[largests[0]] =
+-      math::Or(cpnt[largests[0]], math::And(restored, mask_f000));
+-  cpnt[largests[1]] =
+-      math::Or(cpnt[largests[1]], math::And(restored, mask_0f00));
+-  cpnt[largests[2]] =
+-      math::Or(cpnt[largests[2]], math::And(restored, mask_00f0));
+-  cpnt[largests[3]] =
+-      math::Or(cpnt[largests[3]], math::And(restored, mask_000f));
+-
+-  // Stores result.
+-  _quaternion->x = cpnt[0];
+-  _quaternion->y = cpnt[1];
+-  _quaternion->z = cpnt[2];
+-  _quaternion->w = cpnt[3];
+-}
++
++inline void DecompressQuaternion(const internal::QuaternionKey& _k0,
++                                 const internal::QuaternionKey& _k1,
++                                 const internal::QuaternionKey& _k2,
++                                 const internal::QuaternionKey& _k3,
++                                 math::SoaQuaternion* _quaternion) {
++  // Each 48-bit key stores a component index, a sign and three 15-bit
++  // magnitudes. Gather exactly the three words of each key into SoA lanes.
++  using namespace math;
++  const SimdInt4 lo = simd_int4::Load(_k0.values[0], _k1.values[0],
++                                     _k2.values[0], _k3.values[0]);
++  const SimdInt4 mid = simd_int4::Load(_k0.values[1], _k1.values[1],
++                                      _k2.values[1], _k3.values[1]);
++  const SimdInt4 hi = simd_int4::Load(_k0.values[2], _k1.values[2],
++                                     _k2.values[2], _k3.values[2]);
++  const SimdInt4 largest = And(lo, simd_int4::Load1(3));
++  const SimdInt4 sign = ShiftL(And(lo, simd_int4::Load1(4)), 29);
++  const SimdInt4 mask = simd_int4::Load1(0x7fff);
++  const SimdInt4 first = And(Or(ShiftR(lo, 3), ShiftL(mid, 13)), mask);
++  const SimdInt4 second = And(Or(ShiftR(mid, 2), ShiftL(hi, 14)), mask);
++  const SimdInt4 third = ShiftR(hi, 1);
++
++  const SimdFloat4 scale =
++      simd_float4::Load1(kSqrt2 / ozz::animation::internal::QuaternionKey::kfScale);
++  const SimdFloat4 offset = simd_float4::Load1(-kSqrt2_2);
++  const SimdFloat4 a = scale * simd_float4::FromInt(first) + offset;
++  const SimdFloat4 b = scale * simd_float4::FromInt(second) + offset;
++  const SimdFloat4 c = scale * simd_float4::FromInt(third) + offset;
++
++  // Insert a zero at the missing index in each lane. Preserve the original
++  // x, y, z, w accumulation order and reciprocal square root estimate.
++  const SimdInt4 mx = CmpEq(largest, simd_int4::zero());
++  const SimdInt4 my = CmpEq(largest, simd_int4::Load1(1));
++  const SimdInt4 mz = CmpEq(largest, simd_int4::Load1(2));
++  const SimdInt4 mw = CmpEq(largest, simd_int4::Load1(3));
++  const SimdFloat4 x = AndNot(a, mx);
++  const SimdFloat4 y = AndNot(Select(mx, a, b), my);
++  const SimdFloat4 z = AndNot(Select(mw, c, b), mz);
++  const SimdFloat4 w = AndNot(c, mw);
++  const SimdFloat4 dot = x * x + y * y + z * z + w * w;
++  const SimdFloat4 square = simd_float4::one() - dot;
++  const SimdFloat4 restored = Or(square * RSqrtEst(square), sign);
++  _quaternion->x = Or(x, And(restored, mx));
++  _quaternion->y = Or(y, And(restored, my));
++  _quaternion->z = Or(z, And(restored, mz));
++  _quaternion->w = Or(w, And(restored, mw));
++}
+-
++
+ void Interpolates(float _anim_ratio, size_t _num_soa_tracks,

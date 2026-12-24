@@ -314,6 +314,7 @@ namespace OSF::Locomotion::Animation
 		}
 
 		m_stanceCount = stanceCount;
+		m_alignedCorners = HasAlignedCorners();
 		auto detectUniform = [](const std::vector<float>& axis, bool& outUniform, float& outMin, float& outInvStep) noexcept {
 			outUniform = false;
 			outMin = axis.front();
@@ -330,6 +331,25 @@ namespace OSF::Locomotion::Animation
 		detectUniform(m_yawDeg, m_yawUniform, m_yawMin, m_yawInvStep);
 		detectUniform(m_pitchDeg, m_pitchUniform, m_pitchMin, m_pitchInvStep);
 		m_loaded = true;
+		return true;
+	}
+
+	// The grid never changes after loading. Check the three corners against
+	// each possible anchor once, including clamped rows and columns at the edges.
+	bool AdditiveAimOffsetLibrary::HasAlignedCorners() const noexcept
+	{
+		const auto bones = m_bones.size();
+		const auto row = bones * m_yawDeg.size();
+		const auto plane = row * m_pitchDeg.size();
+		for (std::size_t i = 0; i < m_deltas.size(); ++i) {
+			const auto right = i % row + bones < row ? bones : 0;
+			const auto up = i % plane + row < plane ? row : 0;
+			const auto anchor = _mm_loadu_ps(m_deltas[i].data());
+			for (const auto offset : { right, up, right + up }) {
+				const auto corner = _mm_loadu_ps(m_deltas[i + offset].data());
+				if (_mm_cvtss_f32(Math::SimdDot4(anchor, corner)) < 0.f) return false;
+			}
+		}
 		return true;
 	}
 
@@ -588,78 +608,36 @@ namespace OSF::Locomotion::Animation
 		const float headW = std::clamp(headWeight, 0.0f, 1.0f);
 		const auto* const deltaData = m_deltas.data();
 
-		auto sampleBoneAt = [&](std::size_t boneIdx, float yaw, float pitch) noexcept -> __m128 {
+		struct Cell
+		{
+			std::size_t i00, i01, i10, i11;
+			float w00, w01, w10, w11;
+		};
+		const auto findCell = [&](float yaw, float pitch) noexcept {
 			std::size_t y0 = 0, y1 = 0, p0 = 0, p1 = 0;
 			float ty = 0.0f, tp = 0.0f;
 			FindAxisBracket(m_yawDeg, m_yawUniform, m_yawMin, m_yawInvStep, yaw, y0, y1, ty);
 			FindAxisBracket(m_pitchDeg, m_pitchUniform, m_pitchMin, m_pitchInvStep, pitch, p0, p1, tp);
-			const float w00 = (1.0f - ty) * (1.0f - tp);
-			const float w01 = ty * (1.0f - tp);
-			const float w10 = (1.0f - ty) * tp;
-			const float w11 = ty * tp;
-			auto sampleStance = [&](std::size_t stance) noexcept -> __m128 {
-				const std::size_t base00 = ((stance * pc + p0) * yc + y0) * n + boneIdx;
-				const std::size_t base01 = ((stance * pc + p0) * yc + y1) * n + boneIdx;
-				const std::size_t base10 = ((stance * pc + p1) * yc + y0) * n + boneIdx;
-				const std::size_t base11 = ((stance * pc + p1) * yc + y1) * n + boneIdx;
-				return Math::QuatBilinearNlerp4Simd(
-					deltaData[base00].data(), deltaData[base01].data(),
-					deltaData[base10].data(), deltaData[base11].data(),
-					w00, w01, w10, w11);
+			return Cell{
+				(p0 * yc + y0) * n, (p0 * yc + y1) * n, (p1 * yc + y0) * n, (p1 * yc + y1) * n,
+				(1.f - ty) * (1.f - tp), ty * (1.f - tp), (1.f - ty) * tp, ty * tp
 			};
-			if (onlyStand) {
-				return sampleStance(0);
-			}
-			if (onlyCrouch) {
-				return sampleStance(1);
-			}
-			return Math::QuatFastSlerpShortSimd(sampleStance(0), sampleStance(1), crouchA);
 		};
-
-		// Precompute torso bracket, bilinear weights, and base pointers once for all non-head bones.
-		std::size_t ty0 = 0, ty1 = 0, tp0 = 0, tp1 = 0;
-		float tty = 0.0f, ttp = 0.0f;
-		FindAxisBracket(m_yawDeg, m_yawUniform, m_yawMin, m_yawInvStep, torsoYawDeg, ty0, ty1, tty);
-		FindAxisBracket(m_pitchDeg, m_pitchUniform, m_pitchMin, m_pitchInvStep, torsoPitchDeg, tp0, tp1, ttp);
-		const float tw00 = (1.0f - tty) * (1.0f - ttp);
-		const float tw01 = tty * (1.0f - ttp);
-		const float tw10 = (1.0f - tty) * ttp;
-		const float tw11 = tty * ttp;
-		const auto* const s0_00 = deltaData + ((0u * pc + tp0) * yc + ty0) * n;
-		const auto* const s0_01 = deltaData + ((0u * pc + tp0) * yc + ty1) * n;
-		const auto* const s0_10 = deltaData + ((0u * pc + tp1) * yc + ty0) * n;
-		const auto* const s0_11 = deltaData + ((0u * pc + tp1) * yc + ty1) * n;
-		const auto* const s1_00 = (!onlyStand) ? (deltaData + ((1u * pc + tp0) * yc + ty0) * n) : nullptr;
-		const auto* const s1_01 = (!onlyStand) ? (deltaData + ((1u * pc + tp0) * yc + ty1) * n) : nullptr;
-		const auto* const s1_10 = (!onlyStand) ? (deltaData + ((1u * pc + tp1) * yc + ty0) * n) : nullptr;
-		const auto* const s1_11 = (!onlyStand) ? (deltaData + ((1u * pc + tp1) * yc + ty1) * n) : nullptr;
+		const auto sample = [&](const Cell& cell, std::size_t bone) noexcept {
+			const auto stance = [&](std::size_t offset) noexcept {
+				const auto* base = deltaData + offset + bone;
+				return Math::QuatBilinearNlerp4Simd(
+					base[cell.i00].data(), base[cell.i01].data(), base[cell.i10].data(), base[cell.i11].data(),
+					cell.w00, cell.w01, cell.w10, cell.w11, m_alignedCorners);
+			};
+			if (onlyStand) return stance(0);
+			if (onlyCrouch) return stance(pc * yc * n);
+			return Math::QuatFastSlerpShortSimd(stance(0), stance(pc * yc * n), crouchA);
+		};
+		const auto torso = findCell(torsoYawDeg, torsoPitchDeg);
 		const bool hasCascadeDelta =
 			(std::abs(headYawDeg - torsoYawDeg) > 0.05f) ||
 			(std::abs(headPitchDeg - torsoPitchDeg) > 0.05f);
-
-		auto sampleTorsoBone = [&](std::size_t boneIdx) noexcept -> __m128 {
-			if (onlyStand) {
-				return Math::QuatBilinearNlerp4Simd(
-					s0_00[boneIdx].data(), s0_01[boneIdx].data(),
-					s0_10[boneIdx].data(), s0_11[boneIdx].data(),
-					tw00, tw01, tw10, tw11);
-			}
-			if (onlyCrouch) {
-				return Math::QuatBilinearNlerp4Simd(
-					s1_00[boneIdx].data(), s1_01[boneIdx].data(),
-					s1_10[boneIdx].data(), s1_11[boneIdx].data(),
-					tw00, tw01, tw10, tw11);
-			}
-			const __m128 qStand = Math::QuatBilinearNlerp4Simd(
-				s0_00[boneIdx].data(), s0_01[boneIdx].data(),
-				s0_10[boneIdx].data(), s0_11[boneIdx].data(),
-				tw00, tw01, tw10, tw11);
-			const __m128 qCrouch = Math::QuatBilinearNlerp4Simd(
-				s1_00[boneIdx].data(), s1_01[boneIdx].data(),
-				s1_10[boneIdx].data(), s1_11[boneIdx].data(),
-				tw00, tw01, tw10, tw11);
-			return Math::QuatFastSlerpShortSimd(qStand, qCrouch, crouchA);
-		};
 
 		alignas(16) __m128 newW[64];
 		for (std::size_t i = 0; i < n; ++i) {
@@ -675,11 +653,10 @@ namespace OSF::Locomotion::Animation
 				newW[i] = oldW[i];
 			} else {
 				const __m128 qCell = (hasCascadeDelta && b.cascadeAlpha > 1e-4f)
-					? sampleBoneAt(
-						i,
+					? sample(findCell(
 						torsoYawDeg + (headYawDeg - torsoYawDeg) * b.cascadeAlpha,
-						torsoPitchDeg + (headPitchDeg - torsoPitchDeg) * b.cascadeAlpha)
-					: sampleTorsoBone(i);
+						torsoPitchDeg + (headPitchDeg - torsoPitchDeg) * b.cascadeAlpha), i)
+					: sample(torso, i);
 				const __m128 dqMesh = (boneW >= 1.0f - 1e-4f)
 					? qCell
 					: Math::QuatFastSlerpFromIdentSimd(qCell, boneW);

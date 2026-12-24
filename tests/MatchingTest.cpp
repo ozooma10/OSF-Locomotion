@@ -279,6 +279,17 @@ namespace
 				for (float v : j.rot) if (!std::isfinite(v)) allFinite = false;
 			}
 			Check(allFinite, "Sampled TRS values are all finite");
+			for (int count = 0; count <= lib.NumJoints(); ++count) {
+				UnpackSoaToAoS(soa, count, trs);
+				Check(trs.size() == static_cast<std::size_t>(count), "Unpack omits padded SoA lanes");
+				for (int i = 0; i < count; ++i) {
+					JointTrs single;
+					ReadSoaJoint(soa, i, single);
+					const auto& joint = trs[static_cast<std::size_t>(i)];
+					Check(std::equal(joint.pos, joint.pos + 3, single.pos) && std::equal(joint.rot, joint.rot + 4, single.rot),
+						"Block unpack agrees with direct joint reads for every lane");
+				}
+			}
 		}
 
 		// Verify default mocap speeds play at ~1.00x cadence & ~1.00x stride,
@@ -5851,6 +5862,16 @@ namespace
 		Check(!MotionMatcher::IsTurn180Cancelled(clip, q, 33), "A moving plant keeps turning as the travel direction settles");
 		q.desiredFacingDeltaCw = -.8f;
 		Check(MotionMatcher::IsTurn180Cancelled(clip, q, 33), "Turning back still interrupts an abandoned plant");
+
+		auto late = q;
+		late.trajPosXY[2][1] = -0.25f;
+		const auto boundary = MotionMatcher::Turn180PostApexStart(clip);
+		Check(!MotionMatcher::IsTurn180Cancelled(clip, late, boundary - 1) &&
+			MotionMatcher::IsTurn180Cancelled(clip, late, boundary),
+			"Backward travel first affects cancellation at the post-apex boundary");
+		late.inReversal = true;
+		Check(!MotionMatcher::IsTurn180Cancelled(clip, late, boundary),
+			"An active reversal ignores backward forecast samples");
 
 		BlendStack stack;
 		stack.PushClip(0, 0.f, true, 1.f, 1.f, .1f);

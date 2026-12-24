@@ -334,6 +334,12 @@ namespace OSF::Locomotion::Matching
 		}
 	}
 
+	std::uint32_t MotionMatcher::Turn180PostApexStart(const ClipEntry& clip) noexcept
+	{
+		if (clip.gait == ClipGait::kWalk || clip.gait == ClipGait::kCrouch) return 50u;
+		return std::max(clip.gait == ClipGait::kSprint ? 37u : 36u, clip.apexFrame + 4u);
+	}
+
 	bool MotionMatcher::IsTurn180Cancelled(
 		const ClipEntry&     clip,
 		const QueryFeatures& q,
@@ -342,10 +348,7 @@ namespace OSF::Locomotion::Matching
 		if (!clip.IsTurn180() || q.desiredSpeedXY <= 0.5f) {
 			return false;
 		}
-		const bool slowTurn = (clip.gait == ClipGait::kWalk || clip.gait == ClipGait::kCrouch);
-		const std::uint32_t postApexStart = slowTurn
-			? 50u
-			: std::max<std::uint32_t>((clip.gait == ClipGait::kSprint) ? 37u : 36u, clip.apexFrame + 4u);
+		const auto postApexStart = Turn180PostApexStart(clip);
 		if (curFrame >= postApexStart) {
 			const bool sameActiveReversal =
 				q.inReversal &&
@@ -355,14 +358,15 @@ namespace OSF::Locomotion::Matching
 			}
 			// On a walk reversal the feet can have pushed off while the
 			// visible root is still turning toward the new direction.
+			if (q.inReversal) return false;
 			const bool finishingWalkTurn = q.springStops && clip.gait == ClipGait::kWalk &&
 				q.trajDirXY[4][0] * clip.turnDir > 0.25f && q.turnAngleRad < 0.70f;
-			if (!q.inReversal && q.trajPosXY[2][1] < -0.10f && !finishingWalkTurn) {
+			if (q.trajPosXY[2][1] < -0.10f && !finishingWalkTurn) {
 				return true;
 			}
 			// Sustained post-apex wall-block: clip is well past apex trying to sprint away,
 			// yet capsule is pinned against a wall/cliff (< 0.20 m/s smoothed, < 0.10 m/s actual).
-			if (!q.inReversal && curFrame >= postApexStart + 5u &&
+			if (curFrame >= postApexStart + 5u &&
 			    q.smoothedSpeedXY < 0.20f && q.actualSpeedXY < 0.10f) {
 				return true;
 			}

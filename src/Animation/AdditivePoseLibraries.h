@@ -117,6 +117,7 @@ namespace OSF::Locomotion::Animation
 			m_bones.clear();
 			m_deltas.clear();
 			m_stanceCount = 0;
+			m_alignedCorners = false;
 			m_loaded = false;
 			m_boundCount = 0;
 			m_yawUniform = false;
@@ -183,6 +184,8 @@ namespace OSF::Locomotion::Animation
 			float                                     headWeight = 1.0f) const noexcept;
 
 	private:
+		[[nodiscard]] bool HasAlignedCorners() const noexcept;
+
 		static void FindAxisBracket(
 			const std::vector<float>& axis,
 			bool                      uniform,
@@ -212,6 +215,7 @@ namespace OSF::Locomotion::Animation
 		std::uint32_t                     m_stanceCount = 0;
 		bool                              m_loaded = false;
 		std::size_t                       m_boundCount = 0;
+		bool                              m_alignedCorners = false;
 		bool                              m_yawUniform = false;
 		bool                              m_pitchUniform = false;
 		float                             m_yawMin = 0.0f;

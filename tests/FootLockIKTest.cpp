@@ -19,6 +19,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <span>
+#include <sstream>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -96,6 +97,55 @@ namespace
 		Check(stack.Empty() && !stack.PrimarySlot(), "Release clears stale slots");
 		Check(stack.PushClip(0, 0.f, false, .1f, 1.f, .2f).ResolveClips(db).has_value(),
 			"A valid clip samples again after release");
+	}
+
+	void TestAimHemisphereOnReload()
+	{
+		AdditiveAimOffsetLibrary grid;
+		const std::vector<std::string> names{ "com", "a", "b", "c", "d", "e" };
+		for (const bool flip : { false, true, false }) {
+			std::stringstream stream;
+			const auto write = [&](const auto& value) {
+				stream.write(reinterpret_cast<const char*>(&value), sizeof(value));
+			};
+			stream.write("MMAO", 4);
+			write(std::array<std::uint32_t, 5>{ 1, 1, 2, 2, 5 });
+			write(std::array<float, 4>{ -10.f, 10.f, -10.f, 10.f });
+			for (int i = 1; i <= 5; ++i) {
+				char name[32]{ names[i][0] };
+				write(name);
+				write(std::int32_t{ -1 });
+			}
+			// Only the last bone, at the top-right corner, needs a sign correction.
+			for (int i = 0; i < 20; ++i) {
+				write(std::array<float, 4>{ flip && i == 19 ? -0.8f : 0.8f, 0.f, 0.f, 0.6f });
+			}
+			std::string error;
+			Check(grid.LoadFromStream(stream, error) && grid.BindSkeleton(names) == 5, "Reload aim grid");
+			std::vector<InertialPoseJoint> pose(names.size());
+			for (auto& joint : pose) joint.rot[3] = 1.f;
+			grid.ApplyToPose(pose, 0, 0.f, 20.f);
+			const auto* q = pose.back().rot;
+			Check(std::abs(q[0] - (flip ? 1.f : 0.8f)) < 1e-5f && std::abs(q[3] - (flip ? 0.f : 0.6f)) < 1e-5f,
+				"Clamped aim row takes the short arc after each library reload");
+		}
+	}
+
+	void TestJointRotation()
+	{
+		for (int i = 0; i < 1024; ++i) {
+			const float t = 0.03125f * static_cast<float>(i);
+			float q[]{ std::sin(t), std::cos(3.f * t), std::sin(5.f * t), std::cos(7.f * t) };
+			OSF::Locomotion::Math::QuatNormalize(q);
+			const Vec3 v{ std::cos(t), 0.11f * t, std::sin(2.f * t) };
+			const Vec3 axis{ q[0], q[1], q[2] };
+			const auto twice = Cross(axis, v) * 2.f;
+			const auto expected = v + twice * q[3] + Cross(axis, twice);
+			float inPlace[]{ v.x, v.y, v.z, 17.f };
+			OSF::Locomotion::Math::QuatRotVec(q, inPlace, inPlace);
+			Check(inPlace[0] == expected.x && inPlace[1] == expected.y && inPlace[2] == expected.z && inPlace[3] == 17.f,
+				"Joint rotation preserves scalar order and only writes the three vector components");
+		}
 	}
 
 	void TestLegPairFk()
@@ -5321,6 +5371,8 @@ namespace
 
 int main()
 {
+	TestAimHemisphereOnReload();
+	TestJointRotation();
 	TestLegPairFk();
 	TestHipBounceOnClips();
 	TestHipBounceTracking();

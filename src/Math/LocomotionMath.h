@@ -17,6 +17,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <string>
 #include <string_view>
 
@@ -401,25 +402,32 @@ namespace OSF::Locomotion::Math
 		return QuatNormalizeFastSimd(acc);
 	}
 
-	// Single-pass branchless SSE2 hemisphere-safe bilinear NLERP across 4 grid corners.
+	// Skip the hemisphere checks only for grids verified at load time.
 	[[nodiscard]] inline __m128 QuatBilinearNlerp4Simd(
 		const float q00Data[4], const float q01Data[4],
 		const float q10Data[4], const float q11Data[4],
-		float w00, float w01, float w10, float w11) noexcept
+		float w00, float w01, float w10, float w11, bool alignedCorners) noexcept
 	{
 		const __m128 q00 = _mm_loadu_ps(q00Data);
 		const __m128 q01 = _mm_loadu_ps(q01Data);
 		const __m128 q10 = _mm_loadu_ps(q10Data);
 		const __m128 q11 = _mm_loadu_ps(q11Data);
-		const __m128 zero = _mm_setzero_ps();
-		const __m128 signMask = _mm_set1_ps(-0.0f);
-		const __m128 f01 = _mm_and_ps(_mm_cmplt_ps(SimdDot4(q00, q01), zero), signMask);
-		const __m128 f10 = _mm_and_ps(_mm_cmplt_ps(SimdDot4(q00, q10), zero), signMask);
-		const __m128 f11 = _mm_and_ps(_mm_cmplt_ps(SimdDot4(q00, q11), zero), signMask);
+		__m128 weight01 = _mm_set1_ps(w01);
+		__m128 weight10 = _mm_set1_ps(w10);
+		__m128 weight11 = _mm_set1_ps(w11);
+		if (!alignedCorners) {
+			const auto align = [&](const __m128 weight, const __m128 q) {
+				const auto flip = _mm_cmplt_ps(SimdDot4(q00, q), _mm_setzero_ps());
+				return _mm_xor_ps(weight, _mm_and_ps(flip, _mm_set1_ps(-0.0f)));
+			};
+			weight01 = align(weight01, q01);
+			weight10 = align(weight10, q10);
+			weight11 = align(weight11, q11);
+		}
 		__m128 acc = _mm_mul_ps(_mm_set1_ps(w00), q00);
-		acc = _mm_add_ps(acc, _mm_mul_ps(_mm_xor_ps(_mm_set1_ps(w01), f01), q01));
-		acc = _mm_add_ps(acc, _mm_mul_ps(_mm_xor_ps(_mm_set1_ps(w10), f10), q10));
-		acc = _mm_add_ps(acc, _mm_mul_ps(_mm_xor_ps(_mm_set1_ps(w11), f11), q11));
+		acc = _mm_add_ps(acc, _mm_mul_ps(weight01, q01));
+		acc = _mm_add_ps(acc, _mm_mul_ps(weight10, q10));
+		acc = _mm_add_ps(acc, _mm_mul_ps(weight11, q11));
 		return QuatNormalizeFastSimd(acc);
 	}
 
@@ -547,12 +555,19 @@ namespace OSF::Locomotion::Math
 
 	inline void QuatRotVec(const float q[4], const float v[3], float out[3]) noexcept
 	{
-		const float tx = 2.0f * (q[1] * v[2] - q[2] * v[1]);
-		const float ty = 2.0f * (q[2] * v[0] - q[0] * v[2]);
-		const float tz = 2.0f * (q[0] * v[1] - q[1] * v[0]);
-		out[0] = v[0] + q[3] * tx + (q[1] * tz - q[2] * ty);
-		out[1] = v[1] + q[3] * ty + (q[2] * tx - q[0] * tz);
-		out[2] = v[2] + q[3] * tz + (q[0] * ty - q[1] * tx);
+		// Rotate xyz in parallel. The calling pose may store only three floats.
+		const __m128 quat = _mm_loadu_ps(q);
+		const __m128 vec = _mm_setr_ps(v[0], v[1], v[2], 0.f);
+		const __m128 yzx = _mm_shuffle_ps(quat, quat, _MM_SHUFFLE(3, 0, 2, 1));
+		const __m128 zxy = _mm_shuffle_ps(quat, quat, _MM_SHUFFLE(3, 1, 0, 2));
+		const auto cross = [&](const __m128 x) {
+			return _mm_sub_ps(_mm_mul_ps(yzx, _mm_shuffle_ps(x, x, _MM_SHUFFLE(3, 1, 0, 2))),
+			                  _mm_mul_ps(zxy, _mm_shuffle_ps(x, x, _MM_SHUFFLE(3, 0, 2, 1))));
+		};
+		const __m128 t = _mm_mul_ps(_mm_set1_ps(2.f), cross(vec));
+		const __m128 w = _mm_shuffle_ps(quat, quat, _MM_SHUFFLE(3, 3, 3, 3));
+		const __m128 rotated = _mm_add_ps(_mm_add_ps(vec, _mm_mul_ps(w, t)), cross(t));
+		std::memcpy(out, &rotated, 3 * sizeof(float));
 	}
 
 	inline void ToLowerInto(std::string_view s, std::string& out)

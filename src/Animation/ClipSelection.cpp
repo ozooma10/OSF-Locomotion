@@ -214,21 +214,23 @@ namespace OSF::Locomotion::Animation
 			const bool resumeStop = moveStarted && sig.curClipPtr && !combatMode &&
 				sig.curClipPtr->isStop && sig.curClipPtr->stopStyle == Matching::StopStyle::kForward;
 
-			std::uint32_t curTurn180LockEnd = 0u;
-			if (curIsTurn180) {
-				std::uint32_t lockStartUnused = 0u;
-				Matching::MotionMatcher::Turn180LockWindow(*sig.curClipPtr, lockStartUnused, curTurn180LockEnd);
-			}
+			bool turn180Cancelled = false;
 			if (curIsTurn180 && sig.hasMoveIntent) {
-				OSF_PERF_SCOPE(Telemetry::PerfStage::kDriverTrajectoryPredict);
-				self.trajectory.PredictFuture(query);
-				ioFuturePredicted = true;
+				using Matching::MotionMatcher;
+				const auto& turn = *sig.curClipPtr;
+				const auto frame = static_cast<std::uint32_t>(std::max(0, curLocalFrame));
+				std::uint32_t start = 0, end = 0;
+				MotionMatcher::Turn180LockWindow(turn, start, end);
+				// Only post-apex cancellation outside a reversal reads future samples.
+				// Searches predict on demand below. Keep the forward forecast for combat turns.
+				if (combatMode || (!query.inReversal && frame >= MotionMatcher::Turn180PostApexStart(turn))) {
+					OSF_PERF_SCOPE(Telemetry::PerfStage::kDriverTrajectoryPredict);
+					self.trajectory.PredictFuture(query);
+					ioFuturePredicted = true;
+				}
+				turn180Cancelled = MotionMatcher::IsTurn180Cancelled(turn, query, frame);
+				sig.curCommittedTurn180 = frame <= end && !turn180Cancelled;
 			}
-			const bool turn180Cancelled = curIsTurn180 && sig.hasMoveIntent &&
-				Matching::MotionMatcher::IsTurn180Cancelled(
-					*sig.curClipPtr, query, static_cast<std::uint32_t>(std::max(0, curLocalFrame)));
-			sig.curCommittedTurn180 = curIsTurn180 && sig.hasMoveIntent &&
-				(curLocalFrame <= static_cast<std::int32_t>(curTurn180LockEnd)) && !turn180Cancelled;
 
 			const bool inputMoveChanged = inputChanged && sig.hasMoveIntent;
 			sig.effectiveReversal = !combatMode && (pass.inReversalPivot || query.inReversal);

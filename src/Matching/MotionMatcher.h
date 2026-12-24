@@ -202,6 +202,7 @@ namespace OSF::Locomotion::Matching
 			bool                  strafeMode,
 			std::uint32_t&        ioStart,
 			std::uint32_t&        ioEnd) noexcept;
+		[[nodiscard]] static std::uint32_t Turn180PostApexStart(const ClipEntry& clip) noexcept;
 		[[nodiscard]] static bool IsTurn180Cancelled(
 			const ClipEntry&     clip,
 			const QueryFeatures& q,

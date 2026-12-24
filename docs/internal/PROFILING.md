@@ -4,6 +4,10 @@ Use the [development build](DEVELOPMENT.md) for a quick recording, the profiling
 
 See the [v1.0.0 to December 24 performance comparison](PROFILING_2026-12-24.md) for in-game timings, allocation sources, offline controls and optimization priorities.
 
+The [optimization follow-up](OPTIMIZATION_2026-12-24.md) compares the same course and offline cases after changes to pose evaluation, equipment reads, pack selection and loading. It also checks replay equivalence and live movement variability.
+
+The [three-build comparison](DEEP_PROFILE_2026-12-24.md) measures the next changes to turn forecasts, joint unpacking and rotations against both that build and v1.0.0. It breaks down graph queries, sampling, leg solves and slow updates.
+
 ## Compare two builds offline
 
 Run the same suites on the same machine before and after a change.
