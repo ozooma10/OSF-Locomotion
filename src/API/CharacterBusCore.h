@@ -501,32 +501,12 @@ namespace OSF::Locomotion::API
 
 		bool ConsumeEntryBlendSec(std::uint64_t nowNs, float& outSec) noexcept
 		{
-			if (!m_hasHandoffHint.load(std::memory_order_acquire)) {
-				return false;
-			}
-			ActionLock lock{ *this, nowNs };
-			if (!m_hasEntryBlendHint) {
-				return false;
-			}
-			outSec = m_entryBlendHintSec;
-			m_hasEntryBlendHint = false;
-			m_hasHandoffHint.store(m_hasEntryBlendHint || m_hasExitBlendHint, std::memory_order_release);
-			return true;
+			return ConsumeBlend(nowNs, m_hasEntryBlendHint, m_entryBlendHintSec, outSec);
 		}
 
 		bool ConsumeExitBlendSec(std::uint64_t nowNs, float& outSec) noexcept
 		{
-			if (!m_hasHandoffHint.load(std::memory_order_acquire)) {
-				return false;
-			}
-			ActionLock lock{ *this, nowNs };
-			if (!m_hasExitBlendHint) {
-				return false;
-			}
-			outSec = m_exitBlendHintSec;
-			m_hasExitBlendHint = false;
-			m_hasHandoffHint.store(m_hasEntryBlendHint || m_hasExitBlendHint, std::memory_order_release);
-			return true;
+			return ConsumeBlend(nowNs, m_hasExitBlendHint, m_exitBlendHintSec, outSec);
 		}
 
 		// --- 5. Blackboard --------------------------------------------------
@@ -1228,6 +1208,20 @@ namespace OSF::Locomotion::API
 			if (!m_action.handle) return;
 			const auto it = FindListener(m_actionOwners, m_action.owner);
 			if (it == m_actionOwners.end() || !it->callback) ClearActionLocked();
+		}
+
+		// The pose driver holds its lock here. Leave action interruption delivery
+		// to the next unlocked ownership query, even if the action just expired.
+		bool ConsumeBlend(std::uint64_t nowNs, bool& pending, const float& seconds, float& outSec) noexcept
+		{
+			if (!m_hasHandoffHint.load(std::memory_order_acquire)) return false;
+			std::scoped_lock lock{ m_mutex };
+			if (!pending || nowNs >= m_handoffExpiresAtNs ||
+			    (m_action.handle && nowNs >= m_action.expiresAtNs)) return false;
+			outSec = seconds;
+			pending = false;
+			m_hasHandoffHint.store(m_hasEntryBlendHint || m_hasExitBlendHint, std::memory_order_release);
+			return true;
 		}
 
 		void SetBlendLocked(float entryBlendSec, float exitBlendSec, std::uint32_t ttlMs, std::uint64_t nowNs) noexcept

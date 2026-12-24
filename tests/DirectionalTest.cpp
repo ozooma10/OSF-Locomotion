@@ -3653,45 +3653,48 @@ namespace
 				"A move with no usable step stays native");
 		}
 
-		// 5. EvaluateFirstPersonGate predicates.
+		// 5. First-person ownership and diagnostics.
 		{
 			FirstPersonGateInput seated{ .canDriveAdaptive = true, .inFirstPerson = true, .onGround = true, .seated = true };
-			Check(!EvaluateFirstPersonGate(seated), "Furniture yields Adaptive 1P");
+			Check(FirstPersonBlockers(seated) != 0, "Furniture yields Adaptive 1P");
 			FirstPersonGateInput base{
 				.canDriveAdaptive = true,
 				.inFirstPerson = true,
 				.onGround = true,
 				.enableLoweredWeapon360 = true,
 			};
-			Check(EvaluateFirstPersonGate(base), "Holstered grounded 1P is eligible for Adaptive movement");
+			Check(FirstPersonBlockers(base) == 0, "Holstered grounded 1P is eligible for Adaptive movement");
 			auto blocked = base; blocked.canDriveAdaptive = false;
-			Check(!EvaluateFirstPersonGate(blocked), "Vanilla or disabled config blocks Adaptive 1P");
+			Check(FirstPersonBlockers(blocked) != 0, "Vanilla or disabled config blocks Adaptive 1P");
 			blocked = base; blocked.inFirstPerson = false;
-			Check(!EvaluateFirstPersonGate(blocked), "Non-1P camera blocks Adaptive 1P");
+			Check(FirstPersonBlockers(blocked) != 0, "Non-1P camera blocks Adaptive 1P");
 			blocked = base; blocked.paused = true;
-			Check(!EvaluateFirstPersonGate(blocked), "Paused game blocks Adaptive 1P");
+			Check(FirstPersonBlockers(blocked) != 0, "Paused game blocks Adaptive 1P");
 			blocked = base; blocked.onGround = false;
-			Check(!EvaluateFirstPersonGate(blocked), "Airborne state blocks Adaptive 1P");
+			Check(FirstPersonBlockers(blocked) != 0, "Airborne state blocks Adaptive 1P");
 			blocked = base; blocked.jumpHeld = true;
-			Check(!EvaluateFirstPersonGate(blocked), "Jump input yields Adaptive 1P");
+			Check(FirstPersonBlockers(blocked) == (1u << 5), "A holstered jump reports only the jump blocker");
+			blocked = base;
+			blocked.speedScale = 0.01f;
+			Check(FirstPersonBlockers(blocked) == (1u << 17), "Speed lock alone blocks first person");
 			blocked = base; blocked.scannerOpen = true;
-			Check(!EvaluateFirstPersonGate(blocked), "Scanner open yields Adaptive 1P");
+			Check(FirstPersonBlockers(blocked) != 0, "Scanner open yields Adaptive 1P");
 			blocked = base; blocked.specialStateBlocked = true;
-			Check(!EvaluateFirstPersonGate(blocked), "Special state (slide/cover/mantle/Zero-G/swim/ladder) yields Adaptive 1P");
+			Check(FirstPersonBlockers(blocked) != 0, "Special state (slide/cover/mantle/Zero-G/swim/ladder) yields Adaptive 1P");
 			blocked = base; blocked.osfBlocksLocomotion = true;
-			Check(!EvaluateFirstPersonGate(blocked), "Blocking OSF scene yields Adaptive 1P");
+			Check(FirstPersonBlockers(blocked) != 0, "Blocking OSF scene yields Adaptive 1P");
 			blocked = base; blocked.externalDriveActive = true;
-			Check(!EvaluateFirstPersonGate(blocked), "Active external drive owns movement over Adaptive 1P");
+			Check(FirstPersonBlockers(blocked) != 0, "Active external drive owns movement over Adaptive 1P");
 			blocked = base; blocked.weaponState = 3u; blocked.isWeaponLowered = false;
-			Check(!EvaluateFirstPersonGate(blocked), "Raised combat weapon yields Adaptive 1P to native");
+			Check(FirstPersonBlockers(blocked) != 0, "Raised combat weapon yields Adaptive 1P to native");
 			blocked = base; blocked.weaponState = 3u; blocked.isWeaponLowered = true;
-			Check(EvaluateFirstPersonGate(blocked), "Lowered weapon allows Adaptive 1P when LoweredWeapon360 is enabled");
+			Check(FirstPersonBlockers(blocked) == 0, "Lowered weapon allows Adaptive 1P when LoweredWeapon360 is enabled");
 			blocked.isAiming = true;
-			Check(!EvaluateFirstPersonGate(blocked), "ADS aiming immediately yields Adaptive 1P");
+			Check(FirstPersonBlockers(blocked) != 0, "ADS aiming immediately yields Adaptive 1P");
 			blocked.isAiming = false; blocked.combatBusy = true;
-			Check(!EvaluateFirstPersonGate(blocked), "Active combat input immediately yields Adaptive 1P");
+			Check(FirstPersonBlockers(blocked) != 0, "Active combat input immediately yields Adaptive 1P");
 			blocked.combatBusy = false; blocked.enableLoweredWeapon360 = false;
-			Check(!EvaluateFirstPersonGate(blocked), "Disabling LoweredWeapon360 keeps drawn weapon native in 1P");
+			Check(FirstPersonBlockers(blocked) != 0, "Disabling LoweredWeapon360 keeps drawn weapon native in 1P");
 		}
 
 		// 6. 1P <-> 3P ViewVelocityCarry handoff and CapsuleVelocityTracker.

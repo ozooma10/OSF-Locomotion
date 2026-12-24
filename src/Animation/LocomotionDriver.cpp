@@ -626,6 +626,7 @@ namespace OSF::Locomotion::Animation
 			(ctx.externalLeaseMask & kOSFLease_FirstPersonPose) != 0u;
 		if (firstPersonPose) ctx.cameraPitchRad = 0.0f;  // Looking down would bend the torso into the camera.
 		DriverStatus status{};
+		const bool extDriveActive = API::CharacterBus::GetSingleton().QueryActiveMovementDrive().active;
 		Audio::FootstepKind pendingFootstep = Audio::FootstepKind::kNone;
 		{
 			std::scoped_lock l{ m_impl->lock };
@@ -703,7 +704,6 @@ namespace OSF::Locomotion::Animation
 			});
 			m_impl->curInteractYield = interactYield;
 
-			const bool extDriveActive = API::CharacterBus::GetSingleton().QueryActiveMovementDrive().active;
 			const LocomotionGateInput gateIn{
 				.driverEnabled = status.enabled,
 				.enableMotionMatching = feelCfg.enableMotionMatching,

@@ -188,21 +188,36 @@ namespace OSF::Locomotion::Movement
 		bool         isWeaponLowered = false;    // Or on its way out, see DrawCarry.
 		bool         isAiming = false;
 		bool         combatBusy = false;
+		float        speedScale = 1.0f;
 	};
 
-	[[nodiscard]] inline bool EvaluateFirstPersonGate(const FirstPersonGateInput& in) noexcept
+	// Preserve the firstPersonBlockers bits consumed by movement diagnostics.
+	[[nodiscard]] inline std::uint32_t FirstPersonBlockers(const FirstPersonGateInput& in) noexcept
 	{
-		if (!in.canDriveAdaptive || !in.inFirstPerson || in.paused ||
-		    in.externalDriveActive || in.externalMovementYielded ||
-		    in.osfBlocksLocomotion || in.osfMovementLocked ||
-		    in.jumpHeld || !in.onGround || in.seated || in.paralyzed ||
-		    in.scannerOpen || in.specialStateBlocked) {
-			return false;
+		std::uint32_t mask = 0;
+		if (!in.canDriveAdaptive) mask |= 1u << 0;
+		if (in.paused) mask |= 1u << 1;
+		if (in.externalMovementYielded) mask |= 1u << 2;
+		if (in.osfBlocksLocomotion) mask |= 1u << 3;
+		if (in.osfMovementLocked) mask |= 1u << 4;
+		if (in.jumpHeld) mask |= 1u << 5;
+		if (!in.onGround) mask |= 1u << 6;
+		if (in.seated) mask |= 1u << 7;
+		if (in.paralyzed) mask |= 1u << 8;
+		if (in.scannerOpen) mask |= 1u << 9;
+		if (in.specialStateBlocked) mask |= 1u << 10;
+		if (!in.inFirstPerson) mask |= 1u << 12;
+		if (in.weaponState != 0u) {
+			std::uint32_t weapon = 0;
+			if (!in.enableLoweredWeapon360) weapon |= 1u << 13;
+			if (!in.isWeaponLowered) weapon |= 1u << 14;
+			if (in.isAiming) weapon |= 1u << 15;
+			if (in.combatBusy) weapon |= 1u << 16;
+			if (weapon) mask |= weapon | (1u << 11);
 		}
-		if (in.weaponState == 0u) {
-			return true;
-		}
-		return in.enableLoweredWeapon360 && in.isWeaponLowered && !in.isAiming && !in.combatBusy;
+		if (!(in.speedScale > 0.01f)) mask |= 1u << 17;
+		if (in.externalDriveActive) mask |= 1u << 18;
+		return mask;
 	}
 
 	class FirstPersonMover

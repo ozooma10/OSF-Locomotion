@@ -377,309 +377,234 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 				/*maxCatchUpRateRadS=*/snapAlignNow ? 12.0f : 8.0f);
 		}
 
-		struct FilterMovementData
+		// Stack-only inputs for one filter call. Both perspectives resolve the same
+		// surface and gait settings before generating their own movement commands.
+		struct GroundFilter
 		{
-			static auto& Original()
+			DirectionalRuntime& rt;
+			API::CharacterBus& bus;
+			RE::PlayerCharacter& player;
+			float deltaTime;
+			float vanillaOutSpeed;
+			OsfPlaybackDecision osfDecision;
+			float actorHeading;
+			Input::Snapshot input = Input::ReadSnapshot();
+			CameraState camera = rt.movement.Camera();
+			float inputMag = std::hypot(input.moveX, input.moveY);
+			std::uint8_t weaponState = State::WeaponState(player);
+			bool weaponDrawnNow = weaponState != 0u;
+			bool sneaking = rt.sneaking.load(std::memory_order_relaxed);
+			bool nativeSprinting = State::IsSprinting(player);
+			std::uint64_t nowNs = Math::NowSteadyNs();
+			SurfaceMotion surface = bus.QuerySurfaceModifier().motion;
+			float rawSpeedMultScale = ReadPlayerSpeedMultScale(&player, nowNs);
+
+			GaitSpeedResolver::Input Gait(const Config::FeelProfile& feel, float magnitude, bool sprinting) const
 			{
-				static REL::THookVFT hook{ "[Directional] PlayerCharacter::FilterMovementData",
-					kPlayerFilterVtbl, 1, Modified };
-				return hook;
+				return {
+					.inputMag = magnitude,
+					.usingGamepadStick = input.usingGamepadStick,
+					.sprinting = sprinting,
+					.sneaking = sneaking,
+					.holstered = !weaponDrawnNow,
+					.vanillaOutSpeed = vanillaOutSpeed,
+					.speedScale = rawSpeedMultScale,
+					.surface = surface,
+					.walkSpeedMps = feel.mover.walkSpeedMps,
+					.crouchSpeedMps = feel.mover.crouchSpeedMps,
+					.crouchWalkSpeedMps = feel.mover.crouchWalkSpeedMps,
+					.jogSpeedMps = feel.mover.jogSpeedMps,
+					.sprintSpeedMps = feel.mover.sprintSpeedMps,
+				};
 			}
 
-			static void Modified(void* thisPlus6A0, const void* inData, void* outData, float deltaTime)
+			void FirstPerson()
 			{
-				Original()(thisPlus6A0, inData, outData, deltaTime);
+				const float capX = player.data.location.x;
+				const float capY = player.data.location.y;
+				const bool paused = (RE::Main::GetSingleton() && RE::Main::GetSingleton()->isGameMenuPaused);
+				const auto settings = rt.movement.Settings();
+				const bool canDriveFP = rt.movement.CanDriveFirstPerson(State::InterOp::GameplayReady());
+				const bool enableLowered = settings && settings->profile.enableLoweredWeapon360;
+				const bool isAiming = weaponDrawnNow &&
+				                      (ProbePlayerNativeAiming(&player) || input.IsHeld(Input::Action::kSecondaryAttack));
+				const bool combatBusy = weaponDrawnNow &&
+				                        (input.IsHeld(Input::Action::kPrimaryAttack) ||
+				                         input.IsHeld(Input::Action::kMelee) ||
+				                         input.IsHeld(Input::Action::kAltAttack));
 
-				OSF_PERF_SCOPE(Telemetry::PerfStage::kHookDirFilterMovement);
-				if (!thisPlus6A0 || !outData || deltaTime <= 1e-4f || deltaTime >= 0.25f) {
-					return;
+				const auto blockers = FirstPersonBlockers({
+					.canDriveAdaptive = canDriveFP,
+					.inFirstPerson = true,
+					.paused = paused,
+					.externalDriveActive = false,
+					.externalMovementYielded = IsExternalMovementYielded(),
+					.osfBlocksLocomotion = osfDecision.blocksLocomotion,
+					.osfMovementLocked = osfDecision.locksMovement,
+					.jumpHeld = input.IsHeld(Input::Action::kJump),
+					.onGround = IsPlayerOnGround(&player),
+					.seated = State::IsSittingOrSleeping(player),
+					.paralyzed = player.IsParalyzed(),
+					.scannerOpen = camera.scannerOpen,
+					.specialStateBlocked = rt.fpSpecialStateBlocked.load(std::memory_order_relaxed),
+					.weaponState = weaponState,
+					.enableLoweredWeapon360 = enableLowered,
+					.isWeaponLowered = rt.fpWeaponLoweredAllowed.load(std::memory_order_relaxed),
+					.isAiming = isAiming,
+					.combatBusy = combatBusy,
+					.speedScale = rawSpeedMultScale,
+				});
+				const bool fpGateAllowed = blockers == 0;
+				if (Telemetry::DiagLog::Detailed()) {
+					Telemetry::DiagLog::Record(Telemetry::DiagLog::kFirstPersonBlockers, blockers);
 				}
-				auto* player = RE::PlayerCharacter::GetSingleton();
-				if (!player) {
-					return;
-				}
-				const auto* owner = reinterpret_cast<const std::byte*>(thisPlus6A0) - kPlayerFilterSubobjectOffset;
-				if (owner != reinterpret_cast<const std::byte*>(player)) {
-					return;
-				}
-				Telemetry::DiagLog::Count(Telemetry::DiagLog::kFilter);
-				Telemetry::DiagLog::Record(Telemetry::DiagLog::kGameSpeed,
-					*reinterpret_cast<const float*>(reinterpret_cast<const std::byte*>(outData) + kMovementOutputSpeedOffset));
 
-				auto& rt = Runtime();
-				auto& bus = API::CharacterBus::GetSingleton();
-				const auto extDrive = bus.QueryActiveMovementDrive();
-				const bool holsteredActive = rt.active.load(std::memory_order_relaxed);
-				const bool combatSmoothActive = !holsteredActive && rt.combatSmoothActive.load(std::memory_order_relaxed);
-				const bool aimCatchUpActive = !holsteredActive && rt.combatAimCatchUpActive.load(std::memory_order_relaxed);
-				const bool inThirdPerson = IsInThirdPersonCameraNow();
-				const bool inFirstPerson = !inThirdPerson && IsInFirstPersonCameraNow();
-				const bool fpAdaptiveReady = inFirstPerson && rt.fpAdaptiveReady.load(std::memory_order_acquire);
+				const auto teleportCarry = bus.QueryTeleportCarry(fpGateAllowed);
+				const auto pendingExitVel = fpGateAllowed
+					? bus.ConsumePendingExitVelocity()
+					: API::ExitVelocitySnapshot{};
+				const auto key = fpGateAllowed ? input.held.buttons.ReleaseId() : std::uint16_t{ 0 };
+				const bool confirmedNeutral = fpGateAllowed && key && vanillaOutSpeed == 0.0f &&
+				                              ConfirmKeyboardRelease(input.held.buttons);
 
-				rt.lastFilterDt.store(deltaTime, std::memory_order_relaxed);
-				if (!extDrive.active && !fpAdaptiveReady &&
-				    ((!holsteredActive && !combatSmoothActive && !aimCatchUpActive) || !inThirdPerson)) {
+				std::scoped_lock l{ rt.stateLock };
+				rt.capsuleVel.Observe(capX, capY, deltaTime, teleportCarry.active);
+				const auto activeSettings = rt.movement.Settings();
+				if (!fpGateAllowed || !activeSettings) {
+					rt.fpMover.SyncFromActual(capX, capY, rt.capsuleVel.VelX(), rt.capsuleVel.VelY());
+					rt.wasFirstPersonDriving = false;
+					rt.fpUninputNativeTicks = 0u;
 					rt.firstPersonActive.store(false, std::memory_order_relaxed);
 					rt.movement.PublishYieldedTick(deltaTime);
 					return;
 				}
 
-				auto input = Input::ReadSnapshot();
-				const float actorHeading = Wrap2Pi(player->data.angle.z);
-				const auto camera = rt.movement.Camera();
-				const float camWorldYaw = camera.worldYaw.value_or(actorHeading);
-				const auto animation = rt.animation.Read();
-				const float measuredVx = animation.capsuleVelX;
-				const float measuredVy = animation.capsuleVelY;
-				const float inputMag = std::hypot(input.moveX, input.moveY);
-
-				auto* outBytes = reinterpret_cast<std::byte*>(outData);
-				const float vanillaOutSpeed = *reinterpret_cast<const float*>(outBytes + kMovementOutputSpeedOffset);
-				const auto osfQuery = State::InterOp::QueryOSFPlaybackOn(player);
-				const auto osfDecision = EvaluateOsfPlayback(
-					osfQuery.flags, osfQuery.hasDetailedFlags, osfQuery.legacyPlaying, vanillaOutSpeed);
-				const bool osfMoveLocked = osfDecision.locksMovement;
-				rt.osfMovementLocked.store(osfMoveLocked, std::memory_order_relaxed);
-
-				if (extDrive.active && !osfDecision.blocksLocomotion && !osfMoveLocked) {
-					float driveAngVelZ = 0.0f;
-					if (ComputeExternalDriveAngVelZ(
-							extDrive.flags,
-							extDrive.targetHeadingRad,
-							extDrive.maxYawRateRadS,
-							extDrive.yawRateRadS,
-							actorHeading,
-							deltaTime,
-							driveAngVelZ)) {
-						*reinterpret_cast<float*>(outBytes + kMovementOutputAngVelZOffset) = driveAngVelZ;
-					}
-					const float seedVx = ((extDrive.flags & kOSFMoveDrive_OverrideXY) != 0u) ? extDrive.velWorld[0] : measuredVx;
-					const float seedVy = ((extDrive.flags & kOSFMoveDrive_OverrideXY) != 0u) ? extDrive.velWorld[1] : measuredVy;
-					{
-						std::scoped_lock l{ rt.stateLock };
-						rt.smoothMover.SyncFromActual(player->data.location.x, player->data.location.y, seedVx, seedVy);
-						rt.fpMover.SyncFromActual(player->data.location.x, player->data.location.y, seedVx, seedVy);
-						rt.viewCarry.Clear();
-						rt.wasSmoothDriving = false;
-						rt.wasFirstPersonDriving = false;
-						rt.fpUninputNativeTicks = 0u;
-					}
-					rt.firstPersonActive.store(false, std::memory_order_relaxed);
-					rt.cmdVelX.store(seedVx, std::memory_order_relaxed);
-					rt.cmdVelY.store(seedVy, std::memory_order_relaxed);
-					rt.movement.PublishExternalDriveTick(deltaTime);
-					return;
+				const auto& feel = activeSettings->profile;
+				const bool earlyRelease = rt.fpReleaseGuard.Update(key, vanillaOutSpeed,
+					rt.wasFirstPersonDriving && rt.fpMover.Speed() > 0.0f, confirmedNeutral);
+				if (earlyRelease) {
+					input.moveX = input.moveY = 0.0f;
 				}
+				const float effectiveInputMag = earlyRelease ? 0.0f : inputMag;
 
-				if (fpAdaptiveReady) {
-					const float capX = player->data.location.x;
-					const float capY = player->data.location.y;
-					const bool paused = (RE::Main::GetSingleton() && RE::Main::GetSingleton()->isGameMenuPaused);
-					const std::uint8_t weaponState = State::WeaponState(*player);
-					const bool weaponDrawnNow = weaponState != 0u;
-					const bool sneaking = rt.sneaking.load(std::memory_order_relaxed);
-					const bool nativeSprinting = State::IsSprinting(*player);
-					const auto surface = bus.QuerySurfaceModifier().motion;
-					const auto nowNs = Math::NowSteadyNs();
-					const float rawSpeedMultScale = ReadPlayerSpeedMultScale(player, nowNs);
-					const auto settings = rt.movement.Settings();
-					const bool canDriveFP = rt.movement.CanDriveFirstPerson(State::InterOp::GameplayReady());
-					const bool enableLowered = settings && settings->profile.enableLoweredWeapon360;
-					const bool isAiming = weaponDrawnNow &&
-					                      (ProbePlayerNativeAiming(player) || input.IsHeld(Input::Action::kSecondaryAttack));
-					const bool combatBusy = weaponDrawnNow &&
-					                        (input.IsHeld(Input::Action::kPrimaryAttack) ||
-					                         input.IsHeld(Input::Action::kMelee) ||
-					                         input.IsHeld(Input::Action::kAltAttack));
-
-					const bool fpGateAllowed = EvaluateFirstPersonGate({
-						.canDriveAdaptive = canDriveFP,
-						.inFirstPerson = true,
-						.paused = paused,
-						.externalDriveActive = false,
-						.externalMovementYielded = IsExternalMovementYielded(),
-						.osfBlocksLocomotion = osfDecision.blocksLocomotion,
-						.osfMovementLocked = osfMoveLocked,
-						.jumpHeld = input.IsHeld(Input::Action::kJump),
-						.onGround = IsPlayerOnGround(player),
-						.seated = State::IsSittingOrSleeping(*player),
-						.paralyzed = player->IsParalyzed(),
-						.scannerOpen = camera.scannerOpen,
-						.specialStateBlocked = rt.fpSpecialStateBlocked.load(std::memory_order_relaxed),
-						.weaponState = weaponState,
-						.enableLoweredWeapon360 = enableLowered,
-						.isWeaponLowered = rt.fpWeaponLoweredAllowed.load(std::memory_order_relaxed),
-						.isAiming = isAiming,
-						.combatBusy = combatBusy,
-					}) && (rawSpeedMultScale > 0.01f);
-					Telemetry::DiagLog::Record(Telemetry::DiagLog::kSpeedMultiplier, rawSpeedMultScale);
-					if (Telemetry::DiagLog::Detailed()) {
-						const std::uint32_t blockers = fpGateAllowed ? 0u :
-							(!canDriveFP ? (1u << 0) : 0u) |
-							(paused ? (1u << 1) : 0u) |
-							(IsExternalMovementYielded() ? (1u << 2) : 0u) |
-							(osfDecision.blocksLocomotion ? (1u << 3) : 0u) |
-							(osfMoveLocked ? (1u << 4) : 0u) |
-							(input.IsHeld(Input::Action::kJump) ? (1u << 5) : 0u) |
-							(!IsPlayerOnGround(player) ? (1u << 6) : 0u) |
-							(State::IsSittingOrSleeping(*player) ? (1u << 7) : 0u) |
-							(player->IsParalyzed() ? (1u << 8) : 0u) |
-							(camera.scannerOpen ? (1u << 9) : 0u) |
-							(rt.fpSpecialStateBlocked.load(std::memory_order_relaxed) ? (1u << 10) : 0u) |
-							((weaponState != 0u) ? (1u << 11) : 0u) |
-							(!enableLowered ? (1u << 13) : 0u) |
-							(!rt.fpWeaponLoweredAllowed.load(std::memory_order_relaxed) ? (1u << 14) : 0u) |
-							(isAiming ? (1u << 15) : 0u) |
-							(combatBusy ? (1u << 16) : 0u) |
-							((rawSpeedMultScale <= 0.01f) ? (1u << 17) : 0u);
-						Telemetry::DiagLog::Record(Telemetry::DiagLog::kFirstPersonBlockers, blockers);
-					}
-
-					const auto teleportCarry = bus.QueryTeleportCarry(fpGateAllowed);
-					const auto pendingExitVel = fpGateAllowed
-						? bus.ConsumePendingExitVelocity()
-						: API::ExitVelocitySnapshot{};
-					const auto key = fpGateAllowed ? input.held.buttons.ReleaseId() : std::uint16_t{ 0 };
-					const bool confirmedNeutral = fpGateAllowed && key && vanillaOutSpeed == 0.0f &&
-					                              ConfirmKeyboardRelease(input.held.buttons);
-
-					std::scoped_lock l{ rt.stateLock };
-					rt.capsuleVel.Observe(capX, capY, deltaTime, teleportCarry.active);
-					const auto activeSettings = rt.movement.Settings();
-					if (!fpGateAllowed || !activeSettings) {
+				// Yield cleanly to scripted player walks, where the engine requests speed without
+				// any movement input. Auto-move counts as input.
+				if (!HasActiveMoveInput(effectiveInputMag) && vanillaOutSpeed > 0.05f) {
+					if (!rt.wasFirstPersonDriving || ++rt.fpUninputNativeTicks >= 3u) {
 						rt.fpMover.SyncFromActual(capX, capY, rt.capsuleVel.VelX(), rt.capsuleVel.VelY());
 						rt.wasFirstPersonDriving = false;
-						rt.fpUninputNativeTicks = 0u;
 						rt.firstPersonActive.store(false, std::memory_order_relaxed);
 						rt.movement.PublishYieldedTick(deltaTime);
 						return;
 					}
-
-					const auto& feel = activeSettings->profile;
-					const bool earlyRelease = rt.fpReleaseGuard.Update(key, vanillaOutSpeed,
-						rt.wasFirstPersonDriving && rt.fpMover.Speed() > 0.0f, confirmedNeutral);
-					if (earlyRelease) {
-						input.moveX = input.moveY = 0.0f;
-					}
-					const float effectiveInputMag = earlyRelease ? 0.0f : inputMag;
-
-					// Yield cleanly to scripted player walks, where the engine requests speed without
-					// any movement input. Auto-move counts as input.
-					if (!HasActiveMoveInput(effectiveInputMag) && vanillaOutSpeed > 0.05f) {
-						if (!rt.wasFirstPersonDriving || ++rt.fpUninputNativeTicks >= 3u) {
-							rt.fpMover.SyncFromActual(capX, capY, rt.capsuleVel.VelX(), rt.capsuleVel.VelY());
-							rt.wasFirstPersonDriving = false;
-							rt.firstPersonActive.store(false, std::memory_order_relaxed);
-							rt.movement.PublishYieldedTick(deltaTime);
-							return;
-						}
-					} else {
-						rt.fpUninputNativeTicks = 0u;
-					}
-
-					if (!rt.wasFirstPersonDriving) {
-						if (const auto carry = rt.viewCarry.Consume(nowNs, Perspective::kFirstPerson, capX, capY)) {
-							rt.fpMover.SyncFromActual(capX, capY, carry->velX, carry->velY);
-							rt.fpGaitResolver.SeedAnalogJogLatched(carry->analogJogLatched);
-						} else {
-							rt.fpMover.SyncFromActual(capX, capY, rt.capsuleVel.VelX(), rt.capsuleVel.VelY());
-						}
-					} else {
-						rt.fpMover.ObserveCapsulePosition(capX, capY, deltaTime, teleportCarry.active);
-					}
-					if (pendingExitVel.hasVelocity) {
-						rt.fpMover.SeedVelocity(pendingExitVel.velX, pendingExitVel.velY);
-					}
-					if (teleportCarry.hasVelocity) {
-						rt.fpMover.SeedVelocity(teleportCarry.velX, teleportCarry.velY);
-					}
-
-					// First person faces the view direction, so sprinting is strictly forward-gated
-					// by Starfield's live sprint state rather than raw Shift+S input.
-					const auto gaitOut = rt.fpGaitResolver.Resolve({
-						.inputMag = effectiveInputMag,
-						.usingGamepadStick = input.usingGamepadStick,
-						.sprinting = nativeSprinting && (input.moveY > 0.10f),
-						.sneaking = sneaking,
-						.holstered = !weaponDrawnNow,
-						.vanillaOutSpeed = vanillaOutSpeed,
-						.speedScale = rawSpeedMultScale,
-						.surface = surface,
-						.walkSpeedMps = feel.mover.walkSpeedMps,
-						.crouchSpeedMps = feel.mover.crouchSpeedMps,
-						.crouchWalkSpeedMps = feel.mover.crouchWalkSpeedMps,
-						.jogSpeedMps = feel.mover.jogSpeedMps,
-						.sprintSpeedMps = feel.mover.sprintSpeedMps,
-					});
-
-					const auto fpCfg = FirstPersonMover::Config::FromFeel(
-						FirstPersonStyleScale(feel.preset),
-						feel.mover.response,
-						feel.mover.jogSpeedMps,
-						surface);
-					const auto fpOut = rt.fpMover.Step(
-						input.moveX, input.moveY,
-						actorHeading,
-						gaitOut.targetSpeedMps,
-						gaitOut.movementLocked,
-						gaitOut.effectiveSpeedScale,
-						deltaTime,
-						fpCfg);
-
-					const bool activeCmd = !gaitOut.movementLocked &&
-					                       (HasActiveMoveInput(effectiveInputMag) || fpOut.speed > 0.0f) &&
-					                       std::isfinite(fpOut.velX) && std::isfinite(fpOut.velY);
-					rt.wasFirstPersonDriving = activeCmd;
-					rt.firstPersonDirty.store(true, std::memory_order_release);
-					rt.cmdVelX.store(fpOut.velX, std::memory_order_relaxed);
-					rt.cmdVelY.store(fpOut.velY, std::memory_order_relaxed);
-					rt.firstPersonActive.store(activeCmd, std::memory_order_relaxed);
-					Telemetry::DiagLog::Count(Telemetry::DiagLog::kFilterFirstPerson, activeCmd);
-					Telemetry::DiagLog::Record(Telemetry::DiagLog::kCommandSpeed, fpOut.speed);
-					if (activeCmd) {
-						rt.viewCarry.Record(nowNs, Perspective::kFirstPerson,
-							fpOut.velX, fpOut.velY, capX, capY, rt.fpGaitResolver.IsAnalogJogLatched());
-					}
-					rt.movement.PublishYieldedTick(deltaTime);
-					return;
-				}
-				if ((!holsteredActive && !combatSmoothActive && !aimCatchUpActive) || !inThirdPerson) {
-					rt.firstPersonActive.store(false, std::memory_order_relaxed);
-					rt.movement.PublishYieldedTick(deltaTime);
-					return;
+				} else {
+					rt.fpUninputNativeTicks = 0u;
 				}
 
-				const bool weaponDrawnNow = State::WeaponState(*player) != 0u;
-				const bool sneaking = rt.sneaking.load(std::memory_order_relaxed);
-				const bool nativeSprinting = State::IsSprinting(*player);
-				const bool nativeOverride = animation.nativeMovementOverride ||
-				                            IsExternalMovementYielded();
+				if (!rt.wasFirstPersonDriving) {
+					if (const auto carry = rt.viewCarry.Consume(nowNs, Perspective::kFirstPerson, capX, capY)) {
+						rt.fpMover.SyncFromActual(capX, capY, carry->velX, carry->velY);
+						rt.fpGaitResolver.SeedAnalogJogLatched(carry->analogJogLatched);
+					} else {
+						rt.fpMover.SyncFromActual(capX, capY, rt.capsuleVel.VelX(), rt.capsuleVel.VelY());
+					}
+				} else {
+					rt.fpMover.ObserveCapsulePosition(capX, capY, deltaTime, teleportCarry.active);
+				}
+				if (pendingExitVel.hasVelocity) {
+					rt.fpMover.SeedVelocity(pendingExitVel.velX, pendingExitVel.velY);
+				}
+				if (teleportCarry.hasVelocity) {
+					rt.fpMover.SeedVelocity(teleportCarry.velX, teleportCarry.velY);
+				}
+
+				// First person faces the view direction, so sprinting is strictly forward-gated
+				// by Starfield's live sprint state rather than raw Shift+S input.
+				const auto gaitOut = rt.fpGaitResolver.Resolve(Gait(feel, effectiveInputMag,
+					nativeSprinting && input.moveY > 0.10f));
+
+				const auto fpCfg = FirstPersonMover::Config::FromFeel(
+					FirstPersonStyleScale(feel.preset),
+					feel.mover.response,
+					feel.mover.jogSpeedMps,
+					surface);
+				const auto fpOut = rt.fpMover.Step(
+					input.moveX, input.moveY,
+					actorHeading,
+					gaitOut.targetSpeedMps,
+					gaitOut.movementLocked,
+					gaitOut.effectiveSpeedScale,
+					deltaTime,
+					fpCfg);
+
+				const bool activeCmd = !gaitOut.movementLocked &&
+				                       (HasActiveMoveInput(effectiveInputMag) || fpOut.speed > 0.0f) &&
+				                       std::isfinite(fpOut.velX) && std::isfinite(fpOut.velY);
+				rt.wasFirstPersonDriving = activeCmd;
+				rt.firstPersonDirty.store(true, std::memory_order_release);
+				rt.cmdVelX.store(fpOut.velX, std::memory_order_relaxed);
+				rt.cmdVelY.store(fpOut.velY, std::memory_order_relaxed);
+				rt.firstPersonActive.store(activeCmd, std::memory_order_relaxed);
+				Telemetry::DiagLog::Count(Telemetry::DiagLog::kFilterFirstPerson, activeCmd);
+				Telemetry::DiagLog::Record(Telemetry::DiagLog::kCommandSpeed, fpOut.speed);
+				if (activeCmd) {
+					rt.viewCarry.Record(nowNs, Perspective::kFirstPerson,
+						fpOut.velX, fpOut.velY, capX, capY, rt.fpGaitResolver.IsAnalogJogLatched());
+				}
+				rt.movement.PublishYieldedTick(deltaTime);
+			}
+
+			// Called with stateLock held so movement readers get the command and its matching settings together.
+			void PublishThirdPerson(const SmoothMover::StepOutput& smoothOut, const GaitSpeedResolver::Output& gaitOut,
+				const MotionSample& sample, bool holsteredActive, bool smoothAllowed)
+			{
+				SteeringState steering{
+					.walkMode = gaitOut.walkMode,
+					.sprinting = gaitOut.sprinting,
+					.speedScale = gaitOut.effectiveSpeedScale,
+				};
+				if (holsteredActive) {
+					steering.reversalBrake = smoothOut.inReversalBrake;
+					steering.reversalPivot = smoothOut.inReversalPivot;
+					steering.committedTurnSign = smoothOut.committedTurnSign;
+					steering.activeTurnSign = smoothOut.activeTurnSign;
+					steering.targetSpeedMps = gaitOut.SpeedOverride();
+				}
+				// Smoothing goes live with this publication, so its command must already be in place.
+				rt.cmdVelX.store(smoothOut.velX, std::memory_order_relaxed);
+				rt.cmdVelY.store(smoothOut.velY, std::memory_order_relaxed);
+				rt.groundMovementLocked.store(gaitOut.movementLocked, std::memory_order_relaxed);
+				rt.movement.PublishTick(deltaTime, sample, steering, smoothAllowed);
+				Telemetry::DiagLog::Count(Telemetry::DiagLog::kFilterSmooth, smoothAllowed);
+				Telemetry::DiagLog::Record(Telemetry::DiagLog::kCommandSpeed, smoothOut.speed);
+			}
+
+			void ThirdPerson(std::byte* outBytes, bool holsteredActive, bool aimCatchUpActive)
+			{
+				const auto animation = rt.animation.Read();
+				const float measuredVx = animation.capsuleVelX;
+				const float measuredVy = animation.capsuleVelY;
+				const float camWorldYaw = camera.worldYaw.value_or(actorHeading);
+				const bool yielded = IsExternalMovementYielded();
+				const bool nativeOverride = animation.nativeMovementOverride || yielded;
 				const bool powerTargetAim = holsteredActive && !weaponDrawnNow && animation.powerTargetAimActive;
-
-				if (!holsteredActive && !combatSmoothActive) {
-					rt.movement.PublishYieldedTick(deltaTime);
-					if (aimCatchUpActive && !nativeOverride && !osfMoveLocked && !osfDecision.blocksLocomotion) {
-						ApplyCombatAimCatchUp(outBytes, camera, camWorldYaw, actorHeading, deltaTime, inputMag, measuredVx, measuredVy);
-					}
-					return;
-				}
+				const bool canAim = powerTargetAim && !osfDecision.locksMovement && !osfDecision.blocksLocomotion && !yielded;
 
 				const bool smoothAllowed =
-					!osfDecision.blocksLocomotion &&
+					!osfDecision.blocksLocomotion && !osfDecision.locksMovement &&
 					!nativeOverride &&
 					(holsteredActive ? animation.smoothMoverAllowed : animation.combatSmoothAllowed) &&
 					!input.IsHeld(Input::Action::kJump);
 
-				const auto nowNs = Math::NowSteadyNs();
-				const auto surface = bus.QuerySurfaceModifier().motion;
-				const float rawSpeedMultScale = ReadPlayerSpeedMultScale(player, nowNs);
-				Telemetry::DiagLog::Record(Telemetry::DiagLog::kSpeedMultiplier, rawSpeedMultScale);
-				const bool driving = smoothAllowed && !osfMoveLocked && !extDrive.active && rawSpeedMultScale > 0.01f;
+				const bool driving = smoothAllowed && rawSpeedMultScale > 0.01f;
 				const auto key = driving ? input.held.buttons.ReleaseId() : std::uint16_t{ 0 };
 				const bool continuing = driving && rt.movement.Smoothing();
 				const bool confirmedNeutral = continuing && key && vanillaOutSpeed == 0.0f &&
 				                              ConfirmKeyboardRelease(input.held.buttons);
 
+				// Expiry can deliver a foreign action callback. Keep bus calls outside stateLock.
+				const auto teleportCarry = smoothAllowed ? bus.QueryTeleportCarry(true) : API::TeleportCarrySnapshot{};
+				const auto pendingExitVel = smoothAllowed ? bus.ConsumePendingExitVelocity() : API::ExitVelocitySnapshot{};
 				SmoothMover::StepOutput smoothOut{};
 				GaitSpeedResolver::Output gaitOut{};
 				MotionSample sample{};
@@ -700,8 +625,8 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 					if (earlyRelease) {
 						input.moveX = input.moveY = 0.0f;
 					}
-					const float capX = player->data.location.x;
-					const float capY = player->data.location.y;
+					const float capX = player.data.location.x;
+					const float capY = player.data.location.y;
 					std::optional<ViewVelocityCarry::Sample> viewCarrySample;
 					if (smoothAllowed && !rt.wasSmoothDriving) {
 						viewCarrySample = rt.viewCarry.Consume(nowNs, Perspective::kThirdPerson, capX, capY);
@@ -710,25 +635,10 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 						}
 					}
 
-					gaitOut = rt.gaitResolver.Resolve({
-						.inputMag = earlyRelease ? 0.0f : inputMag,
-						.usingGamepadStick = input.usingGamepadStick,
-						.sprinting = nativeSprinting || input.IsHeld(Input::Action::kSprint),
-						.sneaking = sneaking,
-						.holstered = !weaponDrawnNow,
-						.vanillaOutSpeed = vanillaOutSpeed,
-						.speedScale = rawSpeedMultScale,
-						.surface = surface,
-						.walkSpeedMps = feel.mover.walkSpeedMps,
-						.crouchSpeedMps = feel.mover.crouchSpeedMps,
-						.crouchWalkSpeedMps = feel.mover.crouchWalkSpeedMps,
-						.jogSpeedMps = feel.mover.jogSpeedMps,
-						.sprintSpeedMps = feel.mover.sprintSpeedMps,
-					});
+					gaitOut = rt.gaitResolver.Resolve(Gait(feel, earlyRelease ? 0.0f : inputMag,
+						nativeSprinting || input.IsHeld(Input::Action::kSprint)));
 
 					if (smoothAllowed) {
-						const auto teleportCarry = bus.QueryTeleportCarry(true);
-						const auto pendingExitVel = bus.ConsumePendingExitVelocity();
 						if (!rt.wasSmoothDriving) {
 							if (viewCarrySample) {
 								rt.smoothMover.SyncFromActual(capX, capY, viewCarrySample->velX, viewCarrySample->velY);
@@ -776,31 +686,16 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 						rt.smoothMover.SyncFromActual(capX, capY, measuredVx, measuredVy);
 						rt.wasSmoothDriving = false;
 
-						if (!holsteredActive || osfMoveLocked || nativeOverride) {
+						smoothOut.velX = measuredVx;
+						smoothOut.velY = measuredVy;
+						smoothOut.speed = std::hypot(measuredVx, measuredVy);
+						if (!holsteredActive || osfDecision.locksMovement || nativeOverride || powerTargetAim || osfDecision.blocksLocomotion) {
 							rt.math.Reset();
-							smoothOut.velX = measuredVx;
-							smoothOut.velY = measuredVy;
-							smoothOut.speed = std::hypot(measuredVx, measuredVy);
-							smoothOut.yawVelRadS = (powerTargetAim && !osfMoveLocked && !osfDecision.blocksLocomotion && !IsExternalMovementYielded())
-								? ComputeTargetCastAimYawVel(camWorldYaw, actorHeading, deltaTime)
-								: 0.0f;
-							smoothOut.inReversalBrake = false;
-							smoothOut.inReversalPivot = false;
-						} else if (powerTargetAim) {
-							rt.math.Reset();
-							smoothOut.velX = measuredVx;
-							smoothOut.velY = measuredVy;
-							smoothOut.speed = std::hypot(measuredVx, measuredVy);
-							smoothOut.yawVelRadS = ComputeTargetCastAimYawVel(camWorldYaw, actorHeading, deltaTime);
-							smoothOut.inReversalBrake = false;
-							smoothOut.inReversalPivot = false;
+							if (canAim) smoothOut.yawVelRadS = ComputeTargetCastAimYawVel(camWorldYaw, actorHeading, deltaTime);
 						} else {
 							const auto step = rt.math.Step(
 								input.moveX, input.moveY, gaitOut.sprinting,
 								camWorldYaw, actorHeading, measuredVx, measuredVy, deltaTime);
-							smoothOut.velX = measuredVx;
-							smoothOut.velY = measuredVy;
-							smoothOut.speed = std::hypot(measuredVx, measuredVy);
 							smoothOut.yawVelRadS = (inputMag <= 0.08f) ? 0.0f : (step.deltaHeadingRad / deltaTime);
 							smoothOut.inReversalBrake = step.inReversalBrake;
 							smoothOut.inReversalPivot = step.inReversalBrake;
@@ -831,25 +726,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 #endif
 					}
 
-					SteeringState steering{
-						.walkMode = gaitOut.walkMode,
-						.sprinting = gaitOut.sprinting,
-						.speedScale = gaitOut.effectiveSpeedScale,
-					};
-					if (holsteredActive) {
-						steering.reversalBrake = smoothOut.inReversalBrake;
-						steering.reversalPivot = smoothOut.inReversalPivot;
-						steering.committedTurnSign = smoothOut.committedTurnSign;
-						steering.activeTurnSign = smoothOut.activeTurnSign;
-						steering.targetSpeedMps = gaitOut.SpeedOverride();
-					}
-					// Smoothing goes live with this publication, so its command must already be in place.
-					rt.cmdVelX.store(smoothOut.velX, std::memory_order_relaxed);
-					rt.cmdVelY.store(smoothOut.velY, std::memory_order_relaxed);
-					rt.groundMovementLocked.store(gaitOut.movementLocked, std::memory_order_relaxed);
-					rt.movement.PublishTick(deltaTime, sample, steering, smoothAllowed);
-					Telemetry::DiagLog::Count(Telemetry::DiagLog::kFilterSmooth, smoothAllowed);
-					Telemetry::DiagLog::Record(Telemetry::DiagLog::kCommandSpeed, smoothOut.speed);
+					PublishThirdPerson(smoothOut, gaitOut, sample, holsteredActive, smoothAllowed);
 				}
 
 				// Starfield picks its arm swing by this speed, and it runs where a lowered weapon jogs with us.
@@ -858,11 +735,125 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 						std::min(vanillaOutSpeed, gaitOut.targetSpeedMps);
 				}
 
-				if (holsteredActive && (!nativeOverride || (powerTargetAim && !osfMoveLocked && !osfDecision.blocksLocomotion && !IsExternalMovementYielded()))) {
+				if (holsteredActive && (!nativeOverride || canAim)) {
 					*reinterpret_cast<float*>(outBytes + kMovementOutputAngVelZOffset) = smoothOut.yawVelRadS;
-				} else if (aimCatchUpActive && !nativeOverride && !osfMoveLocked && !osfDecision.blocksLocomotion) {
+				} else if (aimCatchUpActive && !nativeOverride && !osfDecision.locksMovement && !osfDecision.blocksLocomotion) {
 					ApplyCombatAimCatchUp(outBytes, camera, camWorldYaw, actorHeading, deltaTime, inputMag, measuredVx, measuredVy);
 				}
+			}
+		};
+
+		void ApplyExternalDrive(DirectionalRuntime& rt, const RE::PlayerCharacter& player, std::byte* outBytes,
+			const API::ActiveMovementDriveSnapshot& extDrive, float actorHeading, float deltaTime)
+		{
+			const auto animation = rt.animation.Read();
+			float driveAngVelZ = 0.0f;
+			if (ComputeExternalDriveAngVelZ(
+					extDrive.flags,
+					extDrive.targetHeadingRad,
+					extDrive.maxYawRateRadS,
+					extDrive.yawRateRadS,
+					actorHeading,
+					deltaTime,
+					driveAngVelZ)) {
+				*reinterpret_cast<float*>(outBytes + kMovementOutputAngVelZOffset) = driveAngVelZ;
+			}
+			const float seedVx = ((extDrive.flags & kOSFMoveDrive_OverrideXY) != 0u) ? extDrive.velWorld[0] : animation.capsuleVelX;
+			const float seedVy = ((extDrive.flags & kOSFMoveDrive_OverrideXY) != 0u) ? extDrive.velWorld[1] : animation.capsuleVelY;
+			{
+				std::scoped_lock l{ rt.stateLock };
+				rt.smoothMover.SyncFromActual(player.data.location.x, player.data.location.y, seedVx, seedVy);
+				rt.fpMover.SyncFromActual(player.data.location.x, player.data.location.y, seedVx, seedVy);
+				rt.viewCarry.Clear();
+				rt.wasSmoothDriving = false;
+				rt.wasFirstPersonDriving = false;
+				rt.fpUninputNativeTicks = 0u;
+			}
+			rt.firstPersonActive.store(false, std::memory_order_relaxed);
+			rt.cmdVelX.store(seedVx, std::memory_order_relaxed);
+			rt.cmdVelY.store(seedVy, std::memory_order_relaxed);
+			rt.movement.PublishExternalDriveTick(deltaTime);
+		}
+
+		struct FilterMovementData
+		{
+			static auto& Original()
+			{
+				static REL::THookVFT hook{ "[Directional] PlayerCharacter::FilterMovementData",
+					kPlayerFilterVtbl, 1, Modified };
+				return hook;
+			}
+
+			static void Modified(void* thisPlus6A0, const void* inData, void* outData, float deltaTime)
+			{
+				Original()(thisPlus6A0, inData, outData, deltaTime);
+
+				OSF_PERF_SCOPE(Telemetry::PerfStage::kHookDirFilterMovement);
+				if (!thisPlus6A0 || !outData || !(deltaTime > 1e-4f && deltaTime < 0.25f)) {
+					return;
+				}
+				auto* player = RE::PlayerCharacter::GetSingleton();
+				if (!player) {
+					return;
+				}
+				const auto* owner = reinterpret_cast<const std::byte*>(thisPlus6A0) - kPlayerFilterSubobjectOffset;
+				if (owner != reinterpret_cast<const std::byte*>(player)) {
+					return;
+				}
+				Telemetry::DiagLog::Count(Telemetry::DiagLog::kFilter);
+				auto* outBytes = static_cast<std::byte*>(outData);
+				const float vanillaOutSpeed = *reinterpret_cast<const float*>(outBytes + kMovementOutputSpeedOffset);
+				Telemetry::DiagLog::Record(Telemetry::DiagLog::kGameSpeed, vanillaOutSpeed);
+
+				auto& rt = Runtime();
+				auto& bus = API::CharacterBus::GetSingleton();
+				const auto extDrive = bus.QueryActiveMovementDrive();
+				const bool holsteredActive = rt.active.load(std::memory_order_relaxed);
+				const bool combatSmoothActive = !holsteredActive && rt.combatSmoothActive.load(std::memory_order_relaxed);
+				const bool aimCatchUpActive = !holsteredActive && rt.combatAimCatchUpActive.load(std::memory_order_relaxed);
+				const bool inThirdPerson = IsInThirdPersonCameraNow();
+				const bool inFirstPerson = !inThirdPerson && IsInFirstPersonCameraNow();
+				const bool fpAdaptiveReady = inFirstPerson && rt.fpAdaptiveReady.load(std::memory_order_acquire);
+
+				rt.lastFilterDt.store(deltaTime, std::memory_order_relaxed);
+				const bool thirdPersonReady = inThirdPerson && (holsteredActive || combatSmoothActive || aimCatchUpActive);
+				if (!extDrive.active && !fpAdaptiveReady && !thirdPersonReady) {
+					rt.firstPersonActive.store(false, std::memory_order_relaxed);
+					rt.movement.PublishYieldedTick(deltaTime);
+					return;
+				}
+
+				const float actorHeading = Wrap2Pi(player->data.angle.z);
+				const auto osfQuery = State::InterOp::QueryOSFPlaybackOn(player);
+				const auto scene = EvaluateOsfPlayback(
+					osfQuery.flags, osfQuery.hasDetailedFlags, osfQuery.legacyPlaying, vanillaOutSpeed);
+				rt.osfMovementLocked.store(scene.locksMovement, std::memory_order_relaxed);
+				if (extDrive.active && !scene.blocksLocomotion && !scene.locksMovement) {
+					ApplyExternalDrive(rt, *player, outBytes, extDrive, actorHeading, deltaTime);
+					return;
+				}
+				if (!fpAdaptiveReady && !thirdPersonReady) {
+					rt.firstPersonActive.store(false, std::memory_order_relaxed);
+					rt.movement.PublishYieldedTick(deltaTime);
+					return;
+				}
+
+				if (thirdPersonReady && !holsteredActive && !combatSmoothActive) {
+					rt.movement.PublishYieldedTick(deltaTime);
+					const auto animation = rt.animation.Read();
+					if (!scene.locksMovement && !scene.blocksLocomotion && !animation.nativeMovementOverride && !IsExternalMovementYielded()) {
+						const auto camera = rt.movement.Camera();
+						const auto input = Input::ReadSnapshot();
+						ApplyCombatAimCatchUp(outBytes, camera, camera.worldYaw.value_or(actorHeading), actorHeading, deltaTime,
+							std::hypot(input.moveX, input.moveY), animation.capsuleVelX, animation.capsuleVelY);
+					}
+					return;
+				}
+
+				GroundFilter filter{ rt, bus, *player, deltaTime, vanillaOutSpeed, scene, actorHeading };
+				Telemetry::DiagLog::Record(Telemetry::DiagLog::kSpeedMultiplier, filter.rawSpeedMultScale);
+				if (fpAdaptiveReady) filter.FirstPerson();
+				else filter.ThirdPerson(outBytes, holsteredActive, aimCatchUpActive);
 			}
 		};
 	}

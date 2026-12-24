@@ -225,6 +225,12 @@ namespace
 		EXPECT(bus.UnregisterActionOwner(parkour));
 		EXPECT(!bus.ActiveLeaseMask(now) && !bus.QueryActiveMovementDrive(now).active);
 		EXPECT(!bus.AcquireAction(parkour, &request, &drive, now) && events.size() == 4);
+
+		const auto timed = bus.AcquireAction(dodge, &request, &drive, now);
+		EXPECT(timed && !bus.ConsumeEntryBlendSec(now + MsToNs(151), blend));
+		EXPECT(events.size() == 4);  // A blend read under the driver lock cannot call another mod.
+		EXPECT(!bus.ActiveLeaseMask(now + MsToNs(151)));
+		EXPECT(events.size() == 5 && events.back().action == timed && events.back().reason == kOSFActionInterrupt_Expired);
 	}
 
 	void TestActionCallbackLifetime()
