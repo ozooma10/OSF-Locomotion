@@ -5,7 +5,10 @@
 // (supporting remapped layouts like ESDF/AZERTY, custom mouse binds, and separated
 // Starfield gamepad Jump [Y] vs Activate [A]) with safe fallback defaults.
 
+#include "Movement/DirectionalMath.h"
+
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -297,6 +300,31 @@ namespace OSF::Locomotion::Input
 			return heldVk && (!isDown(heldVk) || (otherVk && isDown(otherVk)));
 		}
 	};
+
+	struct MoveInput
+	{
+		float x = 0.0f;
+		float y = 0.0f;
+		bool  usingStick = false;
+	};
+
+	// Auto-move holds forward and leaves sideways steering to the player, as Starfield does.
+	[[nodiscard]] inline MoveInput ResolveMoveInput(
+		const MovementButtons& buttons, float stickX, float stickY, bool autoMove) noexcept
+	{
+		const bool useButtons = buttons.x || buttons.y;
+		MoveInput  out{
+			.x = useButtons ? static_cast<float>(buttons.x) : stickX,
+			.y = useButtons ? static_cast<float>(buttons.y) : stickY,
+			.usingStick = !useButtons && Movement::HasActiveMoveInput(std::hypot(stickX, stickY)),
+		};
+		if (autoMove) out.y = 1.0f;
+		if (const float mag = std::hypot(out.x, out.y); mag > 1.0f) {
+			out.x /= mag;
+			out.y /= mag;
+		}
+		return out;
+	}
 
 	// Publish action bits and keyboard release identity from the same event batch.
 	struct HeldActions

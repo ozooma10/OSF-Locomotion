@@ -584,8 +584,8 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 					}
 					const float effectiveInputMag = earlyRelease ? 0.0f : inputMag;
 
-					// Yield cleanly to Starfield auto-move or scripted player walks when no live
-					// movement key/stick is held while the engine is still requesting speed.
+					// Yield cleanly to scripted player walks, where the engine requests speed without
+					// any movement input. Auto-move counts as input.
 					if (!HasActiveMoveInput(effectiveInputMag) && vanillaOutSpeed > 0.05f) {
 						if (!rt.wasFirstPersonDriving || ++rt.fpUninputNativeTicks >= 3u) {
 							rt.fpMover.SyncFromActual(capX, capY, rt.capsuleVel.VelX(), rt.capsuleVel.VelY());

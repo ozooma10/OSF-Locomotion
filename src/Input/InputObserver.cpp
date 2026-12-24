@@ -5,6 +5,7 @@
 #include "Config/LocomotionConfig.h"
 #include "Math/LocomotionMath.h"
 #include "Movement/DirectionalController.h"
+#include "State/EngineBindings.h"
 #include "State/InterOp.h"
 #include "Telemetry/DiagLog.h"
 #include "Telemetry/MovementOverlay.h"
@@ -64,6 +65,7 @@ namespace OSF::Locomotion::Input
 		static_assert(std::atomic<HeldActions>::is_always_lock_free);
 		std::atomic<HeldActions> g_heldActions{};
 		std::atomic_bool g_resetPending{};
+		std::atomic_bool g_menuOwned{};  // As of the last input callback.
 		std::atomic<float>        g_stickX{ 0.0f };
 		std::atomic<float>        g_stickY{ 0.0f };
 		std::atomic<std::uint64_t> g_lastChangeNs{ 0 };
@@ -75,7 +77,6 @@ namespace OSF::Locomotion::Input
 		// Main-thread owned ControlMap binding cache & held-key tracker.
 		ActionBindingTable        g_bindings = ActionBindingTable::MakeDefaults();
 		HeldActionTracker         g_heldTracker{};
-		bool                      g_prevMenuOwned = false;
 		bool                      g_loggedBindingsLoaded = false;
 
 		struct HotkeyPresses
@@ -231,19 +232,19 @@ namespace OSF::Locomotion::Input
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 				g_markerId.store(0, std::memory_order_relaxed);
 #endif
-				g_prevMenuOwned = true;
+				g_menuOwned.store(true, std::memory_order_relaxed);
 				g_resetPending.store(false);
 			}
 			const bool menuOwns = MenuOwnsInput();
 			keys.blocked = menuOwns;
 			if (menuOwns) {
 				ClearHeld();
-				g_prevMenuOwned = true;
+				g_menuOwned.store(true, std::memory_order_relaxed);
 			} else {
-				if (g_prevMenuOwned) {
+				if (g_menuOwned.load(std::memory_order_relaxed)) {
 					// Refresh bindings after a menu may have changed them.
 					SyncBindingsFromControlMap();
-					g_prevMenuOwned = false;
+					g_menuOwned.store(false, std::memory_order_relaxed);
 				}
 				bool moveChanged = false;
 				bool combatPressed = false;
@@ -423,23 +424,15 @@ namespace OSF::Locomotion::Input
 			sy = std::clamp(std::min(elapsed, 2.6f - elapsed), 0.0f, 1.0f);
 		}
 #endif
-		const float kbX = buttons.x;
-		const float kbY = buttons.y;
-		const bool  useKb = (kbX != 0.0f || kbY != 0.0f);
-		const float stickMag = std::hypot(sx, sy);
-		const bool  useStick = !useKb && Movement::HasActiveMoveInput(stickMag);
-		float       mx = useKb ? kbX : sx;
-		float       my = useKb ? kbY : sy;
-		const float mag = std::hypot(mx, my);
-		if (mag > 1.0f) {
-			mx /= mag;
-			my /= mag;
-		}
+		const bool autoMove = !g_menuOwned.load(std::memory_order_relaxed) && State::IsAutoMoving();
+		const auto move = ResolveMoveInput(buttons, sx, sy, autoMove);
+		// Letting go of a steering key is not a stop while auto-move keeps going.
+		if (autoMove) buttons = {};
 		return {
-			.moveX = mx,
-			.moveY = my,
+			.moveX = move.x,
+			.moveY = move.y,
 			.held = held,
-			.usingGamepadStick = useStick,
+			.usingGamepadStick = move.usingStick,
 			.lastChangeNs = g_lastChangeNs.load(std::memory_order_relaxed),
 			.lastCombatInputNs = g_lastCombatInputNs.load(std::memory_order_relaxed),
 #if OSF_LOCOMOTION_DEV_TELEMETRY

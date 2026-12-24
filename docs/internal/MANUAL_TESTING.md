@@ -16,6 +16,7 @@ Use the same save, camera settings, bindings and route for each comparison. Star
 | Area | Try | Watch for |
 | --- | --- | --- |
 | Keyboard and gamepad | Remap movement, swap jump and interact, reconnect the pad, then sweep the stick slowly. | Old bindings still firing, duplicate actions or a missing walk range. |
+| Auto-move | Turn auto-move on from standing in third person, with the weapon holstered, lowered and raised, then in first person. Pan the camera, steer with the sideways keys and the stick, sprint, toggle walking and switch views. End it with the auto-move key, then with forward and with back. Leave it on while opening a menu and talking to someone. | The player standing still, drifting off the camera direction, a hitch on release, or walking off during a scene. |
 | Game speed rules | Hold sprint during forced walking. Repeat with a speed modifier, moving forward, backward and sideways. | Sprint bypassing the restriction, unexpected stalls or different speeds by heading. |
 | Slide and cover handoff | With Gymnastics rank 1, trigger a combat slide, try hold and toggle sprint, cancel or pause mid-slide, then enter and exit high and low cover from both sides. | A pose sticking, delayed yield to Starfield or a delayed return to the chosen gait. |
 | Airborne movement | Open Favorites during a jump, change input, then close it. Repeat near a ledge and during a sustained hover. | Extra speed, missed input, redirected mantles or foot planting before landing. |

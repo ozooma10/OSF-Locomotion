@@ -56,7 +56,7 @@ Use the callback's blackboard during a pose layer. Copy any values you need befo
 | --- | --- |
 | Is the sprint control held? | `inputFlags & kOSFInput_SprintHeld` |
 | Is the player sprinting? | `flags & kOSFBB_Sprinting` |
-| Which direction is the player requesting? | `inputMoveX` (right) and `inputMoveY` (forward), relative to the camera |
+| Which direction is the player requesting? | `inputMoveX` (right) and `inputMoveY` (forward), relative to the camera. Auto-move counts as full forward |
 | How fast does the player want to move? | `desiredSpeedMps` |
 | How fast is the player moving horizontally? | `horizontalSpeedMps` |
 | Which movement animation is playing? | `gait` gives the movement category. `clipIndex` identifies the clip within the active animation set, or −1 if none. |

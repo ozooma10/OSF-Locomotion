@@ -15,6 +15,19 @@ namespace OSF::Locomotion::State
 			*reinterpret_cast<const std::uint32_t*>(static_cast<const std::byte*>(state) + 0x50) == RE::CameraState::kThirdPerson;
 	}
 
+	// PlayerControls holds forward for the player while auto-move is on. The setting outlasts a scene that takes the
+	// controls away, so it only counts as a request to move when the last controls update ran. CommonLibSF has no
+	// PlayerControls type. See the OSF RE module engine.player_controls.
+	[[nodiscard]] inline bool IsAutoMoving() noexcept
+	{
+		constexpr REL::ID        kPlayerControlsId{ 938464 };
+		constexpr std::ptrdiff_t kAutoMoveOffset = 0xB0;
+		constexpr std::ptrdiff_t kControlsLiveOffset = 0x1D4;
+		static const REL::Relocation<const std::byte* const*> singleton{ kPlayerControlsId };
+		const auto* const controls = *singleton;
+		return controls && controls[kAutoMoveOffset] != std::byte{} && controls[kControlsLiveOffset] != std::byte{};
+	}
+
 	// IDDB::offset terminates on a missing entry and does not bounds-check v5 IDs
 	// in this pin. Use this view only for capabilities with a working fallback.
 	struct OptionalBinding : private REL::IDDB

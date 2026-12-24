@@ -113,6 +113,10 @@ Starfield's character controller moves the player and resolves collisions. OSF c
 | [Footsteps](../../src/Audio/FootstepAudioBridge.cpp) | Align native footstep sounds with foot contacts and suppress duplicate steps. |
 | [Other plugins](../../src/State/InterOp.cpp) | Query Animation playback and register reset handlers. Compatible Animation versions own the shared model hook. Locomotion installs its own hook when running alone. |
 
+### Auto-move
+
+Starfield's auto-move holds forward without any key or stick input. Locomotion replaces player movement from its own reading of the controls, so [ReadSnapshot](../../src/Input/InputObserver.cpp) has to ask the engine. While auto-move is on, forward is full and sideways input still steers, as in Starfield. Movement, camera steering and clip selection all use that snapshot, so auto-move travels at the chosen speeds in both views. The setting stays on through scenes that take the controls away. `State::IsAutoMoving` therefore also checks that the controls are live, which leaves scripted walks to Starfield. See the OSF RE module `engine.player_controls`.
+
 ### Stops and turns
 
 [StopFacing](../../src/Matching/StopFacing.h) snapshots the approach at release. Outside a committed pivot, travel at least 50° off the body's forward axis selects a side or backward brake. Otherwise the predictor uses the last movement input in world space, including the stick or key direction relative to the camera. A remaining steering angle of at least 55° selects a turn, with a half turn from 135°. A steady S release needs no half turn once the body faces along travel.

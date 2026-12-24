@@ -1833,6 +1833,57 @@ namespace
 			"Clearing held input leaves earlier samples intact");
 	}
 
+	void TestAutoMove()
+	{
+		using namespace OSF::Locomotion::Input;
+		const auto near = [](const MoveInput& input, float x, float y) { return Near(input.x, x) && Near(input.y, y); };
+		constexpr float diagonal = 0.70710678f;
+
+		Check(near(ResolveMoveInput({ .x = -1, .y = 1 }, 0.0f, 0.0f, false), -diagonal, diagonal), "Diagonal keys keep unit length");
+		Check(near(ResolveMoveInput({ .y = -1 }, 0.9f, 0.9f, false), 0.0f, -1.0f), "Keys win over the stick");
+		const auto stick = ResolveMoveInput({}, 0.3f, 0.4f, false);
+		Check(near(stick, 0.3f, 0.4f) && stick.usingStick, "A partial stick keeps its travel");
+		Check(!ResolveMoveInput({}, 0.03f, 0.04f, false).usingStick, "Stick drift is not stick input");
+
+		const auto hands = ResolveMoveInput({}, 0.0f, 0.0f, true);
+		Check(near(hands, 0.0f, 1.0f) && !hands.usingStick, "Auto-move holds forward with nothing pressed");
+		Check(near(ResolveMoveInput({ .x = -1 }, 0.0f, 0.0f, true), -diagonal, diagonal), "Auto-move steers with a sideways key");
+		const auto steered = ResolveMoveInput({}, 0.5f, -0.2f, true);
+		Check(steered.usingStick && Near(steered.x / steered.y, 0.5f) && Near(std::hypot(steered.x, steered.y), 1.0f),
+			"Auto-move steers with the stick and stays at full forward");
+
+		// Run the third-person chain on Starfield's jog and toggled walk speeds.
+		constexpr float dt = 1.0f / 60.0f;
+		constexpr float cameraYaw = 0.6f;
+		for (const float nativeSpeed : { kVanillaJogSpeedMps, kVanillaWalkSpeedMps }) {
+			const bool walk = nativeSpeed == kVanillaWalkSpeedMps;
+			GaitSpeedResolver gait;
+			SmoothMover mover;
+			SmoothMover::StepOutput out{};
+			float heading = cameraYaw;
+			const auto run = [&](bool autoMove, float native, int frames) {
+				for (int i = 0; i < frames; ++i) {
+					const auto input = ResolveMoveInput({}, 0.0f, 0.0f, autoMove);
+					const auto speed = gait.Resolve({ .inputMag = std::hypot(input.x, input.y),
+						.usingGamepadStick = input.usingStick, .vanillaOutSpeed = native });
+					out = mover.Step(input.x, input.y, speed.sprinting, speed.walkMode, cameraYaw, heading, dt, {}, false, {},
+						speed.effectiveSpeedScale, speed.SpeedOverride());
+					heading = Wrap2Pi(heading + out.yawVelRadS * dt);
+				}
+			};
+			run(true, nativeSpeed, 180);
+			const float target = walk ? kWalkSpeedMps : kJogSpeedMps;
+			Check(Near(out.speed, target, 0.05f), "Auto-move reaches the normal walk and jog speeds");
+			Check(std::abs(WrapPi(std::atan2(out.velX, out.velY) - cameraYaw)) < 0.02f, "Auto-move travels where the camera faces");
+			run(false, 0.0f, 1);
+			Check(out.speed > 0.5f * target && out.speed < target, "Ending auto-move brakes instead of freezing");
+			run(false, 0.0f, 180);
+			Check(out.speed == 0.0f, "Ending auto-move comes to a stop");
+			run(true, 0.0f, 30);
+			Check(out.speed == 0.0f, "Auto-move cannot override a Starfield movement lock");
+		}
+	}
+
 	void TestSignedArmCarriageAndAntiClipFloor()
 	{
 		using namespace OSF::Locomotion::Animation;
@@ -3621,6 +3672,7 @@ int main()
 	TestNaturalStrideTiming();
 	TestNaturalTightStopsDynamicSpeedAndGamepadWalk();
 	TestControlMapBindingsAndGamepadSeparation();
+	TestAutoMove();
 	TestSignedArmCarriageAndAntiClipFloor();
 	TestMovementRestrictions();
 	TestReversalReleaseTiming();
