@@ -12,6 +12,7 @@ from typing import List, Tuple
 from asset_paths import DEFAULT_RIG, DEFAULT_VAULT
 from bank_output import build_bank
 from base_slots import COMBAT
+from closed_hands import ClosedHands
 from retarget_starfield import (
     RetargetedClip,
     load_starfield_rig,
@@ -54,12 +55,12 @@ def generate(args: argparse.Namespace, sk_path: Path, out: Path) -> int:
     idle, walk = (
         retarget_clip(load_gasp_clip(args.vault / f"Animations/{rel}.uasset", uefn_sk), uefn_sk, sf_rig, is_loop=True)
         for rel in ("Idle/M_Neutral_Stand_Idle_Loop", "Walk/M_Neutral_Walk_Loop_F"))
-    posture = StandTall(sf_rig, idle, walk)
+    posture, hands = StandTall(sf_rig, idle, walk), ClosedHands(sf_rig)
     built: List[Tuple[RetargetedClip, str]] = []
     for rel_path, is_loop in COMBAT_CLIPS:
         src = args.vault / "Animations" / rel_path
         raw = load_gasp_clip(src, uefn_sk)
-        ret = posture.apply(retarget_clip(raw, uefn_sk, sf_rig, is_loop=is_loop))
+        ret = hands.apply(posture.apply(retarget_clip(raw, uefn_sk, sf_rig, is_loop=is_loop)))
         glb_rel = f"clips/{ret.name}.glb"
         if len(ret.name.encode("utf-8")) >= 64 or len(glb_rel.encode("utf-8")) >= 64:
             print(f"ERROR: clip name/path exceeds 63 bytes: {ret.name} / {glb_rel}", file=sys.stderr)

@@ -430,7 +430,7 @@ namespace OSF::Locomotion::Animation
 		readOne(waistBridge.chest, binding.chestRig);
 	}
 
-	// Starfield hangs the weapon from the chest and animates the hand to meet it, and our clips have open hands.
+	// Starfield hangs the weapon from the chest and animates the hand to meet it, and our clips hold nothing.
 	// Keep its fingers, and move the weapon with the hand on screen. Call before every new stamp.
 	void LocomotionDriver::Impl::HoldWeapon(const FrameContext& ctx, const float* localBuf, bool stampUpperBody) noexcept
 	{

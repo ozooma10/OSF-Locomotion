@@ -12,6 +12,7 @@ from typing import List, Tuple
 from asset_paths import DEFAULT_RIG, DEFAULT_VAULT
 from bank_output import build_bank
 from base_slots import HOLSTERED
+from closed_hands import ClosedHands
 from level_walk import LevelWalk
 from retarget_starfield import (
     AIM_OFFSET_PITCH_DEGS,
@@ -186,7 +187,7 @@ def generate(args: argparse.Namespace, sk_path: Path, out: Path) -> int:
     relaxed_idle = idle("Relaxed")
     neutral_to_relaxed_deltas = compute_mesh_space_lean_deltas(relaxed_idle, idle("Neutral"), sf_rig)
     walk = retarget_clip(load_gasp_clip(args.vault / f"Animations/{WALK}.uasset", uefn_sk), uefn_sk, sf_rig, is_loop=True)
-    level, posture = LevelWalk(sf_rig, walk), StandTall(sf_rig, relaxed_idle, walk)
+    level, posture, hands = LevelWalk(sf_rig, walk), StandTall(sf_rig, relaxed_idle, walk), ClosedHands(sf_rig)
 
     built: List[Tuple[RetargetedClip, str]] = []
     for rel_path, is_loop in HOLSTERED_CLIPS:
@@ -200,7 +201,7 @@ def generate(args: argparse.Namespace, sk_path: Path, out: Path) -> int:
         )
         if is_avoid_micro:
             apply_mesh_space_upper_body_deltas(ret, neutral_to_relaxed_deltas, sf_rig)
-        ret = posture.apply(level.apply(ret))
+        ret = hands.apply(posture.apply(level.apply(ret)))
         glb_rel = f"clips/{ret.name}.glb"
         if not args.mmdb_only:
             write_glb(ret, sf_rig, out / glb_rel)
