@@ -2027,10 +2027,15 @@ namespace
 						for (int k = 0; k < 4; ++k) outW[k] = next[k];
 					}
 				};
+				// acos of a float dot product cannot resolve angles below 0.04 degrees.
 				auto angleDegBetween = [](const float q1[4], const float q2[4]) {
-					const float d = std::clamp(std::abs(q1[0] * q2[0] + q1[1] * q2[1] +
-					                                    q1[2] * q2[2] + q1[3] * q2[3]), 0.0f, 1.0f);
-					return 2.0f * std::acos(d) * (180.0f / 3.14159265f);
+					float difference = 0.0f, sum = 0.0f;
+					for (int k = 0; k < 4; ++k) {
+						difference += (q1[k] - q2[k]) * (q1[k] - q2[k]);
+						sum += (q1[k] + q2[k]) * (q1[k] + q2[k]);
+					}
+					const auto [nearer, farther] = std::minmax(difference, sum);  // q and -q are the same rotation
+					return 4.0f * std::atan2(std::sqrt(nearer), std::sqrt(farther)) * (180.0f / 3.14159265f);
 				};
 
 				const std::vector<int> headChain{ ub.spine[0], ub.spine[1], ub.spine[2], ub.spine[3], ub.head[0], ub.head[1], ub.head[2] };
