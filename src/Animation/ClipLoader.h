@@ -138,55 +138,24 @@ namespace OSF::Locomotion::Animation
 		std::vector<JointT>&                        outJoints) noexcept
 	{
 		outJoints.resize(static_cast<std::size_t>(numJoints));
-		JointT* const out = outJoints.data();
-		const int fullEnd = numJoints & ~3;
-		for (int i = 0; i < fullEnd; i += 4) {
+		const auto unpack = [&](int i, int count) {
 			const auto& soa = soaTransforms[static_cast<std::size_t>(i >> 2)];
-			alignas(16) float tx[4], ty[4], tz[4];
-			alignas(16) float rx[4], ry[4], rz[4], rw[4];
-			ozz::math::StorePtr(soa.translation.x, tx);
-			ozz::math::StorePtr(soa.translation.y, ty);
-			ozz::math::StorePtr(soa.translation.z, tz);
-			ozz::math::StorePtr(soa.rotation.x, rx);
-			ozz::math::StorePtr(soa.rotation.y, ry);
-			ozz::math::StorePtr(soa.rotation.z, rz);
-			ozz::math::StorePtr(soa.rotation.w, rw);
+			const ozz::math::SimdFloat4 positions[]{ soa.translation.x, soa.translation.y, soa.translation.z };
+			const ozz::math::SimdFloat4 rotations[]{ soa.rotation.x, soa.rotation.y, soa.rotation.z, soa.rotation.w };
+			ozz::math::SimdFloat4 pos[4], rot[4];
+			ozz::math::Transpose3x4(positions, pos);
+			ozz::math::Transpose4x4(rotations, rot);
 
-			for (int lane = 0; lane < 4; ++lane) {
-				auto& dst = out[i + lane];
-				dst.pos[0] = tx[lane];
-				dst.pos[1] = ty[lane];
-				dst.pos[2] = tz[lane];
-				dst.rot[0] = rx[lane];
-				dst.rot[1] = ry[lane];
-				dst.rot[2] = rz[lane];
-				dst.rot[3] = rw[lane];
+			for (int lane = 0; lane < count; ++lane) {
+				auto& joint = outJoints[static_cast<std::size_t>(i + lane)];
+				ozz::math::Store3PtrU(pos[lane], joint.pos);
+				ozz::math::StorePtrU(rot[lane], joint.rot);
 			}
-		}
-		if (fullEnd < numJoints) {
-			const auto& soa = soaTransforms[static_cast<std::size_t>(fullEnd >> 2)];
-			alignas(16) float tx[4], ty[4], tz[4];
-			alignas(16) float rx[4], ry[4], rz[4], rw[4];
-			ozz::math::StorePtr(soa.translation.x, tx);
-			ozz::math::StorePtr(soa.translation.y, ty);
-			ozz::math::StorePtr(soa.translation.z, tz);
-			ozz::math::StorePtr(soa.rotation.x, rx);
-			ozz::math::StorePtr(soa.rotation.y, ry);
-			ozz::math::StorePtr(soa.rotation.z, rz);
-			ozz::math::StorePtr(soa.rotation.w, rw);
-
-			for (int k = fullEnd; k < numJoints; ++k) {
-				const int lane = k - fullEnd;
-				auto& dst = out[k];
-				dst.pos[0] = tx[lane];
-				dst.pos[1] = ty[lane];
-				dst.pos[2] = tz[lane];
-				dst.rot[0] = rx[lane];
-				dst.rot[1] = ry[lane];
-				dst.rot[2] = rz[lane];
-				dst.rot[3] = rw[lane];
-			}
-		}
+		};
+		// Keep the common loop fixed width and ignore padding in the last block.
+		const int fullEnd = numJoints & ~3;
+		for (int i = 0; i < fullEnd; i += 4) unpack(i, 4);
+		if (fullEnd < numJoints) unpack(fullEnd, numJoints - fullEnd);
 	}
 
 	// Reads a single joint from an ozz SoaTransform buffer into an AoS joint (zero full-skeleton unpack).

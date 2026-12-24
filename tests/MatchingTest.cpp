@@ -279,6 +279,17 @@ namespace
 				for (float v : j.rot) if (!std::isfinite(v)) allFinite = false;
 			}
 			Check(allFinite, "Sampled TRS values are all finite");
+			for (int count = 0; count <= lib.NumJoints(); ++count) {
+				UnpackSoaToAoS(soa, count, trs);
+				Check(trs.size() == static_cast<std::size_t>(count), "Unpack omits padded SoA lanes");
+				for (int i = 0; i < count; ++i) {
+					JointTrs single;
+					ReadSoaJoint(soa, i, single);
+					const auto& joint = trs[static_cast<std::size_t>(i)];
+					Check(std::equal(joint.pos, joint.pos + 3, single.pos) && std::equal(joint.rot, joint.rot + 4, single.rot),
+						"Block unpack agrees with direct joint reads for every lane");
+				}
+			}
 		}
 
 		// Verify default mocap speeds play at ~1.00x cadence & ~1.00x stride,
