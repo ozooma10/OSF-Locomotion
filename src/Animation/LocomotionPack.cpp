@@ -66,19 +66,11 @@ namespace OSF::Locomotion::Animation
 		}
 		const auto& h = *next.holsteredClips.skeleton;
 		const auto& c = *next.combatClips.skeleton;
-		if (h.num_joints() != c.num_joints()) {
-			error = "packed banks have different joint counts";
+		if (!SameSkeleton(h, c)) {
+			error = "packed banks have incompatible skeletons";
 			return false;
 		}
-		std::vector<std::string> names;
-		for (int i = 0; i < h.num_joints(); ++i) {
-			if (std::strcmp(h.joint_names()[i], c.joint_names()[i]) != 0 ||
-			    h.joint_parents()[i] != c.joint_parents()[i]) {
-				error = "packed banks have incompatible skeletons";
-				return false;
-			}
-			names.emplace_back(h.joint_names()[i]);
-		}
+		const std::vector<std::string> names(h.joint_names().begin(), h.joint_names().end());
 		if (next.leans.BindSkeleton(names) != next.leans.BoneCount() || !next.leans.IsReady() ||
 		    next.aimOffset.BindSkeleton(names) != next.aimOffset.BoneCount() || !next.aimOffset.IsReady()) {
 			error = "packed additive tables do not match the skeleton";

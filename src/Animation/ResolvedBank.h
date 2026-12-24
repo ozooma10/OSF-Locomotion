@@ -5,7 +5,6 @@
 #include "Matching/MotionDatabase.h"
 
 #include <cmath>
-#include <cstring>
 #include <optional>
 
 namespace OSF::Locomotion::Animation
@@ -200,15 +199,6 @@ namespace OSF::Locomotion::Animation
 			// Other packs keep the step they were authored with.
 			const auto walk = FindSlot("walk.forward");
 			if (walk && m_bindings[*walk].provider == "osf_locomotion_female") m_clipSpeeds.walkStride = 0.90f;
-		}
-		static bool SameSkeleton(const ozz::animation::Skeleton& a, const ozz::animation::Skeleton& b)
-		{
-			if (a.num_joints() != b.num_joints()) return false;
-			for (int i = 0; i < a.num_joints(); ++i) {
-				if (a.joint_parents()[i] != b.joint_parents()[i] ||
-				    std::strcmp(a.joint_names()[i], b.joint_names()[i]) != 0) return false;
-			}
-			return true;
 		}
 
 		Matching::MotionDatabase m_db;

@@ -28,6 +28,17 @@ namespace OSF::Locomotion::Animation
 {
 	using JointTrs = Math::PoseJoint;
 
+	// Local transforms are indexed by joint and relative to that joint's parent.
+	[[nodiscard]] inline bool SameSkeleton(const ozz::animation::Skeleton& a, const ozz::animation::Skeleton& b) noexcept
+	{
+		if (a.num_joints() != b.num_joints()) return false;
+		for (int i = 0; i < a.num_joints(); ++i) {
+			if (a.joint_parents()[i] != b.joint_parents()[i] ||
+			    std::string_view{ a.joint_names()[i] } != b.joint_names()[i]) return false;
+		}
+		return true;
+	}
+
 	// Exact Starfield human rig locomotion bones driven by GASP retargeting (71 bones).
 	// Everything outside this allowlist (Root, face, eyes, hair, cloth, weapons, IK targets) stays
 	// engine-driven and never needs animated tracks in runtime ozz clips or `.ozzcache`.

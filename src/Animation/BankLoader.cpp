@@ -1,6 +1,7 @@
 #include "Animation/LocomotionDriverInternal.h"
 
 #if !OSF_LOCOMOTION_PACKED
+#	include "Animation/BaseCatalog.h"
 #	include "Animation/ClipLoader.h"
 #endif
 #include "Animation/LocomotionPack.h"
@@ -57,6 +58,7 @@ namespace OSF::Locomotion::Animation
 		}
 
 		bool LoadLooseBank(
+			BankKind                     kind,
 			const std::filesystem::path& path,
 			Matching::MotionDatabase&    db,
 			ClipLibrary&                 clips,
@@ -66,7 +68,7 @@ namespace OSF::Locomotion::Animation
 		{
 			std::string error;
 			const auto dbStart = OSF_PERF_NOW_TICKS();
-			if (!db.LoadFromFile(path, error)) {
+			if (!db.LoadFromFile(path, error) || !ValidateBaseBank(db, kind, error)) {
 				REX::ERROR("[Locomotion] Failed to load '{}': {}", path.string(), error);
 				return false;
 			}
@@ -116,7 +118,7 @@ namespace OSF::Locomotion::Animation
 		using enum Telemetry::BootStage;
 		const auto holsteredPath = root / "gasp_holstered" / "holstered.mmdb";
 		bool hCacheHit = false;
-		if (!LoadLooseBank(holsteredPath, assets.holsteredDb, assets.holsteredClips,
+		if (!LoadLooseBank(BankKind::Holstered, holsteredPath, assets.holsteredDb, assets.holsteredClips,
 			kHolsteredMmdb, kHolsteredGlbs, hCacheHit)) return false;
 
 		const auto tAdd0 = OSF_PERF_NOW_TICKS();
@@ -137,7 +139,7 @@ namespace OSF::Locomotion::Animation
 		bool cCacheHit = false;
 		if (!std::filesystem::is_regular_file(combatPath)) {
 			REX::INFO("[Locomotion] Optional combat database '{}' not found", combatPath.string());
-		} else if (LoadLooseBank(combatPath, assets.combatDb, assets.combatClips,
+		} else if (LoadLooseBank(BankKind::Combat, combatPath, assets.combatDb, assets.combatClips,
 			kCombatMmdb, kCombatGlbs, cCacheHit)) {
 			(void)InstallCombat(combatPath, assets);
 #if OSF_LOCOMOTION_PROFILING
@@ -369,21 +371,9 @@ namespace OSF::Locomotion::Animation
 	bool LocomotionDriver::InstallCombat(const std::filesystem::path& source, LocomotionPack& assets)
 	{
 		auto& newClips = assets.combatClips;
-		// Verify skeleton compatibility with holstered bank so shared ozz joint indices stay exact.
-		const int expectedJoints = m_impl->holsteredBank.Motion().Clips().NumJoints();
-		if (newClips.NumJoints() != expectedJoints) {
-			REX::ERROR("[Locomotion] Combat skeleton joint count mismatch ({} vs expected {})",
-				newClips.NumJoints(), expectedJoints);
+		if (!SameSkeleton(*m_impl->holsteredBank.Motion().Clips().skeleton, *newClips.skeleton)) {
+			REX::ERROR("[Locomotion] Combat skeleton names or parents differ from the holstered bank in '{}'", source.string());
 			return false;
-		}
-		const auto hNames = m_impl->holsteredBank.Motion().Clips().skeleton->joint_names();
-		const auto cNames = newClips.skeleton->joint_names();
-		for (int i = 0; i < expectedJoints; ++i) {
-			if (Math::ToLower(hNames[i]) != Math::ToLower(cNames[i])) {
-				REX::ERROR("[Locomotion] Combat skeleton joint #{} mismatch ('{}' vs '{}')",
-					i, cNames[i], hNames[i]);
-				return false;
-			}
 		}
 
 		m_impl->combatBank.BindBase(BankKind::Combat, std::move(assets.combatDb), std::move(newClips));

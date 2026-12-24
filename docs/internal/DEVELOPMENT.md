@@ -44,7 +44,11 @@ The drawn-weapon idle keeps Epic's stance. [ArmClearance](../../src/Animation/Ar
 
 [Walking curves and turns](../../tools/retarget_gasp/level_walk.py) lose the lean Epic's actor put into them, in both the standard and female sets. His walking curves tip the chest up to 18° sideways and his turns bend it up to 24° forward, which **Turn lean** cannot take out because it only adds to a clip. The curves now stand as level as the straight walk and get the full slider lean at runtime. Turns keep half of the push-off. The ankles stay within 0.6 cm of Epic's and matching data does not change. Running curves keep their lean, so the slider adds only 40% there.
 
-The release packer checks clip counts, order, names, paths and loop flags against the builders' curated lists before compiling the animations.
+The development installer runs [dev_banks.py](../../tools/retarget_gasp/dev_banks.py) before copying files. It compares both binary databases with the tracked manifests and slot lists, checks frame ranges and file sizes, and requires every listed GLB. It installs only listed clips and creates the development INI only when it is missing.
+
+Run `python -B tools/retarget_gasp/dev_banks.py --repair` to rebuild missing or stale generated files. The workspace command `../Deploy-OSFMods.ps1 -Mods Locomotion` runs this check with repair enabled. Use `--force` with the Python tool to regenerate both banks after changing the source assets. Repair validates staged output against the checked-in manifests before replacing generated files. Use the individual builders above for intentional changes to the manifests or additive poses.
+
+The [loose loader and release packer](../../src/Animation/BaseCatalog.h) check clip count, order, names, paths and loop flags against the same catalog. Skeletons sharing joint indices must match in joint count, names and parents.
 
 [The female builder](../../tools/retarget_gasp/build_female_pack.py) writes the female pack to `build/female_pack`. [The gait transfer](../../tools/retarget_gasp/female_gait.py) compares Epic's idle, walk, run and sprint loops with the game's own female ones, then gives every clip the difference at its own stride phase. Root motion, contacts and timing stay as authored. Knees bend about the rig's own hinge and legs ease into full reach, because her straighter legs would otherwise pop where Epic's bent ones do not. The pack contains poses derived from Starfield's animations, so keep it out of commits. `--styled` builds the [set from 1.1.0](../../tools/retarget_gasp/female_style.py).
 
@@ -120,6 +124,12 @@ Starfield's character controller moves the player and resolves collisions. OSF c
 | [Model update](../../src/Telemetry/TelemetryObserver.cpp) | Run the player pose driver before native composition, publish the player state through the OSF Locomotion API and dispatch pose layers. This also runs in release builds. |
 | [Footsteps](../../src/Audio/FootstepAudioBridge.cpp) | Sound native footsteps when the drawn boots come down and suppress duplicate steps. |
 | [Other plugins](../../src/State/InterOp.cpp) | Query Animation playback and register reset handlers. Compatible Animation versions own the shared model hook. Locomotion installs its own hook when running alone. |
+
+Input and composition share [movement graph probes](../../src/Telemetry/GraphVarCache.h) with separate polling histories. Composition advances the [power timer](../../src/Movement/PowerCast.h) using the simulation step. Input can advance it by up to 100 ms when it has gone at least 100 ms without a sample. When movement yields to the game, the handoff publishes the current simulation step with no mover velocity.
+
+Each [player move](../../src/Movement/PlayerMove.h) selects a drive once. The arbiter and final commit share that selection. Horizontal overrides use the final heading and additive vertical displacement applies once. A direct touchdown commit can apply the drive even when the arbiter did not run.
+
+A cached first-person pose needs a live first-person pose lease on replay. The [equipment cache](../../src/Animation/PackEquipment.h) can keep the last weapon while a request is pending for less than half a second. A failed or expired read disables free arm swing until a valid result arrives.
 
 ### Auto-move
 

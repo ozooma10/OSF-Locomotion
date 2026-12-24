@@ -160,7 +160,9 @@ Locomotion selects one complete independent drive by highest priority, then most
 | `TargetHeading` or `YawRate` | Steer toward a heading or turn at a rate in rad/s. Rate wins if both are set. |
 | `SeedExitVelocity` | With `OverrideXY`, carry the final horizontal velocity into normal movement. |
 
-A superseded drive cannot seed exit velocity. For a teleport, `NotifyTeleportCarry` protects momentum across the sudden position change for 16–1,000 ms. It can also supply the initial X and Y velocity. Your plugin performs the teleport.
+Each player movement step uses one drive selection. `AdditiveZ` contributes once per step, including on touchdown. A superseded drive must resume during a movement step before it can seed exit velocity again. Reading telemetry alone cannot restore that eligibility.
+
+For a teleport, `NotifyTeleportCarry` protects momentum across the sudden position change for 16–1,000 ms. It can also supply the initial X and Y velocity. Your plugin performs the teleport.
 
 ## Action priority
 
