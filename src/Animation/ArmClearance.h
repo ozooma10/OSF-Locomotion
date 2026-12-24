@@ -74,6 +74,7 @@ namespace OSF::Locomotion::Animation
 			float blendHalfLifeSec = 0.10f;     // smooth transition on equip/hide-spacesuit or live slider change
 			float perArmHalfLifeSec = 0.045f;   // per-side abduction smoothing (prevents +10 deg 1-frame sprint swing snaps)
 			float maxBoostRateDegS = 110.0f;    // physiological shoulder correction slew cap (~1.8 deg/frame @ 60 Hz)
+			float maxStandingTiltDeg = 6.0f;    // sideways chest tilt ignored at rest. Covers the idles. Landings tilt further to balance
 
 			// Leave the ~21 deg female run alone and tuck only wider flare.
 			[[nodiscard]] static Config Female() noexcept

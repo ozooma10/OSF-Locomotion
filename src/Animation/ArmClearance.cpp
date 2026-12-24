@@ -105,13 +105,25 @@ namespace OSF::Locomotion::Animation
 		constexpr float kAxisX[3]{ 1.0f, 0.0f, 0.0f };
 		constexpr float kAxisY[3]{ 0.0f, 1.0f, 0.0f };
 		constexpr float kAxisNegZ[3]{ 0.0f, 0.0f, -1.0f };
+		constexpr float kDegToRad = Math::kPi / 180.0f;
+		constexpr float kRadToDeg = 180.0f / Math::kPi;
 		float cRight[3], cFwd[3], cDown[3];
 		Math::QuatRotVec(dChest, kAxisX, cRight);
 		Math::QuatRotVec(dChest, kAxisY, cFwd);
 		Math::QuatRotVec(dChest, kAxisNegZ, cDown);
 
-		constexpr float kDegToRad = Math::kPi / 180.0f;
-		constexpr float kRadToDeg = 180.0f / Math::kPi;
+		// Arms hang straight down when someone stands with one shoulder lower. Measured from the tilted chest, the arm
+		// on that side would seem to stick out and get tucked into the hip.
+		const float standing = 1.0f - Math::Smoothstep(0.3f, 1.0f, std::max(0.0f, speedMps));
+		const float maxTilt = cfg.maxStandingTiltDeg * kDegToRad;
+		const float tilt = std::clamp(std::atan2(-cRight[2], -cDown[2]), -maxTilt, maxTilt) * standing;
+		if (std::abs(tilt) > 1e-6f) {
+			float untilt[4], dLevel[4];
+			Math::QuatAxisAngle(kAxisY, -tilt, untilt);
+			Math::QuatMul(dChest, untilt, dLevel);
+			Math::QuatRotVec(dLevel, kAxisX, cRight);
+			Math::QuatRotVec(dLevel, kAxisNegZ, cDown);
+		}
 
 		const float splayKneeDeg = cfg.splayKneeClothDeg +
 		                           (cfg.splayKneeSuitDeg - cfg.splayKneeClothDeg) * bulk;

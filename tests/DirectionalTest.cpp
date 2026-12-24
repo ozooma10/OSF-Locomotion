@@ -2053,6 +2053,34 @@ namespace
 				}
 			}
 		}
+		// 7e. Standing with the right shoulder lower, both arms hang alike. The chest's tilt must not press the right hand
+		//     into the hip, in clothing or in a spacesuit. A walk keeps measuring from the chest.
+		{
+			constexpr float tilt = 5.0f, hang = 22.0f;
+			auto tilted = makePose(hang + tilt);
+			const auto leftArm = makePose(hang - tilt);
+			std::copy_n(leftArm.begin() + 2, 4, tilted.begin() + 2);
+			constexpr float forward[3]{ 0.0f, 1.0f, 0.0f };
+			OSF::Locomotion::Math::QuatAxisAngle(forward, tilt * (OSF::Locomotion::Math::kPi / 180.0f), tilted[1].rot);
+			const auto spreadDeg = [](const std::vector<InertialPoseJoint>& p, std::size_t clavicle) {
+				float clavW[4], biW[4], u[3];
+				OSF::Locomotion::Math::QuatMul(p[1].rot, p[clavicle].rot, clavW);
+				OSF::Locomotion::Math::QuatMul(clavW, p[clavicle + 1].rot, biW);
+				OSF::Locomotion::Math::QuatRotVec(biW, p[clavicle + 2].pos, u);
+				return std::atan2(std::abs(u[0]), -u[2]) * (180.0f / OSF::Locomotion::Math::kPi);
+			};
+			Check(Near(spreadDeg(tilted, 2), hang, 0.05f) && Near(spreadDeg(tilted, 6), hang, 0.05f), "Tilted fixture hangs both arms alike");
+			for (const bool suit : { false, true }) {
+				auto level = makePose(hang), standing = tilted, walking = tilted;
+				ArmClearanceController onLevel, onStanding, onWalking;
+				onLevel.UpdateAndApply(level, chain, suit, 1.0f / 60.0f);
+				onStanding.UpdateAndApply(standing, chain, suit, 1.0f / 60.0f);
+				onWalking.UpdateAndApply(walking, chain, suit, 1.0f / 60.0f, {}, 1.4f);
+				Check(Near(spreadDeg(standing, 2), spreadDeg(level, 2), 0.1f) && Near(spreadDeg(standing, 6), spreadDeg(level, 6), 0.1f),
+					"A lower shoulder at rest leaves both hands the same room at the hips");
+				Check(spreadDeg(walking, 6) < spreadDeg(standing, 6) - 2.0f, "A walk still measures the arms from the chest");
+			}
+		}
 		// 8. Heavy bodies in clothing get spacesuit-like room. Average bodies and spacesuits stay as they were.
 		{
 			auto settle = [&](float abductDeg, float flexDeg, bool suit, ArmClearanceController::Config cfg, float bulk, float speed = 0.0f) {
