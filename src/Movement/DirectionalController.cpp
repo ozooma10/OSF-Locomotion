@@ -386,8 +386,7 @@ namespace OSF::Locomotion::Movement
 		rt.drawCarry.Reset();
 		rt.was360ActiveIn3P = false;
 		rt.wasSmoothDriving = false;
-		rt.wasFirstPersonDriving = false;
-		rt.fpUninputNativeTicks = 0u;
+		rt.fpControl.Reset();
 		rt.thirdPersonStateDirty.store(false, std::memory_order_release);
 		rt.firstPersonActive.store(false, std::memory_order_relaxed);
 		rt.firstPersonDirty.store(false, std::memory_order_release);

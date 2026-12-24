@@ -507,4 +507,53 @@ namespace OSF::Locomotion::Movement
 		float m_prevCapY = 0.0f;
 		float m_emaProjRatio = 1.0f;
 	};
+
+	// The filter chooses whether to seed from the capsule before stepping and
+	// whether to override the engine's horizontal delta after stepping.
+	class FirstPersonControl
+	{
+	public:
+		enum class Start { kSeed, kContinue, kYield };
+
+		void Reset() noexcept { *this = {}; }
+		[[nodiscard]] bool Driving() const noexcept { return m_phase == Phase::kDriving; }
+
+		[[nodiscard]] Start Begin(bool hasInput, float nativeSpeed) noexcept
+		{
+			// Allow two trailing native ticks after release. A sustained request
+			// without player input belongs to a scripted walk.
+			if (!hasInput && nativeSpeed > 0.05f) {
+				if (!Driving() || ++m_nativeTicks >= 3u) {
+					Reset();
+					return Start::kYield;
+				}
+			} else {
+				m_nativeTicks = 0;
+			}
+			// At rest the capsule's filtered velocity still includes the stop.
+			// Only an actual handoff should seed the mover from it again.
+			return m_phase == Phase::kNative ? Start::kSeed : Start::kContinue;
+		}
+
+		[[nodiscard]] bool Finish(bool hasInput, bool locked, const FirstPersonMover::StepOutput& out) noexcept
+		{
+			if (locked || !std::isfinite(out.velX) || !std::isfinite(out.velY)) {
+				Reset();
+				return false;
+			}
+
+			// Commit the final zero before releasing the horizontal override.
+			// A short native release tail can outlast a fast stop.
+			const bool drive = hasInput || out.speed > 0.0f || m_nativeTicks != 0;
+			const bool apply = Driving() || drive;
+			m_phase = drive ? Phase::kDriving : Phase::kStopped;
+			return apply;
+		}
+
+	private:
+		enum class Phase : std::uint8_t { kNative, kDriving, kStopped };
+
+		Phase        m_phase = Phase::kNative;
+		std::uint8_t m_nativeTicks = 0;
+	};
 }

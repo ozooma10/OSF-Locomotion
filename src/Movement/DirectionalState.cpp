@@ -485,8 +485,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 		rt.fpMover.Reset();
 		rt.fpGaitResolver.Reset();
 		rt.fpReleaseGuard = {};
-		rt.wasFirstPersonDriving = false;
-		rt.fpUninputNativeTicks = 0u;
+		rt.fpControl.Reset();
 		if (!preserveCarry) {
 			rt.viewCarry.Clear();
 			rt.capsuleVel.Reset();

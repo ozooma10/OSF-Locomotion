@@ -3461,6 +3461,66 @@ namespace
 			"A retired task cannot steal the next world's bounded batch");
 	}
 
+	void TestFirstPersonStopHandoff()
+	{
+		using Start = FirstPersonControl::Start;
+		constexpr float dt = 1.f / 60.f;
+		float previousDistance = 100.f;
+		for (const float brake : { 1.f, 2.f, 3.f }) {
+			const auto cfg = FirstPersonMover::Config::FromFeel(1.f, {}, kJogSpeedMps, { .brake = brake });
+			FirstPersonMover mover;
+			FirstPersonControl control;
+			Check(control.Begin(true, 5.f) == Start::kSeed, "1P takes over from native velocity");
+			mover.SyncFromActual(0, 0, 0, kJogSpeedMps);
+			const auto jog = mover.Step(0, 1, 0, kJogSpeedMps, false, 1, dt, cfg);
+			Check(control.Finish(true, false, jog), "1P owns the moving command");
+
+			// At 60 Hz the second native delta can outlast the 3x stop. At 1x
+			// the filtered capsule velocity can still be 0.716 m/s after rest.
+			float distance = 0.f;
+			float previousSpeed = jog.speed;
+			bool stopped = false;
+			for (int tick = 0; tick < 12; ++tick) {
+				const float native = tick == 0 ? 10.f / 3.f : tick == 1 ? 5.f / 3.f : 0.f;
+				const auto start = control.Begin(false, native);
+				Check(start != Start::kYield, "1P does not yield to the native release tail");
+				if (start == Start::kSeed) {
+					mover.SyncFromActual(0, distance, 0, previousSpeed == 0.f ? 0.716f : 0.f);
+				} else {
+					mover.ObserveCapsulePosition(0, distance, dt);
+				}
+				const auto out = mover.Step(0, 0, 0, 0, false, 1, dt, cfg);
+				const bool apply = control.Finish(false, false, out);
+				const float delivered = apply ? out.speed : native;
+				Check(delivered <= previousSpeed, "1P committed speed never rebounds after release");
+				if (!stopped && out.speed == 0.f) {
+					Check(apply, "1P commits the final zero over any residual native delta");
+					stopped = true;
+				}
+				previousSpeed = delivered;
+				distance += delivered * dt;
+			}
+			Check(stopped && previousSpeed == 0.f && !control.Driving(), "1P settles and releases control at idle");
+			Check(distance < previousDistance, "1P committed distance decreases at each stronger brake scale");
+			previousDistance = distance;
+			Check(control.Begin(true, 5.f) == Start::kContinue, "1P restarts from rest without capsule lag");
+			Check(!control.Finish(true, true, {}) && control.Begin(true, 5.f) == Start::kSeed,
+				"A movement lock drops 1P ownership and allows a fresh seed");
+		}
+
+		FirstPersonControl control;
+		Check(control.Begin(false, 0.f) == Start::kSeed && !control.Finish(false, false, {}),
+			"Idle 1P leaves native movement alone");
+		Check(control.Begin(false, 1.f) == Start::kYield, "1P yields immediately to a scripted walk from idle");
+		Check(control.Begin(true, 5.f) == Start::kSeed && control.Finish(true, false, { .speed = 1.f }),
+			"1P reseeds after a scripted walk");
+		for (int i = 0; i < 2; ++i) {
+			Check(control.Begin(false, 1.f) == Start::kContinue && control.Finish(false, false, {}),
+				"1P absorbs up to two trailing ticks even when the first step reaches zero");
+		}
+		Check(control.Begin(false, 1.f) == Start::kYield, "1P yields to a sustained scripted walk on tick three");
+	}
+
 	void TestFirstPersonAdaptiveMovement()
 	{
 		using namespace OSF::Locomotion::Config;
@@ -3799,6 +3859,7 @@ int main()
 	TestThirdPersonScreenSpaceFreeRotExitFromFirstPerson();
 	TestCombatStationaryAimHeadingCatchUp();
 	TestWeaponLoweredFree360Exploration();
+	TestFirstPersonStopHandoff();
 	TestFirstPersonAdaptiveMovement();
 	if (g_failures == 0) {
 		std::printf("osf-locomotion-directional-test: PASS\n");

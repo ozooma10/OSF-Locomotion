@@ -471,9 +471,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 				rt.capsuleVel.Observe(capX, capY, deltaTime, teleportCarry.active);
 				const auto activeSettings = rt.movement.Settings();
 				if (!fpGateAllowed || !activeSettings) {
-					rt.fpMover.SyncFromActual(capX, capY, rt.capsuleVel.VelX(), rt.capsuleVel.VelY());
-					rt.wasFirstPersonDriving = false;
-					rt.fpUninputNativeTicks = 0u;
+					rt.fpControl.Reset();
 					rt.firstPersonActive.store(false, std::memory_order_relaxed);
 					rt.movement.PublishYieldedTick(deltaTime);
 					return;
@@ -481,27 +479,21 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 
 				const auto& feel = activeSettings->profile;
 				const bool earlyRelease = rt.fpReleaseGuard.Update(key, vanillaOutSpeed,
-					rt.wasFirstPersonDriving && rt.fpMover.Speed() > 0.0f, confirmedNeutral);
+					rt.fpControl.Driving() && rt.fpMover.Speed() > 0.0f, confirmedNeutral);
 				if (earlyRelease) {
 					input.moveX = input.moveY = 0.0f;
 				}
 				const float effectiveInputMag = earlyRelease ? 0.0f : inputMag;
 
-				// Yield cleanly to scripted player walks, where the engine requests speed without
-				// any movement input. Auto-move counts as input.
-				if (!HasActiveMoveInput(effectiveInputMag) && vanillaOutSpeed > 0.05f) {
-					if (!rt.wasFirstPersonDriving || ++rt.fpUninputNativeTicks >= 3u) {
-						rt.fpMover.SyncFromActual(capX, capY, rt.capsuleVel.VelX(), rt.capsuleVel.VelY());
-						rt.wasFirstPersonDriving = false;
-						rt.firstPersonActive.store(false, std::memory_order_relaxed);
-						rt.movement.PublishYieldedTick(deltaTime);
-						return;
-					}
-				} else {
-					rt.fpUninputNativeTicks = 0u;
+				const bool hasInput = HasActiveMoveInput(effectiveInputMag);
+				const auto start = rt.fpControl.Begin(hasInput, vanillaOutSpeed);
+				if (start == FirstPersonControl::Start::kYield) {
+					rt.firstPersonActive.store(false, std::memory_order_relaxed);
+					rt.movement.PublishYieldedTick(deltaTime);
+					return;
 				}
 
-				if (!rt.wasFirstPersonDriving) {
+				if (start == FirstPersonControl::Start::kSeed) {
 					if (const auto carry = rt.viewCarry.Consume(nowNs, Perspective::kFirstPerson, capX, capY)) {
 						rt.fpMover.SyncFromActual(capX, capY, carry->velX, carry->velY);
 						rt.fpGaitResolver.SeedAnalogJogLatched(carry->analogJogLatched);
@@ -537,10 +529,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 					deltaTime,
 					fpCfg);
 
-				const bool activeCmd = !gaitOut.movementLocked &&
-				                       (HasActiveMoveInput(effectiveInputMag) || fpOut.speed > 0.0f) &&
-				                       std::isfinite(fpOut.velX) && std::isfinite(fpOut.velY);
-				rt.wasFirstPersonDriving = activeCmd;
+				const bool activeCmd = rt.fpControl.Finish(hasInput, gaitOut.movementLocked, fpOut);
 				rt.firstPersonDirty.store(true, std::memory_order_release);
 				rt.cmdVelX.store(fpOut.velX, std::memory_order_relaxed);
 				rt.cmdVelY.store(fpOut.velY, std::memory_order_relaxed);
@@ -763,11 +752,9 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 			{
 				std::scoped_lock l{ rt.stateLock };
 				rt.smoothMover.SyncFromActual(player.data.location.x, player.data.location.y, seedVx, seedVy);
-				rt.fpMover.SyncFromActual(player.data.location.x, player.data.location.y, seedVx, seedVy);
+				rt.fpControl.Reset();
 				rt.viewCarry.Clear();
 				rt.wasSmoothDriving = false;
-				rt.wasFirstPersonDriving = false;
-				rt.fpUninputNativeTicks = 0u;
 			}
 			rt.firstPersonActive.store(false, std::memory_order_relaxed);
 			rt.cmdVelX.store(seedVx, std::memory_order_relaxed);

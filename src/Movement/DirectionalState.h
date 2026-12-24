@@ -156,6 +156,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 		GaitSpeedResolver            fpGaitResolver{};
 		KeyboardReleaseGuard         fpReleaseGuard{};
 		FirstPersonMover             fpMover{};
+		FirstPersonControl           fpControl{};
 		CapsuleVelocityTracker       capsuleVel{};
 		ViewVelocityCarry            viewCarry{};
 		LoweredWeapon360Controller   lowered360Ctrl{};
@@ -164,8 +165,6 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 		bool                         wasScreenSpaceApplied = false;
 		bool                         was360ActiveIn3P = false;
 		bool                         wasSmoothDriving = false;
-		bool                         wasFirstPersonDriving = false;
-		std::uint8_t                 fpUninputNativeTicks = 0u;
 	};
 
 	[[nodiscard]] DirectionalRuntime& Runtime() noexcept;

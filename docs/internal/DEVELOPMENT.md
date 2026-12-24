@@ -137,6 +137,8 @@ Starfield's auto-move holds forward without any key or stick input. Locomotion r
 
 ### Stops and turns
 
+In first person, [the movement filter](../../src/Movement/MovementFilterHooks.cpp) applies the final zero-speed command even if Starfield still requests movement. [FirstPersonControl](../../src/Movement/FirstPersonMover.h) keeps the mover at rest so the capsule's smoothed velocity cannot restart a stop. A scripted walk takes over immediately from idle or on the third consecutive native movement request after release.
+
 [StopFacing](../../src/Matching/StopFacing.h) snapshots the approach at release. Outside a committed pivot, travel at least 50° off the body's forward axis selects a side or backward brake. Otherwise the predictor uses the last movement input in world space, including the stick or key direction relative to the camera. A remaining steering angle of at least 55° selects a turn, with a half turn from 135°. A steady S release needs no half turn once the body faces along travel.
 
 During a continuous camera pan, Natural lets travel follow the camera faster than facing. [SmoothMover](../../src/Movement/SmoothMover.h) uses time constants of 0.11 s for travel and 0.30 s for facing. A sharp direction change clears both offsets. A curved stride supplies the bank and footwork while the controller sets the turn rate. A straight start gradually gives [body rotation](../../src/Animation/PoseWarping.h) to steering between 0.40 and 0.90 seconds of clip time. A turning start reduces its contribution near the requested facing so the fading clip cannot keep pulling the body around.
