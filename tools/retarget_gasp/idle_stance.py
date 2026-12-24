@@ -1,13 +1,13 @@
-"""Gives the standard idle some swagger.
+"""Stands the standard idle at ease, much like Starfield's own men.
 
-Epic's actor waits with his weight in the middle, both arms alike, flat hands and the left foot turned in, which looks
-blank. Here he rests on the right leg with the feet wider and turned out, the body turned to the right, the chest and
-chin up, one arm ahead of the other and the hands half closed. A slow shift of the weight keeps him moving.
+Epic's actor waits square to the front with his weight in the middle and sways from side to side, which looks blank.
+Here he stands quietly with the body and feet turned to the right, the left foot ahead, a little more weight on the right
+leg and the chin up. The shoulders stay level and the arms hang.
 
 FemaleGait carries the pose into every clip that starts, ends or passes through the idle. Once he moves, all of it is
-gone and the clips are what they were. Epic's fidgets turn large bends of the trunk into shifts of the weight.
+gone and the clips are what they were. Epic's fidgets keep their looks around and lose most of the rest.
 
-The settings were chosen by eye. No Starfield pose goes into the result.
+The settings were chosen by comparing the idle with Starfield's. No Starfield pose goes into the result.
 """
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ import numpy as np
 from closed_hands import ClosedHands, gait_speed
 from female_carriage import NECK, TORSO, Fidget, _local, _roll_helpers, _stay_in_reach, fidget_from_the_hips
 from female_gait import (
-    PLANTED_EASE, TAU, FemaleGait, Motion, Skeleton, _solve_leg, ease, heading, q_between, q_conj, q_exp, q_mul, q_near,
+    PLANTED_EASE, FemaleGait, Motion, Skeleton, _solve_leg, ease, heading, q_between, q_conj, q_exp, q_mul, q_near,
     q_rotate, q_unit, ramp, turn, unit)
 from retarget_starfield import RetargetedClip, StarfieldRig
 from stand_tall import WALKING, StandTall
@@ -39,31 +39,26 @@ class Arm:
 @dataclass(frozen=True)
 class Stance:
     """Metres and degrees. Pairs are left and right, triples are hips, chest and head."""
-    weight: float = 0.065  # body moved to the right
-    lift: float = 0.03     # body raised as far as the legs allow
-    turned: Tuple[float, float, float] = (-13.0, -8.0, 3.0)  # counter-clockwise
-    raised: Tuple[float, float, float] = (1.0, 5.0, 4.0)     # tipped back
-    rolled: Tuple[float, float, float] = (5.5, -4.5, -2.5)   # right side up
-    feet: Tuple[Tuple[float, float], ...] = ((-0.045, 0.08), (0.035, 0.0))  # moved to the right and ahead
-    toes: Tuple[float, float] = (26.0, 18.0)  # turned out
-    knees: Tuple[float, float] = (6.0, 0.0)   # turned out further than the foot
-    arms: Tuple[Arm, Arm] = (Arm(out=23.0, ahead=0.0, elbow=34.0, inward=8.0),
-                             Arm(out=22.0, ahead=-13.0, elbow=40.0, inward=6.0))
-    fist: float = 0.5      # how far the hands close
-    sway: float = 0.9      # share of Epic's own side to side movement
-    rock: float = 0.012    # m, how far the weight shifts to each side on top of that
-    beats: int = 2         # shifts there and back per loop
-    hips_rock: float = 1.0       # degrees that the right hip rises with it
-    shoulders_rock: float = 1.1  # and the right shoulder drops, a little later
+    weight: float = 0.04  # body moved to the right
+    lift: float = -0.005  # body raised, as far as the legs allow
+    turned: Tuple[float, float, float] = (-13.0, -12.0, -1.0)  # counter-clockwise
+    raised: Tuple[float, float, float] = (-1.5, 0.0, 3.5)      # tipped back
+    rolled: Tuple[float, float, float] = (2.0, -1.0, 1.0)      # right side up
+    feet: Tuple[Tuple[float, float], ...] = ((0.0, 0.055), (0.0, 0.0))  # moved to the right and ahead
+    toes: Tuple[float, float] = (-16.0, 20.0)  # turned out
+    knees: Tuple[float, float] = (2.0, 0.0)    # turned out further than the foot
+    arms: Tuple[Arm, Arm] = (Arm(out=24.0, ahead=-4.0, elbow=28.0, inward=10.0),
+                             Arm(out=21.0, ahead=-5.0, elbow=29.0, inward=18.0))
+    fist: float = 0.15    # how far the hands close
+    sway: float = 0.55    # share of Epic's side to side movement
     reach: float = 0.9915  # straightest leg, just inside what the game's foot placement allows
 
 
 STANCE = Stance()
-SHOULDER_LAG = 0.06  # share of a beat
 
-# He stands more upright than she does and keeps more of Epic's looks around.
-FIDGET = Fidget(hips=(5.0, 4.0, 16.0), chest=(9.0, 7.0, 24.0), head=(22.0, 9.0, 45.0), arm=34.0, elbow=85.0, shift=0.075,
-                furthest=0.13, over=0.11, travel=0.06, hip_drop=38.0, shoulders=0.35, hands_out=0.03, knees_in=0.0)
+# He mostly looks around. The trunk, arms and weight follow only a little.
+FIDGET = Fidget(hips=(3.0, 2.5, 8.0), chest=(5.0, 4.0, 16.0), head=(14.0, 6.0, 40.0), arm=14.0, elbow=25.0, shift=0.0,
+                furthest=0.03, over=0.11, travel=0.03, hip_drop=0.0, shoulders=0.0, hands_out=0.03, knees_in=0.0)
 
 
 class StanceReference:
@@ -77,7 +72,7 @@ class StanceReference:
     hand_swing = np.inf
     flight = None
     fidget = FIDGET
-    balance = 0.045
+    balance = 0.02
     # Matching compares the feet on screen, so a foot has to be back on Epic's path early in the first step. If the
     # change takes the whole step, a 180 degree walk start enters its curve late and slides by 40 cm.
     change_over = 0.35
@@ -147,14 +142,12 @@ def stand(motion: Motion, skeleton: Skeleton, index, stance: Stance) -> Motion:
     knees = [skeleton.knee(epic_pos, epic_rot, i) for i in (0, 1)]
     ankles = np.stack([epic_pos[:, leg[2]] for leg in skeleton.legs], 1) + np.pad(stance.feet, ((0, 0), (0, 1)))
 
-    beat = stance.beats * np.arange(n) / (n - 1)
-    rock, late = np.sin(TAU * beat), np.sin(TAU * (beat - SHOULDER_LAG))
     com = pos[:, skeleton.com]
     middle = com[:, 0].mean()
-    com[:, 0] = middle + (com[:, 0] - middle) * stance.sway + stance.weight + stance.rock * rock
+    com[:, 0] = middle + (com[:, 0] - middle) * stance.sway + stance.weight
     com[:, 2] += stance.lift
 
-    _hold_trunk(rot, epic_rot, skeleton, index, stance, rock, late)
+    _hold_trunk(rot, epic_rot, skeleton, index, stance)
     world_rot = skeleton.world(pos, rot)[1]
     facing = _about(UP, np.degrees(_heading(skeleton, world_rot, index["C_Chest"])))
     for out, arm, bones in zip((-1, 1), stance.arms, skeleton.arms):
@@ -180,25 +173,24 @@ def _heading(skeleton: Skeleton, world_rot, bone: int) -> float:
     return heading(q_mul(world_rot[:, bone], q_conj(skeleton.world_bind[bone]))).mean()
 
 
-def _hold_trunk(rot, world_rot, skeleton: Skeleton, index, stance: Stance, rock, late) -> None:
+def _hold_trunk(rot, world_rot, skeleton: Skeleton, index, stance: Stance) -> None:
     """Turn, raise and roll the hips, chest and head, with the joints between them sharing the difference."""
     hips, chest, head = np.stack([stance.turned, stance.raised, stance.rolled], 1)
-    held = {skeleton.hips: (hips, stance.hips_rock * rock)}
+    held = {skeleton.hips: hips}
     for step, name in enumerate(TORSO):
         up = step / (len(TORSO) - 1)
         waist = hips * [1, 0, 0.45]  # the lowest joint follows part of the hips' roll
         bent = waist + (chest - waist) * ease(up)
         bent[1] = chest[1] * (step + 1) / len(TORSO)
-        held[index[name]] = bent, -stance.shoulders_rock * up * late
+        held[index[name]] = bent
     for step, name in enumerate(NECK, 1):
-        share = step / len(NECK)
-        held[index[name]] = chest + (head - chest) * share, -stance.shoulders_rock * (1 - share) * late
+        held[index[name]] = chest + (head - chest) * step / len(NECK)
 
     wanted = world_rot.copy()
-    for bone, ((turned, raised, rolled), rocking) in held.items():
+    for bone, (turned, raised, rolled) in held.items():
         level = _about(UP, np.degrees(_heading(skeleton, world_rot, bone)))
         tip = _about(q_rotate(level, RIGHT), raised)
-        side = _about(q_rotate(level, AHEAD), -(rolled + rocking))
+        side = _about(q_rotate(level, AHEAD), -rolled)
         wanted[:, bone] = q_mul(_about(UP, turned), q_mul(tip, q_mul(side, world_rot[:, bone])))
     for bone in held:
         rot[:, bone] = _local(skeleton, wanted, bone, wanted[:, bone])

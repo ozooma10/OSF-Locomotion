@@ -6782,8 +6782,8 @@ namespace
 						"Natural keeps the running plant and limits the recovery step");
 					Check(plantTrace.toeDrift < 0.002f, "Natural pivots on the forefoot within 2 mm");
 				} else {
-					// The left foot settles 8 cm ahead of the hips, so its last step is a little longer.
-					Check(Contains(stopClipName, "Walk_Stop_F") && recoveryM < 0.33f,
+					// The left foot settles a little further ahead than Epic's, which lengthens its last step.
+					Check(Contains(stopClipName, "Walk_Stop_F") && recoveryM < 0.32f,
 						"Snappy keeps its short upright plant");
 					if (Contains(stopClipName, "Lfoot")) ++jogPlants[0];
 					if (Contains(stopClipName, "Rfoot")) ++jogPlants[1];
@@ -6801,14 +6801,12 @@ namespace
 				Check(Contains(stopClipName, "Run_Stop_F"),
 					"Weighted keeps its full braking stride");
 			}
-			// Half turns set the left boot down up to 53 degrees early and swing it round once the lock lets go. It rests
-			// 8 cm ahead of the hips, so it has a wider arc to cover than under a level idle.
-			Check(worstStopToIdleFootSpd < (camera != 0.0f ? 0.40f : 0.30f),
-				"Stop -> Idle transition has ZERO planted-foot slingshot (< 0.40 m/s turning, 0.30 m/s straight, vs legacy 3.07 m/s)");
+			Check(worstStopToIdleFootSpd < (camera != 0.0f ? 0.32f : 0.30f),
+				"Stop -> Idle transition has ZERO planted-foot slingshot (< 0.32 m/s turning, 0.30 m/s straight, vs legacy 3.07 m/s)");
 			Check(worstStopRate <= (preset == FeelPreset::kSnappy ? 1.35f : 1.20f),
 				"Stop clip playRate stays natural and athletic (no 1.58x fast-forward blur on Run_Stop)");
-			Check(worstStop2ndHipsCm < 1.30f * std::max(1.0f, 3600.0f * dt * dt),
-				"Stop entry hips 2nd-derivative stays smooth (< 1.30 cm/f^2 vs legacy 2.03 cm/f^2)");
+			Check(worstStop2ndHipsCm < 1.25f * std::max(1.0f, 3600.0f * dt * dt),
+				"Stop entry hips 2nd-derivative stays smooth (< 1.25 cm/f^2 vs legacy 2.03 cm/f^2)");
 			if (walkMode && camera == 0.0f) {
 				worstWalkBrake = std::max(worstWalkBrake, brakeRetreat);
 				worstWalkSettle = std::max(worstWalkSettle, worstSettleAnyFootSpd);
