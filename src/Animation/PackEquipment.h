@@ -62,6 +62,11 @@ namespace OSF::Locomotion::Animation::PackEquipment
 	{
 		std::uint32_t id = kUnknownWeapon;
 		Category category{};
+
+		[[nodiscard]] bool CanSwingArms(bool lowered, bool canHoldWeapon) const noexcept
+		{
+			return id == 0u || (id != kUnknownWeapon && lowered && category.swings && canHoldWeapon);
+		}
 	};
 
 	// Publish ID and category together. A reset or timed-out request retires

@@ -379,9 +379,10 @@ namespace OSF::Locomotion::Movement
 			}
 
 			const float rateScale = std::clamp(effScale, 0.55f, 1.50f);
-			const float accelScale = rateScale * std::clamp(cfg.surface.accel, 0.20f, 2.0f);
-			const float brakeScale = rateScale * std::clamp(cfg.surface.brake, 0.20f, 2.0f);
-			const float turnScale = rateScale * std::clamp(cfg.surface.turn, 0.20f, 2.0f);
+			// SurfaceMotion is normalized once by the bus, just as for SmoothMover.
+			const float accelScale = rateScale * cfg.surface.accel;
+			const float brakeScale = rateScale * cfg.surface.brake;
+			const float turnScale = rateScale * cfg.surface.turn;
 
 			const float clampedTarget = std::isfinite(targetSpeedMps)
 				? std::clamp(targetSpeedMps, 0.0f, 25.0f)
@@ -390,7 +391,7 @@ namespace OSF::Locomotion::Movement
 			if (!HasActiveMoveInput(inputMag) || clampedTarget <= 0.01f) {
 				if (speedBefore > cfg.stopSnapSpeedMps) {
 					const float decel = cfg.stopLinearDecelMps2 * brakeScale +
-					                    speedBefore * cfg.stopDragRate * std::clamp(cfg.surface.brake, 0.20f, 2.0f);
+					                    speedBefore * cfg.stopDragRate * cfg.surface.brake;
 					float newSpeed = std::max(0.0f, speedBefore - decel * dt);
 					if (newSpeed <= cfg.stopSnapSpeedMps) {
 						newSpeed = 0.0f;

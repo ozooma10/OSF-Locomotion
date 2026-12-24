@@ -127,7 +127,10 @@ namespace
 		cache.Publish(old, { 62, { WeaponType::Pistol } });
 		Require(cache.Poll(1.4, post).category.type == WeaponType::Melee && submissions == 2, "stale callback or overlapping poll");
 		const auto pending = token;
-		Require(cache.Poll(1.8, post).id == kUnknownWeapon && token != pending, "dropped read never expired");
+		const auto expired = cache.Poll(1.8, post);
+		Require(primary.CanSwingArms(true, true) && !primary.CanSwingArms(false, true) &&
+			expired.id == kUnknownWeapon && !expired.CanSwingArms(true, true) && token != pending,
+			"dropped equipment read retained melee arms");
 		cache.Publish(pending, { 71 });
 		Require(cache.Pending(token), "expired callback accepted");
 		cache.Reset();
@@ -135,8 +138,13 @@ namespace
 		const auto reset = cache.Poll(2, post);
 		Require(reset.id == kUnknownWeapon && reset.category.type == WeaponType::Unknown, "equipment survived world reset");
 		cache.Publish(token, { 0 });
-		Require(cache.Poll(2.01, post).id == 0 && cache.Poll(2.2, [](auto) { return false; }).id == kUnknownWeapon,
-			"empty and unavailable equipment confused");
+		Require(cache.Poll(2.01, post).CanSwingArms(false, false), "unarmed pose unavailable");
+		const auto rejected = cache.Poll(2.2, [](auto) { return false; });
+		Require(rejected.id == kUnknownWeapon && !rejected.CanSwingArms(true, true), "failed queue retained unarmed pose");
+		(void)cache.Poll(2.4, post);
+		cache.Publish(token, { 71, { WeaponType::Rifle } });
+		const auto rifle = cache.Poll(2.41, post);
+		Require(rifle.id == 71 && !rifle.CanSwingArms(true, true), "rifle did not recover native arms");
 		Require(!PackState::LowGravity(false, 1, false) && !PackState::LowGravity(true, 0.02f, false) &&
 			!PackState::LowGravity(true, 0.16f, true) && !PackState::LowGravity(true, NAN, false) &&
 			PackState::LowGravity(true, 0.16f, false) == true && PackState::LowGravity(true, 0.8f, false) == false,

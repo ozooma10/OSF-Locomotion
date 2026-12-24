@@ -3602,6 +3602,21 @@ namespace
 			}
 			Check(icyDist > dryDist * 1.8f, "Icy surface modifier lengthens 1P braking distance");
 
+			for (const int hz : { 30, 60, 120, 144 }) {
+				float previous = 100.0f;
+				for (const float brake : { 1.f, 2.f, 3.f }) {
+					const auto cfg = FirstPersonMover::Config::FromFeel(1.f, {}, kJogSpeedMps, { .brake = brake });
+					FirstPersonMover mover;
+					mover.SeedVelocity(0, 6);
+					float distance = 0;
+					for (int i = 0; i < hz; ++i) {
+						distance += mover.Step(0, 0, 0, 0, false, 1, 1.f / hz, cfg).speed / hz;
+					}
+					Check(distance < previous && mover.Speed() == 0, "Every accepted braking scale shortens the stop");
+					previous = distance;
+				}
+			}
+
 			FirstPersonMover lockFp;
 			lockFp.SyncFromActual(0.0f, 0.0f, 0.0f, 4.0f);
 			const auto locked = lockFp.Step(0.0f, 1.0f, 0.0f, 0.0f, /*movementLocked=*/true, 1.0f, dt, dryCfg);

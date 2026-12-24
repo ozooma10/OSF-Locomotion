@@ -435,7 +435,7 @@ namespace OSF::Locomotion::Animation
 	void LocomotionDriver::Impl::HoldWeapon(const FrameContext& ctx, const float* localBuf, bool stampUpperBody) noexcept
 	{
 		heldWeapon.reset();
-		if (!stampUpperBody || ctx.weaponState == 0u || !confirmedWeapon.category.swings || !binding.CanHoldWeapon()) return;
+		if (!stampUpperBody || ctx.weaponState == 0u || !primaryWeapon.category.swings || !binding.CanHoldWeapon()) return;
 		for (std::size_t i = binding.lowerWaistEnd; i < binding.bodyUpperEnd; ++i) {
 			const auto& b = binding.bones[i];
 			if (!b.isWeaponFinger || b.ozzIndex >= displayedPose.size()) continue;
@@ -475,7 +475,7 @@ namespace OSF::Locomotion::Animation
 			return false;
 		}
 		const auto stampEnd = PoseStampCount(binding.lowerWaistEnd, binding.bodyUpperEnd,
-			binding.bones.size(), stampUpperBody, stampHeadNeck, replay);
+			binding.bones.size(), stampUpperBody, stampHeadNeck, replay, lastStampedFirstPerson);
 		if (stampEnd == 0u) return false;
 		const std::uint32_t nodeCount = model->nodes.size();
 		const auto* const nodesPtr = model->nodes.data();

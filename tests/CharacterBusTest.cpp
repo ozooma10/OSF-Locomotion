@@ -788,6 +788,19 @@ namespace
 	{
 		using Animation::PoseStampCount;
 		for (const bool paused : { false, true }) {
+			API::CharacterBusCore bus;
+			const auto handle = bus.AcquireLease(kOSFLease_FirstPersonPose, 50, 0, MsToNs(10));
+			OSFLocomotionBlackboardV1 replay{};
+			EXPECT(bus.BeginCompose(MsToNs(10), false, true, 55, replay));
+			replay.activeLeaseMask = bus.ActiveLeaseMask(MsToNs(10));
+			EXPECT(PoseStampCount(1, 2, 3, true, true, &replay, true) == 3);
+			if (!paused) EXPECT(bus.ReleaseLease(handle));
+			EXPECT(!bus.BeginCompose(MsToNs(61), paused, true, 55, replay));
+			replay.activeLeaseMask = bus.ActiveLeaseMask(MsToNs(61));
+			EXPECT(PoseStampCount(1, 2, 3, true, true, &replay, true) == 0);
+			EXPECT(PoseStampCount(1, 2, 3, true, true, &replay, false) == 3);
+		}
+		for (const bool paused : { false, true }) {
 			for (const auto flag : { kOSFLease_YieldFullBodyPose, kOSFLease_YieldUpperBody,
 					kOSFLease_YieldHeadNeck, kOSFLease_YieldAirbornePose }) {
 				API::CharacterBusCore bus;
