@@ -4,6 +4,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <new>
 #include <string_view>
 
 namespace OSF::Locomotion::Animation::PackEquipment
@@ -50,6 +51,50 @@ namespace OSF::Locomotion::Animation::PackEquipment
 			}) };
 		}
 
+		class EquipmentRead final : public RE::BSService::QueuedDelegate
+		{
+		public:
+			EquipmentRead(std::uint32_t ticket, const TypeKeywords* types) noexcept :
+				m_ticket(ticket), m_types(types) {}
+
+			static void* operator new(std::size_t size);
+			static void operator delete(void* storage) noexcept;
+
+			void Run() noexcept override
+			{
+				Primary result;
+				try {
+					if (g_cache.Pending(m_ticket) && Queue::IsQueueEnabled() &&
+						Queue::GetDrainOwnerThreadID() == REX::W32::GetCurrentThreadId()) result = ReadPrimary(m_types);
+				} catch (...) {
+					static std::atomic_flag reported{};
+					if (!reported.test_and_set()) REX::WARN("[AnimPacks] Equipped weapon read failed");
+				}
+				g_cache.Publish(m_ticket, result);
+			}
+
+		private:
+			std::uint32_t       m_ticket;
+			const TypeKeywords* m_types;
+		};
+
+		// Normally only one read is outstanding. A timeout or world reset can retire
+		// its ticket before the queue releases it. Only the final delete frees the slot.
+		alignas(EquipmentRead) std::byte g_readStorage[sizeof(EquipmentRead)];
+		std::atomic_flag g_readInUse{};
+
+		void* EquipmentRead::operator new(std::size_t size)
+		{
+			if (!g_readInUse.test_and_set(std::memory_order_acquire)) return g_readStorage;
+			return ::operator new(size);
+		}
+
+		void EquipmentRead::operator delete(void* storage) noexcept
+		{
+			if (storage == g_readStorage) g_readInUse.clear(std::memory_order_release);
+			else ::operator delete(storage);
+		}
+
 		bool Submit(std::uint32_t ticket, const TypeKeywords* types) noexcept
 		{
 			try {
@@ -57,17 +102,7 @@ namespace OSF::Locomotion::Animation::PackEquipment
 				if (!queue || !Queue::IsQueueEnabled()) return false;
 				// This read needs ownership, not a frame boundary. AddTask may
 				// run inline. Recheck ownership and the ticket in either case.
-				queue->AddTask([ticket, types]() noexcept {
-					Primary result;
-					try {
-						if (g_cache.Pending(ticket) && Queue::IsQueueEnabled() &&
-							Queue::GetDrainOwnerThreadID() == REX::W32::GetCurrentThreadId()) result = ReadPrimary(types);
-					} catch (...) {
-						static std::atomic_flag reported{};
-						if (!reported.test_and_set()) REX::WARN("[AnimPacks] Equipped weapon read failed");
-					}
-					g_cache.Publish(ticket, result);
-				});
+				queue->AddTask(new EquipmentRead(ticket, types));
 				return true;
 			} catch (...) {
 				static std::atomic_flag reported{};

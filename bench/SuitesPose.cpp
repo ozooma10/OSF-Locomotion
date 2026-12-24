@@ -358,7 +358,7 @@ namespace OSF::Locomotion::Bench
 		armCfg.userAbductDeg = 2.5f;
 		runner.Measure("pose_warping", "ArmClearance::UpdateAndApply(Spacesuit)", [&]() {
 			pose = fx.poseRunA;
-			armCtrl.UpdateAndApply(pose, fx.armClearanceChain, /*wearingSpacesuit=*/true, dt, armCfg);
+			armCtrl.UpdateAndApply(pose, fx.armClearanceChain, /*wearingSpacesuit=*/true, dt, armCfg, 4.25f);
 			DoNotOptimize(pose[static_cast<std::size_t>(fx.armClearanceChain.lBiceps)].rot[3]);
 		}, 1.0, "frame", "chest FK + L/R clav+biceps");
 	}
@@ -442,8 +442,7 @@ namespace OSF::Locomotion::Bench
 		auto pose = fx.poseRunA;
 
 		runner.Measure("foot_ik", "FootLockIK::ComputeLegFk(L+R_pair)", [&]() {
-			const auto fl = ComputeLegFk(fx.poseRunA, fx.leftLegChain);
-			const auto fr = ComputeLegFk(fx.poseRunA, fx.rightLegChain);
+			const auto [fl, fr] = ComputeLegPairFk(fx.poseRunA, fx.leftLegChain, fx.rightLegChain);
 			DoNotOptimize(fl.footPos.z + fr.footPos.z);
 		}, 2.0, "leg", "5-bone FK per leg");
 
@@ -481,10 +480,8 @@ namespace OSF::Locomotion::Bench
 
 		// Full FootLockController::Apply regimes
 		const Transform actorWorld{};
-		const LegFkSnapshot preRunL = ComputeLegFk(fx.poseRunA, fx.leftLegChain);
-		const LegFkSnapshot preRunR = ComputeLegFk(fx.poseRunA, fx.rightLegChain);
-		const LegFkSnapshot preIdleL = ComputeLegFk(fx.poseIdle, fx.leftLegChain);
-		const LegFkSnapshot preIdleR = ComputeLegFk(fx.poseIdle, fx.rightLegChain);
+		const auto [preRunL, preRunR] = ComputeLegPairFk(fx.poseRunA, fx.leftLegChain, fx.rightLegChain);
+		const auto [preIdleL, preIdleR] = ComputeLegPairFk(fx.poseIdle, fx.leftLegChain, fx.rightLegChain);
 
 		FootLockController flIdle;
 		FootLockController::Config cfgIdle{};
@@ -648,14 +645,23 @@ namespace OSF::Locomotion::Bench
 
 		// 2. FootstepController
 		FootstepController fsc;
-		float phase = 0.0f;
+		// Two steps forward and two back. Keep path generation outside the timed loop.
+		constexpr std::size_t kSwingFrames = 16;
+		std::array<std::array<FootMotion, 2>, 4 * kSwingFrames> cycle{};
+		std::array<FootMotion, 2> feet{ FootMotion{ 0.1f }, FootMotion{ -0.1f } };
+		for (std::size_t i = 0; i < cycle.size(); ++i) {
+			const auto step = i / kSwingFrames;
+			const float t = static_cast<float>(i % kSwingFrames + 1) / kSwingFrames;
+			auto& boot = feet[step % 2];
+			boot.y = 0.6f * (step < 2 ? t : 1.0f - t);
+			boot.soleHeight = 0.4f * t * (1.0f - t);
+			cycle[i] = feet;
+		}
+		std::size_t frame = 0;
 		runner.Measure("airborne_bus", "FootstepController::Update", [&]() {
-			phase += 0.2f;
-			const float cL = std::sin(phase) > 0.0f ? 1.0f : 0.0f;
-			const float cR = std::sin(phase) <= 0.0f ? 1.0f : 0.0f;
-			const auto k = fsc.Update(cL, cR, 4.25f, dt, false, false, false, false);
+			const auto k = fsc.Update(cycle[frame++ % cycle.size()], dt, false, false);
 			DoNotOptimize(static_cast<int>(k));
-		}, 1.0, "frame", "contact-edge detector");
+		}, 1.0, "frame", "boot motion detector, precomputed ankle paths");
 
 		runner.Measure("airborne_bus", "FootstepController::IsLocomotionFootstepTag", [&]() {
 			const bool m1 = FootstepController::IsLocomotionFootstepTag("FootLeft");

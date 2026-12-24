@@ -476,7 +476,7 @@ namespace OSF::Locomotion::Animation
 					ctx.preRoot.row0.y * unitStrideLocal.x + ctx.preRoot.row1.y * unitStrideLocal.y,
 					0.0f,
 				}, { 0.0f, 1.0f, 0.0f });
-				auto applyForefootProbe = [&](std::size_t idx, const LegFkSnapshot& pre, float contact, float rayUp, TerrainProbeHit& ioHit) noexcept {
+				auto applyForefootProbe = [&](std::size_t idx, const LegFkSnapshot& pre, const RigMath::Vec3& footW, float contact, float rayUp, TerrainProbeHit& ioHit) noexcept {
 					float dummyX = 0.0f, dummyY = 0.0f;
 					if (self.footLock.TryGetLockedFootWorldXY(idx, dummyX, dummyY)) {
 						return;
@@ -490,7 +490,6 @@ namespace OSF::Locomotion::Animation
 					const float swingW = 1.0f - Math::Smoothstep(0.05f, 0.50f, contact);
 					const float lowSwingW = 1.0f - Math::Smoothstep(0.24f, 0.36f, pre.footPos.z);
 					const float lookAheadM = 0.065f + 0.060f * (swingW * lowSwingW);
-					const RigMath::Vec3 footW = RigMath::TransformPoint(ctx.preRoot, pre.footPos);
 					const RigMath::Vec3 toeProbeW{
 						footW.x + strideDirW.x * lookAheadM,
 						footW.y + strideDirW.y * lookAheadM,
@@ -510,8 +509,8 @@ namespace OSF::Locomotion::Animation
 						}
 					}
 				};
-				applyForefootProbe(0u, preL, sampled.contactL, rayUpL, hitL);
-				applyForefootProbe(1u, preR, sampled.contactR, rayUpR, hitR);
+				applyForefootProbe(0u, preL, footWL, sampled.contactL, rayUpL, hitL);
+				applyForefootProbe(1u, preR, footWR, sampled.contactR, rayUpR, hitR);
 			}
 
 			// Bound downward ray depth on open-riser uphill staircases.
@@ -606,8 +605,7 @@ namespace OSF::Locomotion::Animation
 					self.displayedPose, self.leftLegChain, self.rightLegChain, LiveComHeight(self, pass), self.combatCrouchLiftAlpha);
 			}
 
-			const LegFkSnapshot preL = ComputeLegFk(self.displayedPose, self.leftLegChain);
-			const LegFkSnapshot preR = ComputeLegFk(self.displayedPose, self.rightLegChain);
+			const auto [preL, preR] = ComputeLegPairFk(self.displayedPose, self.leftLegChain, self.rightLegChain);
 
 			const RigMath::Vec3 unitStrideLocal = StrideDirection(self, ctx.headingRad, query, offsetRootCw);
 			const TerrainInput terrain = ProbeFootTerrain(
@@ -762,8 +760,9 @@ namespace OSF::Locomotion::Animation
 				self.footstepCtrl.Reset();
 				return Audio::FootstepKind::kNone;
 			}
+			const auto feet = ComputeLegPairFk(self.displayedPose, self.leftLegChain, self.rightLegChain);
 			const auto motionOf = [&](std::size_t idx, const LegChainIndices& leg) {
-				const auto fk = ComputeLegFk(self.displayedPose, leg);
+				const auto& fk = feet[idx];
 				const auto ankle = RigMath::TransformPoint(ctx.preRoot, fk.footPos);
 				return Audio::FootMotion{ ankle.x, ankle.y, self.footLock.SoleHeight(idx, self.displayedPose, leg, fk) };
 			};

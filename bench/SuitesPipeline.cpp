@@ -537,7 +537,7 @@ namespace OSF::Locomotion::Bench
 					t0 = mark();
 					ArmClearanceController::Config armCfg{};
 					armCfg.userAbductDeg = feel.armCarriageDeg;
-					m_armClearance.UpdateAndApply(pose, m_fx.armClearanceChain, in.spacesuit, deltaTime, armCfg);
+					m_armClearance.UpdateAndApply(pose, m_fx.armClearanceChain, in.spacesuit, deltaTime, armCfg, query.actualSpeedXY);
 					col.Record(E2EStage::kArmClearance, mark() - t0, usPerTick);
 				}
 
@@ -562,15 +562,15 @@ namespace OSF::Locomotion::Bench
 				col.Record(E2EStage::kAerialBodyDyn, mark() - t0, usPerTick);
 
 				// Stage 16: FootLockIK (Stride Warp + Terrain + 2-Bone IK + PelvisDynamics + Toes)
+				t0 = mark();
+				Transform actorW{};
+				actorW.pos = { m_capX, m_capY, in.capsuleZ };
+				const float ch = std::cos(m_heading);
+				const float sh = std::sin(m_heading);
+				actorW.row0 = { ch, -sh, 0.0f };
+				actorW.row1 = { sh, ch, 0.0f };
+				actorW.row2 = { 0.0f, 0.0f, 1.0f };
 				if (flags.footLockIK) {
-					t0 = mark();
-					Transform actorW{};
-					actorW.pos = { m_capX, m_capY, in.capsuleZ };
-					const float ch = std::cos(m_heading);
-					const float sh = std::sin(m_heading);
-					actorW.row0 = { ch, -sh, 0.0f };
-					actorW.row1 = { sh, ch, 0.0f };
-					actorW.row2 = { 0.0f, 0.0f, 1.0f };
 					if (in.inAir) {
 						m_brake.Reset();
 						m_sel.footLock.ApplyAirborneRelease(pose, m_fx.leftLegChain, m_fx.rightLegChain, actorW, deltaTime);
@@ -578,8 +578,7 @@ namespace OSF::Locomotion::Bench
 						if (m_combatMode && in.crouch) {
 							(void)ApplyCombatCrouchComHeightLift(pose, m_fx.leftLegChain, m_fx.rightLegChain, 0.80f, 1.0f);
 						}
-						const LegFkSnapshot preL = ComputeLegFk(pose, m_fx.leftLegChain);
-						const LegFkSnapshot preR = ComputeLegFk(pose, m_fx.rightLegChain);
+						const auto [preL, preR] = ComputeLegPairFk(pose, m_fx.leftLegChain, m_fx.rightLegChain);
 						TerrainInput terr{};
 						if (in.slopedTerrain) {
 							terr.left = { true, 0.06f, { 0.12f, -0.25f, 0.961f } };
@@ -638,11 +637,23 @@ namespace OSF::Locomotion::Bench
 
 				// Stage 20: FootstepController
 				t0 = mark();
-				const auto stepKind = m_footstep.Update(
-					m_sampled.contactL, m_sampled.contactR, query.actualSpeedXY, deltaTime,
-					in.crouch, in.sprint, activeClip.isStart || activeClip.isStop || activeClip.isTurn,
-					activeClip.gait == ClipGait::kIdle);
-				DoNotOptimize(static_cast<int>(stepKind));
+				if (airStep.isAirbornePose) {
+					m_footstep.Reset();
+				} else if (airStep.justTouchedDown) {
+					m_footstep.ResetWithGrace(0.15f);
+				} else {
+					const auto feet = ComputeLegPairFk(pose, m_fx.leftLegChain, m_fx.rightLegChain);
+					const auto motionOf = [&](std::size_t side, const LegChainIndices& leg) {
+						const auto& fk = feet[side];
+						const auto ankle = TransformPoint(actorW, fk.footPos);
+						return FootMotion{ ankle.x, ankle.y, m_sel.footLock.SoleHeight(side, pose, leg, fk) };
+					};
+					const bool fidgeting = (activeClip.isIdleBreak || activeClip.isStanceTransition) && query.actualSpeedXY < 0.25f;
+					const auto stepKind = m_footstep.Update(
+						{ motionOf(0, m_fx.leftLegChain), motionOf(1, m_fx.rightLegChain) },
+						deltaTime, in.crouch, in.sprint, fidgeting);
+					DoNotOptimize(static_cast<int>(stepKind));
+				}
 				col.Record(E2EStage::kFootstepDetect, mark() - t0, usPerTick);
 			}
 

@@ -56,6 +56,8 @@ namespace OSF::Locomotion
 		template <class Config>
 		void ApplyTo(Config& cfg) const noexcept
 		{
+			cfg.surface = *this;
+			if (accel == 1.0f && turn == 1.0f && brake == 1.0f) return;
 			cfg.walkAccelMps2 *= accel;
 			cfg.maxStartAccelMps2 *= accel;
 			cfg.sprintAccelMps2 *= accel;
@@ -74,7 +76,6 @@ namespace OSF::Locomotion
 			cfg.exitTurnRateRadS *= turn;
 			cfg.stopDragRate *= brake;
 			cfg.stopLinearDecelMps2 *= brake;
-			cfg.surface = *this;
 		}
 	};
 }

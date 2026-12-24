@@ -7,6 +7,7 @@
 #include "Matching/Inertializer.h"
 #include "Telemetry/RigMath.h"
 
+#include <array>
 #include <vector>
 
 namespace OSF::Locomotion::Animation
@@ -50,6 +51,12 @@ namespace OSF::Locomotion::Animation
 	LegFkSnapshot ComputeLegFk(
 		const std::vector<Matching::InertialPoseJoint>& pose,
 		const LegChainIndices&                          chain) noexcept;
+
+	// Share the COM-to-hips transform only within this exact pose.
+	[[nodiscard]] std::array<LegFkSnapshot, 2> ComputeLegPairFk(
+		const std::vector<Matching::InertialPoseJoint>& pose,
+		const LegChainIndices&                          left,
+		const LegChainIndices&                          right) noexcept;
 
 	// Applies an actor-space toe pitch bend (rad, + = dorsiflex/toes up toward surface normal,
 	// - = plantarflex/toes down) onto chain.toe around Cross(toeFwd, surfaceNormal).

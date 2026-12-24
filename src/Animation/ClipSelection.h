@@ -135,8 +135,7 @@ namespace OSF::Locomotion::Animation
 			float                                           velDt) noexcept
 		{
 			if (!left.Valid() || !right.Valid()) return;
-			const LegFkSnapshot fkL = ComputeLegFk(pose, left);
-			const LegFkSnapshot fkR = ComputeLegFk(pose, right);
+			const auto [fkL, fkR] = ComputeLegPairFk(pose, left, right);
 			if (valid && velDt > 1e-3f && velDt < 0.25f) {
 				const float invDt = 1.0f / velDt;
 				const auto blendVel = [invDt](RigMath::Vec3& vel, const RigMath::Vec3& cur, const RigMath::Vec3& prev) noexcept {

@@ -888,23 +888,30 @@ namespace OSF::Locomotion::Matching
 			return true;
 		}
 
+		struct RootSample
+		{
+			float x = 0.0f, y = 0.0f, yaw = 0.0f;
+			float cosYaw = 1.0f, sinYaw = 0.0f;
+		};
+
 		// Each frame records where the root was a moment earlier. Stepping through those
 		// samples recovers the authored path, which rootSpeedXY alone cannot give.
-		void BuildRootVelocity(const ClipEntry& clip)
+		void BuildRootVelocity(const ClipEntry& clip, std::vector<RootSample>& path)
 		{
 			const float back = -kTrajOffsetsSec[0] * clip.fps;
 			if (clip.isLoop || clip.frameCount < 2u || back < 1.0f) return;
 
-			struct Root { float x = 0.0f, y = 0.0f, yaw = 0.0f; };
-			std::vector<Root> path(clip.frameCount);
+			// Frame zero stays at the identity. Overwrite every other sample before using it.
+			if (path.size() < clip.frameCount) path.resize(clip.frameCount);
 			const auto* const pose = frames.data() + clip.startFrameIndex;
 			const auto earlierYaw = [&](std::uint32_t f) { return std::atan2(-pose[f].trajDirXY[0][0], pose[f].trajDirXY[0][1]); };
+			const float openingYaw = earlierYaw(0);
 			for (std::uint32_t f = 1; f < clip.frameCount; ++f) {
-				Root from;
+				RootSample from;
 				if (const float at = static_cast<float>(f) - back; at < 0.0f) {
 					// Before the first frame the baker extends the opening velocity.
 					const float share = -at / back;
-					from = { pose[0].trajPosXY[0][0] * share, pose[0].trajPosXY[0][1] * share, earlierYaw(0) * share };
+					from = { pose[0].trajPosXY[0][0] * share, pose[0].trajPosXY[0][1] * share, openingYaw * share };
 				} else {
 					const auto i = static_cast<std::uint32_t>(at);
 					const auto& a = path[i];
@@ -915,7 +922,7 @@ namespace OSF::Locomotion::Matching
 				const float yaw = from.yaw - earlierYaw(f);
 				const float c = std::cos(yaw), s = std::sin(yaw);
 				const auto& rel = pose[f].trajPosXY[0];
-				path[f] = { from.x - (c * rel[0] - s * rel[1]), from.y - (s * rel[0] + c * rel[1]), yaw };
+				path[f] = { from.x - (c * rel[0] - s * rel[1]), from.y - (s * rel[0] + c * rel[1]), yaw, c, s };
 			}
 			for (std::uint32_t f = 0; f < clip.frameCount; ++f) {
 				const std::uint32_t before = f ? f - 1u : 0u;
@@ -923,7 +930,7 @@ namespace OSF::Locomotion::Matching
 				const float perSec = clip.fps / static_cast<float>(after - before);
 				const float dx = (path[after].x - path[before].x) * perSec;
 				const float dy = (path[after].y - path[before].y) * perSec;
-				const float c = std::cos(path[f].yaw), s = std::sin(path[f].yaw);
+				const float c = path[f].cosYaw, s = path[f].sinYaw;
 				frameRootVelXY[clip.startFrameIndex + f] = { c * dx + s * dy, c * dy - s * dx };
 			}
 		}
@@ -941,10 +948,11 @@ namespace OSF::Locomotion::Matching
 			hasMicroStepClips = false;
 			hasDirectionalStops = false;
 			hasWalkStop = {};
+			std::vector<RootSample> path;
 			for (std::size_t c = 0; c < clips.size(); ++c) {
 				auto& e = clips[c];
 				if (e.stopStyle != StopStyle::kForward) hasDirectionalStops = true;
-				BuildRootVelocity(e);
+				BuildRootVelocity(e, path);
 
 				// Precompute braking apex frame (central plant window min rootSpeedXY) for O(1) lookup.
 				if (e.frameCount >= 4u) {

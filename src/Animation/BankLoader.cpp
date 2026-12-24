@@ -444,25 +444,27 @@ namespace OSF::Locomotion::Animation
 #else
 		const auto& packs = m_impl->packs;
 #endif
-		PackState state;
-		if (packs.HasSexOverrides()) {
-			state.player = m_impl->playerAudience;
-		}
-		state.spacesuit = ctx.isWearingSpacesuit;
-		state.weaponDrawn = ctx.weaponState != 0;
-		state.lowGravity = PackState::LowGravity(ctx.hasGravityScale, ctx.nativeGravityScale, ctx.isZeroG);
-		if (packs.NeedsEquipment()) {
-			state.weapon = m_impl->primaryWeapon.id;
-			state.weaponType = m_impl->primaryWeapon.category.type;
-		}
-		state.surface = surface;
-		const auto selected = packs.Select(state);
+		const auto player = packs.HasSexOverrides() ? m_impl->playerAudience : Audience::Universal;
+		const auto currentState = [&] {
+			PackState state{ player, ctx.isWearingSpacesuit, ctx.weaponState != 0,
+				PackState::LowGravity(ctx.hasGravityScale, ctx.nativeGravityScale, ctx.isZeroG) };
+			if (packs.NeedsEquipment()) {
+				state.weapon = m_impl->primaryWeapon.id;
+				state.weaponType = m_impl->primaryWeapon.category.type;
+			}
+			state.surface = surface;
+			return state;
+		};
+		// The bundled banks vary only by audience. Build the condition inputs
+		// for conditional add-ons or when logging an actual transition.
+		const auto selected = packs.HasConditions() ? packs.Select(currentState()) : packs.Defaults(player);
 		auto& bank = combat ? m_impl->combatBank : m_impl->holsteredBank;
 		const auto* next = combat ? selected.combat : selected.holstered;
 		if (!bank.SelectVariant(next)) return false;
 		for (auto& cursor : m_impl->samplingCtxs) cursor.Invalidate();
 		m_impl->sampleCache.Clear();
 		if (combat) RefreshCombatIdle();
+		[[maybe_unused]] const auto state = currentState();
 		REX::DEBUG("[Locomotion] Animation pack transition (bank={}, sex={}, suit={}, drawn={}, lowG={}, surface={}, primary={:08X}, type={})",
 			combat ? "combat" : "holstered", static_cast<unsigned>(state.player), state.spacesuit, state.weaponDrawn,
 			state.lowGravity ? int(*state.lowGravity) : -1, state.surface, state.weapon, kWeaponTypes[static_cast<unsigned>(state.weaponType)]);
