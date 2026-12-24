@@ -145,8 +145,8 @@ def verify(exe, library):
         load, test, mask = pe.get_data(getter + 6, 3), *struct.unpack("<2sI", pe.get_data(getter + 0x12, 6))
         require(load == b"\x8b\x51\x0c" and test == b"\xf7\xc2", "Unexpected seat state getter")
         header = (ROOT / "src/State/ActorState.h").read_text(encoding="utf-8")
-        seat = re.search(r"IsSittingOrSleeping\(.*?return \(state\.(\w+) & \((\w+?)u << (\d+)\)\)", header, re.S)
-        require(seat and seat[1] == "actorState2" and int(seat[2], 0) << int(seat[3]) == mask,
+        seat = re.search(r"GetFurnitureStage\([^}]*?\(\(state\.(\w+) >> (\d+)\) & (\w+?)u\)", header)
+        require(seat and seat[1] == "actorState2" and int(seat[3], 0) << int(seat[2]) == mask,
                 f"Seat state must read actorState2 & {mask:#x}")
         print(f"Verified {len(CALLS)} calls, {len(VIRTUALS)} vtable slots, {len(ENTRIES)} entries, 2 callers and the seat state.")
 
