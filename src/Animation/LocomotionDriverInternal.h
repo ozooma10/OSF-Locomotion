@@ -277,6 +277,7 @@ namespace OSF::Locomotion::Animation
 			RigMath::Vec3   probeWorld{};
 			float           rayUp = 0.0f;
 			TerrainProbeHit hit{};
+			RestingFootFloor resting{};
 		};
 		std::array<FootRayCacheEntry, 2> footRayCache{};
 		float                 liveHeightScale = 1.0f;

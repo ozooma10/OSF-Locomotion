@@ -7,6 +7,22 @@
 
 namespace OSF::Locomotion::Animation
 {
+	TerrainProbeHit RestingFootFloor::Choose(const RigMath::Vec3& probeWorld, const TerrainProbeHit& found, double nowSec) noexcept
+	{
+		const double restedSec = nowSec - m_restSinceSec;
+		if (restedSec < 0.0 || RigMath::Length(probeWorld - m_restWorld) > kRestRadiusM) {
+			m_restWorld = probeWorld;
+			m_restSinceSec = nowSec;
+			m_floor = found;
+			return m_floor;
+		}
+		const bool crossedEdge = !found.valid || std::abs(found.groundWorldZ - m_floor.groundWorldZ) > kStepM;
+		if (restedSec < kSettleSec || !m_floor.valid || !crossedEdge) {
+			m_floor = found;
+		}
+		return m_floor;
+	}
+
 	void TerrainFootState::DecayAirborne(float dt, float decay, float footRotDecay) noexcept
 	{
 		hasTerrain = true;

@@ -7,6 +7,7 @@
 // hknpBSFootIKMultiCollector stair/ledge fallback, ignoring the player's own collision group
 // automatically and running safely from Starfield's worker threads inside BGSModelNode::Update.
 
+#include "Animation/TerrainFootFilter.h"
 #include "Telemetry/RigMath.h"
 
 #include <algorithm>
@@ -18,13 +19,6 @@
 
 namespace OSF::Locomotion::Animation
 {
-	struct TerrainProbeHit
-	{
-		bool          valid = false;
-		float         groundWorldZ = 0.0f;
-		RigMath::Vec3 normalWorld{ 0.0f, 0.0f, 1.0f };
-	};
-
 	struct WorldRayHit
 	{
 		bool          valid = false;

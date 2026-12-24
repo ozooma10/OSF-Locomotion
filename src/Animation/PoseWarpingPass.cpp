@@ -377,8 +377,7 @@ namespace OSF::Locomotion::Animation
 			TerrainInput terrain{};
 			const auto& ctx = pass.ctx;
 			if (!ctx.player) {
-				self.footRayCache[0].valid = false;
-				self.footRayCache[1].valid = false;
+				self.footRayCache = {};
 				return terrain;
 			}
 
@@ -427,7 +426,11 @@ namespace OSF::Locomotion::Animation
 						}
 					}
 				}
-				const TerrainProbeHit hit = StarfieldTerrainProbe::CastFootRay(ctx.player, physWorld, probeW, rayUp);
+				if (!allowFootRayCache || entry.physWorld != physWorld) {
+					entry.resting = {};
+				}
+				const TerrainProbeHit hit = entry.resting.Choose(
+					probeW, StarfieldTerrainProbe::CastFootRay(ctx.player, physWorld, probeW, rayUp), ctx.nowSec);
 				entry.valid = hit.valid;
 				entry.physWorld = physWorld;
 				entry.timeSec = ctx.nowSec;

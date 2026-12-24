@@ -8,6 +8,32 @@
 
 namespace OSF::Locomotion::Animation
 {
+	// What a ray found below a foot.
+	struct TerrainProbeHit
+	{
+		bool          valid = false;
+		float         groundWorldZ = 0.0f;
+		RigMath::Vec3 normalWorld{ 0.0f, 0.0f, 1.0f };
+	};
+
+	// The animation sways a resting foot by up to a centimetre, so on the edge of a step the rays find the step and miss it
+	// by turns. Once a foot has come to rest it keeps its floor until it or the player moves away.
+	class RestingFootFloor
+	{
+	public:
+		static constexpr float  kRestRadiusM = 0.02f;
+		static constexpr float  kStepM = 0.03f;  // Less is uneven ground, which the foot follows.
+		static constexpr double kSettleSec = 0.25;
+
+		// The probe is at the height of the actor root, so that a lift takes the foot along.
+		[[nodiscard]] TerrainProbeHit Choose(const RigMath::Vec3& probeWorld, const TerrainProbeHit& found, double nowSec) noexcept;
+
+	private:
+		RigMath::Vec3   m_restWorld{};
+		double          m_restSinceSec = 0.0;
+		TerrainProbeHit m_floor{};
+	};
+
 	// Per-foot terrain ground hit sample expressed in actor-local space (from Starfield CastFootIKRay).
 	struct TerrainFootSample
 	{

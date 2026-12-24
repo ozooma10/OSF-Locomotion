@@ -18,6 +18,7 @@
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
+#include <span>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -265,6 +266,71 @@ namespace
 			}
 		}
 		std::printf("  Body controls on split stairs: worst boot height error %.3f mm\n", worstError * 1000);
+	}
+
+	// Standing on stairs with the left foot on the very edge of a step, as recorded in the game. The animation sways the foot
+	// by millimetres, so the rays under it find the step and miss it by turns.
+	void TestRestingFootOnStepEdge(const std::vector<InertialPoseJoint>& base, const LegChainIndices& left, const LegChainIndices& right)
+	{
+		constexpr float kRootZ = 1.109f;
+		const auto stand = [&](const auto& footX, const auto& stepsAt, const auto& rootZ, int hz) {
+			FootLockController feet;
+			RestingFootFloor   floor;
+			TerrainProbeHit    hit{};
+			Vec3               ray{ 10, 0, 0 };
+			double             rayTime = 0.0;
+			std::vector<float> heights;
+			for (int i = 0; i < 10 * hz; ++i) {
+				const double now = static_cast<double>(i) / hz;
+				const float  root = rootZ(now);
+				const Vec3   probe{ footX(now), 0, root };
+				// As often as the driver looks again.
+				if (now - rayTime >= 0.12 || LengthXY(probe - ray) >= 0.015f || std::abs(root - ray.z) >= 0.005f) {
+					hit = floor.Choose(probe, { true, stepsAt(probe.x, now), { 0, 0, 1 } }, now);
+					ray = probe;
+					rayTime = now;
+				}
+				TerrainInput ground{};
+				ground.left = { true, hit.groundWorldZ - root, { 0, 0, 1 } };
+				ground.right = { true, 1.0f - kRootZ, { 0, 0, 1 } };
+				auto pose = base;
+				(void)feet.Apply(pose, left, right, { .pos = { 0, 0, root } }, { .contactL = 1, .contactR = 1, .deltaTime = 1.0f / hz, .terrain = &ground });
+				heights.push_back(root + ComputeLegFk(pose, left).footPos.z);
+			}
+			return heights;
+		};
+		const auto range = [](const std::vector<float>& heights, float from, float to) {
+			const auto part = std::span{ heights }.subspan(static_cast<std::size_t>(from * heights.size()), static_cast<std::size_t>((to - from) * heights.size()));
+			const auto [low, high] = std::ranges::minmax(part);
+			return std::pair{ low, high };
+		};
+		const auto still = [](double) { return kRootZ; };
+		const auto edge = [](float x, double) { return x > 0 ? 1.0f : 0.8f; };
+		const float ankle = ComputeLegFk(base, left).footPos.z;
+		float worst = 0;
+		for (int hz : { 30, 60, 120 }) {
+			for (float offset : { -0.003f, 0.0f, 0.003f }) {
+				const auto sway = [&](double now) { return offset + 0.005f * static_cast<float>(std::sin(2.1 * now)); };
+				const auto [low, high] = range(stand(sway, edge, still, hz), 0.1f, 1.0f);
+				worst = std::max(worst, high - low);
+			}
+			// A foot that comes to rest past the edge belongs on the step.
+			const auto arrives = [](double now) { return 0.015f - 0.2f * static_cast<float>(std::exp(-12.0 * now)); };
+			const auto [arrivedLow, arrivedHigh] = range(stand(arrives, edge, still, hz), 0.2f, 1.0f);
+			Check(arrivedLow > 1.0f + ankle - 0.01f && arrivedHigh < 1.0f + ankle + 0.01f, "A foot that comes to rest past an edge stands on the step");
+			// Shifting the weight moves the foot off the step again.
+			const auto leaves = [](double now) { return now < 5 ? 0.01f : 0.01f - 0.05f * static_cast<float>(std::min((now - 5) * 2, 1.0)); };
+			const auto shifted = stand(leaves, edge, still, hz);
+			Check(range(shifted, 0.2f, 0.5f).first > 1.0f + ankle - 0.01f && range(shifted, 0.7f, 1.0f).second < 1.0f + ankle - 0.08f, "A foot that moves off a step leaves it");
+			// A lift carries the player and its floor.
+			const auto rises = [](double now) { return kRootZ + 0.8f * static_cast<float>(std::max(now - 2, 0.0)); };
+			const auto lift = stand([](double) { return 0.01f; }, [&](float, double now) { return rises(now) - kRootZ + 1.0f; }, rises, hz);
+			float drift = 0;
+			for (std::size_t i = lift.size() / 2; i < lift.size(); ++i) drift = std::max(drift, std::abs(lift[i] - rises(static_cast<double>(i) / hz) + kRootZ - 1.0f - ankle));
+			Check(drift < 0.02f, "A foot on a lift goes along");
+		}
+		Check(worst < 0.005f, "A resting foot stays still on the edge of a step");
+		std::printf("  Resting foot on a step edge: moves %.1f mm\n", worst * 1000);
 	}
 
 	// A blend can carry a boot along the floor at swing speed.
@@ -1595,6 +1661,7 @@ namespace
 				TestBodyControlsOnStairs(basePose, upper, armChain, left, right);
 				const auto withToe = [&](LegChainIndices leg, const char* toe) { leg.toe = byName.at(toe); return leg; };
 				TestBlendedSwingLift(basePose, withToe(left, "l_toe"), withToe(right, "r_toe"));
+				TestRestingFootOnStepEdge(basePose, left, right);
 				TestLandingBoot(basePose, withToe(left, "l_toe"), withToe(right, "r_toe"));
 				TestSwingLiftOnSlopes(basePose, withToe(left, "l_toe"), withToe(right, "r_toe"));
 
