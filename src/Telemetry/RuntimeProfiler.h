@@ -582,11 +582,16 @@ namespace OSF::Locomotion::Telemetry
 		};
 
 	private:
+		RuntimeProfiler() = default;
+
+		struct ThreadBucket;
+
 		struct ThreadNestState
 		{
 			std::uint64_t                           epoch = 0;
 			std::uint32_t                           depth = 0;
 			std::uint32_t                           osTid = 0;
+			ThreadBucket*                           bucket = nullptr;
 			std::uint64_t                           lastPlayerFrameEpoch = 0;
 			std::uint32_t                           lastPlayerFrameSlot = 0;
 			std::array<std::uint64_t, kMaxNestDepth> childTicks{};
@@ -607,21 +612,26 @@ namespace OSF::Locomotion::Telemetry
 #pragma warning(push)
 #pragma warning(disable : 4324)
 #endif
-		struct alignas(64) StageBucket
+		static constexpr auto kStageCount = static_cast<std::size_t>(PerfStage::kCount);
+
+		// A player update can run on a different worker every frame. Accumulate
+		// totals on that worker, then merge on snapshot. Only the recent-sample
+		// cursor needs a global order. The trace retains its independent sequence.
+		template <class Counter>
+		struct StageTotals
 		{
-			std::atomic<std::uint64_t>                          calls{ 0 };
-			std::atomic<std::uint64_t>                          totalTicks{ 0 };
-			std::atomic<std::uint64_t>                          selfTicks{ 0 };
-			std::atomic<std::uint64_t>                          minTicks{ UINT64_MAX };
-			std::atomic<std::uint64_t>                          maxTicks{ 0 };
-			std::atomic<std::uint64_t>                          allocs{ 0 };
-			std::atomic<std::uint64_t>                          allocBytes{ 0 };
-			std::atomic<std::uint64_t>                          selfAllocs{ 0 };
-			std::atomic<std::uint64_t>                          selfAllocBytes{ 0 };
-			std::atomic<std::uint32_t>                          writeIdx{ 0 };
-			std::array<std::atomic<std::uint64_t>, kHistBuckets> hist{};
-			std::array<std::atomic<std::uint32_t>, kRingSize>   ring{};
+			Counter                          totalTicks{ 0 };
+			Counter                          selfTicks{ 0 };
+			Counter                          minTicks{ UINT64_MAX };
+			Counter                          maxTicks{ 0 };
+			Counter                          allocs{ 0 };
+			Counter                          allocBytes{ 0 };
+			Counter                          selfAllocs{ 0 };
+			Counter                          selfAllocBytes{ 0 };
+			std::array<Counter, kHistBuckets> hist{};
 		};
+		using StageCounters = StageTotals<std::atomic<std::uint64_t>>;
+		using StageRow = std::array<StageCounters, kStageCount>;
 
 		struct alignas(64) ThreadBucket
 		{
@@ -630,6 +640,7 @@ namespace OSF::Locomotion::Telemetry
 			std::atomic<std::uint64_t> rootTicks{ 0 };
 			std::atomic<std::uint64_t> playerFrames{ 0 };
 			std::string                name; // Protected by m_metaLock
+			StageRow                   stages{};
 		};
 
 		struct FrameSlot
@@ -708,12 +719,14 @@ namespace OSF::Locomotion::Telemetry
 			bool          recordTrace) noexcept
 		{
 			const auto idx = static_cast<std::size_t>(stage);
-			if (idx >= m_buckets.size()) return;
-			auto& b = m_buckets[idx];
+			if (idx >= kStageCount) return;
+			auto& tls = ThreadNest();
+			// Registrations belong to the profiler singleton for its entire lifetime.
+			if (!tls.bucket) tls.bucket = FindOrRegisterThread(tls.osTid);
+			auto& b = tls.bucket ? tls.bucket->stages[idx] : m_overflow[idx];
 			const auto uTicks = static_cast<std::uint64_t>(std::max<std::int64_t>(0, elapsedTicks));
 			const auto uSelf = static_cast<std::uint64_t>(std::max<std::int64_t>(0, selfTicks));
 
-			b.calls.fetch_add(1u, std::memory_order_relaxed);
 			b.totalTicks.fetch_add(uTicks, std::memory_order_relaxed);
 			b.selfTicks.fetch_add(uSelf, std::memory_order_relaxed);
 			if (incAllocs > 0u) {
@@ -736,13 +749,14 @@ namespace OSF::Locomotion::Telemetry
 				: std::min<std::size_t>(static_cast<std::size_t>(std::bit_width(uTicks)), kHistBuckets - 1u);
 			b.hist[hBucket].fetch_add(1u, std::memory_order_relaxed);
 
-			const std::uint32_t ringSlot = b.writeIdx.fetch_add(1u, std::memory_order_relaxed) & static_cast<std::uint32_t>(kRingMask);
+			// Group nearby stages by sample number. Stages that run once per
+			// update now write adjacent slots, each with its own rolling window.
+			const auto ringSlot = m_calls[idx].fetch_add(1u, std::memory_order_relaxed) & kRingMask;
 			const std::uint32_t clamped = uTicks > UINT32_MAX ? UINT32_MAX : static_cast<std::uint32_t>(uTicks);
-			b.ring[ringSlot].store(clamped, std::memory_order_relaxed);
+			m_recent[ringSlot][idx].store(clamped, std::memory_order_relaxed);
 
 			// Include rejected NPC updates in worker totals.
-			auto& tls = ThreadNest();
-			if (auto* tb = FindOrRegisterThread(tls.osTid)) {
+			if (auto* tb = tls.bucket) {
 				tb->calls.fetch_add(1u, std::memory_order_relaxed);
 				if (isRoot && stage != PerfStage::kHookModelNodeOrigCompose) {
 					tb->rootTicks.fetch_add(uTicks, std::memory_order_relaxed);
@@ -800,7 +814,9 @@ namespace OSF::Locomotion::Telemetry
 		std::atomic<std::int64_t>                                                m_startTicks{ 0 };
 		std::atomic<std::uint32_t>                                               m_desiredTraceCapacity{ kDefaultTraceRingCapacity };
 		std::array<std::atomic<double>, static_cast<std::size_t>(BootStage::kCount)> m_bootMs{};
-		std::array<StageBucket, static_cast<std::size_t>(PerfStage::kCount)>     m_buckets{};
+		std::array<std::atomic<std::uint64_t>, kStageCount>                       m_calls{};
+		std::array<std::array<std::atomic<std::uint32_t>, kStageCount>, kRingSize> m_recent{};
+		StageRow                                                                 m_overflow{};
 		std::array<ThreadBucket, kMaxThreads>                                    m_threads{};
 		std::atomic<std::uint64_t>                                               m_frameWriteIdx{ 0 };
 		std::atomic<std::uint64_t>                                               m_spikesOver300{ 0 };

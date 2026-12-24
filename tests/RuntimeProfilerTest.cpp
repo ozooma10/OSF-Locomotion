@@ -225,6 +225,15 @@ namespace
 				foundReject = true;
 				Check(st.calls == static_cast<std::uint64_t>(kThreads * kItersPerThread),
 					"Concurrent RecordTicks lost zero calls across 8 threads");
+				std::uint64_t ticks = 0;
+				for (int t = 0; t < kThreads; ++t) {
+					for (int i = 0; i < kItersPerThread; ++i) ticks += 10 + ((i + t) & 31);
+				}
+				const double tick = RuntimeProfiler::UsPerTick();
+				Check(st.totalUs == ticks * tick && st.selfTotalUs == st.totalUs,
+					"All workers contribute to inclusive and self duration");
+				Check(st.minUs == 10 * tick && st.maxUs == 41 * tick && st.histP95Us == 41 * tick,
+					"Concurrent extrema and full-session histogram survive ring wrap");
 			}
 		}
 		Check(foundSample && foundReject, "Both concurrent stages present in snapshot");
@@ -232,6 +241,36 @@ namespace
 			"Lock-free trace ring preserved all 4000 non-reject slices with zero loss");
 		Check(snap.traceMeta.tornEvents == 0u, "Zero torn trace slots after synchronized stop");
 	}
+
+	void TestWorkerWindows()
+	{
+		auto& prof = RuntimeProfiler::GetSingleton();
+		prof.StartSession(ProfilerMode::kStats, "worker-windows");
+		constexpr auto kStage = PerfStage::kDriverFootLockIK;
+		const auto record = [&](int ticks) {
+			for (std::size_t i = 0; i < RuntimeProfiler::kRingSize; ++i) prof.RecordTicks(kStage, ticks);
+		};
+		record(63);
+		std::thread worker(record, 7);
+		worker.join();
+		const double tick = RuntimeProfiler::UsPerTick();
+		const auto snap = prof.StopAndSnapshot();
+		Check(snap.stages.size() == 1, "Only the active stage survives the session reset");
+		if (snap.stages.size() == 1) {
+			const auto& stage = snap.stages.front();
+			Check(stage.calls == 2 * RuntimeProfiler::kRingSize && stage.meanPerCallUs == 35 * tick,
+				"Worker switch preserves both halves of the session");
+			Check(stage.p99Us == 7 * tick && stage.histP99Us == 63 * tick,
+				"The rolling window follows write order while the histogram retains older samples");
+		}
+		prof.StartSession(ProfilerMode::kStats, "worker-reset");
+		prof.RecordTicks(kStage, 3);
+		const auto fresh = prof.StopAndSnapshot();
+		Check(fresh.stages.size() == 1 && fresh.stages.front().calls == 1 &&
+		      fresh.stages.front().totalUs == 3 * tick && fresh.stages.front().maxUs == 3 * tick,
+		      "A new session clears counters for active and retired workers");
+	}
+
 	void TestGraphVarCacheTypeAndBackoff()
 	{
 		struct MockHolder
@@ -433,6 +472,7 @@ int main()
 	TestBasicPercentilesHistogramAndJsonV1();
 	TestInclusiveExclusiveSelfTimeAndAllocations();
 	TestConcurrentLockFreeTraceRecording();
+	TestWorkerWindows();
 	TestGraphVarCacheTypeAndBackoff();
 	TestJumpContact();
 	TestEnvironmentBlockers();

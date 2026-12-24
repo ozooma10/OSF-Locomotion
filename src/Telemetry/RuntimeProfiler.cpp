@@ -274,9 +274,32 @@ namespace OSF::Locomotion::Telemetry
 			snap.bootMs[i] = m_bootMs[i].load(std::memory_order_relaxed);
 		}
 
-		const auto& playerBucket = m_buckets[static_cast<std::size_t>(PerfStage::kHookModelNodePlayerTotal)];
-		snap.playerFrames = playerBucket.calls.load(std::memory_order_relaxed);
-		const double playerTotalUs = static_cast<double>(playerBucket.totalTicks.load(std::memory_order_relaxed)) * usPerTick;
+		using Totals = StageTotals<std::uint64_t>;
+		std::array<Totals, kStageCount> totals{};
+		const auto merge = [&](const StageRow& stages) {
+			for (std::size_t i = 0; i < kStageCount; ++i) {
+				const auto& src = stages[i];
+				auto& dst = totals[i];
+				dst.totalTicks += src.totalTicks.load(std::memory_order_relaxed);
+				dst.selfTicks += src.selfTicks.load(std::memory_order_relaxed);
+				dst.minTicks = std::min(dst.minTicks, src.minTicks.load(std::memory_order_relaxed));
+				dst.maxTicks = std::max(dst.maxTicks, src.maxTicks.load(std::memory_order_relaxed));
+				dst.allocs += src.allocs.load(std::memory_order_relaxed);
+				dst.allocBytes += src.allocBytes.load(std::memory_order_relaxed);
+				dst.selfAllocs += src.selfAllocs.load(std::memory_order_relaxed);
+				dst.selfAllocBytes += src.selfAllocBytes.load(std::memory_order_relaxed);
+				for (std::size_t h = 0; h < kHistBuckets; ++h) {
+					dst.hist[h] += src.hist[h].load(std::memory_order_relaxed);
+				}
+			}
+		};
+		for (const auto& worker : m_threads) {
+			if (worker.osTid.load(std::memory_order_acquire)) merge(worker.stages);
+		}
+		merge(m_overflow);
+		constexpr auto kPlayer = static_cast<std::size_t>(PerfStage::kHookModelNodePlayerTotal);
+		snap.playerFrames = m_calls[kPlayer].load(std::memory_order_relaxed);
+		const double playerTotalUs = static_cast<double>(totals[kPlayer].totalTicks) * usPerTick;
 
 		std::vector<double> scratch;
 		scratch.reserve(kRingSize);
@@ -290,13 +313,13 @@ namespace OSF::Locomotion::Telemetry
 			return sorted[lo] + (sorted[hi] - sorted[lo]) * (pos - static_cast<double>(lo));
 		};
 
-		auto histPctUs = [&](const StageBucket& bucket, std::uint64_t total, std::uint64_t maxTicks, double p) noexcept -> double {
+		auto histPctUs = [&](const Totals& bucket, std::uint64_t total, std::uint64_t maxTicks, double p) noexcept -> double {
 			if (total == 0u) return 0.0;
 			const std::uint64_t target = std::max<std::uint64_t>(
 				1u, static_cast<std::uint64_t>(std::ceil(std::clamp(p, 0.0, 1.0) * static_cast<double>(total))));
 			std::uint64_t acc = 0;
 			for (std::size_t b = 0; b < kHistBuckets; ++b) {
-				acc += bucket.hist[b].load(std::memory_order_relaxed);
+				acc += bucket.hist[b];
 				if (acc >= target) {
 					const std::uint64_t upperTicks = (b == 0u) ? 0u : ((b >= 63u) ? maxTicks : ((1ULL << b) - 1ULL));
 					const std::uint64_t clampedTicks = std::min(upperTicks, maxTicks);
@@ -306,18 +329,18 @@ namespace OSF::Locomotion::Telemetry
 			return static_cast<double>(maxTicks) * usPerTick;
 		};
 
-		snap.stages.reserve(m_buckets.size());
+		snap.stages.reserve(kStageCount);
 		const double invPlayerFrames = (snap.playerFrames > 0u) ? (1.0 / static_cast<double>(snap.playerFrames)) : 0.0;
 
-		for (std::size_t i = 0; i < m_buckets.size(); ++i) {
-			const auto& b = m_buckets[i];
-			const std::uint64_t calls = b.calls.load(std::memory_order_relaxed);
+		for (std::size_t i = 0; i < kStageCount; ++i) {
+			const auto& b = totals[i];
+			const std::uint64_t calls = m_calls[i].load(std::memory_order_relaxed);
 			if (calls == 0u) continue;
 
-			const std::uint64_t rawTotalTicks = b.totalTicks.load(std::memory_order_relaxed);
-			const std::uint64_t rawSelfTicks = b.selfTicks.load(std::memory_order_relaxed);
-			const std::uint64_t rawMinTicks = b.minTicks.load(std::memory_order_relaxed);
-			const std::uint64_t rawMaxTicks = b.maxTicks.load(std::memory_order_relaxed);
+			const std::uint64_t rawTotalTicks = b.totalTicks;
+			const std::uint64_t rawSelfTicks = b.selfTicks;
+			const std::uint64_t rawMinTicks = b.minTicks;
+			const std::uint64_t rawMaxTicks = b.maxTicks;
 
 			const double totalUs = static_cast<double>(rawTotalTicks) * usPerTick;
 			const double selfTotalUs = static_cast<double>(rawSelfTicks) * usPerTick;
@@ -327,7 +350,7 @@ namespace OSF::Locomotion::Telemetry
 			const std::size_t ringCount = static_cast<std::size_t>(std::min<std::uint64_t>(calls, kRingSize));
 			scratch.clear();
 			for (std::size_t k = 0; k < ringCount; ++k) {
-				scratch.push_back(static_cast<double>(b.ring[k].load(std::memory_order_relaxed)) * usPerTick);
+				scratch.push_back(static_cast<double>(m_recent[k][i].load(std::memory_order_relaxed)) * usPerTick);
 			}
 			std::sort(scratch.begin(), scratch.end());
 
@@ -353,10 +376,10 @@ namespace OSF::Locomotion::Telemetry
 			st.pctOfPlayerTotal = (playerTotalUs > 1e-6) ? (totalUs / playerTotalUs) * 100.0 : 0.0;
 			st.selfPctOfPlayerTotal = (playerTotalUs > 1e-6) ? (selfTotalUs / playerTotalUs) * 100.0 : 0.0;
 
-			st.allocs = b.allocs.load(std::memory_order_relaxed);
-			st.allocBytes = b.allocBytes.load(std::memory_order_relaxed);
-			st.selfAllocs = b.selfAllocs.load(std::memory_order_relaxed);
-			st.selfAllocBytes = b.selfAllocBytes.load(std::memory_order_relaxed);
+			st.allocs = b.allocs;
+			st.allocBytes = b.allocBytes;
+			st.selfAllocs = b.selfAllocs;
+			st.selfAllocBytes = b.selfAllocBytes;
 			st.allocsPerFrame = (snap.playerFrames > 0u) ? (static_cast<double>(st.allocs) * invPlayerFrames) : (static_cast<double>(st.allocs) / static_cast<double>(calls));
 			st.selfAllocsPerFrame = (snap.playerFrames > 0u) ? (static_cast<double>(st.selfAllocs) * invPlayerFrames) : (static_cast<double>(st.selfAllocs) / static_cast<double>(calls));
 			st.allocBytesPerFrame = (snap.playerFrames > 0u) ? (static_cast<double>(st.allocBytes) * invPlayerFrames) : (static_cast<double>(st.allocBytes) / static_cast<double>(calls));
@@ -795,21 +818,26 @@ namespace OSF::Locomotion::Telemetry
 
 	void RuntimeProfiler::ResetBuckets() noexcept
 	{
-		for (auto& b : m_buckets) {
-			b.calls.store(0u, std::memory_order_relaxed);
-			b.totalTicks.store(0u, std::memory_order_relaxed);
-			b.selfTicks.store(0u, std::memory_order_relaxed);
-			b.minTicks.store(UINT64_MAX, std::memory_order_relaxed);
-			b.maxTicks.store(0u, std::memory_order_relaxed);
-			b.allocs.store(0u, std::memory_order_relaxed);
-			b.allocBytes.store(0u, std::memory_order_relaxed);
-			b.selfAllocs.store(0u, std::memory_order_relaxed);
-			b.selfAllocBytes.store(0u, std::memory_order_relaxed);
-			b.writeIdx.store(0u, std::memory_order_relaxed);
-			for (auto& h : b.hist) h.store(0u, std::memory_order_relaxed);
-			for (auto& slot : b.ring) slot.store(0u, std::memory_order_relaxed);
+		const auto reset = [](StageRow& stages) {
+			for (auto& b : stages) {
+				b.totalTicks.store(0u, std::memory_order_relaxed);
+				b.selfTicks.store(0u, std::memory_order_relaxed);
+				b.minTicks.store(UINT64_MAX, std::memory_order_relaxed);
+				b.maxTicks.store(0u, std::memory_order_relaxed);
+				b.allocs.store(0u, std::memory_order_relaxed);
+				b.allocBytes.store(0u, std::memory_order_relaxed);
+				b.selfAllocs.store(0u, std::memory_order_relaxed);
+				b.selfAllocBytes.store(0u, std::memory_order_relaxed);
+				for (auto& h : b.hist) h.store(0u, std::memory_order_relaxed);
+			}
+		};
+		reset(m_overflow);
+		for (auto& count : m_calls) count.store(0u, std::memory_order_relaxed);
+		for (auto& row : m_recent) {
+			for (auto& slot : row) slot.store(0u, std::memory_order_relaxed);
 		}
 		for (auto& t : m_threads) {
+			if (t.osTid.load(std::memory_order_acquire)) reset(t.stages);
 			t.calls.store(0u, std::memory_order_relaxed);
 			t.rootTicks.store(0u, std::memory_order_relaxed);
 			t.playerFrames.store(0u, std::memory_order_relaxed);
