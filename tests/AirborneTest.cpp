@@ -517,7 +517,7 @@ namespace
 		AirborneInput boost = jump;
 		boost.nowSec = t; boost.capsuleZ = 0.5f; boost.syncJumpState = 3;
 		st = ctrl.Update(db, boost, st.clipIndex, st.entryTimeSec, {}, &flight);
-		Check(st.shouldYieldToVanilla && st.yieldReason == AirborneYieldReason::kBoostPack,
+		Check(st.shouldYieldToVanilla && st.boosted && st.yieldReason == AirborneYieldReason::kBoostPack,
 			"iSyncJumpState == 3 immediately yields to vanilla as kBoostPack");
 
 		// The driver still stamps the outgoing pose during release, but no longer samples a clip.
@@ -1120,6 +1120,94 @@ namespace
 		const auto step = fc.Update(0.0f, 1.0f, 3.5f, 0.050f, false, false, true, false);
 		Check(step == FootstepKind::kRight,
 			"Post-grace recovery foot strike emits FootRight cleanly");
+	}
+
+	// Starfield does not animate the body in first person, so no part of a boosted flight may be handed back.
+	void TestFirstPersonOwnsBoostedFlight(const MotionDatabase& db)
+	{
+		constexpr float dt = 1.0f / 60.0f;
+		struct Flight
+		{
+			const MotionDatabase& db;
+			AirborneController    ctrl{};
+			JumpHandoff           handoff{};
+			AirborneInput         in{};
+			AirborneStepResult    step{};
+			std::int32_t          clip = -1;
+			int                   switches = 0;
+			bool                  yielded = false;
+
+			Flight(const MotionDatabase& database, float z) : db(database)
+			{
+				ctrl.Configure(db);
+				in.ownsFlight = true;
+				in.dt = dt;
+				in.capsuleZ = z;
+				in.hasSyncJumpState = true;
+				in.hasGravityScale = true;
+			}
+
+			const AirborneStepResult& Fly(std::int32_t state, float vz, int frames = 1)
+			{
+				for (int i = 0; i < frames; ++i) {
+					in.nowSec += dt;
+					in.capsuleZ = std::max(0.0f, in.capsuleZ + vz * dt);
+					in.syncJumpState = state;
+					in.inJumpState = state != 0;
+					in.hasGroundDistance = true;
+					in.groundDistanceM = in.capsuleZ;
+					step = ctrl.Update(db, in, clip, 0.2f, {}, &handoff);
+					if (step.switchedClip) {
+						clip = step.clipIndex;
+						++switches;
+					}
+					yielded |= step.shouldYieldToVanilla;
+				}
+				return step;
+			}
+		};
+
+		for (const bool jumpAnimations : { true, false }) {
+			Flight flight{ db, 0.0f };
+			flight.in.jumpAnimations = jumpAnimations;
+			Check(flight.Fly(1, 5.0f, 12).phase == AirbornePhase::kJumpStart, "The jump before a boost is ours in first person");
+			for (int pulse = 0; pulse < 3; ++pulse) {
+				Check(flight.Fly(3, 4.0f, 12).phase == AirbornePhase::kFallLoop, "A boost pulse hangs the legs");
+				Check(flight.Fly(2, -1.5f, 20).phase == AirbornePhase::kFallLoop, "The fall between pulses keeps them there");
+				Check(flight.step.boosted, "Other plugins still see one boosted flight between pulses");
+			}
+			Check(flight.switches == 2, "Pulses do not restart the clip");
+			while (flight.in.capsuleZ > 0.0f) (void)flight.Fly(2, -3.0f);
+			(void)flight.Fly(0, 0.0f);
+			Check(flight.step.phase == AirbornePhase::kLanding && !flight.step.isHeavyLanding, "A boosted flight lands Light");
+			Check(flight.Fly(0, 0.0f, 90).phase == AirbornePhase::kGrounded && !flight.handoff.boosted, "The landing ends the flight");
+			Check(!flight.yielded, "Starfield never gets the pose of a boosted first-person flight");
+		}
+
+		// Boosting right before the floor stops the fall as abruptly as landing does.
+		Flight cushioned{ db, 8.0f };
+		(void)cushioned.Fly(2, -9.0f, 51);
+		for (int i = 0; i < 6; ++i) Check(cushioned.Fly(3, 0.2f).phase == AirbornePhase::kFallLoop, "A boost just above the floor is not a touchdown");
+		(void)cushioned.Fly(3, 2.0f, 30);
+		while (cushioned.in.capsuleZ > 0.0f) (void)cushioned.Fly(2, -3.0f);
+		Check(cushioned.Fly(0, 0.0f).phase == AirbornePhase::kLanding && !cushioned.step.isHeavyLanding && !cushioned.yielded,
+			"An 8 m drop caught by the boost pack lands Light");
+
+		// A landing gives way to the next boost.
+		Check(cushioned.Fly(3, 4.0f).phase == AirbornePhase::kFallLoop && !cushioned.yielded, "Boosting out of a landing leaves it");
+
+		// Changing the view in flight changes the owner at once, both ways.
+		Flight switched{ db, 3.0f };
+		(void)switched.Fly(3, 4.0f, 10);
+		switched.in.ownsFlight = false;
+		Check(switched.Fly(2, -1.0f).yieldReason == AirborneYieldReason::kBoostPack, "Third person hands a boosted flight to Starfield");
+		switched.in.ownsFlight = true;
+		switched.yielded = false;
+		Check(switched.Fly(3, 2.0f).phase == AirbornePhase::kFallLoop && !switched.yielded, "First person takes it back during a pulse");
+
+		// States without clips still stop.
+		switched.in.isMantling = true;
+		Check(switched.Fly(2, 1.0f).yieldReason == AirborneYieldReason::kMantling, "Mantling still yields in first person");
 	}
 
 	void TestPostBoostAndGravDashTouchdownHandoff(const MotionDatabase& db)
@@ -2003,6 +2091,7 @@ int main()
 	TestPoseMatchedFootSelectionMomentumLandAndSmoothRelease(db);
 	TestMidAirNeutralizeContactFootAndAnkleFloor(db);
 	TestLandingFootstepGraceWindow();
+	TestFirstPersonOwnsBoostedFlight(db);
 	TestPostBoostAndGravDashTouchdownHandoff(db);
 	TestLowDropCurbStepOffAndSmoothTouchdown(db);
 	TestPostParkourFallLoopNoMidAirStepOffBounce(db);

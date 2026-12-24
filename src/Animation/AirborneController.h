@@ -9,6 +9,7 @@
 //   - bIsMantling, iSyncGravity, iState, bIsInCover
 //
 // Starfield controls boost, mantling, zero-G, swimming, ladders, cover and slides.
+// Boost is ours in first person, where Starfield does not animate the body.
 
 #include "Matching/MotionDatabase.h"
 #include "Math/LocomotionMath.h"
@@ -95,6 +96,7 @@ namespace OSF::Locomotion::Animation
 	struct AirborneInput
 	{
 		bool         jumpAnimations = true;
+		bool         ownsFlight = false;  // The first-person body. Starfield leaves it unanimated, so a jump or boost handed back has no pose.
 		double       nowSec = 0.0;
 		float        dt = 1.0f / 60.0f;
 		float        capsuleZ = 0.0f;
@@ -149,6 +151,7 @@ namespace OSF::Locomotion::Animation
 		AirbornePhase       phase = AirbornePhase::kGrounded;
 		AirborneYieldReason yieldReason = AirborneYieldReason::kNone;
 		bool                shouldYieldToVanilla = false;
+		bool                boosted = false;            // From the first boost pulse to touchdown, whoever owns the pose
 		bool                ownsPose = false;           // true while driving JumpStart/StepOff/FallLoop/PreLand/Landing
 		bool                isAirbornePose = false;     // true in JumpStart/StepOff/FallLoop/PreLand (FootLockIK & SmoothMover OFF)
 		bool                isLandingPose = false;      // true in Landing recovery (FootLockIK & SmoothMover ON)
@@ -567,6 +570,9 @@ namespace OSF::Locomotion::Animation
 			const bool boostLanded = handoff.boosted && !thrust && (nativeTouchdown || boostContact);
 			const bool boosted = thrust || (handoff.boosted && !boostLanded);
 			handoff.boosted = boosted;
+			// Measure the drop from where thrust stopped the fall, so a cushioned cliff drop lands Light.
+			// A modded jetpack has no graph state, but climbing again shows the same thing.
+			const bool fallArrested = (nativeBoost && m_smoothedVz > -0.5f) || m_smoothedVz > 0.5f;
 
 			AirborneYieldReason yieldReason = AirborneYieldReason::kNone;
 			if (zeroG)                               yieldReason = AirborneYieldReason::kZeroG;
@@ -577,6 +583,7 @@ namespace OSF::Locomotion::Animation
 			else if (in.isSliding)                    yieldReason = AirborneYieldReason::kSlide;
 			else if (in.isGravDashing)                yieldReason = AirborneYieldReason::kGravDash;
 			else if (in.isExternalGlide)              yieldReason = AirborneYieldReason::kExternalGlide;
+			else if (in.ownsFlight)                   yieldReason = AirborneYieldReason::kNone;
 			else if (moddedBoost)                       yieldReason = AirborneYieldReason::kModdedJetpack;
 			else if (boosted)                           yieldReason = AirborneYieldReason::kBoostPack;
 
@@ -584,10 +591,11 @@ namespace OSF::Locomotion::Animation
 			// during an ordinary jump must not change the selected landing.
 			const bool boostYield =
 				yieldReason == AirborneYieldReason::kBoostPack || yieldReason == AirborneYieldReason::kModdedJetpack;
+			out.boosted = boosted && (boostYield || yieldReason == AirborneYieldReason::kNone);
 			if (in.externalYieldAirborne || (yieldReason != AirborneYieldReason::kNone && !boostYield)) {
 				handoff = {};
-			} else if (handoff.Update(in.jumpAnimations, anyAirborneSignal || boosted,
-				nativeTouchdown, in.isLandingGraph, out.justTouchedDown) && !boosted) {
+			} else if (handoff.Update(in.jumpAnimations || in.ownsFlight, anyAirborneSignal || boosted,
+				nativeTouchdown, in.isLandingGraph, out.justTouchedDown) && !boosted && !in.ownsFlight) {
 				yieldReason = AirborneYieldReason::kNativeJump;
 			}
 
@@ -609,10 +617,7 @@ namespace OSF::Locomotion::Animation
 							m_yieldedMinVz = (m_phase != AirbornePhase::kGrounded)
 								? std::min(m_minVz, m_smoothedVz)
 								: std::min(0.0f, m_smoothedVz);
-						} else if ((nativeBoost && m_smoothedVz > -0.5f) || m_smoothedVz > 0.5f) {
-							// Thrust arrested the fall: reset drop peak to current apex so cushioning a
-							// cliff drop with a boostpack lands Light instead of Heavy. A modded jetpack
-							// has no graph state here, but climbing again shows the same thing.
+						} else if (fallArrested) {
 							m_yieldedPeakZ = in.capsuleZ;
 							m_yieldedMinVz = std::min(0.0f, m_smoothedVz);
 						} else {
@@ -816,6 +821,8 @@ namespace OSF::Locomotion::Animation
 				if (nativeJumpStart) {
 					m_wasYieldedAirborne = false;
 					enterJumpStart();
+				} else if (thrust) {
+					enterStepOffOrFall(/*forceFallLoop=*/true);
 				} else if (!boostLanded && (nativeJumpFall || safeSustainedFall)) {
 					const bool recentFallLoopExit =
 						(m_lastFallLoopFastExitSec > -1.0) &&
@@ -838,6 +845,10 @@ namespace OSF::Locomotion::Animation
 				m_airTimeSec += dt;
 				if (in.capsuleZ > m_peakZ) m_peakZ = in.capsuleZ;
 				if (m_smoothedVz < m_minVz) m_minVz = m_smoothedVz;
+				if (boosted && fallArrested) {
+					m_peakZ = in.capsuleZ;
+					m_minVz = std::min(0.0f, m_smoothedVz);
+				}
 				if (m_smoothedVz < -0.25f) m_reachedApex = true;
 
 				// Never land while still climbing rapidly upward (protects against 1-frame graph sync jitter).
@@ -866,7 +877,16 @@ namespace OSF::Locomotion::Animation
 					 in.hasGroundDistance &&
 					 (in.groundDistanceM < 0.22f));
 
-				if (minAirMet && notRapidlyClimbing && (nativeTouchdown || kinematicTouchdown)) {
+				if (thrust) {
+					// Thrust near the floor stops the fall like a touchdown does. The jump clip's arc no longer fits either.
+					if (m_phase != AirbornePhase::kFallLoop) {
+						enterFallLoop();
+					} else {
+						out.clipIndex = m_fallLoopClip;
+						out.playRate = ComputeAirPlayRate(m_effectiveGravityG);
+					}
+					m_fallLoopGroundConfirmSec = 0.0f;
+				} else if (minAirMet && notRapidlyClimbing && (nativeTouchdown || kinematicTouchdown)) {
 					const float dropM = std::max(0.0f, m_peakZ - in.capsuleZ);
 					const float impactSpd = std::max(-m_minVz, -m_smoothedVz);
 					const bool isLowCurbStepOff =
@@ -986,8 +1006,8 @@ namespace OSF::Locomotion::Animation
 					 (m_smoothedVz < -1.0f ||
 					  !in.hasGroundDistance ||
 					  in.groundDistanceM > 0.30f));
-				if (genuinelyFallingFromLanding && m_landingTimeSec >= 0.12f) {
-					enterStepOffOrFall(/*forceFallLoop=*/false);
+				if (thrust || (genuinelyFallingFromLanding && m_landingTimeSec >= 0.12f)) {
+					enterStepOffOrFall(/*forceFallLoop=*/thrust);
 					break;
 				}
 

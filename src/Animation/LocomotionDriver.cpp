@@ -181,9 +181,7 @@ namespace OSF::Locomotion::Animation
 			status.groundDistanceM = airIn.hasGroundDistance ? airIn.groundDistanceM : -1.0f;
 			status.airbornePhase = static_cast<std::uint8_t>(airStep.phase);
 			status.inReversalPivot = inReversalPivot;
-			status.boostPackActive = airStep.shouldYieldToVanilla &&
-				(airStep.yieldReason == AirborneYieldReason::kBoostPack ||
-				 airStep.yieldReason == AirborneYieldReason::kModdedJetpack);
+			status.boostPackActive = airStep.boosted;
 			status.justTouchedDown = airStep.justTouchedDown;
 			status.isHeavyLanding = (airStep.justTouchedDown || airStep.isLandingPose) && airStep.isHeavyLanding;
 			status.landingImpactSpeedMps = (airStep.justTouchedDown || airStep.isLandingPose) ? airStep.peakImpactSpeedMps : 0.0f;
@@ -952,6 +950,7 @@ namespace OSF::Locomotion::Animation
 			airIn.sprintHeld = combatMode ? query.sprintHeld : effectiveSprint;
 			airIn.isSneaking = ctx.isSneaking;
 			airIn.jumpAnimations = feelCfg.enableMotionMatching && feelCfg.jumpAnimations;
+			airIn.ownsFlight = firstPersonPose;
 			airIn.jumpPressed = ctx.input.IsHeld(Input::Action::kJump);
 			airIn.inReversal = combatMode ? query.strafeReversal : (inReversalPivot || query.inReversal);
 			airIn.enteringFromYield = (m_impl->mode != DriveMode::kActive);
