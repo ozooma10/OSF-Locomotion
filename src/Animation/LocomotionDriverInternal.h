@@ -209,11 +209,11 @@ namespace OSF::Locomotion::Animation
 #endif
 		const PackEquipment::TypeKeywords* weaponTypes = nullptr;
 		PackEquipment::Primary             primaryWeapon{};
-		PackEquipment::Primary             confirmedWeapon{};  // Survives a dropped read.
 		std::optional<RigMath::Transform>  heldWeapon;         // Chest space, for the displayed pose.
 		BankMode                           releaseBankMode = BankMode::kNone;
 		bool                               lastStampedUpperBody = true;
 		bool                               lastStampedHeadNeck = true;
+		bool                               lastStampedFirstPerson = false;
 		std::unordered_map<std::string, std::uint16_t> ozzJointByLower;
 
 		std::vector<Matching::InertialPoseJoint> livePose;

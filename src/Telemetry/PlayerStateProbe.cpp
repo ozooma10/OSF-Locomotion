@@ -95,7 +95,11 @@ namespace OSF::Locomotion::Telemetry
 			kSlotCount
 		};
 
+		constexpr std::uint32_t kAbsentSlowReprobePeriod = 64u;
+		// Each callback keeps its own polling cadence and absence history.
 		GraphVarCache<kSlotCount> g_graphVarCache{};
+		GraphVarCache<kSlotCount> g_inputGraphCache{};
+		InputGraphSample g_inputGraph;
 		std::atomic_bool          g_prevSliding{ false };
 
 		const GraphVarNames& VarNames()
@@ -103,6 +107,103 @@ namespace OSF::Locomotion::Telemetry
 			// Intentionally leaked so process teardown never frees BSFixedString into a destroyed pool.
 			static const auto* const instance = new GraphVarNames();
 			return *instance;
+		}
+
+		struct GraphTriggers
+		{
+			bool seated;
+			bool sprinting;
+			bool sneaking;
+			bool casting;
+		};
+
+		MovementGraph ReadMovementGraph(const RE::PlayerCharacter& player, const Input::Snapshot& input,
+			const GraphTriggers& triggers, GraphVarCache<kSlotCount>& cache, std::uint32_t gvFrame,
+			bool weaponChanged, std::uint64_t nowNs) noexcept
+		{
+			MovementGraph s{};
+			const auto& holder = static_cast<const RE::IAnimationGraphManagerHolder&>(player);
+			const auto& vars = VarNames();
+			s.isClimbingLadder = Movement::DirectionalDetail::ProbeLadderClimb(player);
+			const bool actionTrigger = input.IsHeld(Input::Action::kActivate) || triggers.seated || s.isClimbingLadder || weaponChanged;
+			const bool wasAirborne = cache.PrevAirborneOrLanding();
+			const bool airTrigger = input.IsHeld(Input::Action::kJump) || wasAirborne;
+
+			bool bv = false;
+			std::int32_t iv = 0;
+			if (cache.ReadBool(kSlotInJumpState, holder, vars.inJumpState, bv, gvFrame, airTrigger)) {
+				s.inJumpState = bv;
+			}
+			if (cache.ReadInt(kSlotSyncJumpState, holder, vars.syncJumpState, iv, gvFrame, airTrigger)) {
+				s.hasSyncJumpState = true;
+				s.syncJumpState = iv;
+			}
+			if (holder.GetGraphVariableImplBool(vars.isTouchingGround, bv)) {
+				s.hasIsTouchingGround = true;
+				s.isTouchingGround = bv;
+			}
+			if (cache.ReadBool(kSlotIsInAir, holder, vars.isInAir, bv, gvFrame, airTrigger)) {
+				s.isInAir = bv;
+			}
+			if ((s.Airborne() || wasAirborne) && holder.GetGraphVariableImplBool(vars.isLanding, bv)) {
+				s.isLandingGraph = bv;
+			}
+			cache.SetPrevAirborneOrLanding(s.Airborne() || s.isLandingGraph);
+
+			const auto environment = cache.ReadEnvironment(holder, vars, gvFrame);
+			const bool stateChanged = environment.stateChanged;
+			const bool forceAll = stateChanged || actionTrigger;
+			s.isBleedingOut = environment.isBleedingOut;
+			s.isZeroG = environment.isZeroG;
+			s.isSwimming = environment.isSwimming;
+			s.hasGravityScale = environment.hasGravityScale;
+			s.nativeGravityScale = environment.nativeGravityScale;
+
+			if (cache.ReadBool(kSlotIsMantling, holder, vars.isMantling, bv, gvFrame, airTrigger || forceAll, kAbsentSlowReprobePeriod)) {
+				s.isMantling = bv;
+			}
+
+			if (cache.ReadFlag(kSlotIsInCover, holder, vars.isInCover, gvFrame, forceAll, kAbsentSlowReprobePeriod) ||
+			    cache.ReadFlag(kSlotIsEnteringCover, holder, vars.isEnteringCover, gvFrame, forceAll, kAbsentSlowReprobePeriod) ||
+			    cache.ReadFlag(kSlotIsExitingCover, holder, vars.isExitingCover, gvFrame, forceAll, kAbsentSlowReprobePeriod)) {
+				s.isInCover = true;
+			}
+			const bool slidePollNeeded =
+				triggers.sprinting || triggers.sneaking || input.IsHeld(Input::Action::kSneak) ||
+				stateChanged || g_prevSliding.load(std::memory_order_relaxed);
+			if (slidePollNeeded &&
+			    cache.ReadFlag(kSlotIsSliding, holder, vars.isSliding, gvFrame, true, kAbsentSlowReprobePeriod)) {
+				s.isSliding = true;
+			}
+			if (!s.isBleedingOut &&
+			    cache.ReadFlag(kSlotIsBleedingOut, holder, vars.isBleedingOut, gvFrame, stateChanged, kAbsentSlowReprobePeriod)) {
+				s.isBleedingOut = true;
+			}
+			if (cache.ReadFlag(kSlotIsStaggered, holder, vars.isStaggered, gvFrame, stateChanged, kAbsentSlowReprobePeriod)) {
+				s.isStaggered = true;
+			}
+			if (cache.ReadFlag(kSlotIsFurnitureExit, holder, vars.isFurnitureExit, gvFrame, forceAll, kAbsentSlowReprobePeriod)) {
+				s.isFurnitureExit = true;
+			}
+			if (cache.ReadFlag(kSlotAnimObjActive, holder, vars.animObjActive, gvFrame, forceAll, kAbsentSlowReprobePeriod) ||
+			    cache.ReadFlag(kSlotHasAnimObjVisible, holder, vars.hasAnimObjVisible, gvFrame, forceAll, kAbsentSlowReprobePeriod)) {
+				s.animObjActive = true;
+			}
+			if (!triggers.casting &&
+			    (cache.ReadFlag(kSlotLeftHandCasting, holder, vars.leftHandCasting, gvFrame, stateChanged, kAbsentSlowReprobePeriod) ||
+			     cache.ReadFlag(kSlotRightHandCasting, holder, vars.rightHandCasting, gvFrame, stateChanged, kAbsentSlowReprobePeriod))) {
+				s.gvIsCasting = true;
+			}
+
+			const auto guarded = Audio::Footsteps::UpdateSlideAndCover(nowNs, s.isSliding, s.isInCover,
+				s.hasSyncJumpState && s.syncJumpState == 1);
+			s.isSliding = guarded.sliding;
+			s.isInCover = guarded.inCover;
+			g_prevSliding.store(s.isSliding);
+			if (s.hasSyncJumpState && s.syncJumpState == 0 && !s.isInAir && Audio::Footsteps::IsExternalGlideActive()) {
+				Audio::Footsteps::ClearExternalGlide();
+			}
+			return s;
 		}
 
 		void ReadCameraInfo(
@@ -172,6 +273,17 @@ namespace OSF::Locomotion::Telemetry
 		return false;
 	}
 
+	bool ProbeFirstPersonSpecialStateBlocked(const RE::PlayerCharacter& player,
+		const Input::Snapshot& input, bool sneaking, std::uint64_t nowNs) noexcept
+	{
+		const bool casting = Audio::Footsteps::SamplePowerCast(nowNs) != Movement::PowerCast::State::kIdle;
+		const auto graph = ReadMovementGraph(player, input,
+			{ State::IsSittingOrSleeping(player), State::IsSprinting(player), sneaking, casting },
+			g_inputGraphCache, g_inputGraphCache.NextFrame(), g_inputGraphCache.WeaponChanged(State::WeaponState(player)), nowNs);
+		g_inputGraph.Publish(reinterpret_cast<std::uintptr_t>(&player), nowNs, graph);
+		return casting || graph.BlocksFirstPerson() || State::IsInPairedAnimation(player);
+	}
+
 	PlayerFrameSample ProbePlayerFrame(
 		RE::PlayerCharacter*    player,
 		const RE::BSFadeNode*   rootNode,
@@ -200,162 +312,32 @@ namespace OSF::Locomotion::Telemetry
 		gunPosture.weaponState = s.weaponState;
 		s.isSneaking = hasCachedSneaking ? cachedSneaking : false;
 		using CastState = Movement::PowerCast::State;
-		const auto cast = Audio::Footsteps::AdvancePowerCast(nowNs, s.movement.motion.hasSimDt ? s.movement.motion.simDt : 0.0f);
+		const auto cast = Audio::Footsteps::SamplePowerCast(nowNs, s.movement.motion.hasSimDt ? s.movement.motion.simDt : 0.0f);
 
-		bool gvIsSliding = false;
-		bool gvIsCasting = false;
-		constexpr std::uint32_t kAbsentSlowReprobePeriod = 64u;
-		Movement::DirectionalDetail::FirstPersonGraphSnapshot fpSnap{};
-		const bool reusedFpGraph =
-			(s.camState == RE::CameraState::kFirstPerson) &&
-			Movement::DirectionalDetail::TryReadFreshFirstPersonGraph(player, nowNs, fpSnap);
-		if (reusedFpGraph) {
-			s.gvIsFirstPerson = 1;
-			s.inJumpState = fpSnap.inJumpState;
-			s.hasSyncJumpState = fpSnap.hasSyncJumpState;
-			s.syncJumpState = fpSnap.syncJumpState;
-			s.hasIsTouchingGround = fpSnap.hasIsTouchingGround;
-			s.isTouchingGround = fpSnap.isTouchingGround;
-			s.isInAir = fpSnap.isInAir;
-			s.isLandingGraph = fpSnap.isLanding;
-			s.hasGravityScale = fpSnap.hasGravityScale;
-			s.nativeGravityScale = fpSnap.nativeGravityScale;
-			s.isMantling = fpSnap.isMantling;
-			s.isZeroG = fpSnap.isZeroG;
-			s.isSwimming = fpSnap.isSwimming;
-			s.isClimbingLadder = fpSnap.isClimbingLadder;
-			s.isInCover = fpSnap.isInCover;
-			gvIsSliding = fpSnap.gvIsSliding;
-			s.isBleedingOut = fpSnap.isBleedingOut;
-			s.isStaggered = fpSnap.isStaggered;
-			s.isFurnitureExit = fpSnap.isFurnitureExit;
-			s.animObjActive = fpSnap.animObjActive;
-			gvIsCasting = fpSnap.gvIsCasting;
-			if (const auto* holder = static_cast<const RE::IAnimationGraphManagerHolder*>(player)) {
-				if (s.weaponState != 0u || !hasCachedSneaking) {
-					OSF_PERF_SCOPE(PerfStage::kComposeGraphVarReads);
-					const auto& vars = VarNames();
-					const std::uint32_t gvFrame = g_graphVarCache.NextFrame();
-					const bool weaponChanged = g_graphVarCache.WeaponChanged(s.weaponState);
-					std::int32_t iv = 0;
-					float fv = 0.0f;
-					if (s.weaponState != 0u) {
-						if (g_graphVarCache.ReadFloat(kSlotSpeed, *holder, vars.speed, fv, gvFrame, weaponChanged, kAbsentSlowReprobePeriod) && std::isfinite(fv)) {
-							s.hasNativeSpeed = true;
-							s.nativeSpeed = fv;
-						}
-						if (g_graphVarCache.ReadInt(kSlotIsSighted, *holder, vars.isSighted, iv, gvFrame, weaponChanged, kAbsentSlowReprobePeriod) && iv != 0) {
-							gunPosture.isSighted = true;
-						}
-						if ((g_graphVarCache.ReadInt(kSlotIsGunDown, *holder, vars.isGunDown, iv, gvFrame, weaponChanged, kAbsentSlowReprobePeriod) && iv > 0) ||
-						    (g_graphVarCache.ReadInt(kSlotSyncGunDown, *holder, vars.syncGunDown, iv, gvFrame, weaponChanged, kAbsentSlowReprobePeriod) && iv > 0)) {
-							gunPosture.isGunDown = true;
-						}
-						if (g_graphVarCache.ReadInt(kSlotSyncRelaxedReadyAlert, *holder, vars.syncRelaxedReadyAlert, iv, gvFrame, weaponChanged, kAbsentSlowReprobePeriod)) {
-							gunPosture.hasRelaxedReadyAlert = true;
-							gunPosture.relaxedReadyAlert = iv;
-						}
-					}
-					if (!hasCachedSneaking) {
-						s.isSneaking = QueryGraphSneakingFallback(holder);
-					}
-				}
-			}
-		} else if (const auto* holder = static_cast<const RE::IAnimationGraphManagerHolder*>(player)) {
+		const bool reused = s.camState == RE::CameraState::kFirstPerson &&
+			g_inputGraph.Read(reinterpret_cast<std::uintptr_t>(player), nowNs, s);
+		if (reused) s.gvIsFirstPerson = 1;
+		if (!reused || s.weaponState != 0u || !hasCachedSneaking) {
 			OSF_PERF_SCOPE(PerfStage::kComposeGraphVarReads);
+			const auto* holder = static_cast<const RE::IAnimationGraphManagerHolder*>(player);
 			const auto& vars = VarNames();
-			const std::uint32_t gvFrame = g_graphVarCache.NextFrame();
+			const auto gvFrame = g_graphVarCache.NextFrame();
 			const bool weaponChanged = g_graphVarCache.WeaponChanged(s.weaponState);
-			s.isClimbingLadder = Movement::DirectionalDetail::ProbeLadderClimb(*player);
-			const bool actionTrigger = s.input.IsHeld(Input::Action::kActivate) || s.isSittingOrSleeping || s.isClimbingLadder || weaponChanged;
-			const bool wasAirborne = g_graphVarCache.PrevAirborneOrLanding();
-			const bool airTrigger = s.input.IsHeld(Input::Action::kJump) || wasAirborne;
-
-			bool bv = false;
-			std::int32_t iv = 0;
-			float fv = 0.0f;
-
-			// Fixed-type probes always run even after a failed read.
-			if (holder->GetGraphVariableImplBool(vars.isFirstPerson, bv)) {
-				s.gvIsFirstPerson = bv ? 1 : 0;
+			if (!reused) {
+				bool firstPerson = false;
+				if (holder->GetGraphVariableImplBool(vars.isFirstPerson, firstPerson)) s.gvIsFirstPerson = firstPerson ? 1 : 0;
+				static_cast<MovementGraph&>(s) = ReadMovementGraph(*player, s.input,
+					{ s.isSittingOrSleeping, s.isSprinting, s.isSneaking, cast != CastState::kIdle },
+					g_graphVarCache, gvFrame, weaponChanged, nowNs);
 			}
-			if (g_graphVarCache.ReadBool(kSlotInJumpState, *holder, vars.inJumpState, bv, gvFrame, airTrigger)) {
-				s.inJumpState = bv;
-			}
-			if (g_graphVarCache.ReadInt(kSlotSyncJumpState, *holder, vars.syncJumpState, iv, gvFrame, airTrigger)) {
-				s.hasSyncJumpState = true;
-				s.syncJumpState = iv;
-			}
-			if (holder->GetGraphVariableImplBool(vars.isTouchingGround, bv)) {
-				s.hasIsTouchingGround = true;
-				s.isTouchingGround = bv;
-			}
-			if (g_graphVarCache.ReadBool(kSlotIsInAir, *holder, vars.isInAir, bv, gvFrame, airTrigger)) {
-				s.isInAir = bv;
-			}
-			const bool airborneOrTouchdownCheck =
-				s.inJumpState || s.isInAir || (s.hasSyncJumpState && s.syncJumpState != 0) ||
-				(s.hasIsTouchingGround && !s.isTouchingGround) || wasAirborne;
-			if (airborneOrTouchdownCheck && holder->GetGraphVariableImplBool(vars.isLanding, bv)) {
-				s.isLandingGraph = bv;
-			}
-			g_graphVarCache.SetPrevAirborneOrLanding(
-				s.inJumpState || s.isInAir || s.isLandingGraph ||
-				(s.hasSyncJumpState && s.syncJumpState != 0) ||
-				(s.hasIsTouchingGround && !s.isTouchingGround));
-
-			const auto environment = g_graphVarCache.ReadEnvironment(*holder, vars, gvFrame);
-			const bool stateChanged = environment.stateChanged;
-			const bool forceAll = stateChanged || actionTrigger;
-			s.isBleedingOut = environment.isBleedingOut;
-			s.isZeroG = environment.isZeroG;
-			s.isSwimming = environment.isSwimming;
-			s.hasGravityScale = environment.hasGravityScale;
-			s.nativeGravityScale = environment.nativeGravityScale;
-
 			if (s.weaponState != 0u) {
-				if (g_graphVarCache.ReadFloat(kSlotSpeed, *holder, vars.speed, fv, gvFrame, weaponChanged) && std::isfinite(fv)) {
+				std::int32_t iv = 0;
+				float fv = 0.0f;
+				if (g_graphVarCache.ReadFloat(kSlotSpeed, *holder, vars.speed, fv, gvFrame, weaponChanged,
+						reused ? kAbsentSlowReprobePeriod : GraphVarCache<kSlotCount>::kDefaultAbsentReprobePeriod) && std::isfinite(fv)) {
 					s.hasNativeSpeed = true;
 					s.nativeSpeed = fv;
 				}
-			}
-
-			if (g_graphVarCache.ReadBool(kSlotIsMantling, *holder, vars.isMantling, bv, gvFrame, airTrigger || forceAll, kAbsentSlowReprobePeriod)) {
-				s.isMantling = bv;
-			}
-
-			if (g_graphVarCache.ReadFlag(kSlotIsInCover, *holder, vars.isInCover, gvFrame, forceAll, kAbsentSlowReprobePeriod) ||
-			    g_graphVarCache.ReadFlag(kSlotIsEnteringCover, *holder, vars.isEnteringCover, gvFrame, forceAll, kAbsentSlowReprobePeriod) ||
-			    g_graphVarCache.ReadFlag(kSlotIsExitingCover, *holder, vars.isExitingCover, gvFrame, forceAll, kAbsentSlowReprobePeriod)) {
-				s.isInCover = true;
-			}
-			const bool slidePollNeeded =
-				s.isSprinting || s.isSneaking || s.input.IsHeld(Input::Action::kSneak) ||
-				stateChanged || g_prevSliding.load(std::memory_order_relaxed);
-			if (slidePollNeeded &&
-			    g_graphVarCache.ReadFlag(kSlotIsSliding, *holder, vars.isSliding, gvFrame, true, kAbsentSlowReprobePeriod)) {
-				gvIsSliding = true;
-			}
-			if (!s.isBleedingOut &&
-			    g_graphVarCache.ReadFlag(kSlotIsBleedingOut, *holder, vars.isBleedingOut, gvFrame, stateChanged, kAbsentSlowReprobePeriod)) {
-				s.isBleedingOut = true;
-			}
-			if (g_graphVarCache.ReadFlag(kSlotIsStaggered, *holder, vars.isStaggered, gvFrame, stateChanged, kAbsentSlowReprobePeriod)) {
-				s.isStaggered = true;
-			}
-			if (g_graphVarCache.ReadFlag(kSlotIsFurnitureExit, *holder, vars.isFurnitureExit, gvFrame, forceAll, kAbsentSlowReprobePeriod)) {
-				s.isFurnitureExit = true;
-			}
-			if (g_graphVarCache.ReadFlag(kSlotAnimObjActive, *holder, vars.animObjActive, gvFrame, forceAll, kAbsentSlowReprobePeriod) ||
-			    g_graphVarCache.ReadFlag(kSlotHasAnimObjVisible, *holder, vars.hasAnimObjVisible, gvFrame, forceAll, kAbsentSlowReprobePeriod)) {
-				s.animObjActive = true;
-			}
-			if (cast == CastState::kIdle &&
-			    (g_graphVarCache.ReadFlag(kSlotLeftHandCasting, *holder, vars.leftHandCasting, gvFrame, stateChanged, kAbsentSlowReprobePeriod) ||
-			     g_graphVarCache.ReadFlag(kSlotRightHandCasting, *holder, vars.rightHandCasting, gvFrame, stateChanged, kAbsentSlowReprobePeriod))) {
-				gvIsCasting = true;
-			}
-			if (s.weaponState != 0u) {
 				if (g_graphVarCache.ReadInt(kSlotIsSighted, *holder, vars.isSighted, iv, gvFrame, weaponChanged, kAbsentSlowReprobePeriod) && iv != 0) {
 					gunPosture.isSighted = true;
 				}
@@ -381,17 +363,9 @@ namespace OSF::Locomotion::Telemetry
 		}
 
 		s.isWeaponLowered = Animation::IsWeaponLoweredPosture(gunPosture);
-		const auto guarded = Audio::Footsteps::UpdateSlideAndCover(nowNs, gvIsSliding, s.isInCover,
-			s.hasSyncJumpState && s.syncJumpState == 1);
-		s.isSliding = guarded.sliding;
-		g_prevSliding.store(s.isSliding);
-		s.isInCover = guarded.inCover;
 		s.isGravDashing = cast == CastState::kDash;
-		s.isPowerCasting = gvIsCasting || cast == CastState::kCasting || cast == CastState::kAiming;
+		s.isPowerCasting = s.gvIsCasting || cast == CastState::kCasting || cast == CastState::kAiming;
 		s.isPowerTargetAim = cast == CastState::kAiming;
-		if (s.hasSyncJumpState && s.syncJumpState == 0 && !s.isInAir && Audio::Footsteps::IsExternalGlideActive()) {
-			Audio::Footsteps::ClearExternalGlide();
-		}
 		s.isExternalGlide = Audio::Footsteps::IsExternalGlideActive();
 		{
 			OSF_PERF_SCOPE(PerfStage::kComposeSpacesuitProbe);
@@ -413,7 +387,8 @@ namespace OSF::Locomotion::Telemetry
 	{
 		g_graphVarCache.Reset();
 		g_prevSliding.store(false);
-		Movement::DirectionalDetail::ResetFirstPersonGraphCache();
+		g_inputGraphCache.Reset();
+		g_inputGraph.Reset(Math::NowSteadyNs());
 	}
 
 #if OSF_LOCOMOTION_DEV_TELEMETRY

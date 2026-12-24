@@ -188,21 +188,36 @@ namespace OSF::Locomotion::Movement
 		bool         isWeaponLowered = false;    // Or on its way out, see DrawCarry.
 		bool         isAiming = false;
 		bool         combatBusy = false;
+		float        speedScale = 1.0f;
 	};
 
-	[[nodiscard]] inline bool EvaluateFirstPersonGate(const FirstPersonGateInput& in) noexcept
+	// Preserve the firstPersonBlockers bits consumed by movement diagnostics.
+	[[nodiscard]] inline std::uint32_t FirstPersonBlockers(const FirstPersonGateInput& in) noexcept
 	{
-		if (!in.canDriveAdaptive || !in.inFirstPerson || in.paused ||
-		    in.externalDriveActive || in.externalMovementYielded ||
-		    in.osfBlocksLocomotion || in.osfMovementLocked ||
-		    in.jumpHeld || !in.onGround || in.seated || in.paralyzed ||
-		    in.scannerOpen || in.specialStateBlocked) {
-			return false;
+		std::uint32_t mask = 0;
+		if (!in.canDriveAdaptive) mask |= 1u << 0;
+		if (in.paused) mask |= 1u << 1;
+		if (in.externalMovementYielded) mask |= 1u << 2;
+		if (in.osfBlocksLocomotion) mask |= 1u << 3;
+		if (in.osfMovementLocked) mask |= 1u << 4;
+		if (in.jumpHeld) mask |= 1u << 5;
+		if (!in.onGround) mask |= 1u << 6;
+		if (in.seated) mask |= 1u << 7;
+		if (in.paralyzed) mask |= 1u << 8;
+		if (in.scannerOpen) mask |= 1u << 9;
+		if (in.specialStateBlocked) mask |= 1u << 10;
+		if (!in.inFirstPerson) mask |= 1u << 12;
+		if (in.weaponState != 0u) {
+			std::uint32_t weapon = 0;
+			if (!in.enableLoweredWeapon360) weapon |= 1u << 13;
+			if (!in.isWeaponLowered) weapon |= 1u << 14;
+			if (in.isAiming) weapon |= 1u << 15;
+			if (in.combatBusy) weapon |= 1u << 16;
+			if (weapon) mask |= weapon | (1u << 11);
 		}
-		if (in.weaponState == 0u) {
-			return true;
-		}
-		return in.enableLoweredWeapon360 && in.isWeaponLowered && !in.isAiming && !in.combatBusy;
+		if (!(in.speedScale > 0.01f)) mask |= 1u << 17;
+		if (in.externalDriveActive) mask |= 1u << 18;
+		return mask;
 	}
 
 	class FirstPersonMover
@@ -379,9 +394,10 @@ namespace OSF::Locomotion::Movement
 			}
 
 			const float rateScale = std::clamp(effScale, 0.55f, 1.50f);
-			const float accelScale = rateScale * std::clamp(cfg.surface.accel, 0.20f, 2.0f);
-			const float brakeScale = rateScale * std::clamp(cfg.surface.brake, 0.20f, 2.0f);
-			const float turnScale = rateScale * std::clamp(cfg.surface.turn, 0.20f, 2.0f);
+			// SurfaceMotion is normalized once by the bus, just as for SmoothMover.
+			const float accelScale = rateScale * cfg.surface.accel;
+			const float brakeScale = rateScale * cfg.surface.brake;
+			const float turnScale = rateScale * cfg.surface.turn;
 
 			const float clampedTarget = std::isfinite(targetSpeedMps)
 				? std::clamp(targetSpeedMps, 0.0f, 25.0f)
@@ -390,7 +406,7 @@ namespace OSF::Locomotion::Movement
 			if (!HasActiveMoveInput(inputMag) || clampedTarget <= 0.01f) {
 				if (speedBefore > cfg.stopSnapSpeedMps) {
 					const float decel = cfg.stopLinearDecelMps2 * brakeScale +
-					                    speedBefore * cfg.stopDragRate * std::clamp(cfg.surface.brake, 0.20f, 2.0f);
+					                    speedBefore * cfg.stopDragRate * cfg.surface.brake;
 					float newSpeed = std::max(0.0f, speedBefore - decel * dt);
 					if (newSpeed <= cfg.stopSnapSpeedMps) {
 						newSpeed = 0.0f;

@@ -53,7 +53,7 @@ Check that opening a paused menu hides the drawing and loading a save clears the
 
 ## Manual movement checks
 
-Use the [standard development build](DEVELOPMENT.md#generate-the-motion-libraries) with both rebuilt motion libraries. Run `xmake` with Starfield closed. Check the plugin log for 252 holstered and 314 combat clips. The development DLL reads loose banks and ignores any older base `Locomotion.ozzpack` beside them. The release uses the matching packed banks.
+Use the [standard development build](DEVELOPMENT.md#generate-the-motion-libraries) with both rebuilt motion libraries. Run `xmake` with Starfield closed. Check the plugin log for 252 holstered and 316 combat clips. The development DLL reads loose banks and ignores any older base `Locomotion.ozzpack` beside them. The release uses the matching packed banks.
 
 F11 saves the previous three seconds of movement and bone poses, including the wall and footstep columns. F4 starts and stops a longer recording. Both shortcuts are development features.
 
@@ -72,6 +72,13 @@ For a wall retest, tap F4, run straight into a tall flat wall and keep W down fo
 Use `wall_blocked` and `ws_plant` to distinguish contact from planted feet. Check `ws_weight` for the hand brace. Compare consecutive rows of the cumulative player counters. `steps_emitted` counts Locomotion dispatches, `steps_suppressed` counts muted native steps, `steps_forwarded` counts native steps allowed through and `steps_bus` counts grounded steps from OSF Locomotion API clients. Suppression can keep increasing while the player is stationary. F7 does not record the final audio mix.
 
 To replay a grounded turn offline with the installed holstered clips, run `osf-locomotion-matching-test.exe --replay capture.csv --pack Locomotion.ozzpack --pose-csv poses.csv` with the paths to the F7 trace and pack. Omitting `--pack` uses the loose assets. The replay starts from rest. Compare clip, foot and phase with the recorded selection before attributing a result to a specific live turn.
+
+### Movement and pose handoffs
+
+- In adaptive first person, cast while moving and while stopped. Repeat at 30, 60 and 120 Hz and during slow time. Check that movement resumes at cast end and that input polling does not shorten the cast. Open and close a menu while holding movement and check for a surge on return.
+- With a first-person body provider, release its pose lease during a pause or duplicate model update. Check that the next replay leaves the body untouched. Reacquire the lease and confirm that a fresh pose appears.
+- With a movement provider, compare stops from the same speed at braking scales 1, 2 and 3. Each increase should shorten the stop. Supersede a drive carrying exit velocity, poll telemetry, then release both drives before another movement step. Check for stale momentum.
+- Trace a provider's `AdditiveZ` at +3 m/s on a 1/60 s step. Compare the final vertical delta with the native delta before collision handling. Expect 5 cm of added travel through both the ordinary arbiter path and a direct touchdown commit. Record the values at both hooks to confirm how the engine forwards the delta.
 
 ## Animation quality and release criteria
 

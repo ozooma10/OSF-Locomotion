@@ -9,6 +9,8 @@
 #include "PackBuilder.h"
 
 #include <nlohmann/json.hpp>
+#include <ozz/animation/offline/raw_skeleton.h>
+#include <ozz/animation/offline/skeleton_builder.h>
 
 #include <chrono>
 #include <iostream>
@@ -26,16 +28,37 @@ namespace
 		if (!ok) throw std::runtime_error(message);
 	}
 
-	void CheckReleaseCatalog(const Matching::MotionDatabase& source, PackHeader::Section bank)
+	void CheckSkeletonCompatibility()
+	{
+		using namespace ozz::animation::offline;
+		RawSkeleton raw;
+		auto& root = raw.roots.emplace_back();
+		root.name = "Root";
+		root.children.resize(2);
+		root.children[0].name = "A";
+		root.children[1].name = "B";
+		const auto reference = SkeletonBuilder{}(raw);
+		const auto matching = SkeletonBuilder{}(raw);
+		Require(reference && matching && SameSkeleton(*reference, *matching), "matching skeleton rejected");
+		root.children[1].name = "b";
+		const auto renamed = SkeletonBuilder{}(raw);
+		Require(renamed && !SameSkeleton(*reference, *renamed), "different joint name accepted");
+		root.children.resize(1);
+		root.children[0].children.emplace_back().name = "B";
+		const auto reparented = SkeletonBuilder{}(raw);
+		Require(reparented && !SameSkeleton(*reference, *reparented), "different joint parent accepted");
+	}
+
+	void CheckBaseCatalog(const Matching::MotionDatabase& source, BankKind bank)
 	{
 		Matching::MotionDatabase candidate;
 		candidate.clips = source.clips;
 		std::string error;
 		auto reject = [&] {
 			error.clear();
-			Require(!ValidateReleaseBank(candidate, bank, error) && !error.empty(), "incorrect catalog accepted");
+			Require(!ValidateBaseBank(candidate, bank, error) && !error.empty(), "incorrect catalog accepted");
 		};
-		Require(ValidateReleaseBank(candidate, bank, error), error);
+		Require(ValidateBaseBank(candidate, bank, error), error);
 		auto& clips = candidate.clips;
 		std::swap(clips[0], clips[1]);
 		reject();
@@ -127,7 +150,10 @@ namespace
 		cache.Publish(old, { 62, { WeaponType::Pistol } });
 		Require(cache.Poll(1.4, post).category.type == WeaponType::Melee && submissions == 2, "stale callback or overlapping poll");
 		const auto pending = token;
-		Require(cache.Poll(1.8, post).id == kUnknownWeapon && token != pending, "dropped read never expired");
+		const auto expired = cache.Poll(1.8, post);
+		Require(primary.CanSwingArms(true, true) && !primary.CanSwingArms(false, true) &&
+			expired.id == kUnknownWeapon && !expired.CanSwingArms(true, true) && token != pending,
+			"dropped equipment read retained melee arms");
 		cache.Publish(pending, { 71 });
 		Require(cache.Pending(token), "expired callback accepted");
 		cache.Reset();
@@ -135,8 +161,13 @@ namespace
 		const auto reset = cache.Poll(2, post);
 		Require(reset.id == kUnknownWeapon && reset.category.type == WeaponType::Unknown, "equipment survived world reset");
 		cache.Publish(token, { 0 });
-		Require(cache.Poll(2.01, post).id == 0 && cache.Poll(2.2, [](auto) { return false; }).id == kUnknownWeapon,
-			"empty and unavailable equipment confused");
+		Require(cache.Poll(2.01, post).CanSwingArms(false, false), "unarmed pose unavailable");
+		const auto rejected = cache.Poll(2.2, [](auto) { return false; });
+		Require(rejected.id == kUnknownWeapon && !rejected.CanSwingArms(true, true), "failed queue retained unarmed pose");
+		(void)cache.Poll(2.4, post);
+		cache.Publish(token, { 71, { WeaponType::Rifle } });
+		const auto rifle = cache.Poll(2.41, post);
+		Require(rifle.id == 71 && !rifle.CanSwingArms(true, true), "rifle did not recover native arms");
 		Require(!PackState::LowGravity(false, 1, false) && !PackState::LowGravity(true, 0.02f, false) &&
 			!PackState::LowGravity(true, 0.16f, true) && !PackState::LowGravity(true, NAN, false) &&
 			PackState::LowGravity(true, 0.16f, false) == true && PackState::LowGravity(true, 0.8f, false) == false,
@@ -1053,8 +1084,9 @@ int main() try
 	CheckBank("assets/gasp_holstered/holstered.mmdb", pack.holsteredDb, pack.holsteredClips, 252);
 	CheckBank("assets/gasp_combat/combat.mmdb", pack.combatDb, pack.combatClips, 316);
 
-	CheckReleaseCatalog(pack.holsteredDb, PackHeader::HolsteredDb);
-	CheckReleaseCatalog(pack.combatDb, PackHeader::CombatDb);
+	CheckSkeletonCompatibility();
+	CheckBaseCatalog(pack.holsteredDb, BankKind::Holstered);
+	CheckBaseCatalog(pack.combatDb, BankKind::Combat);
 	CheckOverrides(pack, path);
 	Require(pack.Load(path, error), error);
 	CheckInitialVariant(pack);

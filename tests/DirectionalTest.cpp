@@ -2385,6 +2385,19 @@ namespace
 		for (const int hz : { 30, 60, 120, 144 }) {
 			const float dt = 1.0f / hz;
 			PowerCast cast;
+			const auto tickNs = 1'000'000'000ull / hz;
+			cast.Observe(Event::kTarget, 1);
+			cast.Observe(Event::kFire, 2);
+			for (int i = 1; i <= hz / 3; ++i) {
+				const auto now = i * tickNs;
+				Check(cast.Sample(now) == State::kAiming, "Input only reads a composing cast");
+				Check(cast.Sample(now + 1, dt) == State::kAiming, "One follow-through step per compose");
+				Check(cast.Sample(now + 1, dt) == State::kAiming, "Duplicate timestamp cannot consume a step");
+			}
+			cast.Observe(Event::kSelf, 1);
+			for (int i = 1; i <= hz; ++i) cast.Sample(i * tickNs);
+			Check(cast.Sample(1'000'000'001ull) == State::kIdle, "Input recovers when compose stops");
+
 			for (const float scale : { 1.0f, 0.6f }) {
 				const float step = scale * dt;
 				for (float yaw : { -1.4f, 1.4f, kPi }) {
@@ -3589,6 +3602,21 @@ namespace
 			}
 			Check(icyDist > dryDist * 1.8f, "Icy surface modifier lengthens 1P braking distance");
 
+			for (const int hz : { 30, 60, 120, 144 }) {
+				float previous = 100.0f;
+				for (const float brake : { 1.f, 2.f, 3.f }) {
+					const auto cfg = FirstPersonMover::Config::FromFeel(1.f, {}, kJogSpeedMps, { .brake = brake });
+					FirstPersonMover mover;
+					mover.SeedVelocity(0, 6);
+					float distance = 0;
+					for (int i = 0; i < hz; ++i) {
+						distance += mover.Step(0, 0, 0, 0, false, 1, 1.f / hz, cfg).speed / hz;
+					}
+					Check(distance < previous && mover.Speed() == 0, "Every accepted braking scale shortens the stop");
+					previous = distance;
+				}
+			}
+
 			FirstPersonMover lockFp;
 			lockFp.SyncFromActual(0.0f, 0.0f, 0.0f, 4.0f);
 			const auto locked = lockFp.Step(0.0f, 1.0f, 0.0f, 0.0f, /*movementLocked=*/true, 1.0f, dt, dryCfg);
@@ -3625,45 +3653,48 @@ namespace
 				"A move with no usable step stays native");
 		}
 
-		// 5. EvaluateFirstPersonGate predicates.
+		// 5. First-person ownership and diagnostics.
 		{
 			FirstPersonGateInput seated{ .canDriveAdaptive = true, .inFirstPerson = true, .onGround = true, .seated = true };
-			Check(!EvaluateFirstPersonGate(seated), "Furniture yields Adaptive 1P");
+			Check(FirstPersonBlockers(seated) != 0, "Furniture yields Adaptive 1P");
 			FirstPersonGateInput base{
 				.canDriveAdaptive = true,
 				.inFirstPerson = true,
 				.onGround = true,
 				.enableLoweredWeapon360 = true,
 			};
-			Check(EvaluateFirstPersonGate(base), "Holstered grounded 1P is eligible for Adaptive movement");
+			Check(FirstPersonBlockers(base) == 0, "Holstered grounded 1P is eligible for Adaptive movement");
 			auto blocked = base; blocked.canDriveAdaptive = false;
-			Check(!EvaluateFirstPersonGate(blocked), "Vanilla or disabled config blocks Adaptive 1P");
+			Check(FirstPersonBlockers(blocked) != 0, "Vanilla or disabled config blocks Adaptive 1P");
 			blocked = base; blocked.inFirstPerson = false;
-			Check(!EvaluateFirstPersonGate(blocked), "Non-1P camera blocks Adaptive 1P");
+			Check(FirstPersonBlockers(blocked) != 0, "Non-1P camera blocks Adaptive 1P");
 			blocked = base; blocked.paused = true;
-			Check(!EvaluateFirstPersonGate(blocked), "Paused game blocks Adaptive 1P");
+			Check(FirstPersonBlockers(blocked) != 0, "Paused game blocks Adaptive 1P");
 			blocked = base; blocked.onGround = false;
-			Check(!EvaluateFirstPersonGate(blocked), "Airborne state blocks Adaptive 1P");
+			Check(FirstPersonBlockers(blocked) != 0, "Airborne state blocks Adaptive 1P");
 			blocked = base; blocked.jumpHeld = true;
-			Check(!EvaluateFirstPersonGate(blocked), "Jump input yields Adaptive 1P");
+			Check(FirstPersonBlockers(blocked) == (1u << 5), "A holstered jump reports only the jump blocker");
+			blocked = base;
+			blocked.speedScale = 0.01f;
+			Check(FirstPersonBlockers(blocked) == (1u << 17), "Speed lock alone blocks first person");
 			blocked = base; blocked.scannerOpen = true;
-			Check(!EvaluateFirstPersonGate(blocked), "Scanner open yields Adaptive 1P");
+			Check(FirstPersonBlockers(blocked) != 0, "Scanner open yields Adaptive 1P");
 			blocked = base; blocked.specialStateBlocked = true;
-			Check(!EvaluateFirstPersonGate(blocked), "Special state (slide/cover/mantle/Zero-G/swim/ladder) yields Adaptive 1P");
+			Check(FirstPersonBlockers(blocked) != 0, "Special state (slide/cover/mantle/Zero-G/swim/ladder) yields Adaptive 1P");
 			blocked = base; blocked.osfBlocksLocomotion = true;
-			Check(!EvaluateFirstPersonGate(blocked), "Blocking OSF scene yields Adaptive 1P");
+			Check(FirstPersonBlockers(blocked) != 0, "Blocking OSF scene yields Adaptive 1P");
 			blocked = base; blocked.externalDriveActive = true;
-			Check(!EvaluateFirstPersonGate(blocked), "Active external drive owns movement over Adaptive 1P");
+			Check(FirstPersonBlockers(blocked) != 0, "Active external drive owns movement over Adaptive 1P");
 			blocked = base; blocked.weaponState = 3u; blocked.isWeaponLowered = false;
-			Check(!EvaluateFirstPersonGate(blocked), "Raised combat weapon yields Adaptive 1P to native");
+			Check(FirstPersonBlockers(blocked) != 0, "Raised combat weapon yields Adaptive 1P to native");
 			blocked = base; blocked.weaponState = 3u; blocked.isWeaponLowered = true;
-			Check(EvaluateFirstPersonGate(blocked), "Lowered weapon allows Adaptive 1P when LoweredWeapon360 is enabled");
+			Check(FirstPersonBlockers(blocked) == 0, "Lowered weapon allows Adaptive 1P when LoweredWeapon360 is enabled");
 			blocked.isAiming = true;
-			Check(!EvaluateFirstPersonGate(blocked), "ADS aiming immediately yields Adaptive 1P");
+			Check(FirstPersonBlockers(blocked) != 0, "ADS aiming immediately yields Adaptive 1P");
 			blocked.isAiming = false; blocked.combatBusy = true;
-			Check(!EvaluateFirstPersonGate(blocked), "Active combat input immediately yields Adaptive 1P");
+			Check(FirstPersonBlockers(blocked) != 0, "Active combat input immediately yields Adaptive 1P");
 			blocked.combatBusy = false; blocked.enableLoweredWeapon360 = false;
-			Check(!EvaluateFirstPersonGate(blocked), "Disabling LoweredWeapon360 keeps drawn weapon native in 1P");
+			Check(FirstPersonBlockers(blocked) != 0, "Disabling LoweredWeapon360 keeps drawn weapon native in 1P");
 		}
 
 		// 6. 1P <-> 3P ViewVelocityCarry handoff and CapsuleVelocityTracker.

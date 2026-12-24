@@ -5,6 +5,7 @@
 #include "Animation/PoseStamp.h"
 #include "Movement/DirectionalMath.h"
 #include "Movement/SmoothMover.h"
+#include "Movement/PlayerMove.h"
 #include "Telemetry/GraphVarCache.h"
 
 #include <array>
@@ -44,6 +45,40 @@ namespace
 	static_assert(OSF_LOCOMOTION_API_VERSION_1 == 1u);
 	static_assert(sizeof(OSFSurfaceModifierV1) == 104);
 	static_assert(sizeof(OSFLookTargetV1) == 40);
+
+	void TestDriveStep()
+	{
+		for (const float dt : { 1.f / 30, 1.f / 60, 1.f / 120, 1.f / 144, 0.05f }) {
+			for (const bool direct : { false, true }) {
+				API::CharacterBusCore bus;
+				OSFMovementDriveV1 drive{};
+				drive.structSize = sizeof(drive);
+				drive.flags = kOSFMoveDrive_OverrideXY | kOSFMoveDrive_AdditiveZ;
+				drive.velWorld[1] = 2;
+				drive.velWorld[2] = 3;
+				const auto handle = bus.SubmitMovementDrive(&drive, MsToNs(10));
+				Movement::PlayerMove move{ .active = true, .dt = dt };
+				float delta[]{ 0, 0, -0.12f };
+				if (!direct) {
+					EXPECT(move.ResolveDrive(bus, MsToNs(11)).active);
+					EXPECT(move.ApplyTranslation(0, delta));
+					EXPECT(std::abs(delta[1] - 2 * dt) < 1e-5f);
+					drive.velWorld[1] = 4;
+					EXPECT(bus.UpdateMovementDrive(handle, &drive, MsToNs(12)));
+				}
+				EXPECT(move.ResolveDrive(bus, MsToNs(13)).active);
+				EXPECT(move.ApplyTranslation(Movement::kPi / 2, delta));
+				EXPECT(std::abs(delta[0] + 2 * dt) < 1e-5f);
+				EXPECT(std::abs(delta[2] - (-0.12f + 3 * dt)) < 1e-5f);
+				drive.flags |= kOSFMoveDrive_OverrideZ;
+				EXPECT(bus.UpdateMovementDrive(handle, &drive, MsToNs(14)));
+				Movement::PlayerMove next{ .active = true, .dt = dt };
+				EXPECT(next.ResolveDrive(bus, MsToNs(15)).active);
+				EXPECT(next.ApplyTranslation(0, delta));
+				EXPECT(std::abs(delta[2] - 3 * dt) < 1e-5f);
+			}
+		}
+	}
 
 	void TestBusVersion()
 	{
@@ -190,6 +225,12 @@ namespace
 		EXPECT(bus.UnregisterActionOwner(parkour));
 		EXPECT(!bus.ActiveLeaseMask(now) && !bus.QueryActiveMovementDrive(now).active);
 		EXPECT(!bus.AcquireAction(parkour, &request, &drive, now) && events.size() == 4);
+
+		const auto timed = bus.AcquireAction(dodge, &request, &drive, now);
+		EXPECT(timed && !bus.ConsumeEntryBlendSec(now + MsToNs(151), blend));
+		EXPECT(events.size() == 4);  // A blend read under the driver lock cannot call another mod.
+		EXPECT(!bus.ActiveLeaseMask(now + MsToNs(151)));
+		EXPECT(events.size() == 5 && events.back().action == timed && events.back().reason == kOSFActionInterrupt_Expired);
 	}
 
 	void TestActionCallbackLifetime()
@@ -410,7 +451,8 @@ namespace
 		// Release vault -> slide resumes because it is still alive; no exit velocity seeded yet.
 		EXPECT(bus.ReleaseMovementDrive(hVault, now + MsToNs(55)));
 		EXPECT(!bus.ConsumePendingExitVelocity(now + MsToNs(55)).hasVelocity);
-		const auto q2 = bus.QueryActiveMovementDrive(now + MsToNs(60));
+		Movement::PlayerMove resumed{ .active = true, .dt = 1.0f / 60 };
+		const auto q2 = resumed.ResolveDrive(bus, now + MsToNs(60));
 		EXPECT(q2.active);
 		EXPECT(q2.priority == 50);
 		EXPECT(std::abs(q2.velWorld[1] - 7.5f) < 1e-4f);
@@ -608,6 +650,27 @@ namespace
 		EXPECT(!bus.HasPoseLayers());
 	}
 
+	void TestMovementGraph()
+	{
+		Telemetry::InputGraphSample cache;
+		Telemetry::MovementGraph sample{}, read{};
+		EXPECT(!sample.BlocksFirstPerson());
+		sample.hasIsTouchingGround = true;
+		sample.isTouchingGround = false;
+		EXPECT(sample.Airborne() && sample.BlocksFirstPerson());
+		sample.isTouchingGround = true;
+		sample.isSliding = true;
+		cache.Publish(1, MsToNs(10), sample);
+		EXPECT(!cache.Read(2, MsToNs(11), read) && !cache.Read(1, MsToNs(9), read));
+		EXPECT(cache.Read(1, MsToNs(22), read) && read.BlocksFirstPerson() && !read.Airborne());
+		EXPECT(!cache.Read(1, MsToNs(22) + 1, read));
+		cache.Reset(MsToNs(30));
+		cache.Publish(1, MsToNs(29), sample);
+		EXPECT(!cache.Read(1, MsToNs(31), read));
+		cache.Publish(1, MsToNs(32), {});
+		EXPECT(cache.Read(1, MsToNs(32), read) && !read.BlocksFirstPerson());
+	}
+
 	void TestGraphEventListeners()
 	{
 		API::CharacterBusCore bus;
@@ -751,6 +814,19 @@ namespace
 	void TestLeaseChangesDuringReplay()
 	{
 		using Animation::PoseStampCount;
+		for (const bool paused : { false, true }) {
+			API::CharacterBusCore bus;
+			const auto handle = bus.AcquireLease(kOSFLease_FirstPersonPose, 50, 0, MsToNs(10));
+			OSFLocomotionBlackboardV1 replay{};
+			EXPECT(bus.BeginCompose(MsToNs(10), false, true, 55, replay));
+			replay.activeLeaseMask = bus.ActiveLeaseMask(MsToNs(10));
+			EXPECT(PoseStampCount(1, 2, 3, true, true, &replay, true) == 3);
+			if (!paused) EXPECT(bus.ReleaseLease(handle));
+			EXPECT(!bus.BeginCompose(MsToNs(61), paused, true, 55, replay));
+			replay.activeLeaseMask = bus.ActiveLeaseMask(MsToNs(61));
+			EXPECT(PoseStampCount(1, 2, 3, true, true, &replay, true) == 0);
+			EXPECT(PoseStampCount(1, 2, 3, true, true, &replay, false) == 3);
+		}
 		for (const bool paused : { false, true }) {
 			for (const auto flag : { kOSFLease_YieldFullBodyPose, kOSFLease_YieldUpperBody,
 					kOSFLease_YieldHeadNeck, kOSFLease_YieldAirbornePose }) {
@@ -1021,6 +1097,8 @@ namespace
 			const auto hHighB = bus.SubmitMovementDrive(&highNoSeed, t0 + MsToNs(200));
 			EXPECT(bus.QueryActiveMovementDrive(t0 + MsToNs(216)).priority == 100);
 			EXPECT(bus.ReleaseMovementDrive(hHighB, t0 + MsToNs(217)));
+			// A blackboard or camera query sees the winner but cannot grant it momentum.
+			EXPECT(bus.QueryActiveMovementDrive(t0 + MsToNs(217)).priority == 50);
 			EXPECT(bus.ReleaseMovementDrive(hLowB, t0 + MsToNs(218)));
 			EXPECT(!bus.ConsumePendingExitVelocity(t0 + MsToNs(218)).hasVelocity);
 
@@ -1367,6 +1445,7 @@ namespace
 int main()
 {
 	TestLeaseLifecycleAndWorldReset();
+	TestDriveStep();
 	TestBusVersion();
 	TestFirstPersonPoseLease();
 	TestExclusiveActions();
@@ -1376,6 +1455,7 @@ int main()
 	TestParkourMovementDrivesAndExitVelocity();
 	TestPoseHandoffBlendHints();
 	TestBlackboardAndThreeStagePoseLayers();
+	TestMovementGraph();
 	TestGraphEventListeners();
 	TestDispatchRemoval<true>();
 	TestDispatchRemoval<false>();

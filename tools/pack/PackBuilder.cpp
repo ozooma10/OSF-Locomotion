@@ -36,7 +36,8 @@ namespace OSF::Locomotion::Animation
 				{
 					std::ispanstream stream{ std::string_view(reinterpret_cast<const char*>(bytes.data() + start), bytes.size() - start) };
 					Matching::MotionDatabase db;
-					if (!db.LoadFromStream(stream, error) || !ValidateReleaseBank(db, dbSection, error)) return false;
+					const auto kind = dbSection == H::HolsteredDb ? BankKind::Holstered : BankKind::Combat;
+					if (!db.LoadFromStream(stream, error) || !ValidateBaseBank(db, kind, error)) return false;
 					for (const auto& clip : db.clips) paths.push_back(clip.glbRelPath);
 				}
 
@@ -53,27 +54,6 @@ namespace OSF::Locomotion::Animation
 				return true;
 			}
 		};
-	}
-
-	bool ValidateReleaseBank(const Matching::MotionDatabase& db, PackHeader::Section section, std::string& error)
-	{
-		const bool holstered = section == H::HolsteredDb;
-		const std::string bank = holstered ? "holstered" : "combat";
-		const auto expected = BaseCatalog(holstered ? BankKind::Holstered : BankKind::Combat);
-		if (db.clips.size() != expected.size()) {
-			error = bank + " expected " + std::to_string(expected.size()) + " clips, found " + std::to_string(db.clips.size());
-			return false;
-		}
-		for (std::size_t i = 0; i < expected.size(); ++i) {
-			const auto& clip = db.clips[i];
-			const auto& spec = expected[i];
-			if (clip.name != spec.name || clip.glbRelPath != spec.path || clip.isLoop != spec.loop) {
-				error = bank + " clip " + std::to_string(i) + " must match " + spec.path +
-					(spec.loop ? " (loop)" : " (one shot)") + ", found " + clip.name + " at " + clip.glbRelPath;
-				return false;
-			}
-		}
-		return true;
 	}
 
 	bool BuildLocomotionPack(const std::filesystem::path& assets, const std::filesystem::path& output, std::string& error)

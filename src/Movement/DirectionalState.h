@@ -12,6 +12,7 @@
 #include "Movement/FirstPersonMover.h"
 #include "Movement/GroundPosition.h"
 #include "Movement/MovementHandoff.h"
+#include "Movement/PlayerMove.h"
 #include "Movement/SmoothMover.h"
 
 #include <atomic>
@@ -95,16 +96,6 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 	inline constexpr REL::ID        kActorSyncId{ 125886 };
 	inline constexpr std::ptrdiff_t kActorSyncReturn = 0xCF;
 
-	// One PlayerCharacter::ApplyMovement call on this thread.
-	struct PlayerMove
-	{
-		bool  active = false;
-		bool  seated = false;  // Furniture owns travel. Only an external drive may replace the native delta.
-		float dt = 0.0f;       // The engine's own step for this move.
-		bool  appliedDelta = false;
-		bool  smoothGround = false;
-	};
-
 	[[nodiscard]] inline PlayerMove& CurrentPlayerMove() noexcept
 	{
 		thread_local PlayerMove state{};
@@ -115,33 +106,6 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 	{
 		bool isWeaponLowered = false;
 		bool combatGraphBusy = false;
-	};
-
-	// Raw animation-graph values probed on the main thread during Adaptive 1P ticks so
-	// PlayerStateProbe can reuse them in the same frame instead of repeating 18 Havok queries.
-	struct FirstPersonGraphSnapshot
-	{
-		std::uint64_t nowNs = 0;
-		bool          inJumpState = false;
-		bool          hasSyncJumpState = false;
-		std::int32_t  syncJumpState = 0;
-		bool          hasIsTouchingGround = false;
-		bool          isTouchingGround = true;
-		bool          isInAir = false;
-		bool          isLanding = false;
-		bool          hasGravityScale = false;
-		float         nativeGravityScale = 1.0f;
-		bool          isMantling = false;
-		bool          isZeroG = false;
-		bool          isSwimming = false;
-		bool          isClimbingLadder = false;
-		bool          isInCover = false;
-		bool          gvIsSliding = false;
-		bool          isBleedingOut = false;
-		bool          isStaggered = false;
-		bool          isFurnitureExit = false;
-		bool          animObjActive = false;
-		bool          gvIsCasting = false;
 	};
 
 	// Shared directional movement runtime state.
@@ -228,16 +192,6 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 	// Whether Starfield shows and animates the third-person model itself. Only means anything in first person.
 	[[nodiscard]] bool ProbeSeatedBodyShownMainThread(RE::PlayerCharacter& player) noexcept;
 	[[nodiscard]] bool ProbeLadderClimb(const RE::PlayerCharacter& player) noexcept;
-	[[nodiscard]] bool ProbeFirstPersonSpecialStateBlocked(
-		const RE::PlayerCharacter* player,
-		const Input::Snapshot&     input,
-		std::uint64_t              nowNs,
-		float                      lastDt) noexcept;
-	[[nodiscard]] bool TryReadFreshFirstPersonGraph(
-		const RE::PlayerCharacter* player,
-		std::uint64_t              nowNs,
-		FirstPersonGraphSnapshot&  out) noexcept;
-	void ResetFirstPersonGraphCache() noexcept;
 	void ResetFirstPersonProbeCache() noexcept;
 	[[nodiscard]] float FirstPersonStyleScale(Config::FeelPreset preset) noexcept;
 	[[nodiscard]] float ReadPlayerSpeedMultScale(RE::PlayerCharacter* player, std::uint64_t nowNs = 0) noexcept;

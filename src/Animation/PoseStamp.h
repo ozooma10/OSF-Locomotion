@@ -19,12 +19,13 @@ namespace OSF::Locomotion::Animation
 	// for which the cached pose has no valid sample.
 	[[nodiscard]] inline std::size_t PoseStampCount(std::size_t lowerWaistEnd,
 		std::size_t bodyUpperEnd, std::size_t total, bool upper, bool head,
-		const OSFLocomotionBlackboardV1* replay = nullptr) noexcept
+		const OSFLocomotionBlackboardV1* replay = nullptr, bool requiresFirstPersonPose = false) noexcept
 	{
 		if (replay) {
 			const auto mask = replay->activeLeaseMask;
 			const bool airborne = replay->airbornePhase != kOSFAir_Grounded || (replay->flags & kOSFBB_InAir);
-			if ((mask & kOSFLease_YieldFullBodyPose) || (airborne && (mask & kOSFLease_YieldAirbornePose))) {
+			if ((requiresFirstPersonPose && !(mask & kOSFLease_FirstPersonPose)) ||
+			    (mask & kOSFLease_YieldFullBodyPose) || (airborne && (mask & kOSFLease_YieldAirbornePose))) {
 				return 0;
 			}
 			upper = upper && !(mask & kOSFLease_YieldUpperBody);

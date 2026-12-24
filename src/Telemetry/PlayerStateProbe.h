@@ -4,6 +4,7 @@
 #include "Input/InputObserver.h"
 #include "Movement/DirectionalController.h"
 #include "State/FurnitureStage.h"
+#include "Telemetry/GraphVarCache.h"
 
 #include <cstdint>
 
@@ -24,7 +25,7 @@ namespace OSF::Locomotion::Telemetry
 {
 	// Snapshot of per-frame player camera, input, graph-variable, and actor states
 	// collected once per compose frame before running LocomotionDriver.
-	struct PlayerFrameSample
+	struct PlayerFrameSample : MovementGraph
 	{
 		Input::Snapshot                                    input{};
 		Movement::MovementFrame                            movement{};
@@ -39,28 +40,9 @@ namespace OSF::Locomotion::Telemetry
 		bool                                               osfSceneActive = false;
 		bool                                               osfBlocksLocomotion = false;
 		std::int32_t                                       gvIsFirstPerson = -1;
-		bool                                               inJumpState = false;
-		bool                                               hasSyncJumpState = false;
-		std::int32_t                                       syncJumpState = 0;
-		bool                                               hasIsTouchingGround = false;
-		bool                                               isTouchingGround = true;
-		bool                                               isInAir = false;
-		bool                                               isLandingGraph = false;
-		bool                                               hasGravityScale = false;
-		float                                              nativeGravityScale = 1.0f;
 		bool                                               hasNativeSpeed = false;
 		float                                              nativeSpeed = 0.0f;
-		bool                                               isMantling = false;
-		bool                                               isZeroG = false;
-		bool                                               isSwimming = false;
-		bool                                               isClimbingLadder = false;
-		bool                                               isInCover = false;
-		bool                                               isSliding = false;
-		bool                                               isBleedingOut = false;
-		bool                                               isStaggered = false;
-		bool                                               isFurnitureExit = false;
 		bool                                               isPairedAnim = false;
-		bool                                               animObjActive = false;
 		bool                                               isGravDashing = false;
 		bool                                               isPowerCasting = false;
 		bool                                               isPowerTargetAim = false;
@@ -73,6 +55,8 @@ namespace OSF::Locomotion::Telemetry
 
 	[[nodiscard]] bool QueryGraphSneakingFallback(const RE::IAnimationGraphManagerHolder* holder) noexcept;
 
+	[[nodiscard]] bool ProbeFirstPersonSpecialStateBlocked(const RE::PlayerCharacter& player,
+		const Input::Snapshot& input, bool sneaking, std::uint64_t nowNs) noexcept;
 
 	[[nodiscard]] PlayerFrameSample ProbePlayerFrame(
 		RE::PlayerCharacter*    player,

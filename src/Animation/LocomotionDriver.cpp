@@ -540,6 +540,7 @@ namespace OSF::Locomotion::Animation
 		m_impl->releaseBankMode = BankMode::kNone;
 		m_impl->lastStampedUpperBody = true;
 		m_impl->lastStampedHeadNeck = true;
+		m_impl->lastStampedFirstPerson = false;
 		m_impl->localTimeSec = 0.0f;
 		m_impl->playRate = 1.0f;
 		m_impl->lastFrameSec = -1.0;
@@ -569,7 +570,6 @@ namespace OSF::Locomotion::Animation
 		m_impl->interactionGuard.Reset();
 		m_impl->curInteractYield = {};
 		m_impl->primaryWeapon = {};
-		m_impl->confirmedWeapon = {};
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 		m_impl->diag.Reset();
 #endif
@@ -626,6 +626,7 @@ namespace OSF::Locomotion::Animation
 			(ctx.externalLeaseMask & kOSFLease_FirstPersonPose) != 0u;
 		if (firstPersonPose) ctx.cameraPitchRad = 0.0f;  // Looking down would bend the torso into the camera.
 		DriverStatus status{};
+		const bool extDriveActive = API::CharacterBus::GetSingleton().QueryActiveMovementDrive().active;
 		Audio::FootstepKind pendingFootstep = Audio::FootstepKind::kNone;
 		{
 			std::scoped_lock l{ m_impl->lock };
@@ -651,6 +652,7 @@ namespace OSF::Locomotion::Animation
 			}
 
 			float* localBuf = reinterpret_cast<float*>(modelNode->rig->local->data);
+			m_impl->lastStampedFirstPerson = firstPersonPose;
 			const auto& authMotion = ctx.movement.motion;
 			const auto& steering = ctx.movement.steering;
 			const auto& camera = ctx.movement.camera;
@@ -663,7 +665,6 @@ namespace OSF::Locomotion::Animation
 
 			// Sampled while holstered too, so the answer is ready when the weapon comes up.
 			m_impl->primaryWeapon = PackEquipment::Sample(ctx.nowSec, m_impl->weaponTypes);
-			if (m_impl->primaryWeapon.id != kUnknownWeapon) m_impl->confirmedWeapon = m_impl->primaryWeapon;
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 			if (auto& diag = m_impl->diag; diag.weaponLogCount < 200u &&
 				(diag.loggedWeapon.id != m_impl->primaryWeapon.id || diag.loggedWeaponRig != m_impl->binding.weaponRig)) {
@@ -677,8 +678,7 @@ namespace OSF::Locomotion::Animation
 #endif
 			const bool loweredWeapon360 = ctx.weaponState != 0u && camera.loweredWeapon360;
 			const bool freeArms = ctx.weaponState != 0u && !firstPersonPose && !ctx.isScannerOpen &&
-				(m_impl->confirmedWeapon.id == 0u ||
-				 (loweredWeapon360 && m_impl->confirmedWeapon.category.swings && m_impl->binding.CanHoldWeapon()));
+				m_impl->primaryWeapon.CanSwingArms(loweredWeapon360, m_impl->binding.CanHoldWeapon());
 			const bool armsBusy = ctx.weaponState != kWeaponDrawn || ctx.isAttackingOrBlocking ||
 				ctx.isPowerCasting || ctx.animObjActive ||
 				ctx.input.IsHeld(Input::Action::kPrimaryAttack) || ctx.input.IsHeld(Input::Action::kSecondaryAttack) ||
@@ -704,7 +704,6 @@ namespace OSF::Locomotion::Animation
 			});
 			m_impl->curInteractYield = interactYield;
 
-			const bool extDriveActive = API::CharacterBus::GetSingleton().QueryActiveMovementDrive().active;
 			const LocomotionGateInput gateIn{
 				.driverEnabled = status.enabled,
 				.enableMotionMatching = feelCfg.enableMotionMatching,
@@ -1016,7 +1015,7 @@ namespace OSF::Locomotion::Animation
 			feedback.nativeMovementOverride = gate.realNativeOverride;
 			feedback.powerTargetAimActive = gate.allowPowerTargetAim;
 			feedback.loweredWeapon360Blocked = gate.blockLowered360Special;
-			feedback.loweredArmsRun = m_impl->confirmedWeapon.category.type == WeaponType::Pistol;
+			feedback.loweredArmsRun = m_impl->primaryWeapon.category.type == WeaponType::Pistol;
 			feedback.facingBlockers = gate.facingBlockers;
 			if (!gate.allowDirectionalStops) {
 				query.stopFacing = {};
