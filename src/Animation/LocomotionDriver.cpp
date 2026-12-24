@@ -1050,13 +1050,7 @@ namespace OSF::Locomotion::Animation
 				sampledClip = m_impl->SelectClip(pass, query, sampled);
 				if (sampledClip) {
 					pendingFootstep = m_impl->ApplyPoseWarpingAndIK(pass, query, *sampledClip, sampled);
-					if (firstPersonPose) {
-						// Starfield still owns first-person travel and footsteps.
-						pendingFootstep = Audio::FootstepKind::kNone;
-						Audio::Footsteps::SetLocomotionActive(false);
-					} else {
-						feedback.rootMotion = sampled.rootMotion;
-					}
+					if (!firstPersonPose) feedback.rootMotion = sampled.rootMotion;  // Starfield still owns first-person travel.
 
 					status.active = true;
 					const auto* primary = m_impl->blendStack.PrimarySlot();

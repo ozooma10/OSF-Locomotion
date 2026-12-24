@@ -63,7 +63,8 @@ enum OSFLocomotionLeaseFlags : uint32_t
 	kOSFLease_TakeOverVanillaMantle    = 1u << 7,
 
 	// Animate the third-person player model in first person, armed or not. Starfield keeps
-	// movement, footsteps, camera and its first-person arms, and leaves the model hidden.
+	// movement, camera and its first-person arms, and leaves the model hidden. Footstep sounds
+	// follow the model's feet while it is animated.
 	// In furniture the model holds still in the pose it last had in third person.
 	// Show it only while kOSFBB_FirstPerson and locomotionActive are both set.
 	// No effect in third person. Does not conflict with exclusive actions.
