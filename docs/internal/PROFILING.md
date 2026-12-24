@@ -12,6 +12,8 @@ The [lean, aim and Ozz study](SAMPLING_2026-12-24.md) compares the next build wi
 
 The [graph, foot IK and driver study](DRIVER_2026-12-24.md) compares both baselines, tests pose equivalence, investigates the disagreement between timer and trace runs and isolates native footstep dispatch.
 
+The [live trace and native footstep study](TRACE_2026-12-24.md) separates recorder cost from movement work, compares both trace orders and checks detected footsteps against calls to the player event handler. Stage totals now accumulate per worker. The rolling percentiles still use the last 2,048 samples per stage across all workers.
+
 ## Compare two builds offline
 
 Run the same suites on the same machine before and after a change.
