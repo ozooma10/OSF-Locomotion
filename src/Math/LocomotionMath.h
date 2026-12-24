@@ -402,25 +402,32 @@ namespace OSF::Locomotion::Math
 		return QuatNormalizeFastSimd(acc);
 	}
 
-	// Single-pass branchless SSE2 hemisphere-safe bilinear NLERP across 4 grid corners.
+	// Skip the hemisphere checks only for grids verified at load time.
 	[[nodiscard]] inline __m128 QuatBilinearNlerp4Simd(
 		const float q00Data[4], const float q01Data[4],
 		const float q10Data[4], const float q11Data[4],
-		float w00, float w01, float w10, float w11) noexcept
+		float w00, float w01, float w10, float w11, bool alignedCorners) noexcept
 	{
 		const __m128 q00 = _mm_loadu_ps(q00Data);
 		const __m128 q01 = _mm_loadu_ps(q01Data);
 		const __m128 q10 = _mm_loadu_ps(q10Data);
 		const __m128 q11 = _mm_loadu_ps(q11Data);
-		const __m128 zero = _mm_setzero_ps();
-		const __m128 signMask = _mm_set1_ps(-0.0f);
-		const __m128 f01 = _mm_and_ps(_mm_cmplt_ps(SimdDot4(q00, q01), zero), signMask);
-		const __m128 f10 = _mm_and_ps(_mm_cmplt_ps(SimdDot4(q00, q10), zero), signMask);
-		const __m128 f11 = _mm_and_ps(_mm_cmplt_ps(SimdDot4(q00, q11), zero), signMask);
+		__m128 weight01 = _mm_set1_ps(w01);
+		__m128 weight10 = _mm_set1_ps(w10);
+		__m128 weight11 = _mm_set1_ps(w11);
+		if (!alignedCorners) {
+			const auto align = [&](const __m128 weight, const __m128 q) {
+				const auto flip = _mm_cmplt_ps(SimdDot4(q00, q), _mm_setzero_ps());
+				return _mm_xor_ps(weight, _mm_and_ps(flip, _mm_set1_ps(-0.0f)));
+			};
+			weight01 = align(weight01, q01);
+			weight10 = align(weight10, q10);
+			weight11 = align(weight11, q11);
+		}
 		__m128 acc = _mm_mul_ps(_mm_set1_ps(w00), q00);
-		acc = _mm_add_ps(acc, _mm_mul_ps(_mm_xor_ps(_mm_set1_ps(w01), f01), q01));
-		acc = _mm_add_ps(acc, _mm_mul_ps(_mm_xor_ps(_mm_set1_ps(w10), f10), q10));
-		acc = _mm_add_ps(acc, _mm_mul_ps(_mm_xor_ps(_mm_set1_ps(w11), f11), q11));
+		acc = _mm_add_ps(acc, _mm_mul_ps(weight01, q01));
+		acc = _mm_add_ps(acc, _mm_mul_ps(weight10, q10));
+		acc = _mm_add_ps(acc, _mm_mul_ps(weight11, q11));
 		return QuatNormalizeFastSimd(acc);
 	}
 
