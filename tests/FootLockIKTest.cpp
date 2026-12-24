@@ -98,6 +98,23 @@ namespace
 			"A valid clip samples again after release");
 	}
 
+	void TestJointRotation()
+	{
+		for (int i = 0; i < 1024; ++i) {
+			const float t = 0.03125f * static_cast<float>(i);
+			float q[]{ std::sin(t), std::cos(3.f * t), std::sin(5.f * t), std::cos(7.f * t) };
+			OSF::Locomotion::Math::QuatNormalize(q);
+			const Vec3 v{ std::cos(t), 0.11f * t, std::sin(2.f * t) };
+			const Vec3 axis{ q[0], q[1], q[2] };
+			const auto twice = Cross(axis, v) * 2.f;
+			const auto expected = v + twice * q[3] + Cross(axis, twice);
+			float inPlace[]{ v.x, v.y, v.z, 17.f };
+			OSF::Locomotion::Math::QuatRotVec(q, inPlace, inPlace);
+			Check(inPlace[0] == expected.x && inPlace[1] == expected.y && inPlace[2] == expected.z && inPlace[3] == 17.f,
+				"Joint rotation preserves scalar order and only writes the three vector components");
+		}
+	}
+
 	void TestLegPairFk()
 	{
 		const LegChainIndices left{ 0, 1, 2, 3, 4, 5 };
@@ -5321,6 +5338,7 @@ namespace
 
 int main()
 {
+	TestJointRotation();
 	TestLegPairFk();
 	TestHipBounceOnClips();
 	TestHipBounceTracking();
