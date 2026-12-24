@@ -2385,6 +2385,19 @@ namespace
 		for (const int hz : { 30, 60, 120, 144 }) {
 			const float dt = 1.0f / hz;
 			PowerCast cast;
+			const auto tickNs = 1'000'000'000ull / hz;
+			cast.Observe(Event::kTarget, 1);
+			cast.Observe(Event::kFire, 2);
+			for (int i = 1; i <= hz / 3; ++i) {
+				const auto now = i * tickNs;
+				Check(cast.Sample(now) == State::kAiming, "Input only reads a composing cast");
+				Check(cast.Sample(now + 1, dt) == State::kAiming, "One follow-through step per compose");
+				Check(cast.Sample(now + 1, dt) == State::kAiming, "Duplicate timestamp cannot consume a step");
+			}
+			cast.Observe(Event::kSelf, 1);
+			for (int i = 1; i <= hz; ++i) cast.Sample(i * tickNs);
+			Check(cast.Sample(1'000'000'001ull) == State::kIdle, "Input recovers when compose stops");
+
 			for (const float scale : { 1.0f, 0.6f }) {
 				const float step = scale * dt;
 				for (float yaw : { -1.4f, 1.4f, kPi }) {

@@ -86,8 +86,11 @@ namespace
 		movement.PublishTick(kTick, Moving(3.0f), kPivot, true, start);
 		Check(movement.HasStopHeading(), "A tick arms its stop heading");
 
-		movement.PublishYieldedTick(kTick, start);
-		auto frame = movement.Read(false, start);
+		movement.PublishYieldedTick(kTick / 2, start + 10ms);
+		auto frame = movement.Read(false, start + 10ms);
+		Check(frame.motion.simDt == kTick / 2 && !frame.motion.hasMoverState, "Native ticks replace the old movement clock");
+		movement.PublishYieldedTick(kTick, start + 100ms);
+		frame = movement.Read(false, start + 100ms);
 		Check(!frame.motion.hasVelocity && frame.motion.hasSimDt && frame.steering == kPivot,
 			"A yielded tick advances the clock and keeps the gait");
 		Check(movement.Smoothing() && !movement.HasStopHeading(), "A yielded tick drops only its stop heading");

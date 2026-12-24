@@ -430,25 +430,27 @@ namespace OSF::Locomotion::API
 			return true;
 		}
 
-		[[nodiscard]] ActiveMovementDriveSnapshot QueryActiveMovementDrive(std::uint64_t nowNs) noexcept
+		// Only a movement step can reinstate a previously superseded drive's exit velocity.
+		enum class DriveUse { kInspect, kApply };
+
+		[[nodiscard]] ActiveMovementDriveSnapshot QueryActiveMovementDrive(
+			std::uint64_t nowNs, DriveUse use = DriveUse::kInspect) noexcept
 		{
 			if (!m_hasMovementDrives.load(std::memory_order_acquire)) {
 				return {};
 			}
 			ActionLock lock{ *this, nowNs };
-			const MovementDriveEntry* best = nullptr;
+			MovementDriveEntry* best = nullptr;
 			if (m_action.handle) {
 				if (!m_action.drive.flags) return {};
 				best = &m_action.drive;
 			} else {
 				if (m_moveDrives.empty()) return {};
 				best = &m_moveDrives[0];
-				for (const auto& drive : m_moveDrives) {
+				for (auto& drive : m_moveDrives) {
 					if (DriveOutranks(drive, *best)) best = &drive;
 				}
-				for (auto& drive : m_moveDrives) {
-					drive.superseded = (drive.handle != best->handle);
-				}
+				if (use == DriveUse::kApply) best->superseded = false;
 			}
 			ActiveMovementDriveSnapshot out{};
 			out.active = true;

@@ -200,7 +200,7 @@ namespace OSF::Locomotion::Telemetry
 		gunPosture.weaponState = s.weaponState;
 		s.isSneaking = hasCachedSneaking ? cachedSneaking : false;
 		using CastState = Movement::PowerCast::State;
-		const auto cast = Audio::Footsteps::AdvancePowerCast(nowNs, s.movement.motion.hasSimDt ? s.movement.motion.simDt : 0.0f);
+		const auto cast = Audio::Footsteps::SamplePowerCast(nowNs, s.movement.motion.hasSimDt ? s.movement.motion.simDt : 0.0f);
 
 		bool gvIsSliding = false;
 		bool gvIsCasting = false;

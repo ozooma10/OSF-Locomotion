@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <optional>
 
 namespace OSF::Locomotion::Movement
 {
@@ -14,8 +15,9 @@ namespace OSF::Locomotion::Movement
 		enum class Event { kSelf, kTarget, kBegin, kFire, kDash, kEnd };
 		enum class State { kIdle, kCasting, kAiming, kDash };
 
-		State Observe(Event event) noexcept
+		State Observe(Event event, std::uint64_t nowNs = 0) noexcept
 		{
+			m_lastNs = nowNs;
 			switch (event) {
 			case Event::kSelf:
 			case Event::kTarget:
@@ -44,7 +46,18 @@ namespace OSF::Locomotion::Movement
 			return m_state;
 		}
 
-		// Called once per advancing compose. Stationary casts can suspend the
+		// Only compose supplies a simulation step. Input can still recover a missing
+		// CastEnd if the player model stops composing altogether.
+		State Sample(std::uint64_t nowNs, std::optional<float> composeStep = {}) noexcept
+		{
+			if (m_state == State::kIdle || nowNs <= m_lastNs) return m_state;
+			const auto elapsed = nowNs - m_lastNs;
+			if (!composeStep && elapsed < 100'000'000ull) return m_state;
+			m_lastNs = nowNs;
+			return Advance(composeStep.value_or(0.0f), static_cast<float>(elapsed) * 1e-9f);
+		}
+
+		// Stationary casts can suspend the
 		// movement filter, so use bounded elapsed time only for missing samples.
 		State Advance(float simDelta, float elapsed) noexcept
 		{
@@ -58,6 +71,7 @@ namespace OSF::Locomotion::Movement
 		}
 
 	private:
+		std::uint64_t m_lastNs = 0;
 		State m_state = State::kIdle;
 		float m_remaining = 0.0f;
 		float m_followThrough = 0.0f;

@@ -5,6 +5,7 @@
 #include "Animation/PoseStamp.h"
 #include "Movement/DirectionalMath.h"
 #include "Movement/SmoothMover.h"
+#include "Movement/PlayerMove.h"
 #include "Telemetry/GraphVarCache.h"
 
 #include <array>
@@ -44,6 +45,40 @@ namespace
 	static_assert(OSF_LOCOMOTION_API_VERSION_1 == 1u);
 	static_assert(sizeof(OSFSurfaceModifierV1) == 104);
 	static_assert(sizeof(OSFLookTargetV1) == 40);
+
+	void TestDriveStep()
+	{
+		for (const float dt : { 1.f / 30, 1.f / 60, 1.f / 120, 1.f / 144, 0.05f }) {
+			for (const bool direct : { false, true }) {
+				API::CharacterBusCore bus;
+				OSFMovementDriveV1 drive{};
+				drive.structSize = sizeof(drive);
+				drive.flags = kOSFMoveDrive_OverrideXY | kOSFMoveDrive_AdditiveZ;
+				drive.velWorld[1] = 2;
+				drive.velWorld[2] = 3;
+				const auto handle = bus.SubmitMovementDrive(&drive, MsToNs(10));
+				Movement::PlayerMove move{ .active = true, .dt = dt };
+				float delta[]{ 0, 0, -0.12f };
+				if (!direct) {
+					EXPECT(move.ResolveDrive(bus, MsToNs(11)).active);
+					EXPECT(move.ApplyTranslation(0, delta));
+					EXPECT(std::abs(delta[1] - 2 * dt) < 1e-5f);
+					drive.velWorld[1] = 4;
+					EXPECT(bus.UpdateMovementDrive(handle, &drive, MsToNs(12)));
+				}
+				EXPECT(move.ResolveDrive(bus, MsToNs(13)).active);
+				EXPECT(move.ApplyTranslation(Movement::kPi / 2, delta));
+				EXPECT(std::abs(delta[0] + 2 * dt) < 1e-5f);
+				EXPECT(std::abs(delta[2] - (-0.12f + 3 * dt)) < 1e-5f);
+				drive.flags |= kOSFMoveDrive_OverrideZ;
+				EXPECT(bus.UpdateMovementDrive(handle, &drive, MsToNs(14)));
+				Movement::PlayerMove next{ .active = true, .dt = dt };
+				EXPECT(next.ResolveDrive(bus, MsToNs(15)).active);
+				EXPECT(next.ApplyTranslation(0, delta));
+				EXPECT(std::abs(delta[2] - 3 * dt) < 1e-5f);
+			}
+		}
+	}
 
 	void TestBusVersion()
 	{
@@ -410,7 +445,8 @@ namespace
 		// Release vault -> slide resumes because it is still alive; no exit velocity seeded yet.
 		EXPECT(bus.ReleaseMovementDrive(hVault, now + MsToNs(55)));
 		EXPECT(!bus.ConsumePendingExitVelocity(now + MsToNs(55)).hasVelocity);
-		const auto q2 = bus.QueryActiveMovementDrive(now + MsToNs(60));
+		Movement::PlayerMove resumed{ .active = true, .dt = 1.0f / 60 };
+		const auto q2 = resumed.ResolveDrive(bus, now + MsToNs(60));
 		EXPECT(q2.active);
 		EXPECT(q2.priority == 50);
 		EXPECT(std::abs(q2.velWorld[1] - 7.5f) < 1e-4f);
@@ -1021,6 +1057,8 @@ namespace
 			const auto hHighB = bus.SubmitMovementDrive(&highNoSeed, t0 + MsToNs(200));
 			EXPECT(bus.QueryActiveMovementDrive(t0 + MsToNs(216)).priority == 100);
 			EXPECT(bus.ReleaseMovementDrive(hHighB, t0 + MsToNs(217)));
+			// A blackboard or camera query sees the winner but cannot grant it momentum.
+			EXPECT(bus.QueryActiveMovementDrive(t0 + MsToNs(217)).priority == 50);
 			EXPECT(bus.ReleaseMovementDrive(hLowB, t0 + MsToNs(218)));
 			EXPECT(!bus.ConsumePendingExitVelocity(t0 + MsToNs(218)).hasVelocity);
 
@@ -1367,6 +1405,7 @@ namespace
 int main()
 {
 	TestLeaseLifecycleAndWorldReset();
+	TestDriveStep();
 	TestBusVersion();
 	TestFirstPersonPoseLease();
 	TestExclusiveActions();

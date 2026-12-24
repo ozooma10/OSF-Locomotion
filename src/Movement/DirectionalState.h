@@ -12,6 +12,7 @@
 #include "Movement/FirstPersonMover.h"
 #include "Movement/GroundPosition.h"
 #include "Movement/MovementHandoff.h"
+#include "Movement/PlayerMove.h"
 #include "Movement/SmoothMover.h"
 
 #include <atomic>
@@ -94,16 +95,6 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 	inline constexpr auto           kProxyControllerVtbl = RE::VTABLE::bhkCharProxyController[0];
 	inline constexpr REL::ID        kActorSyncId{ 125886 };
 	inline constexpr std::ptrdiff_t kActorSyncReturn = 0xCF;
-
-	// One PlayerCharacter::ApplyMovement call on this thread.
-	struct PlayerMove
-	{
-		bool  active = false;
-		bool  seated = false;  // Furniture owns travel. Only an external drive may replace the native delta.
-		float dt = 0.0f;       // The engine's own step for this move.
-		bool  appliedDelta = false;
-		bool  smoothGround = false;
-	};
 
 	[[nodiscard]] inline PlayerMove& CurrentPlayerMove() noexcept
 	{
@@ -231,8 +222,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 	[[nodiscard]] bool ProbeFirstPersonSpecialStateBlocked(
 		const RE::PlayerCharacter* player,
 		const Input::Snapshot&     input,
-		std::uint64_t              nowNs,
-		float                      lastDt) noexcept;
+		std::uint64_t              nowNs) noexcept;
 	[[nodiscard]] bool TryReadFreshFirstPersonGraph(
 		const RE::PlayerCharacter* player,
 		std::uint64_t              nowNs,

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <optional>
+
 // Starfield 1.16.244.0 PlayerCharacter BSTEventSink<BSAnimationGraphEvent>
 // (vtable ID 452451, slot 1, ID 100684). Suppress hidden graph steps while
 // Locomotion controls the pose. Dispatch material-aware steps at foot contact.
@@ -51,7 +53,7 @@ namespace OSF::Locomotion::Audio::Footsteps
 	// True while Starfield's Grav Dash power burst (GravDashStart_Short/Medium/Long) is active.
 	[[nodiscard]] bool IsGravDashActive() noexcept;
 
-	[[nodiscard]] Movement::PowerCast::State AdvancePowerCast(std::uint64_t nowNs, float simDelta) noexcept;
+	[[nodiscard]] Movement::PowerCast::State SamplePowerCast(std::uint64_t nowNs, std::optional<float> composeStep = {}) noexcept;
 
 	// True during the aimed windup + fire follow-through window of a targeted Starborn Power
 	// (CastTargetStart -> SpellFireLeftHand + follow-through / CastEnd) so 360-deg holstered

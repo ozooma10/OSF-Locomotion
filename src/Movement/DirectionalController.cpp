@@ -176,8 +176,7 @@ namespace OSF::Locomotion::Movement
 			}
 
 			const auto input = Input::ReadSnapshot();
-			const float lastDt = rt.lastFilterDt.load(std::memory_order_relaxed);
-			const bool specialBlocked = ProbeFirstPersonSpecialStateBlocked(player, input, nowNs, lastDt);
+			const bool specialBlocked = ProbeFirstPersonSpecialStateBlocked(player, input, nowNs);
 			bool loweredAllowed = false;
 			bool engaged = false;
 			const std::uint8_t weaponState = player ? State::WeaponState(*player) : std::uint8_t{ 0 };

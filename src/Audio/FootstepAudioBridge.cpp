@@ -152,7 +152,6 @@ namespace OSF::Locomotion::Audio
 		std::mutex g_powerLock;
 		Power g_power;
 		std::atomic<Power::State> g_castState{ Power::State::kIdle };
-		std::uint64_t g_lastCastNs{};
 		std::atomic_bool           g_externalGlideActive{ false };
 		std::atomic<std::uint64_t> g_combatRaiseEventUntilNs{ 0 };
 #if OSF_LOCOMOTION_DEV_TELEMETRY
@@ -167,8 +166,7 @@ namespace OSF::Locomotion::Audio
 		void ObservePower(Power::Event event) noexcept
 		{
 			std::scoped_lock lock{ g_powerLock };
-			g_lastCastNs = Math::NowSteadyNs();
-			g_castState.store(g_power.Observe(event));
+			g_castState.store(g_power.Observe(event, Math::NowSteadyNs()));
 		}
 
 		bool ObserveExternalTriggerTag(const RE::BSFixedString& tag) noexcept
@@ -423,14 +421,11 @@ namespace OSF::Locomotion::Audio
 		return g_slideCover.Update(nowNs, sliding, cover, event);
 	}
 
-	Movement::PowerCast::State Footsteps::AdvancePowerCast(std::uint64_t nowNs, float simDelta) noexcept
+	Movement::PowerCast::State Footsteps::SamplePowerCast(std::uint64_t nowNs, std::optional<float> composeStep) noexcept
 	{
 		if (g_castState.load() == Power::State::kIdle) return Power::State::kIdle;
 		std::scoped_lock lock{ g_powerLock };
-		if (nowNs <= g_lastCastNs) return g_castState.load();
-		const float elapsed = static_cast<float>(nowNs - g_lastCastNs) * 1e-9f;
-		g_lastCastNs = nowNs;
-		const auto state = g_power.Advance(simDelta, elapsed);
+		const auto state = g_power.Sample(nowNs, composeStep);
 		g_castState.store(state);
 		return state;
 	}

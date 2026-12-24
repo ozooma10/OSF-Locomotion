@@ -94,21 +94,8 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 				if (move.active && dPos && dRot) {
 					auto* player = RE::PlayerCharacter::GetSingleton();
 					if (player && !rt.osfMovementLocked.load(std::memory_order_relaxed)) {
-						const auto extDrive = API::CharacterBus::GetSingleton().QueryActiveMovementDrive();
-						if (extDrive.active &&
-						    ((extDrive.flags & (kOSFMoveDrive_OverrideXY | kOSFMoveDrive_OverrideZ | kOSFMoveDrive_AdditiveZ)) != 0u)) {
-							move.appliedDelta = true;
-							const float dt = move.dt;
-							const float actorHeading = Wrap2Pi(player->data.angle.z + dRot[2]);
-							if ((extDrive.flags & kOSFMoveDrive_OverrideXY) != 0u) {
-								SmoothMover::WorldDeltaToActorLocal(
-									extDrive.velWorld[0] * dt, extDrive.velWorld[1] * dt, actorHeading, dPos[0], dPos[1]);
-							}
-							if ((extDrive.flags & kOSFMoveDrive_OverrideZ) != 0u) {
-								dPos[2] = extDrive.velWorld[2] * dt;
-							} else if ((extDrive.flags & kOSFMoveDrive_AdditiveZ) != 0u) {
-								dPos[2] += extDrive.velWorld[2] * dt;
-							}
+						const auto& drive = move.ResolveDrive(API::CharacterBus::GetSingleton().Core(), Math::NowSteadyNs());
+						if (drive.active && move.ApplyTranslation(Wrap2Pi(player->data.angle.z + dRot[2]), dPos)) {
 							Original()(arbiter, dPos, dRot);
 							return;
 						}
@@ -192,11 +179,8 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 					if (!rt.osfMovementLocked.load(std::memory_order_relaxed)) {
 						const auto* player = RE::PlayerCharacter::GetSingleton();
 						if (player && actor == static_cast<const void*>(player)) {
-							const auto extDrive = API::CharacterBus::GetSingleton().QueryActiveMovementDrive();
-							if (extDrive.active &&
-							    ((extDrive.flags & (kOSFMoveDrive_OverrideXY | kOSFMoveDrive_OverrideZ |
-							                        kOSFMoveDrive_AdditiveZ | kOSFMoveDrive_TargetHeading |
-							                        kOSFMoveDrive_YawRate)) != 0u)) {
+							const auto& extDrive = move.ResolveDrive(API::CharacterBus::GetSingleton().Core(), Math::NowSteadyNs());
+							if (extDrive.active) {
 								const float dt = move.dt;
 								float driveAngVelZ = 0.0f;
 								if (ComputeExternalDriveAngVelZ(
@@ -209,20 +193,10 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 										driveAngVelZ)) {
 									dRot[2] = driveAngVelZ * dt;
 								}
-								const float actorHeading = Wrap2Pi(player->data.angle.z + dRot[2]);
-								if ((extDrive.flags & kOSFMoveDrive_OverrideXY) != 0u) {
-									SmoothMover::WorldDeltaToActorLocal(
-										extDrive.velWorld[0] * dt, extDrive.velWorld[1] * dt, actorHeading, dPos[0], dPos[1]);
-								}
-								if ((extDrive.flags & kOSFMoveDrive_OverrideZ) != 0u) {
-									dPos[2] = extDrive.velWorld[2] * dt;
-								} else if ((extDrive.flags & kOSFMoveDrive_AdditiveZ) != 0u) {
-									dPos[2] += extDrive.velWorld[2] * dt;
-								}
+								move.ApplyTranslation(Wrap2Pi(player->data.angle.z + dRot[2]), dPos);
 								move.smoothGround = false;
 								handledExternalDrive = true;
-							} else if (!extDrive.active &&
-							           Audio::Footsteps::IsGravDashActive() &&
+							} else if (Audio::Footsteps::IsGravDashActive() &&
 							           rt.active.load(std::memory_order_relaxed) && IsInThirdPersonCameraNow() &&
 							           animation.facingBlockers == 0u &&
 							           !(API::CharacterBus::GetSingleton().ActiveLeaseMask() & kOSFLease_YieldMovement)) {
@@ -442,10 +416,11 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 				const bool inFirstPerson = !inThirdPerson && IsInFirstPersonCameraNow();
 				const bool fpAdaptiveReady = inFirstPerson && rt.fpAdaptiveReady.load(std::memory_order_acquire);
 
+				rt.lastFilterDt.store(deltaTime, std::memory_order_relaxed);
 				if (!extDrive.active && !fpAdaptiveReady &&
 				    ((!holsteredActive && !combatSmoothActive && !aimCatchUpActive) || !inThirdPerson)) {
 					rt.firstPersonActive.store(false, std::memory_order_relaxed);
-					rt.lastFilterDt.store(deltaTime, std::memory_order_relaxed);
+					rt.movement.PublishYieldedTick(deltaTime);
 					return;
 				}
 
@@ -457,7 +432,6 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 				const float measuredVx = animation.capsuleVelX;
 				const float measuredVy = animation.capsuleVelY;
 				const float inputMag = std::hypot(input.moveX, input.moveY);
-				rt.lastFilterDt.store(deltaTime, std::memory_order_relaxed);
 
 				auto* outBytes = reinterpret_cast<std::byte*>(outData);
 				const float vanillaOutSpeed = *reinterpret_cast<const float*>(outBytes + kMovementOutputSpeedOffset);

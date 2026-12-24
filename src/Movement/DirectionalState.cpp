@@ -367,17 +367,13 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 	bool ProbeFirstPersonSpecialStateBlocked(
 		const RE::PlayerCharacter* player,
 		const Input::Snapshot&     input,
-		std::uint64_t              nowNs,
-		float                      lastDt) noexcept
+		std::uint64_t              nowNs) noexcept
 	{
 		if (!player) {
 			return true;
 		}
-		const auto cast = Audio::Footsteps::AdvancePowerCast(nowNs, lastDt);
-		const bool castBlocks =
-			(cast == PowerCast::State::kDash) ||
-			(cast == PowerCast::State::kCasting) ||
-			(cast == PowerCast::State::kAiming);
+		const auto cast = Audio::Footsteps::SamplePowerCast(nowNs);
+		const bool castBlocks = cast != PowerCast::State::kIdle;
 
 		bool inJumpState = false;
 		bool hasSyncJumpState = false;
