@@ -10,6 +10,8 @@ The [three-build comparison](DEEP_PROFILE_2026-12-24.md) measures the next chang
 
 The [lean, aim and Ozz study](SAMPLING_2026-12-24.md) compares the next build with both references, isolates forced reversals and checks whether long sampling intervals also consume more thread cycles.
 
+The [graph, foot IK and driver study](DRIVER_2026-12-24.md) compares both baselines, tests pose equivalence, investigates the disagreement between timer and trace runs and isolates native footstep dispatch.
+
 ## Compare two builds offline
 
 Run the same suites on the same machine before and after a change.
