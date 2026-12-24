@@ -55,7 +55,7 @@ EASE_CHANGE_SEC = 0.07  # how gradually one takes over from the other
 TAKEOFF_SEC = 0.30      # how long she takes to rise into the posture of a jump
 LANDING_SEC = 0.60      # and to come out of it once a foot is down
 HAND_CLEARANCE = 0.125    # m from hip joint to wrist. The game's own walk stays just outside it.
-UNMOVED = 0.002           # m, a smaller change of the body or a foot counts as none
+UNMOVED = 0.002           # m, a foot this close to its place counts as there
 
 SPINE = ("COM", "C_Waist", "C_Spine", "C_Spine1", "C_Spine2", "C_Chest", "C_Neck", "C_Neck1", "C_Head")
 ARM = ("Clavicle", "Biceps", "Forearm", "Wrist")
@@ -736,7 +736,7 @@ class GameReference:
     fidget = None     # how she shifts about while standing, where that is not Epic's way
     balance = np.inf  # m, how far a fidget may move the body past where the idle holds it. Finite if one leg rests it.
     change_over = 1.0  # share of a swing within which a foot is back on Epic's path
-    epic_legs = False  # whether Epic's own legs return wherever neither the body nor a foot moves
+    epic_legs = False  # whether Epic's own legs return wherever they still reach the footprints
     braking_steps = True  # whether a foot that lands while the body still travels moves towards the idle's stance
     low_landings = True   # a landing changes while it folds the body up as well
 
@@ -942,26 +942,26 @@ class FemaleGait:
             _solve_leg(skeleton, world_pos, world_rot, rot, i, ankles[:, i], foot_rot[:, i], knee, give,
                        MAX_LEG_REACH + straighter * planted)
         if self.epic_legs:
-            self._give_back_legs(motion, pos, rot, np.linalg.norm((ankles - feet)[..., :2], axis=2).max(1))
+            self._give_back_legs(motion, pos, rot, ankles)
         for helper, bone, share in skeleton.twists:
             roll = share * wrap(skeleton.roll(rot, bone) - skeleton.roll(motion.rot, bone))
             rot[:, helper] = q_unit(q_mul(rot[:, helper], q_exp(roll[:, None] * [1.0, 0.0, 0.0])))
         return pos, rot
 
-    def _give_back_legs(self, motion, pos, rot, moved) -> None:
+    def _give_back_legs(self, motion, pos, rot, ankles) -> None:
         """The solved legs ease into full reach in their own way, which would alter steps that nothing else changes.
 
-        `moved` is how far the feet are from Epic's.
+        Keep them only around frames where Epic's joints would miss `ankles`, because a foot or the body moved or the hips
+        turned.
         """
-        fps, com = motion.fps, self.skeleton.com
-        body = np.linalg.norm(pos[:, com] - motion.pos[:, com], axis=1)
-        changed = (np.maximum(moved, body) > UNMOVED).astype(float)
-        share = smooth(running_max(changed, int(np.ceil(0.1 * fps))), 0.04 * fps).clip(0, 1)
+        fps, epic = motion.fps, rot.copy()
+        legs = [bone for leg in self.skeleton.legs for bone in leg[:3]]
+        epic[:, legs] = motion.rot[:, legs]
+        missed = np.linalg.norm(self.skeleton.ankles(pos, epic) - ankles, axis=2).max(1)
+        share = smooth(running_max((missed > UNMOVED).astype(float), int(np.ceil(0.1 * fps))), 0.04 * fps).clip(0, 1)
         share[share < 1e-3] = 0
-        for leg in self.skeleton.legs:
-            for bone in leg[:3]:
-                epic = motion.rot[:, bone]
-                rot[:, bone] = q_unit(q_mul(epic, q_exp(scale(share, q_log(q_mul(q_conj(epic), rot[:, bone]))))))
+        kept = scale(share, q_log(q_mul(q_conj(epic[:, legs]), rot[:, legs])))
+        rot[:, legs] = q_unit(q_mul(epic[:, legs], q_exp(kept)))
 
     @staticmethod
     def _flight(contact, fps):
