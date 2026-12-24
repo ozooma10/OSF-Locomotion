@@ -5852,6 +5852,16 @@ namespace
 		q.desiredFacingDeltaCw = -.8f;
 		Check(MotionMatcher::IsTurn180Cancelled(clip, q, 33), "Turning back still interrupts an abandoned plant");
 
+		auto late = q;
+		late.trajPosXY[2][1] = -0.25f;
+		const auto boundary = MotionMatcher::Turn180PostApexStart(clip);
+		Check(!MotionMatcher::IsTurn180Cancelled(clip, late, boundary - 1) &&
+			MotionMatcher::IsTurn180Cancelled(clip, late, boundary),
+			"Backward travel first affects cancellation at the post-apex boundary");
+		late.inReversal = true;
+		Check(!MotionMatcher::IsTurn180Cancelled(clip, late, boundary),
+			"An active reversal ignores backward forecast samples");
+
 		BlendStack stack;
 		stack.PushClip(0, 0.f, true, 1.f, 1.f, .1f);
 		stack.PushClip(1, 0.f, false, 1.f, 1.f, MotionMatcher::TurnEntryBlendSec(clip, q), 0.f,

@@ -754,10 +754,11 @@ namespace OSF::Locomotion::Matching
 			const bool  extrapCurve = p.isMoving && !p.reversingNow && (std::abs(p.extrapSteerRateCw) > 0.12f);
 			const float simMoveX = p.isMoving ? p.moveX : 0.0f;
 			const float simMoveY = p.isMoving ? p.moveY : 0.0f;
-			const Movement::SmoothMover::StepExpFactors preExp =
-				Movement::SmoothMover::StepExpFactors::Make(
-					kStep, moverCfg, p.isCrouching, /*withInput=*/true, simMoveX, simMoveY,
-					/*fixedCam=*/!extrapCurve, p.camYawRad);
+			// Braking returns before any of the input steering factors are used.
+			using Factors = Movement::SmoothMover::StepExpFactors;
+			const auto preExp = p.isMoving
+				? Factors::Make(kStep, moverCfg, p.isCrouching, true, simMoveX, simMoveY, !extrapCurve, p.camYawRad)
+				: Factors{};
 
 			Movement::SmoothMover sim;
 			sim.RestorePredictionState(m_velX, m_velY, p.moverState);
