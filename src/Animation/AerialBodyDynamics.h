@@ -165,6 +165,10 @@ namespace OSF::Locomotion::Animation
 			float headCounterRollFrac = 0.68f;
 			float headCounterPitchFrac = 0.62f;
 
+			// Acceleration and yaw rate over a single frame. The capsule moves in physics steps that drift
+			// against frame time, so at speed the raw difference jumps every frame and shakes the body.
+			float derivHalfLifeSec = 0.050f;
+
 			// Exponential smoothing half-lives (C1 continuous, zero overshoot)
 			float bankHalfLifeSec = 0.085f;
 			float pitchHalfLifeSec = 0.095f;
@@ -197,6 +201,7 @@ namespace OSF::Locomotion::Animation
 				m_prevVelZ = in.velZ;
 				m_prevHeading = in.headingRad;
 				m_prevLocalValid = false;
+				m_latAccel = m_fwdAccel = m_yawRateCw = 0.0f;
 				m_hasPrev = true;
 				m_lastOut = {};
 				return m_lastOut;
@@ -208,20 +213,18 @@ namespace OSF::Locomotion::Animation
 			Math::WorldDeltaToActorLocal(in.velX, in.velY, in.headingRad, localRight, localFwd);
 			const float speedXY = Math::FastHypot(localRight, localFwd);
 
-			float latAccel = 0.0f;
-			float fwdAccel = 0.0f;
 			float vertAccel = 0.0f;
-			float angVelCw = 0.0f;
 			if (m_hasPrev) {
 				if (!m_prevLocalValid) {
 					Math::WorldDeltaToActorLocal(
 						m_prevVelX, m_prevVelY, m_prevHeading, m_prevLocalRight, m_prevLocalFwd);
 					m_prevLocalValid = true;
 				}
-				latAccel = std::clamp((localRight - m_prevLocalRight) / dt, -24.0f, 24.0f);
-				fwdAccel = std::clamp((localFwd - m_prevLocalFwd) / dt, -24.0f, 24.0f);
+				const float derivAlpha = Math::ExpAlpha(dt, cfg.derivHalfLifeSec);
+				m_latAccel += (std::clamp((localRight - m_prevLocalRight) / dt, -24.0f, 24.0f) - m_latAccel) * derivAlpha;
+				m_fwdAccel += (std::clamp((localFwd - m_prevLocalFwd) / dt, -24.0f, 24.0f) - m_fwdAccel) * derivAlpha;
+				m_yawRateCw += (std::clamp(Math::WrapPi(in.headingRad - m_prevHeading) / dt, -8.0f, 8.0f) - m_yawRateCw) * derivAlpha;
 				vertAccel = std::clamp((in.velZ - m_prevVelZ) / dt, -30.0f, 30.0f);
-				angVelCw = std::clamp(Math::WrapPi(in.headingRad - m_prevHeading) / dt, -8.0f, 8.0f);
 			}
 
 			// Trigger crisp thruster-ignition kick when entering Boost or GravDash, or on strong re-boost surge.
@@ -254,8 +257,8 @@ namespace OSF::Locomotion::Animation
 				const float turnSpeedFactor = std::clamp(speedXY / 4.5f, 0.0f, 1.6f);
 				const float rawBank =
 					localRight * cfg.latVelBankGain +
-					latAccel * cfg.latAccelBankGain +
-					angVelCw * speedXY * cfg.yawBankGain * turnSpeedFactor;
+					m_latAccel * cfg.latAccelBankGain +
+					m_yawRateCw * speedXY * cfg.yawBankGain * turnSpeedFactor;
 
 				const float fwdExcess = (localFwd > 1.5f) ? (localFwd - 1.5f) : ((localFwd < -1.0f) ? (localFwd + 1.0f) : 0.0f);
 				const float fallBrace = (in.velZ < -3.5f) ? ((-in.velZ - 3.5f) * cfg.fallBraceGain) : 0.0f;
@@ -263,7 +266,7 @@ namespace OSF::Locomotion::Animation
 				switch (in.mode) {
 				case AerialDynamicsMode::kFreefall: {
 					targetBank = Math::SoftClamp(rawBank, cfg.freefallMaxBankRad);
-					const float rawPitch = fwdExcess * cfg.fwdVelPitchGain + fwdAccel * (cfg.fwdAccelPitchGain * 0.5f) - fallBrace;
+					const float rawPitch = fwdExcess * cfg.fwdVelPitchGain + m_fwdAccel * (cfg.fwdAccelPitchGain * 0.5f) - fallBrace;
 					targetPitch = (rawPitch >= 0.0f)
 						? Math::SoftClamp(rawPitch, cfg.freefallMaxFwdPitchRad)
 						: -Math::SoftClamp(-rawPitch, cfg.freefallMaxBackPitchRad);
@@ -279,7 +282,7 @@ namespace OSF::Locomotion::Animation
 					const float bankScale = (in.mode == AerialDynamicsMode::kGlide) ? 1.05f : 1.0f;
 					targetBank = Math::SoftClamp(rawBank * bankScale, cfg.boostMaxBankRad);
 					const float rawPitch = fwdExcess * (cfg.fwdVelPitchGain * 1.15f) +
-					                       fwdAccel * cfg.fwdAccelPitchGain -
+					                       m_fwdAccel * cfg.fwdAccelPitchGain -
 					                       fallBrace * 0.45f +
 					                       m_thrustKick;
 					targetPitch = (rawPitch >= 0.0f)
@@ -536,6 +539,9 @@ namespace OSF::Locomotion::Animation
 		float                m_prevLocalRight = 0.0f;
 		float                m_prevLocalFwd = 0.0f;
 		float                m_prevVelZ = 0.0f;
+		float                m_latAccel = 0.0f;
+		float                m_fwdAccel = 0.0f;
+		float                m_yawRateCw = 0.0f;
 		float                m_prevHeading = 0.0f;
 		bool                 m_prevLocalValid = false;
 		bool                 m_hasPrev = false;

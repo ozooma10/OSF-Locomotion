@@ -5,6 +5,7 @@
 #include "Animation/AerialBodyDynamics.h"
 #include "OSF/LocomotionAPI.h"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdio>
@@ -211,6 +212,44 @@ namespace
 		EXPECT(offOut.blendAlpha < 0.01f);
 	}
 
+	// Capsule speed over a steady jump, recorded in game at 120 fps. Physics steps drift against
+	// frame time, so it wobbles by about 1%. The lean must not pass that on as a shaking body.
+	void TestSteadyFlightHoldsStill()
+	{
+		constexpr std::array kSpeed{ 4.98172f, 4.93899f, 4.95852f, 4.97683f, 4.94048f, 4.97926f, 4.96885f, 4.97745f, 4.97766f, 4.97502f,
+			4.96226f, 4.97610f, 4.93407f, 4.95068f, 4.94007f, 4.93858f, 4.95148f, 4.92068f, 4.94891f };
+		constexpr float kBoostScale = 2.0f;  // Boosting flies faster than that jump, and the wobble grows with speed.
+		constexpr float kDegrees = 57.29578f;
+		for (const auto mode : { AerialDynamicsMode::kFreefall, AerialDynamicsMode::kBoost }) {
+			AerialBodyDynamicsController ctrl;
+			AerialDynamicsInput in{ .mode = mode, .dt = 1.0f / 120.0f, .velZ = -1.0f };
+			std::vector<AerialDynamicsOutput> frames;
+			for (int i = 0; i < 240; ++i) {
+				// Flying diagonally puts the wobble into both the bank and the pitch.
+				in.velX = in.velY = kSpeed[i % kSpeed.size()] * kBoostScale * 0.70711f;
+				frames.push_back(ctrl.Update(in));
+			}
+			float kink = 0.0f;
+			for (std::size_t i = 121; i + 1 < frames.size(); ++i) {
+				const auto change = [&](float AerialDynamicsOutput::* angle) {
+					return std::abs(frames[i + 1].*angle - 2.0f * frames[i].*angle + frames[i - 1].*angle) * kDegrees;
+				};
+				kink = std::max({ kink, change(&AerialDynamicsOutput::bankRollRad), change(&AerialDynamicsOutput::bodyPitchRad) });
+			}
+			EXPECT(kink < 0.12f);
+
+			// Smoothing must not cost the answer to a real push.
+			const float steadyPitch = frames.back().bodyPitchRad;
+			AerialDynamicsOutput out{};
+			for (int i = 0; i < 12; ++i) {
+				in.velX += 20.0f * in.dt;
+				in.velY += 20.0f * in.dt;
+				out = ctrl.Update(in);
+			}
+			EXPECT((out.bodyPitchRad - steadyPitch) * kDegrees > 1.0f);
+		}
+	}
+
 	void TestAdditiveFlightEligibilityGate()
 	{
 		constexpr std::uint32_t kBlockingLeases =
@@ -265,6 +304,7 @@ int main()
 	TestFreefallBankingForwardPitchAndTrailingLegs();
 	TestLeanFollowsBodyWhenCapsuleFacesElsewhere();
 	TestBoostIgnitionKickAndHeadNeckLease();
+	TestSteadyFlightHoldsStill();
 	TestAdditiveFlightEligibilityGate();
 
 	if (g_failures > 0) {
