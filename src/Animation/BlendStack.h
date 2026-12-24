@@ -370,8 +370,9 @@ namespace OSF::Locomotion::Animation
 			float       halfLifeSec = 0.080f) noexcept
 		{
 			if (slotIdx >= kMaxSlots || !m_slots[slotIdx].active) return;
-			const float dt = std::clamp(deltaTime, 0.0f, 0.1f);
 			auto& s = m_slots[slotIdx];
+			if (s.playRate == targetRate) return;
+			const float dt = std::clamp(deltaTime, 0.0f, 0.1f);
 			s.playRate += (targetRate - s.playRate) * Math::ExpAlpha(dt, halfLifeSec);
 		}
 

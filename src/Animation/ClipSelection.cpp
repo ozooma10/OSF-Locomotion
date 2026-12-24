@@ -112,7 +112,7 @@ namespace OSF::Locomotion::Animation
 			const auto* outgoing = db.FindPlayableClip(self.currentClip);
 			self.blendStack.AdvanceSlots(deltaTime, query.stopFacing.ContinuesReversal(outgoing));
 			if (const auto* primary = self.blendStack.PrimarySlot()) {
-				const auto* primaryClip = db.FindPlayableClip(primary->clipIndex);
+				const auto* primaryClip = primary->clipIndex == self.currentClip ? outgoing : db.FindPlayableClip(primary->clipIndex);
 				if (!primaryClip) return false;
 				self.currentClip = primary->clipIndex;
 				self.localTimeSec = primary->localTimeSec;
@@ -813,9 +813,7 @@ namespace OSF::Locomotion::Animation
 				const float ef = slot.localTimeSec * sc.fps;
 				const auto sf0 = static_cast<std::uint32_t>(
 					std::clamp<int>(static_cast<int>(std::floor(ef)), 0, static_cast<int>(sc.frameCount) - 1));
-				const std::uint32_t sf1 = sc.isLoop
-					? ((sf0 + 1u) % sc.frameCount)
-					: std::min<std::uint32_t>(sf0 + 1u, sc.frameCount - 1u);
+				const std::uint32_t sf1 = sf0 + 1u < sc.frameCount ? sf0 + 1u : (sc.isLoop ? 0u : sf0);
 				const float sfrac = std::clamp(ef - static_cast<float>(sf0), 0.0f, 1.0f);
 				const auto& m0 = db.frames[sc.startFrameIndex + sf0];
 				const auto& m1 = db.frames[sc.startFrameIndex + sf1];
@@ -957,7 +955,7 @@ namespace OSF::Locomotion::Animation
 			const Matching::ClipEntry&                activeClip,
 			const Matching::QueryFeatures&            query,
 			const SampledFrame&                       out,
-			const Matching::TurnPhaseMatcher::Config& turnCfg,
+			bool                                      finishAtRest,
 			bool                                      phaseMatchActive,
 			bool                                      sprintPlant) noexcept
 		{
@@ -976,7 +974,7 @@ namespace OSF::Locomotion::Animation
 				// A visual stop against a wall must never drive a physical stop or turn.
 				return {};
 			}
-			if (phaseMatchActive && turnCfg.finishAtRest) {
+			if (phaseMatchActive && finishAtRest) {
 				return {
 					.mode = RootMotionMode::kCrouchStopFacing,
 					.yawRateCw = -out.effectiveYawRateCcw,
@@ -1025,27 +1023,25 @@ namespace OSF::Locomotion::Animation
 			const SampledSlots&                slotsState,
 			SampledFrame&                      out,
 			GroundedYawBlend&                  outRootYaw,
-			bool&                              outSprintPlant) noexcept
+			bool                               sprintPlant) noexcept
 		{
 			out.hasMoveInput = sig.hasMoveIntent;
 			out.desiredWorldYaw = sig.desiredWorldYaw;
 			out.effectiveReversal = sig.effectiveReversal;
 
-			if (sig.entering) {
-				self.turnPhase.Reset();
-			}
-			const std::uint32_t turnExitFrame = activeClip.isTurn
-				? Matching::MotionMatcher::TurnExitFrame(activeClip)
-				: 44u;
 			const float remDesiredTurnCw = Math::WrapPi(query.crouchPivotHeading.value_or(sig.desiredWorldYaw) - pass.preVisualHeading);
-
-			const auto* turnSlot = self.blendStack.PrimarySlot();
-			outSprintPlant = turnSlot && turnSlot->sprintPlant;
-			auto turnCfg = pass.feelCfg.TurnTiming(db, activeClip, outSprintPlant);
-			turnCfg.finishAtRest = query.crouchPivotHeading.has_value() && activeClip.isCrouch;
-			out.turnMatch = self.turnPhase.Update(
-				db, self.currentClip, activeClip, self.localTimeSec, turnExitFrame,
-				query.smoothedSpeedXY, sig.velDotDesired, remDesiredTurnCw, pass.deltaTime, turnCfg);
+			const bool finishAtRest = query.crouchPivotHeading.has_value() && activeClip.isCrouch;
+			if (activeClip.isTurn) {
+				if (sig.entering) self.turnPhase.Reset();
+				auto turnCfg = pass.feelCfg.TurnTiming(db, activeClip, sprintPlant);
+				turnCfg.finishAtRest = finishAtRest;
+				out.turnMatch = self.turnPhase.Update(
+					db, self.currentClip, activeClip, self.localTimeSec, Matching::MotionMatcher::TurnExitFrame(activeClip),
+					query.smoothedSpeedXY, sig.velDotDesired, remDesiredTurnCw, pass.deltaTime, turnCfg);
+			} else {
+				self.turnPhase.Reset();
+				out.turnMatch = {};
+			}
 
 			const bool phaseMatchActive =
 				!pass.combatMode && !pass.airStep.ownsPose &&
@@ -1094,7 +1090,7 @@ namespace OSF::Locomotion::Animation
 				out.disableAdditiveLeans *= invW;
 			}
 
-			out.rootMotion = ResolveRootMotionDrive(self, pass, db, activeClip, query, out, turnCfg, phaseMatchActive, outSprintPlant);
+			out.rootMotion = ResolveRootMotionDrive(self, pass, db, activeClip, query, out, finishAtRest, phaseMatchActive, sprintPlant);
 		}
 
 		void UpdateOffsetRootAndOrientWarp(
@@ -1447,7 +1443,7 @@ namespace OSF::Locomotion::Animation
 		out.switchReason = switchReason;
 
 		GroundedYawBlend rootYaw{};
-		bool sprintPlant = false;
+		const bool sprintPlant = selectedSlot->sprintPlant;
 		UpdatePlayRatesAndRootMotion(
 			self, pass, db, *selectedClip, sig, curve, query, slotsState,
 			out, rootYaw, sprintPlant);
