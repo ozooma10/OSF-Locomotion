@@ -58,6 +58,23 @@ namespace OSF::Locomotion::Animation
 		const LegChainIndices&                          left,
 		const LegChainIndices&                          right) noexcept;
 
+	// The pitch test and the bend use the same unmodified toe orientation.
+	struct ToeOrientation
+	{
+		float rotation[4];
+		RigMath::Vec3 forward;
+
+		ToeOrientation(const float foot[4], const float toe[4]) noexcept
+		{
+			Math::QuatMul(foot, toe, rotation);
+			forward = RigMath::Normalize(
+				RigMath::QuatRotate(rotation, { 1.0f, 0.0f, 0.0f }), { 0.0f, 1.0f, 0.0f });
+		}
+
+		bool Bend(float toe[4], const float foot[4], const RigMath::Vec3& normal,
+		          float bendRad, RigMath::Vec3* cachedHinge) const noexcept;
+	};
+
 	// Applies an actor-space toe pitch bend (rad, + = dorsiflex/toes up toward surface normal,
 	// - = plantarflex/toes down) onto chain.toe around Cross(toeFwd, surfaceNormal).
 	bool ApplyToeBendActorSpace(

@@ -77,13 +77,16 @@ namespace OSF::Locomotion::Animation
 			return false;
 		}
 		auto& jToe = ioPose[static_cast<std::size_t>(chain.toe)];
-		float toeWRot[4];
-		Math::QuatMul(footWRot, jToe.rot, toeWRot);
+		const ToeOrientation frame{ footWRot, jToe.rot };
+		return frame.Bend(jToe.rot, footWRot, surfaceNormalLocal, bendRad, ioCachedHingeFootLocal);
+	}
 
-		const RigMath::Vec3 toeFwd = RigMath::Normalize(
-			RigMath::QuatRotate(toeWRot, { 1.0f, 0.0f, 0.0f }), { 0.0f, 1.0f, 0.0f });
+	bool ToeOrientation::Bend(float toe[4], const float footWRot[4], const RigMath::Vec3& surfaceNormalLocal,
+	                          float bendRad, RigMath::Vec3* ioCachedHingeFootLocal) const noexcept
+	{
+		if (!std::isfinite(bendRad) || std::abs(bendRad) < 1e-4f) return false;
 		const RigMath::Vec3 nrm = RigMath::Normalize(surfaceNormalLocal, { 0.0f, 0.0f, 1.0f });
-		const RigMath::Vec3 rawHinge = RigMath::Cross(toeFwd, nrm);
+		const RigMath::Vec3 rawHinge = RigMath::Cross(forward, nrm);
 		const float hingeLen = RigMath::Length(rawHinge);
 
 		float invFootW[4];
@@ -127,8 +130,8 @@ namespace OSF::Locomotion::Animation
 		Math::QuatAxisAngle(hingeAxis, bendRad, qBend);
 
 		float desiredToeW[4];
-		Math::QuatMul(qBend, toeWRot, desiredToeW);
-		Math::QuatMul(invFootW, desiredToeW, jToe.rot);
+		Math::QuatMul(qBend, rotation, desiredToeW);
+		Math::QuatMul(invFootW, desiredToeW, toe);
 		return true;
 	}
 
@@ -144,7 +147,12 @@ namespace OSF::Locomotion::Animation
 		if (!chain.Valid() || !targetAnkleLocal.IsFinite()) {
 			return false;
 		}
-		const LegFkSnapshot fk = preFk ? *preFk : ComputeLegFk(ioPose, chain);
+		LegFkSnapshot computed;
+		if (!preFk) {
+			computed = ComputeLegFk(ioPose, chain);
+			preFk = &computed;
+		}
+		const auto& fk = *preFk;
 		const float l1 = fk.upperLen;
 		const float l2 = fk.lowerLen;
 		if (l1 < 0.05f || l2 < 0.05f) {
