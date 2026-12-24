@@ -8,7 +8,13 @@ set_warnings("allextra")
 add_rules("mode.debug", "mode.releasedbg")
 
 add_requires("fastgltf v0.9.0")
-add_requires("ozz-animation 0.16.0")
+-- Keep the pinned sampling optimization local to Locomotion's package.
+package("osf-locomotion-ozz-12de71e0")
+    set_base("ozz-animation")
+    add_patches("0.16.0", path.join(os.scriptdir(), "xmake/ozz-sampling.patch"),
+        "12de71e07bda8a09765b1def27186888ea04442237919f09f1b627a07b3e511f")
+package_end()
+add_requires("osf-locomotion-ozz-12de71e0 0.16.0", {alias = "ozz-animation"})
 add_requires("nlohmann_json 3.12.0")  -- Offline tools and tests only.
 
 includes("xmake/assets.lua", "xmake/core.lua", "xmake/plugin.lua")

@@ -12,6 +12,8 @@
 #include "Movement/SmoothMover.h"
 #include "Telemetry/RigMath.h"
 
+#include "ozz/animation/offline/animation_builder.h"
+#include "ozz/animation/offline/raw_animation.h"
 #include "ozz/animation/runtime/blending_job.h"
 #include "ozz/animation/runtime/sampling_job.h"
 
@@ -63,6 +65,43 @@ namespace
 			}
 		}
 		return -1;
+	}
+
+	void TestPackedRotationLanes()
+	{
+		// Put a different omitted component in each lane. Include signed
+		// magnitudes and a partial final group, independent of the shipped bank.
+		ozz::animation::offline::RawAnimation raw;
+		raw.duration = 1.f;
+		raw.tracks.resize(9);
+		for (std::size_t i = 0; i < raw.tracks.size(); ++i) {
+			float q[]{ 0.13f, -0.24f, 0.37f, 0.08f };
+			q[i % 4] = i < 4 ? 0.9f : -0.9f;
+			OSF::Locomotion::Math::QuatNormalize(q);
+			raw.tracks[i].rotations.push_back({ 0.f, { q[0], q[1], q[2], q[3] } });
+		}
+		const auto animation = ozz::animation::offline::AnimationBuilder{}(raw);
+		Check(animation != nullptr, "Build mixed quaternion keys");
+		if (!animation) return;
+		ozz::animation::SamplingJob::Context context(animation->num_tracks());
+		std::vector<ozz::math::SoaTransform> soa(animation->num_soa_tracks());
+		ozz::animation::SamplingJob job;
+		job.animation = animation.get();
+		job.context = &context;
+		job.output = ozz::make_span(soa);
+		job.ratio = 0.5f;
+		Check(job.Run(), "Sample mixed quaternion keys");
+		std::vector<JointTrs> pose;
+		UnpackSoaToTrs(soa, animation->num_tracks(), pose);
+		for (std::size_t i = 0; i < raw.tracks.size(); ++i) {
+			const auto& q = raw.tracks[i].rotations.front().value;
+			const float expected[]{ q.x, q.y, q.z, q.w };
+			const float sign = q.w < 0.f ? -1.f : 1.f;
+			for (int c = 0; c < 4; ++c) {
+				Check(std::abs(pose[i].rot[c] - sign * expected[c]) < 0.0006f,
+					"Each lane restores its own signed component within Ozz quantization and normalization error");
+			}
+		}
 	}
 
 	void TestInterruptedSampleParity(const ClipLibrary& lib)
@@ -1445,6 +1484,7 @@ int main()
 	aoLib.BindSkeleton(jointNames);
 	Check(leanLib.IsReady() && aoLib.IsReady(), "Bind .mmlp and .mmao additive libraries to skeleton");
 
+	TestPackedRotationLanes();
 	TestInterruptedSampleParity(lib);
 	TestInterruptedTurnInfluenceAndDeviation(db, lib, byName);
 	TestArcAndStrafeInterruptions(db);
