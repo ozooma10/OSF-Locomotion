@@ -19,14 +19,12 @@ namespace OSF::Locomotion::Telemetry
 			std::mutex                           lock;
 			std::atomic<const RE::BSFadeNode*>   fastRoot{ nullptr };
 			std::atomic<const RE::BGSModelNode*> fastModel{ nullptr };
-			std::atomic<std::uint32_t>           fastRigNodes{ 0 };
 			std::atomic<std::uint16_t>           fastRootChildren{ 0 };
 			std::atomic<std::uint64_t>           fastNextProbeNs{ 0 };
 			std::atomic_bool                     fastValid{ false };
 			std::atomic_bool                     fastWearing{ false };
 			const RE::BSFadeNode*                rootNode = nullptr;
 			const RE::BGSModelNode*              modelNode = nullptr;
-			std::uint32_t                        rigNodeCount = 0;
 			std::uint16_t                        rootChildCount = 0;
 			std::uint64_t                        lastProbeNs = 0;
 			bool                                 hasResult = false;
@@ -117,7 +115,6 @@ namespace OSF::Locomotion::Telemetry
 		if (!rootNode || !modelNode) {
 			return false;
 		}
-		const std::uint32_t rigNodes = modelNode->nodes.size();
 		const std::uint16_t rootChildren = rootNode->childrenSize;
 		if (g_spacesuitProbe.fastValid.load(std::memory_order_acquire) &&
 			g_spacesuitProbe.fastRoot.load(std::memory_order_relaxed) == rootNode &&
@@ -196,14 +193,12 @@ namespace OSF::Locomotion::Telemetry
 #endif
 		g_spacesuitProbe.rootNode = rootNode;
 		g_spacesuitProbe.modelNode = modelNode;
-		g_spacesuitProbe.rigNodeCount = rigNodes;
 		g_spacesuitProbe.rootChildCount = rootChildren;
 		g_spacesuitProbe.lastProbeNs = nowNs;
 		g_spacesuitProbe.hasResult = true;
 		g_spacesuitProbe.wearingSpacesuit = detected;
 		g_spacesuitProbe.fastRoot.store(rootNode, std::memory_order_relaxed);
 		g_spacesuitProbe.fastModel.store(modelNode, std::memory_order_relaxed);
-		g_spacesuitProbe.fastRigNodes.store(rigNodes, std::memory_order_relaxed);
 		g_spacesuitProbe.fastRootChildren.store(rootChildren, std::memory_order_relaxed);
 		g_spacesuitProbe.fastNextProbeNs.store(nowNs + kPeriodicRefreshNs, std::memory_order_relaxed);
 		g_spacesuitProbe.fastWearing.store(detected, std::memory_order_relaxed);
@@ -218,7 +213,7 @@ namespace OSF::Locomotion::Telemetry
 				matchedSrc,
 				matchedName.empty() ? "-" : matchedName,
 				rootChildren,
-				rigNodes,
+				modelNode->nodes.size(),
 				sampleChildren);
 		}
 #endif

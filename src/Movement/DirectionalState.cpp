@@ -4,7 +4,6 @@
 #include "Animation/CombatTurnGate.h"
 #include "Audio/FootstepAudioBridge.h"
 #include "Movement/LadderClimb.h"
-#include "Movement/PowerCast.h"
 #include "RE/P/ThirdPersonState.h"
 #include "State/ActorState.h"
 #include "State/EngineBindings.h"
@@ -39,51 +38,6 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 			return *instance;
 		}
 
-		struct FirstPersonStateVars
-		{
-			RE::BSFixedString inJumpState{ "bInJumpState" };
-			RE::BSFixedString syncJumpState{ "iSyncJumpState" };
-			RE::BSFixedString isTouchingGround{ "bIsTouchingGround" };
-			RE::BSFixedString isInAir{ "bIsInAir" };
-			RE::BSFixedString isLanding{ "bIsLanding" };
-			RE::BSFixedString gravityScale{ "fGravityScale" };
-			RE::BSFixedString isMantling{ "bIsMantling" };
-			RE::BSFixedString syncGravity{ "iSyncGravity" };
-			RE::BSFixedString state{ "iState" };
-			RE::BSFixedString syncSwimState{ "iSyncSwimState" };
-			RE::BSFixedString isInCover{ "bIsInCover" };
-			RE::BSFixedString isEnteringCover{ "bIsEnteringCover" };
-			RE::BSFixedString isExitingCover{ "bIsExitingCover" };
-			RE::BSFixedString isSliding{ "bIsSliding" };
-			RE::BSFixedString isBleedingOut{ "bIsBleedingOut" };
-			RE::BSFixedString isStaggered{ "bIsStaggered" };
-			RE::BSFixedString isFurnitureExit{ "bIsFurnitureExit" };
-			RE::BSFixedString animObjActive{ "AnimObjActive" };
-			RE::BSFixedString hasAnimObjVisible{ "bHasAnimObjectVisible" };
-			RE::BSFixedString leftHandCasting{ "bLeftHandCasting" };
-			RE::BSFixedString rightHandCasting{ "bRightHandCasting" };
-		};
-
-		enum FirstPersonVarSlot : std::size_t
-		{
-			kFpInJumpState = 0,
-			kFpSyncJumpState,
-			kFpIsInAir,
-			kFpIsMantling,
-			kFpIsInCover,
-			kFpIsEnteringCover,
-			kFpIsExitingCover,
-			kFpIsSliding,
-			kFpIsBleedingOut,
-			kFpIsStaggered,
-			kFpIsFurnitureExit,
-			kFpAnimObjActive = 12,  // Preserve absent-variable polling phases.
-			kFpHasAnimObjVisible,
-			kFpLeftHandCasting,
-			kFpRightHandCasting,
-			kFpSlotCount
-		};
-
 		enum PostureVarSlot : std::size_t
 		{
 			kPostureIsSighted = 0,
@@ -110,15 +64,6 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 			WeaponPostureProbe         result{};
 		};
 		PostureResultCache g_postureCache{};
-
-		struct FirstPersonGraphShared
-		{
-			std::mutex                 lock;
-			const RE::PlayerCharacter* player = nullptr;
-			FirstPersonGraphSnapshot   snap{};
-			bool                       valid = false;
-		};
-		FirstPersonGraphShared g_fpGraphShared{};
 
 		struct HandScannerCache
 		{
@@ -147,18 +92,8 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 
 		constexpr std::uint32_t kAbsentSlowReprobePeriod = 64u;
 		constexpr std::uint64_t kTickMemoNs = 4'000'000ull;        // 4 ms: share across hooks in same frame
-		constexpr std::uint64_t kFpShareMaxAgeNs = 12'000'000ull;  // 12 ms: share 1P probe with BGSModelNode::Update
 		constexpr std::uint64_t kSpeedMultCacheNs = 50'000'000ull; // 50 ms: ~3 frames at 60 FPS
 
-		Telemetry::GraphVarCache<kFpSlotCount> g_fpVarCache{};
-		std::atomic_bool                       g_fpPrevSliding{ false };
-
-		const FirstPersonStateVars& FirstPersonVarNames()
-		{
-			// Intentionally leaked so process teardown never frees BSFixedString into a destroyed pool.
-			static const auto* const instance = new FirstPersonStateVars();
-			return *instance;
-		}
 	}
 
 	static_assert(offsetof(RE::Actor, currentProcess) == 0x228);
@@ -320,15 +255,6 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 		}
 	}
 
-	void ResetFirstPersonGraphCache() noexcept
-	{
-		g_fpVarCache.Reset();
-		g_fpPrevSliding.store(false, std::memory_order_relaxed);
-		std::scoped_lock l{ g_fpGraphShared.lock };
-		g_fpGraphShared.valid = false;
-		g_fpGraphShared.player = nullptr;
-	}
-
 	void ResetFirstPersonProbeCache() noexcept
 	{
 		g_postureVarCache.Reset();
@@ -343,188 +269,6 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 			std::scoped_lock l{ g_ladderClimb.lock };
 			g_ladderClimb.climb.Reset();
 		}
-		ResetFirstPersonGraphCache();
-	}
-
-	bool TryReadFreshFirstPersonGraph(
-		const RE::PlayerCharacter* player,
-		std::uint64_t              nowNs,
-		FirstPersonGraphSnapshot&  out) noexcept
-	{
-		if (!player) {
-			return false;
-		}
-		std::scoped_lock l{ g_fpGraphShared.lock };
-		if (!g_fpGraphShared.valid || g_fpGraphShared.player != player ||
-		    nowNs < g_fpGraphShared.snap.nowNs ||
-		    (nowNs - g_fpGraphShared.snap.nowNs) > kFpShareMaxAgeNs) {
-			return false;
-		}
-		out = g_fpGraphShared.snap;
-		return true;
-	}
-
-	bool ProbeFirstPersonSpecialStateBlocked(
-		const RE::PlayerCharacter* player,
-		const Input::Snapshot&     input,
-		std::uint64_t              nowNs) noexcept
-	{
-		if (!player) {
-			return true;
-		}
-		const auto cast = Audio::Footsteps::SamplePowerCast(nowNs);
-		const bool castBlocks = cast != PowerCast::State::kIdle;
-
-		bool inJumpState = false;
-		bool hasSyncJumpState = false;
-		std::int32_t syncJumpState = 0;
-		bool hasIsTouchingGround = false;
-		bool isTouchingGround = true;
-		bool isInAir = false;
-		bool isLanding = false;
-		bool hasGravityScale = false;
-		float nativeGravityScale = 1.0f;
-		bool isMantling = false;
-		bool isZeroG = false;
-		bool isSwimming = false;
-		bool isClimbingLadder = false;
-		bool isInCover = false;
-		bool gvIsSliding = false;
-		bool isBleedingOut = false;
-		bool isStaggered = false;
-		bool isFurnitureExit = false;
-		bool animObjActive = false;
-		bool gvIsCasting = false;
-
-		if (const auto* holder = static_cast<const RE::IAnimationGraphManagerHolder*>(player)) {
-			const auto& vars = FirstPersonVarNames();
-			const std::uint32_t gvFrame = g_fpVarCache.NextFrame();
-			const bool seated = State::IsSittingOrSleeping(*player);
-			const bool weaponChanged = g_fpVarCache.WeaponChanged(State::WeaponState(*player));
-			isClimbingLadder = ProbeLadderClimb(*player);
-			const bool actionTrigger = input.IsHeld(Input::Action::kActivate) || seated || isClimbingLadder || weaponChanged;
-			const bool wasAirborne = g_fpVarCache.PrevAirborneOrLanding();
-			const bool airTrigger = input.IsHeld(Input::Action::kJump) || wasAirborne;
-
-			bool bv = false;
-			std::int32_t iv = 0;
-
-			if (g_fpVarCache.ReadBool(kFpInJumpState, *holder, vars.inJumpState, bv, gvFrame, airTrigger)) {
-				inJumpState = bv;
-			}
-			if (g_fpVarCache.ReadInt(kFpSyncJumpState, *holder, vars.syncJumpState, iv, gvFrame, airTrigger)) {
-				hasSyncJumpState = true;
-				syncJumpState = iv;
-			}
-			if (holder->GetGraphVariableImplBool(vars.isTouchingGround, bv)) {
-				hasIsTouchingGround = true;
-				isTouchingGround = bv;
-			}
-			if (g_fpVarCache.ReadBool(kFpIsInAir, *holder, vars.isInAir, bv, gvFrame, airTrigger)) {
-				isInAir = bv;
-			}
-			const bool airborneOrTouchdownCheck =
-				inJumpState || isInAir || (hasSyncJumpState && syncJumpState != 0) ||
-				(hasIsTouchingGround && !isTouchingGround) || wasAirborne;
-			if (airborneOrTouchdownCheck && holder->GetGraphVariableImplBool(vars.isLanding, bv)) {
-				isLanding = bv;
-			}
-			g_fpVarCache.SetPrevAirborneOrLanding(
-				inJumpState || isInAir || isLanding ||
-				(hasSyncJumpState && syncJumpState != 0) ||
-				(hasIsTouchingGround && !isTouchingGround));
-
-			const auto environment = g_fpVarCache.ReadEnvironment(*holder, vars, gvFrame);
-			const bool stateChanged = environment.stateChanged;
-			const bool forceAll = stateChanged || actionTrigger;
-			isBleedingOut = environment.isBleedingOut;
-			isZeroG = environment.isZeroG;
-			isSwimming = environment.isSwimming;
-			hasGravityScale = environment.hasGravityScale;
-			nativeGravityScale = environment.nativeGravityScale;
-
-			if (g_fpVarCache.ReadBool(kFpIsMantling, *holder, vars.isMantling, bv, gvFrame, airTrigger || forceAll, kAbsentSlowReprobePeriod)) {
-				isMantling = bv;
-			}
-			if (g_fpVarCache.ReadFlag(kFpIsInCover, *holder, vars.isInCover, gvFrame, forceAll, kAbsentSlowReprobePeriod) ||
-			    g_fpVarCache.ReadFlag(kFpIsEnteringCover, *holder, vars.isEnteringCover, gvFrame, forceAll, kAbsentSlowReprobePeriod) ||
-			    g_fpVarCache.ReadFlag(kFpIsExitingCover, *holder, vars.isExitingCover, gvFrame, forceAll, kAbsentSlowReprobePeriod)) {
-				isInCover = true;
-			}
-			const bool slidePollNeeded =
-				State::IsSprinting(*player) ||
-				Runtime().sneaking.load(std::memory_order_relaxed) ||
-				input.IsHeld(Input::Action::kSneak) ||
-				stateChanged ||
-				g_fpPrevSliding.load(std::memory_order_relaxed);
-			if (slidePollNeeded &&
-			    g_fpVarCache.ReadFlag(kFpIsSliding, *holder, vars.isSliding, gvFrame, true, kAbsentSlowReprobePeriod)) {
-				gvIsSliding = true;
-			}
-			if (!isBleedingOut &&
-			    g_fpVarCache.ReadFlag(kFpIsBleedingOut, *holder, vars.isBleedingOut, gvFrame, stateChanged, kAbsentSlowReprobePeriod)) {
-				isBleedingOut = true;
-			}
-			if (g_fpVarCache.ReadFlag(kFpIsStaggered, *holder, vars.isStaggered, gvFrame, stateChanged, kAbsentSlowReprobePeriod)) {
-				isStaggered = true;
-			}
-			if (g_fpVarCache.ReadFlag(kFpIsFurnitureExit, *holder, vars.isFurnitureExit, gvFrame, forceAll, kAbsentSlowReprobePeriod)) {
-				isFurnitureExit = true;
-			}
-			if (g_fpVarCache.ReadFlag(kFpAnimObjActive, *holder, vars.animObjActive, gvFrame, forceAll, kAbsentSlowReprobePeriod) ||
-			    g_fpVarCache.ReadFlag(kFpHasAnimObjVisible, *holder, vars.hasAnimObjVisible, gvFrame, forceAll, kAbsentSlowReprobePeriod)) {
-				animObjActive = true;
-			}
-			if (cast == PowerCast::State::kIdle &&
-			    (g_fpVarCache.ReadFlag(kFpLeftHandCasting, *holder, vars.leftHandCasting, gvFrame, stateChanged, kAbsentSlowReprobePeriod) ||
-			     g_fpVarCache.ReadFlag(kFpRightHandCasting, *holder, vars.rightHandCasting, gvFrame, stateChanged, kAbsentSlowReprobePeriod))) {
-				gvIsCasting = true;
-			}
-		}
-
-		{
-			std::scoped_lock l{ g_fpGraphShared.lock };
-			g_fpGraphShared.player = player;
-			g_fpGraphShared.snap = {
-				.nowNs = nowNs,
-				.inJumpState = inJumpState,
-				.hasSyncJumpState = hasSyncJumpState,
-				.syncJumpState = syncJumpState,
-				.hasIsTouchingGround = hasIsTouchingGround,
-				.isTouchingGround = isTouchingGround,
-				.isInAir = isInAir,
-				.isLanding = isLanding,
-				.hasGravityScale = hasGravityScale,
-				.nativeGravityScale = nativeGravityScale,
-				.isMantling = isMantling,
-				.isZeroG = isZeroG,
-				.isSwimming = isSwimming,
-				.isClimbingLadder = isClimbingLadder,
-				.isInCover = isInCover,
-				.gvIsSliding = gvIsSliding,
-				.isBleedingOut = isBleedingOut,
-				.isStaggered = isStaggered,
-				.isFurnitureExit = isFurnitureExit,
-				.animObjActive = animObjActive,
-				.gvIsCasting = gvIsCasting,
-			};
-			g_fpGraphShared.valid = true;
-		}
-
-		const auto guarded = Audio::Footsteps::UpdateSlideAndCover(nowNs, gvIsSliding, isInCover,
-			hasSyncJumpState && syncJumpState == 1);
-		g_fpPrevSliding.store(guarded.sliding, std::memory_order_relaxed);
-		if (hasSyncJumpState && syncJumpState == 0 && !isInAir && Audio::Footsteps::IsExternalGlideActive()) {
-			Audio::Footsteps::ClearExternalGlide();
-		}
-
-		return inJumpState ||
-		       (hasSyncJumpState && syncJumpState != 0) ||
-		       (hasIsTouchingGround && !isTouchingGround) ||
-		       isInAir || isLanding || isMantling || isZeroG || isSwimming ||
-		       isClimbingLadder || guarded.inCover || guarded.sliding ||
-		       isBleedingOut || isStaggered || isFurnitureExit || State::IsInPairedAnimation(*player) ||
-		       animObjActive || castBlocks || gvIsCasting;
 	}
 
 	bool WantsToFight(const Input::Snapshot& input, bool nativeAiming, bool recentCombatInput) noexcept

@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <mutex>
 
 namespace OSF::Locomotion::Telemetry
 {
@@ -20,6 +21,80 @@ namespace OSF::Locomotion::Telemetry
 		kInt = 2,
 		kFloat = 3,
 		kAbsent = 4
+	};
+
+	// A single sample of the movement graph, shared by adaptive input and pose composition.
+	struct MovementGraph
+	{
+		bool inJumpState = false;
+		bool hasSyncJumpState = false;
+		std::int32_t syncJumpState = 0;
+		bool hasIsTouchingGround = false;
+		bool isTouchingGround = true;
+		bool isInAir = false;
+		bool isLandingGraph = false;
+		bool hasGravityScale = false;
+		float nativeGravityScale = 1.0f;
+		bool isMantling = false;
+		bool isZeroG = false;
+		bool isSwimming = false;
+		bool isClimbingLadder = false;
+		bool isInCover = false;
+		bool isSliding = false;
+		bool isBleedingOut = false;
+		bool isStaggered = false;
+		bool isFurnitureExit = false;
+		bool animObjActive = false;
+		bool gvIsCasting = false;
+
+		[[nodiscard]] bool Airborne() const noexcept
+		{
+			return inJumpState || isInAir || (hasSyncJumpState && syncJumpState != 0) ||
+				(hasIsTouchingGround && !isTouchingGround);
+		}
+
+		[[nodiscard]] bool BlocksFirstPerson() const noexcept
+		{
+			return Airborne() || isLandingGraph || isMantling || isZeroG || isSwimming ||
+				isClimbingLadder || isInCover || isSliding || isBleedingOut || isStaggered ||
+				isFurnitureExit || animObjActive || gvIsCasting;
+		}
+	};
+
+	// Only the player identity is compared. Reset excludes samples that began on the retired model.
+	class InputGraphSample
+	{
+	public:
+		void Publish(std::uintptr_t player, std::uint64_t now, const MovementGraph& graph)
+		{
+			std::scoped_lock guard{ m_lock };
+			if (now <= m_time) return;
+			m_time = now;
+			m_player = player;
+			m_graph = graph;
+		}
+
+		[[nodiscard]] bool Read(std::uintptr_t player, std::uint64_t now, MovementGraph& out) const
+		{
+			constexpr std::uint64_t kMaxAgeNs = 12'000'000ull;
+			std::scoped_lock guard{ m_lock };
+			if (!player || player != m_player || now < m_time || now - m_time > kMaxAgeNs) return false;
+			out = m_graph;
+			return true;
+		}
+
+		void Reset(std::uint64_t now)
+		{
+			std::scoped_lock guard{ m_lock };
+			m_player = 0;
+			m_time = now;
+		}
+
+	private:
+		mutable std::mutex m_lock;
+		std::uintptr_t m_player = 0;
+		std::uint64_t m_time = 0;
+		MovementGraph m_graph{};
 	};
 
 	struct GraphEnvironment

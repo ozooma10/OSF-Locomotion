@@ -644,6 +644,27 @@ namespace
 		EXPECT(!bus.HasPoseLayers());
 	}
 
+	void TestMovementGraph()
+	{
+		Telemetry::InputGraphSample cache;
+		Telemetry::MovementGraph sample{}, read{};
+		EXPECT(!sample.BlocksFirstPerson());
+		sample.hasIsTouchingGround = true;
+		sample.isTouchingGround = false;
+		EXPECT(sample.Airborne() && sample.BlocksFirstPerson());
+		sample.isTouchingGround = true;
+		sample.isSliding = true;
+		cache.Publish(1, MsToNs(10), sample);
+		EXPECT(!cache.Read(2, MsToNs(11), read) && !cache.Read(1, MsToNs(9), read));
+		EXPECT(cache.Read(1, MsToNs(22), read) && read.BlocksFirstPerson() && !read.Airborne());
+		EXPECT(!cache.Read(1, MsToNs(22) + 1, read));
+		cache.Reset(MsToNs(30));
+		cache.Publish(1, MsToNs(29), sample);
+		EXPECT(!cache.Read(1, MsToNs(31), read));
+		cache.Publish(1, MsToNs(32), {});
+		EXPECT(cache.Read(1, MsToNs(32), read) && !read.BlocksFirstPerson());
+	}
+
 	void TestGraphEventListeners()
 	{
 		API::CharacterBusCore bus;
@@ -1428,6 +1449,7 @@ int main()
 	TestParkourMovementDrivesAndExitVelocity();
 	TestPoseHandoffBlendHints();
 	TestBlackboardAndThreeStagePoseLayers();
+	TestMovementGraph();
 	TestGraphEventListeners();
 	TestDispatchRemoval<true>();
 	TestDispatchRemoval<false>();
