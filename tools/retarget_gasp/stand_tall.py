@@ -78,8 +78,8 @@ class StandTall:
         return with_rotations(clip, rot, [*wanted, *hands, *(helper for helper, _, _ in skeleton.twists)])
 
     def _standing(self, clip: RetargetedClip, pos) -> np.ndarray:
-        """Crouched poses stay Epic's. Clips that rise or crouch down ease between the two."""
-        if "_Crouch" not in clip.name:
+        """Crouched and sliding poses stay Epic's. Clips that rise or go down ease between the two."""
+        if "_Crouch" not in clip.name and "_Slide_" not in clip.name:
             return np.ones(len(pos))
         height = pos[:, self.skeleton.com, 2] / self.height
         return smooth(ramp(*UPRIGHT, height), POSTURE_EASE_SEC * clip.fps, keep_ends=True)

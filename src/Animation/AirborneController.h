@@ -1,6 +1,6 @@
 #pragma once
 
-// Choose jump, ledge, fall and landing clips using gravity and ground contact.
+// Choose jump, ledge, fall, landing and slide clips using gravity and ground contact.
 //
 // Designed to pair with Starfield's native 1.16.244.0 animation graph variables:
 //   - iSyncJumpState   (0=JumpLand, 1=JumpStart, 2=JumpFall, 3=JumpBoost)
@@ -9,7 +9,7 @@
 //   - bIsMantling, iSyncGravity, iState, bIsInCover
 //
 // Starfield controls boost, mantling, zero-G, swimming, ladders, cover and slides.
-// Boost is ours in first person, where Starfield does not animate the body.
+// Boosts and slides are ours in first person, where Starfield does not animate the body.
 
 #include "Matching/MotionDatabase.h"
 #include "Math/LocomotionMath.h"
@@ -30,6 +30,7 @@ namespace OSF::Locomotion::Animation
 		kFallLoop,
 		kPreLand,
 		kLanding,
+		kSlide,  // On the ground, but no foot takes a step.
 	};
 
 	enum class AirborneYieldReason : std::uint8_t
@@ -96,7 +97,7 @@ namespace OSF::Locomotion::Animation
 	struct AirborneInput
 	{
 		bool         jumpAnimations = true;
-		bool         ownsFlight = false;  // The first-person body. Starfield leaves it unanimated, so a jump or boost handed back has no pose.
+		bool         firstPersonPose = false;  // Starfield leaves this body unanimated, so a jump, boost or slide handed back has no pose.
 		double       nowSec = 0.0;
 		float        dt = 1.0f / 60.0f;
 		float        capsuleZ = 0.0f;
@@ -152,8 +153,8 @@ namespace OSF::Locomotion::Animation
 		AirborneYieldReason yieldReason = AirborneYieldReason::kNone;
 		bool                shouldYieldToVanilla = false;
 		bool                boosted = false;            // From the first boost pulse to touchdown, whoever owns the pose
-		bool                ownsPose = false;           // true while driving JumpStart/StepOff/FallLoop/PreLand/Landing
-		bool                isAirbornePose = false;     // true in JumpStart/StepOff/FallLoop/PreLand (FootLockIK & SmoothMover OFF)
+		bool                ownsPose = false;           // true while driving JumpStart/StepOff/FallLoop/PreLand/Landing/Slide
+		bool                isAirbornePose = false;     // true in JumpStart/StepOff/FallLoop/PreLand/Slide (FootLockIK & SmoothMover OFF)
 		bool                isLandingPose = false;      // true in Landing recovery (FootLockIK & SmoothMover ON)
 		bool                switchedClip = false;
 		bool                justFinishedLanding = false;
@@ -214,6 +215,8 @@ namespace OSF::Locomotion::Animation
 			float lowStepOffMaxImpactSpeedMps = 3.4f;
 			float lowStepOffStandHoldSec = 0.22f;
 			float lowStepOffStandMoveExitSec = 0.10f;
+			// Starfield's camera is down in 0.31 s, Epic's body in 0.40.
+			float slidePlayRate = 1.25f;
 		};
 
 		[[nodiscard]] static const char* YieldReasonName(AirborneYieldReason reason) noexcept
@@ -245,6 +248,7 @@ namespace OSF::Locomotion::Animation
 			case AirbornePhase::kFallLoop:  return "FALL_LOOP";
 			case AirbornePhase::kPreLand:   return "PRE_LAND";
 			case AirbornePhase::kLanding:   return "LANDING";
+			case AirbornePhase::kSlide:     return "SLIDE";
 			default:                        return "UNKNOWN";
 			}
 		}
@@ -332,6 +336,9 @@ namespace OSF::Locomotion::Animation
 				case Matching::JumpClipKind::kLandHeavy:
 					m_landHeavyClips[g][f] = idx;
 					++m_jumpClipCount;
+					break;
+				case Matching::JumpClipKind::kSlide:
+					m_slideClips[f] = idx;
 					break;
 				default:
 					break;
@@ -574,16 +581,17 @@ namespace OSF::Locomotion::Animation
 			// A modded jetpack has no graph state, but climbing again shows the same thing.
 			const bool fallArrested = (nativeBoost && m_smoothedVz > -0.5f) || m_smoothedVz > 0.5f;
 
+			const bool ownsSlide = in.firstPersonPose && (m_slideClips[0] >= 0 || m_slideClips[1] >= 0);
 			AirborneYieldReason yieldReason = AirborneYieldReason::kNone;
 			if (zeroG)                               yieldReason = AirborneYieldReason::kZeroG;
 			else if (in.isSwimming)                   yieldReason = AirborneYieldReason::kSwimming;
 			else if (in.isClimbingLadder)             yieldReason = AirborneYieldReason::kLadder;
 			else if (in.isMantling)                   yieldReason = AirborneYieldReason::kMantling;
 			else if (in.isInCover)                    yieldReason = AirborneYieldReason::kCover;
-			else if (in.isSliding)                    yieldReason = AirborneYieldReason::kSlide;
+			else if (in.isSliding && !ownsSlide)      yieldReason = AirborneYieldReason::kSlide;
 			else if (in.isGravDashing)                yieldReason = AirborneYieldReason::kGravDash;
 			else if (in.isExternalGlide)              yieldReason = AirborneYieldReason::kExternalGlide;
-			else if (in.ownsFlight)                   yieldReason = AirborneYieldReason::kNone;
+			else if (in.firstPersonPose)              yieldReason = AirborneYieldReason::kNone;
 			else if (moddedBoost)                       yieldReason = AirborneYieldReason::kModdedJetpack;
 			else if (boosted)                           yieldReason = AirborneYieldReason::kBoostPack;
 
@@ -594,8 +602,8 @@ namespace OSF::Locomotion::Animation
 			out.boosted = boosted && (boostYield || yieldReason == AirborneYieldReason::kNone);
 			if (in.externalYieldAirborne || (yieldReason != AirborneYieldReason::kNone && !boostYield)) {
 				handoff = {};
-			} else if (handoff.Update(in.jumpAnimations || in.ownsFlight, anyAirborneSignal || boosted,
-				nativeTouchdown, in.isLandingGraph, out.justTouchedDown) && !boosted && !in.ownsFlight) {
+			} else if (handoff.Update(in.jumpAnimations || in.firstPersonPose, anyAirborneSignal || boosted,
+				nativeTouchdown, in.isLandingGraph, out.justTouchedDown) && !boosted && !in.firstPersonPose) {
 				yieldReason = AirborneYieldReason::kNativeJump;
 			}
 
@@ -815,8 +823,31 @@ namespace OSF::Locomotion::Animation
 				}
 			};
 
+			if (in.isSliding) {
+				if (m_phase != AirbornePhase::kSlide) {
+					OnYielded();  // A slide ends whatever came before it.
+					m_phase = AirbornePhase::kSlide;
+					m_activeClip = SelectBestFootClip(db, m_slideClips, in, 0u);
+					const auto& clip = db.clips[static_cast<std::size_t>(m_activeClip)];
+					out.switchedClip = true;
+					// The camera is down already if the view changed during the slide.
+					out.entryTimeSec = in.enteringFromYield ? SlideBottomSec(clip) : ComputeEntryTimeSec(db, m_activeClip, 0u);
+					out.blendDurationSec = 0.11f;
+				}
+				out.clipIndex = m_activeClip;
+				out.playRate = cfg.slidePlayRate;
+				out.phase = m_phase;
+				out.ownsPose = out.isAirbornePose = true;
+				return out;
+			}
+
 			// 4. Advance Airborne State Machine.
 			switch (m_phase) {
+			case AirbornePhase::kSlide:
+				m_phase = AirbornePhase::kGrounded;
+				m_activeClip = -1;
+				out.justFinishedLanding = true;
+				[[fallthrough]];  // Into a jump or off a ledge.
 			case AirbornePhase::kGrounded:
 				if (nativeJumpStart) {
 					m_wasYieldedAirborne = false;
@@ -1143,6 +1174,7 @@ namespace OSF::Locomotion::Animation
 			for (auto& row : m_stepOffClips) row = { -1, -1 };
 			for (auto& row : m_landLightClips) row = { -1, -1 };
 			for (auto& row : m_landHeavyClips) row = { -1, -1 };
+			m_slideClips = { -1, -1 };
 			m_fallLoopClip = -1;
 			m_jumpClipCount = 0;
 			m_configured = false;
@@ -1205,6 +1237,11 @@ namespace OSF::Locomotion::Animation
 			const auto& c = db.clips[static_cast<std::size_t>(clipIndex)];
 			const std::uint32_t frame = ComputeEntryFrame(db, clipIndex, leadFramesBeforeWindow);
 			return static_cast<float>(frame) / std::max(c.fps, 1.0f);
+		}
+
+		[[nodiscard]] static float SlideBottomSec(const Matching::ClipEntry& clip) noexcept
+		{
+			return static_cast<float>(clip.entryEndFrame) / std::max(clip.fps, 1.0f);
 		}
 
 		// Clip time when a foot has first stepped down after holdSec of a forward landing.
@@ -1322,6 +1359,7 @@ namespace OSF::Locomotion::Animation
 		std::array<std::array<std::int32_t, 2>, 4> m_stepOffClips{ { { -1, -1 }, { -1, -1 }, { -1, -1 }, { -1, -1 } } };
 		std::array<std::array<std::int32_t, 2>, 4> m_landLightClips{ { { -1, -1 }, { -1, -1 }, { -1, -1 }, { -1, -1 } } };
 		std::array<std::array<std::int32_t, 2>, 4> m_landHeavyClips{ { { -1, -1 }, { -1, -1 }, { -1, -1 }, { -1, -1 } } };
+		std::array<std::int32_t, 2>                m_slideClips{ -1, -1 };
 		std::int32_t                               m_fallLoopClip = -1;
 		std::uint32_t                              m_jumpClipCount = 0;
 		bool                                       m_configured = false;

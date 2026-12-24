@@ -1,6 +1,6 @@
 """Build female animation add-on packs (.ozzpack) for OSF Locomotion.
 
-Builds OSF_Locomotion_Female.ozzpack from Epic's GASP 5.8 vault. It covers all 566 holstered and combat slots.
+Builds OSF_Locomotion_Female.ozzpack from Epic's GASP 5.8 vault. It covers all 568 holstered and combat slots.
 Every clip takes its gait from the installed game's own female animations (female_gait.py).
 
 Pass --carriage to steady Epic's own walk, run and idle instead (female_carriage.py). It uses no Starfield

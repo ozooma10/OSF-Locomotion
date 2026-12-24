@@ -370,8 +370,8 @@ namespace
 		Check(nBackwardSideLoops == 0, "combat.mmdb excludes backward-twisted LR/RR side loops (UE 5.8 Sparse parity)");
 		Check(nPivot >= 48 && nBoxCut == 48 && nStop >= 54 && nStart >= 54 && nMicroStep == 8,
 			"combat.mmdb has full 8-way Stand/Walk/Crouch 180-deg Pivots (48), 48 90-deg Box cuts, Stops, Starts, and 8 Avoidance 0.6m micro-steps");
-		Check(nJump == 29 && nStance == 2 && nGaitTrans == 8,
-			"combat.mmdb has 29 Jump clips, 2 Stance transitions, and 8 Walk<->Run<->Sprint transitions");
+		Check(nJump == 31 && nStance == 2 && nGaitTrans == 8,
+			"combat.mmdb has 29 Jump clips, 2 slides, 2 Stance transitions, and 8 Walk<->Run<->Sprint transitions");
 
 		// Verify AirborneController configures cleanly on combat.mmdb.
 		AirborneController air;

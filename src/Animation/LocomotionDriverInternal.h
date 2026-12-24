@@ -247,6 +247,7 @@ namespace OSF::Locomotion::Animation
 		Math::RollingDtSmoother<4> dtSmoother;
 
 		SlopeEstimator                          slopeEstimator;
+		float                                   slidePitchRad = 0.0f;
 		bool                                    hasPrevLiveFk = false;
 		RigMath::Vec3                           prevLiveLFoot{};
 		RigMath::Vec3                           prevLiveRFoot{};

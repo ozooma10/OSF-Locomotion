@@ -103,6 +103,22 @@ namespace OSF::Locomotion::Animation
 			return appliedPenCompM;
 		}
 
+		// Tilts the body around the ground under the player. Positive raises what is ahead.
+		void PitchBody(Math::PoseJoint& com, float pitchRad) noexcept
+		{
+			if (std::abs(pitchRad) < 1e-4f) return;
+			const float s = std::sin(pitchRad);
+			const float c = std::cos(pitchRad);
+			const float y = com.pos[1];
+			const float z = com.pos[2];
+			com.pos[1] = y * c - z * s;
+			com.pos[2] = y * s + z * c;
+			const float pitch[4]{ std::sin(0.5f * pitchRad), 0.0f, 0.0f, std::cos(0.5f * pitchRad) };
+			float turned[4]{};
+			Math::QuatMul(pitch, com.rot, turned);
+			std::ranges::copy(turned, com.rot);
+		}
+
 		void ApplyRootPoseAndTranslationWarp(
 			Impl&                          self,
 			const PosePassInput&           pass,
@@ -139,7 +155,11 @@ namespace OSF::Locomotion::Animation
 			}
 			outPostVisualHeading = self.offsetRoot.VisualWorldHeading(ctx.headingRad);
 
+			// A sliding body lies along the slope. Its legs reach too far ahead for the feet alone to follow it.
+			const float slidePitch = airStep.phase == AirbornePhase::kSlide ? self.slopeEstimator.SmoothedSlopeRad() : 0.0f;
+			self.slidePitchRad += (slidePitch - self.slidePitchRad) * Math::ExpAlpha(pass.deltaTime, 0.055f);
 			if (self.comOzzIndex < self.displayedPose.size()) {
+				PitchBody(self.displayedPose[self.comOzzIndex], self.slidePitchRad);
 				self.offsetRoot.ApplyToPose(self.displayedPose, static_cast<int>(self.comOzzIndex));
 			}
 
@@ -340,7 +360,7 @@ namespace OSF::Locomotion::Animation
 			{
 				OSF_PERF_SCOPE(Telemetry::PerfStage::kDriverAerialBodyDyn);
 				AerialDynamicsInput airDynIn{};
-				airDynIn.mode = airStep.isAirbornePose ? AerialDynamicsMode::kFreefall : AerialDynamicsMode::kOff;
+				airDynIn.mode = airStep.isAirbornePose && airStep.phase != AirbornePhase::kSlide ? AerialDynamicsMode::kFreefall : AerialDynamicsMode::kOff;
 				airDynIn.dt = pass.deltaTime;
 				airDynIn.headingRad = pass.combatMode ? ctx.headingRad : postVisualHeading;
 				airDynIn.offsetRootYawCw = pass.combatMode ? 0.0f : offsetRootCw;

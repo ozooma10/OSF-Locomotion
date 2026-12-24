@@ -1121,7 +1121,7 @@ namespace
 			Flight(const MotionDatabase& database, float z) : db(database)
 			{
 				ctrl.Configure(db);
-				in.ownsFlight = true;
+				in.firstPersonPose = true;
 				in.dt = dt;
 				in.capsuleZ = z;
 				in.hasSyncJumpState = true;
@@ -1180,9 +1180,9 @@ namespace
 		// Changing the view in flight changes the owner at once, both ways.
 		Flight switched{ db, 3.0f };
 		(void)switched.Fly(3, 4.0f, 10);
-		switched.in.ownsFlight = false;
+		switched.in.firstPersonPose = false;
 		Check(switched.Fly(2, -1.0f).yieldReason == AirborneYieldReason::kBoostPack, "Third person hands a boosted flight to Starfield");
-		switched.in.ownsFlight = true;
+		switched.in.firstPersonPose = true;
 		switched.yielded = false;
 		Check(switched.Fly(3, 2.0f).phase == AirbornePhase::kFallLoop && !switched.yielded, "First person takes it back during a pulse");
 
@@ -1905,6 +1905,107 @@ namespace
 		Check(combatLanded, "Combat standing jump completes touchdown cleanly");
 	}
 
+	// Starfield does not animate the body in a first-person slide either.
+	void TestFirstPersonSlide()
+	{
+		MotionDatabase db;
+		std::string err;
+		if (!db.LoadFromFile("assets/gasp_combat/combat.mmdb", err)) {
+			Check(false, "combat.mmdb loads for the slide test");
+			return;
+		}
+		int slides = 0;
+		for (const auto& c : db.clips) {
+			if (c.jumpKind != JumpClipKind::kSlide) continue;
+			++slides;
+			Check(c.isJump && c.gait == ClipGait::kJump && c.hasBakedEntryWindow, "The ground search never sees a slide");
+		}
+		Check(slides == 2, "The combat bank has a slide for each foot");
+
+		constexpr float dt = 1.0f / 60.0f;
+		struct Slide
+		{
+			const MotionDatabase& db;
+			AirborneController    ctrl{};
+			JumpHandoff           handoff{};
+			AirborneInput         in{};
+			AirborneStepResult    step{};
+			std::int32_t          clip = -1;
+			float                 clipSec = 0.0f;
+			int                   switches = 0;
+
+			explicit Slide(const MotionDatabase& database) : db(database)
+			{
+				ctrl.Configure(db);
+				in.firstPersonPose = true;
+				in.dt = dt;
+				in.hasSyncJumpState = true;
+				in.hasGravityScale = true;
+				in.hasGroundDistance = true;
+				in.actualSpeedXY = 5.0f;
+				in.hasMoveIntent = true;
+			}
+
+			const AirborneStepResult& Run(bool sliding, int frames = 1)
+			{
+				for (int i = 0; i < frames; ++i) {
+					in.nowSec += dt;
+					in.isSliding = sliding;
+					step = ctrl.Update(db, in, clip, clipSec, {}, &handoff);
+					if (step.switchedClip) {
+						clip = step.clipIndex;
+						clipSec = step.entryTimeSec;
+						++switches;
+					} else {
+						clipSec += dt * step.playRate;
+					}
+				}
+				return step;
+			}
+
+			[[nodiscard]] float BottomSec() const
+			{
+				const auto& c = db.clips[static_cast<std::size_t>(clip)];
+				return static_cast<float>(c.entryEndFrame) / c.fps;
+			}
+		};
+
+		Slide run{ db };
+		Check(!run.Run(false, 10).ownsPose, "Running belongs to the ground search");
+		Check(run.Run(true).phase == AirbornePhase::kSlide && run.step.ownsPose && run.step.isAirbornePose && !run.step.shouldYieldToVanilla,
+			"First person plays its own slide");
+		Check(run.clipSec < run.BottomSec(), "A slide starts upright");
+		(void)run.Run(true, 18);
+		Check(run.clipSec >= run.BottomSec(), "The body is down 0.31 s later, with the camera");
+		Check(run.Run(true, 120).phase == AirbornePhase::kSlide && run.switches == 1, "It stays down for as long as Starfield slides");
+		Check(run.Run(false).phase == AirbornePhase::kGrounded && run.step.justFinishedLanding && !run.step.ownsPose, "Then the ground search takes over");
+		Check(!run.Run(false).justFinishedLanding, "Once");
+
+		// A jump out of the slide starts on the same frame.
+		Slide jump{ db };
+		(void)jump.Run(true, 30);
+		jump.in.syncJumpState = 1;
+		jump.in.inJumpState = true;
+		jump.in.capsuleZ = 0.08f;
+		Check(jump.Run(false).phase == AirbornePhase::kJumpStart, "A jump ends the slide");
+
+		// Turning to first person during a slide.
+		Slide entered{ db };
+		entered.in.enteringFromYield = true;
+		Check(entered.Run(true).phase == AirbornePhase::kSlide && entered.clipSec >= entered.BottomSec(), "The body is down already if the view changes in a slide");
+
+		// Third person keeps Starfield's slide, also when the view changes on the way.
+		entered.in.enteringFromYield = false;
+		entered.in.firstPersonPose = false;
+		Check(entered.Run(true).yieldReason == AirborneYieldReason::kSlide && !entered.step.ownsPose, "Third person leaves the slide to Starfield");
+
+		// An add-on pack without slides.
+		auto bare = db;
+		std::erase_if(bare.clips, [](const auto& c) { return c.jumpKind == JumpClipKind::kSlide; });
+		Slide without{ bare };
+		Check(without.Run(true).yieldReason == AirborneYieldReason::kSlide, "Without a clip there is nothing to play");
+	}
+
 	void TestDirectionalJumps(const MotionDatabase& database)
 	{
 		AirborneController ctrl;
@@ -2072,6 +2173,7 @@ int main()
 	TestPoseMatchedFootSelectionMomentumLandAndSmoothRelease(db);
 	TestMidAirNeutralizeContactFootAndAnkleFloor(db);
 	TestFirstPersonOwnsBoostedFlight(db);
+	TestFirstPersonSlide();
 	TestPostBoostAndGravDashTouchdownHandoff(db);
 	TestLowDropCurbStepOffAndSmoothTouchdown(db);
 	TestPostParkourFallLoopNoMidAirStepOffBounce(db);

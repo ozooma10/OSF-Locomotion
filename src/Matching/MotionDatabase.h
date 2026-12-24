@@ -133,6 +133,7 @@ namespace OSF::Locomotion::Matching
 		kFallLoop,
 		kLandLight,
 		kLandHeavy,
+		kSlide,
 	};
 
 	// A sideways step preserves facing. A reface starts forward and turns during the plant.
@@ -179,7 +180,7 @@ namespace OSF::Locomotion::Matching
 		bool          isStanceTransition = false;
 		bool          isIdleBreak = false;
 		bool          isCrouch = false;
-		bool          isJump = false;
+		bool          isJump = false;  // The airborne controller plays it. That includes slides.
 		bool          isArcLoop = false;
 		// Steering and foot transfers require live history and explicit entry frames.
 		// These belong to the destination slot even when a pack supplies the pose.
@@ -245,7 +246,7 @@ namespace OSF::Locomotion::Matching
 		{
 			ClipRole e;
 			e.isLoop = loop;
-			e.isJump = (name.find("_Jump_") != std::string::npos);
+			e.isJump = name.contains("_Jump_") || name.contains("_Slide_");
 			if (e.isJump) {
 				if (name.contains("_Jump_B_")) e.jumpDirection = JumpDirection::kBack;
 				// Standing left landings use LR, while moving landings and starts use LL.
@@ -317,7 +318,7 @@ namespace OSF::Locomotion::Matching
 					e.turnDir = 1;
 				}
 			}
-			e.gait = ClassifyName(name, e.isLoop);
+			e.gait = e.isJump ? ClipGait::kJump : ClassifyName(name, e.isLoop);
 			ParseTransitionGaits(name, e.transFromGait, e.transToGait);
 			ParseJumpMeta(name, e.jumpKind, e.jumpTargetGait, e.jumpFootSide);
 			return e;
@@ -326,7 +327,6 @@ namespace OSF::Locomotion::Matching
 	private:
 		[[nodiscard]] static ClipGait ClassifyName(const std::string& name, bool isLoop) noexcept
 		{
-			if (name.find("_Jump_") != std::string::npos) return ClipGait::kJump;
 			if (name.find("Transition_") != std::string::npos) return ClipGait::kTransition;
 			if (name.find("Stand_Turn") != std::string::npos || name.find("Idle_Turn") != std::string::npos) {
 				return ClipGait::kStandTurn;
@@ -355,10 +355,11 @@ namespace OSF::Locomotion::Matching
 			kind = JumpClipKind::kNone;
 			targetGait = 0;
 			footSide = 0;
-			if (name.find("_Jump_") == std::string::npos) {
+			if (name.contains("_Slide_")) {
+				kind = JumpClipKind::kSlide;
+			} else if (!name.contains("_Jump_")) {
 				return;
-			}
-			if (name.find("Loop_Fall") != std::string::npos) {
+			} else if (name.find("Loop_Fall") != std::string::npos) {
 				kind = JumpClipKind::kFallLoop;
 			} else if (name.find("_Start_") != std::string::npos) {
 				kind = JumpClipKind::kStart;

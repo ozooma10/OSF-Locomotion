@@ -1051,7 +1051,7 @@ int main() try
 	Require(pack.leans.IsReady() && pack.aimOffset.IsReady(), "unbound additives");
 	CheckWallReach(pack.holsteredClips);
 	CheckBank("assets/gasp_holstered/holstered.mmdb", pack.holsteredDb, pack.holsteredClips, 252);
-	CheckBank("assets/gasp_combat/combat.mmdb", pack.combatDb, pack.combatClips, 314);
+	CheckBank("assets/gasp_combat/combat.mmdb", pack.combatDb, pack.combatClips, 316);
 
 	CheckReleaseCatalog(pack.holsteredDb, PackHeader::HolsteredDb);
 	CheckReleaseCatalog(pack.combatDb, PackHeader::CombatDb);

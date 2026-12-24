@@ -695,6 +695,7 @@ def retarget_clip(
     is_jump_clip = ("_Jump_" in clip.name)
     is_jump_land_clip = is_jump_clip and ("_Land_" in clip.name)
     is_jump_start_clip = is_jump_clip and ("_Start_" in clip.name)
+    is_slide_clip = ("_Slide_" in clip.name)
     is_slope_clip = (not is_jump_clip) and (root_z_span > 0.35)
     strip_root_z = is_slope_clip or is_jump_clip
 
@@ -714,6 +715,13 @@ def retarget_clip(
         if effective_entry_window is not None and effective_entry_window[0] == 0 and effective_entry_window[1] > 1:
             launch_f_norm = min(clip.num_frames - 1, effective_entry_window[1] - 1)
             effective_entry_window = (launch_f_norm, min(clip.num_frames, launch_f_norm + 1))
+    elif is_slide_clip and clip.num_frames > 0:
+        # A slide starts with a run-up that the player has already done. Enter just before the hips drop, and end
+        # the window where they are all the way down.
+        pelvis_zs = [fr[ue_pelvis_idx][2] for fr in clip.local_pos_rh_m]
+        drop_f = next((i for i, z in enumerate(pelvis_zs) if z < 0.78), 0)
+        bottom_f = next((i for i in range(drop_f, clip.num_frames) if pelvis_zs[i] <= 0.22), clip.num_frames - 1)
+        effective_entry_window = (max(0, drop_f - 2), bottom_f + 1)
 
     # Per-frame airborne contact mask so airborne frames never get floor-clamped or fake contact pins.
     frame_in_air: List[bool] = [False] * clip.num_frames
@@ -735,6 +743,9 @@ def retarget_clip(
             z0 = root_zs[0]
             for f in range(clip.num_frames):
                 frame_in_air[f] = (f >= launch_f) or (abs(root_zs[f] - z0) > 0.03)
+    elif is_slide_clip:
+        # The tucked foot lies on its side, so it is no step.
+        frame_in_air = [fr[ue_pelvis_idx][2] < 0.45 for fr in clip.local_pos_rh_m]
 
     # First pass: retarget poses, apply offline 2-bone leg IK, pure axial twist, and gaze leveling.
     raw_sf_wpos: List[List[Vec3]] = []
@@ -773,6 +784,11 @@ def retarget_clip(
             pelvis_rel = (pelvis_rel[0], pelvis_rel[1], pelvis_rel[2] + dz_corr)
             lfoot_rel = (lfoot_rel[0], lfoot_rel[1], lfoot_rel[2] + dz_corr)
             rfoot_rel = (rfoot_rel[0], rfoot_rel[1], rfoot_rel[2] + dz_corr)
+
+        if is_slide_clip:
+            # Starfield's wider hips and longer thighs would put the tucked knee 6 cm lower than Epic's, into the floor.
+            lift = (1.0 - _smoothstep(0.45, 0.85, pelvis_rel[2])) * 0.060
+            pelvis_rel, lfoot_rel, rfoot_rel = ((p[0], p[1], p[2] + lift) for p in (pelvis_rel, lfoot_rel, rfoot_rel))
 
         # Compute target world rotations in hierarchy order.
         dst_wrot: List[Quat] = [b.bind_rot for b in sf_rig.bones]
@@ -975,7 +991,7 @@ def retarget_clip(
         raw_sf_wpos.append(fwpos)
 
     # 4. Clip-wide subtle ground-plane micro-alignment (flat grounded clips and Jump_Land recovery frames).
-    if not is_slope_clip and (not is_jump_clip or is_jump_land_clip):
+    if not is_slope_clip and not is_slide_clip and (not is_jump_clip or is_jump_land_clip):
         contact_zs: List[float] = []
         grounded_frames = [f for f in range(clip.num_frames) if not frame_in_air[f]]
         for f in grounded_frames:

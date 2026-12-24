@@ -8,7 +8,7 @@
     1.0
   ],
   "frameStrideBytes": 164,
-  "totalFrames": 35146,
+  "totalFrames": 35512,
   "clips": [
     {
       "name": "M_Neutral_Stand_Idle_Loop",
@@ -4581,6 +4581,38 @@
       "peakRootSpeedMps": 3.835,
       "minFootZ": 0.1096,
       "maxFootZ": 0.3897
+    },
+    {
+      "name": "M_Neutral_Slide_FootOut_Into_Lfoot",
+      "glb": "clips/M_Neutral_Slide_FootOut_Into_Lfoot.glb",
+      "fps": 30.0,
+      "frames": 183,
+      "durationSec": 6.067,
+      "startFrame": 35146,
+      "isLoop": false,
+      "peakRootSpeedMps": 5.429,
+      "minFootZ": 0.1179,
+      "maxFootZ": 0.7344,
+      "entryWindow": [
+        20,
+        30
+      ]
+    },
+    {
+      "name": "M_Neutral_Slide_FootOut_Into_Rfoot",
+      "glb": "clips/M_Neutral_Slide_FootOut_Into_Rfoot.glb",
+      "fps": 30.0,
+      "frames": 183,
+      "durationSec": 6.067,
+      "startFrame": 35329,
+      "isLoop": false,
+      "peakRootSpeedMps": 5.226,
+      "minFootZ": 0.1182,
+      "maxFootZ": 0.7344,
+      "entryWindow": [
+        22,
+        31
+      ]
     }
   ]
 }

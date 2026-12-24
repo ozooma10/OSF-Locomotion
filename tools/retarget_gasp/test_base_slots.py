@@ -20,14 +20,15 @@ class BaseSlotTests(TestCase):
 
     def test_slot_identity(self):
         slots = {c.slot: Path(c.source).stem for c in HOLSTERED + COMBAT}
-        self.assertEqual(len(slots), 566)
+        self.assertEqual(len(slots), 568)
         self.assertEqual(HOLSTERED[198].slot, "jump.start.back.left_foot")
         self.assertEqual(slots["jump.start.back.left_foot"], "M_Relaxed_Jump_B_Start_Lfoot")
         self.assertEqual(slots["jump.land.left.stand.light.right_foot"], "M_Relaxed_Jump_LR_Land_Stand_Light_Rfoot")
         self.assertEqual(slots["sprint.angle.right.20"], "M_Neutral_Sprint_Loop_F_R_20")
         self.assertEqual(slots["sprint.crossover.forward_left.forward_right.left_foot"],
                          "M_Neutral_Sprint_Diamond_FL_FR_Lfoot")
-        self.assertEqual(HOLSTERED[-18:], tuple(replace(c, slot=c.slot.removeprefix("combat.")) for c in COMBAT[-18:]))
+        self.assertEqual(HOLSTERED[-18:], tuple(replace(c, slot=c.slot.removeprefix("combat.")) for c in COMBAT[-20:-2]))
+        self.assertEqual([c.slot for c in COMBAT[-2:]], ["combat.slide.left_foot", "combat.slide.right_foot"])
         self.assertEqual(slots["walk.forward"], "M_Relaxed_Walk_Loop_F")
         self.assertEqual(slots["run.forward"], "M_Relaxed_Run_Loop_F")
         self.assertEqual(slots["run.turn.left.90.right_foot"], "M_Relaxed_Run_Turn_L_090_Rfoot")

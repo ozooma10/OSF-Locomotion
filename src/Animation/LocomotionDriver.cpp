@@ -179,7 +179,8 @@ namespace OSF::Locomotion::Animation
 			status.desiredSpeedMps = query.desiredSpeedXY;
 			status.effectiveGravityG = airStep.effectiveGravityG;
 			status.groundDistanceM = airIn.hasGroundDistance ? airIn.groundDistanceM : -1.0f;
-			status.airbornePhase = static_cast<std::uint8_t>(airStep.phase);
+			// Other plugins see a slide in the blackboard flags. The player is on the ground.
+			status.airbornePhase = airStep.phase == AirbornePhase::kSlide ? 0u : static_cast<std::uint8_t>(airStep.phase);
 			status.inReversalPivot = inReversalPivot;
 			status.boostPackActive = airStep.boosted;
 			status.justTouchedDown = airStep.justTouchedDown;
@@ -559,6 +560,7 @@ namespace OSF::Locomotion::Animation
 		m_impl->standTurnStalled = false;
 		m_impl->combatTurnGate.Reset();
 		m_impl->slopeEstimator.Reset();
+		m_impl->slidePitchRad = 0.0f;
 		m_impl->hasPrevLiveFk = false;
 		m_impl->poseHistory.valid = false;
 		m_impl->wasActiveLastFrame = false;
@@ -950,7 +952,7 @@ namespace OSF::Locomotion::Animation
 			airIn.sprintHeld = combatMode ? query.sprintHeld : effectiveSprint;
 			airIn.isSneaking = ctx.isSneaking;
 			airIn.jumpAnimations = feelCfg.enableMotionMatching && feelCfg.jumpAnimations;
-			airIn.ownsFlight = firstPersonPose;
+			airIn.firstPersonPose = firstPersonPose;
 			airIn.jumpPressed = ctx.input.IsHeld(Input::Action::kJump);
 			airIn.inReversal = combatMode ? query.strafeReversal : (inReversalPivot || query.inReversal);
 			airIn.enteringFromYield = (m_impl->mode != DriveMode::kActive);
@@ -999,7 +1001,7 @@ namespace OSF::Locomotion::Animation
 			}
 
 			const std::int8_t rawSlopeState = m_impl->UpdateSlopeGrade(
-				ctx, clampedDt, airStep.isAirbornePose || airStep.isLandingPose);
+				ctx, clampedDt, airStep.phase != AirbornePhase::kSlide && (airStep.isAirbornePose || airStep.isLandingPose));
 			query.slopeState = combatMode ? 0 : rawSlopeState;
 			query.loopsOnly = firstPersonPose;
 

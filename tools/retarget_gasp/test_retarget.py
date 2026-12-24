@@ -401,6 +401,25 @@ class GaspIntegrationTests(unittest.TestCase):
             el_span = wp[sf.name_to_idx["R_Forearm"]][0] - wp[sf.name_to_idx["L_Forearm"]][0]
             self.assertGreater(el_span, 0.43)
 
+    def test_slide_retargeting(self) -> None:
+        sk = load_uefn_skeleton(VAULT / "Meshes" / "SK_UEFN_Mannequin.uasset")
+        sf = load_starfield_rig(SF_RIG)
+        parents = [b.parent for b in sf.bones]
+        for foot in ("Lfoot", "Rfoot"):
+            source = load_gasp_clip(VAULT / "Animations" / "Slide" / f"M_Neutral_Slide_FootOut_Into_{foot}.uasset", sk)
+            clip = retarget_clip(source, sk, sf, is_loop=False)
+            poses = [compute_fk(parents, pos, rot)[0] for pos, rot in zip(clip.sf_local_pos, clip.sf_local_rot)]
+            height = lambda f, name: poses[f][sf.name_to_idx[name]][2]
+            enter, down = clip.entry_window
+            with self.subTest(foot=foot):
+                self.assertGreater(height(enter, "COM"), 0.85)  # Still upright, so it blends out of a run.
+                self.assertLess(height(down - 1, "COM"), 0.40)
+                self.assertLess((down - enter) / clip.fps, 0.40)
+                self.assertGreater((clip.num_frames - down) / clip.fps, 4.0)  # Longer than any slide.
+                for f in range(down, clip.num_frames):
+                    self.assertGreater(min(height(f, n) for n in ("L_Calf", "R_Calf", "L_Foot", "R_Foot")), 0.04)
+                    self.assertEqual((clip.features[f].contact_l, clip.features[f].contact_r), (0.0, 0.0))
+
 
 if __name__ == "__main__":
     unittest.main()

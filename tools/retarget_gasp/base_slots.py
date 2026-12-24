@@ -185,6 +185,7 @@ def _combat():
     yield from _strafe("Crouch")
     yield from _jumps("Neutral")
     yield from _foot_changes()
+    yield from _paired("slide", "Slide/M_Neutral_Slide_FootOut_Into")
 
 
 HOLSTERED = tuple(_holstered())
