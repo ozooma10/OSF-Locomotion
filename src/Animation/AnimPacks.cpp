@@ -409,9 +409,9 @@ namespace OSF::Locomotion::Animation
 
 	AnimPacks::Selection AnimPacks::Select(const PackState& state) const noexcept
 	{
+		if (!HasConditions()) return Defaults(state.player);
 		PackState safe = state;
 		if (safe.player > Audience::Female) safe.player = Audience::Universal;
-		if (m_states.empty()) return m_defaults[static_cast<unsigned>(safe.player)];
 		const auto weapon = NeedsEquipment() ? safe.weapon : kUnknownWeapon;
 		auto type = safe.weaponType;
 		if (!m_byWeaponType || !weapon || weapon == kUnknownWeapon || !m_states.contains({ kOtherWeapon, type }))
