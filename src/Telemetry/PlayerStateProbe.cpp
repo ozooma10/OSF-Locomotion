@@ -138,17 +138,15 @@ namespace OSF::Locomotion::Telemetry
 				s.hasSyncJumpState = true;
 				s.syncJumpState = iv;
 			}
-			if (holder.GetGraphVariableImplBool(vars.isTouchingGround, bv)) {
-				s.hasIsTouchingGround = true;
-				s.isTouchingGround = bv;
-			}
+			s.ReadGroundContact(holder, vars.isTouchingGround, OSF_LOCOMOTION_DEV_TELEMETRY != 0);
 			if (cache.ReadBool(kSlotIsInAir, holder, vars.isInAir, bv, gvFrame, airTrigger)) {
 				s.isInAir = bv;
 			}
-			if ((s.Airborne() || wasAirborne) && holder.GetGraphVariableImplBool(vars.isLanding, bv)) {
+			const bool airborne = s.Airborne();
+			if ((airborne || wasAirborne) && holder.GetGraphVariableImplBool(vars.isLanding, bv)) {
 				s.isLandingGraph = bv;
 			}
-			cache.SetPrevAirborneOrLanding(s.Airborne() || s.isLandingGraph);
+			cache.SetPrevAirborneOrLanding(airborne || s.isLandingGraph);
 
 			const auto environment = cache.ReadEnvironment(holder, vars, gvFrame);
 			const bool stateChanged = environment.stateChanged;

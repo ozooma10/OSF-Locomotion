@@ -47,6 +47,18 @@ namespace OSF::Locomotion::Telemetry
 		bool animObjActive = false;
 		bool gvIsCasting = false;
 
+		// A synchronized jump already blocks wall probing and first person, wakes
+		// landing reads, and gives the air controller its authoritative state.
+		// With no sync signal, even a jumping actor needs contact for fall detection.
+		template <typename HolderT, typename NameT>
+		void ReadGroundContact(const HolderT& holder, const NameT& name, bool logRawContact) noexcept
+		{
+			const bool redundant = hasSyncJumpState && (syncJumpState != 0 || inJumpState);
+			bool contact = true;
+			hasIsTouchingGround = (!redundant || logRawContact) && holder.GetGraphVariableImplBool(name, contact);
+			isTouchingGround = !hasIsTouchingGround || contact;
+		}
+
 		[[nodiscard]] bool Airborne() const noexcept
 		{
 			return inJumpState || isInAir || (hasSyncJumpState && syncJumpState != 0) ||
@@ -145,51 +157,22 @@ namespace OSF::Locomotion::Telemetry
 			std::uint32_t  absentPeriod = kDefaultAbsentReprobePeriod) noexcept
 		{
 			const auto kind = LoadKind(slot);
-			if (kind == GraphVarKind::kBool) {
-				bool bv = false;
-				if (holder.GetGraphVariableImplBool(name, bv)) {
-					return bv;
-				}
-				// Sub-graph detached or type changed: fall back once and refresh cache.
-				std::int32_t iv = 0;
-				if (holder.GetGraphVariableImplInt(name, iv)) {
-					StoreKind(slot, GraphVarKind::kInt);
-					return iv != 0;
-				}
-				StoreKind(slot, GraphVarKind::kAbsent);
-				ScheduleNextAbsentProbe(slot, frame, absentPeriod, /*firstTransition=*/true);
-				return false;
-			}
-			if (kind == GraphVarKind::kInt) {
-				std::int32_t iv = 0;
-				if (holder.GetGraphVariableImplInt(name, iv)) {
-					return iv != 0;
-				}
-				bool bv = false;
-				if (holder.GetGraphVariableImplBool(name, bv)) {
-					StoreKind(slot, GraphVarKind::kBool);
-					return bv;
-				}
-				StoreKind(slot, GraphVarKind::kAbsent);
-				ScheduleNextAbsentProbe(slot, frame, absentPeriod, /*firstTransition=*/true);
-				return false;
-			}
 			if (kind == GraphVarKind::kAbsent && ShouldSkipAbsentProbe(slot, frame, forceProbe, absentPeriod)) {
 				return false;
 			}
-
-			// Probe unknown or scheduled re-probe slot.
+			// Try the known type first. A graph swap can change it on this sample.
+			std::int32_t iv = 0;
+			if (kind == GraphVarKind::kInt && holder.GetGraphVariableImplInt(name, iv)) return iv != 0;
 			bool bv = false;
 			if (holder.GetGraphVariableImplBool(name, bv)) {
-				StoreKind(slot, GraphVarKind::kBool);
+				if (kind != GraphVarKind::kBool) StoreKind(slot, GraphVarKind::kBool);
 				return bv;
 			}
-			std::int32_t iv = 0;
-			if (holder.GetGraphVariableImplInt(name, iv)) {
+			if (kind != GraphVarKind::kInt && holder.GetGraphVariableImplInt(name, iv)) {
 				StoreKind(slot, GraphVarKind::kInt);
 				return iv != 0;
 			}
-			StoreKind(slot, GraphVarKind::kAbsent);
+			if (kind != GraphVarKind::kAbsent) StoreKind(slot, GraphVarKind::kAbsent);
 			ScheduleNextAbsentProbe(slot, frame, absentPeriod, kind != GraphVarKind::kAbsent);
 			return false;
 		}

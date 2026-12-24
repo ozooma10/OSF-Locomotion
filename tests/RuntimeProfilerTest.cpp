@@ -304,6 +304,44 @@ namespace
 		h.subGraphVal = true;
 		Check(cache.ReadFlag(2, h, 2, 11, /*forceProbe=*/true, 16u), "forceProbe wakes kAbsent slot on frame 0");
 		Check(cache.SlotKind(2) == GraphVarKind::kBool, "Woken slot promoted to kBool");
+		Check(cache.ReadFlag(2, h, 1, 12) && cache.SlotKind(2) == GraphVarKind::kInt,
+		      "A boolean replaced by an integer is visible on the first sample");
+		Check(cache.ReadFlag(2, h, 0, 13) && cache.SlotKind(2) == GraphVarKind::kBool,
+		      "An integer replaced by a boolean is visible on the first sample");
+	}
+
+	void TestJumpContact()
+	{
+		struct Holder
+		{
+			mutable int reads = 0;
+			bool available = false;
+			bool GetGraphVariableImplBool(int, bool& out) const noexcept
+			{
+				++reads;
+				out = false;
+				return available;
+			}
+		} holder;
+		MovementGraph graph{};
+		graph.hasSyncJumpState = true;
+		graph.ReadGroundContact(holder, 0, false);
+		Check(holder.reads == 1 && !graph.hasIsTouchingGround && !graph.Airborne(), "Missing contact defaults to grounded");
+		holder.available = true;
+		graph.ReadGroundContact(holder, 0, false);
+		Check(holder.reads == 2 && graph.hasIsTouchingGround && graph.BlocksFirstPerson(), "Contact appears immediately at sync zero");
+		graph.syncJumpState = 2;
+		graph.ReadGroundContact(holder, 0, false);
+		Check(holder.reads == 2 && !graph.hasIsTouchingGround && graph.BlocksFirstPerson(), "Synchronized fall needs no contact");
+		graph.ReadGroundContact(holder, 0, true);
+		Check(holder.reads == 3 && !graph.isTouchingGround, "Airborne diagnostics retain raw contact");
+		graph.syncJumpState = 0;
+		graph.inJumpState = true;
+		graph.ReadGroundContact(holder, 0, false);
+		Check(holder.reads == 3 && graph.Airborne(), "Jump flag with sync zero also wakes landing reads");
+		graph.hasSyncJumpState = false;
+		graph.ReadGroundContact(holder, 0, false);
+		Check(holder.reads == 4 && graph.hasIsTouchingGround && !graph.isTouchingGround, "Unsynchronized jumps still need live contact");
 	}
 
 	void TestEnvironmentBlockers()
@@ -396,6 +434,7 @@ int main()
 	TestInclusiveExclusiveSelfTimeAndAllocations();
 	TestConcurrentLockFreeTraceRecording();
 	TestGraphVarCacheTypeAndBackoff();
+	TestJumpContact();
 	TestEnvironmentBlockers();
 	if (g_failures == 0) {
 		std::printf("RuntimeProfilerTest: ALL PASSED\n");
