@@ -307,6 +307,7 @@ namespace OSF::Locomotion::Config
 		profile.leanAndLook.turnLeanScale *= body.turnLean / 100.0f;
 		profile.leanAndLook.accelLeanScale *= body.accelLean / 100.0f;
 		profile.leanAndLook.cameraLookScale = body.cameraLook / 100.0f;
+		profile.trajectory.walkStrideScale = body.walkStride / 100.0f;
 		const auto scale = [](float base, float percent) {
 			return std::clamp(base * (percent / 100.0f), 0.0f, 2.0f);
 		};

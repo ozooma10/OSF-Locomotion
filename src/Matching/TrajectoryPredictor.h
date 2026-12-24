@@ -73,6 +73,7 @@ namespace OSF::Locomotion::Matching
 		// Active bank's authored forward clip speeds.
 		float walkClipSpeedMps = 1.69f;
 		float jogClipSpeedMps = 3.83f;
+		float walkStrideScale = 1.0f;  // step length at the same speed, made up for by cadence
 		// Closed-form predicted remaining stopping distance (m) & time (s) while decelerating to rest
 		// (< 0 when actively moving or not populated).
 		float predictedStopDistM = -1.0f;
@@ -107,6 +108,7 @@ namespace OSF::Locomotion::Matching
 		{
 			Movement::SmoothMover::Config mover{};
 			float walkClipSpeedMps = 1.69f;
+			float walkStrideScale = 1.0f;
 			float crouchClipSpeedMps = 1.69f;
 			float jogClipSpeedMps = 3.83f;
 			float sprintClipSpeedMps = 5.98f;
@@ -689,6 +691,7 @@ namespace OSF::Locomotion::Matching
 			ioQuery.profileSprintSpeedMps = mover.sprintSpeedMps;
 			ioQuery.walkClipSpeedMps = cfg.walkClipSpeedMps;
 			ioQuery.jogClipSpeedMps = cfg.jogClipSpeedMps;
+			ioQuery.walkStrideScale = cfg.walkStrideScale;
 			if (ioQuery.springStops && !isMoving && targetClipSpeed < 0.15f) {
 				const auto brake = rolloutMoverState.brake.tau > 0.0f ? rolloutMoverState.brake :
 					mover.BeginStop(m_speedXY, std::clamp(effSpeedScale, 0.55f, 1.65f), in.isCrouching);
@@ -1052,6 +1055,7 @@ namespace OSF::Locomotion::Matching
 			ioQuery.profileSprintSpeedMps = cfg.mover.sprintSpeedMps;
 			ioQuery.walkClipSpeedMps = cfg.walkClipSpeedMps;
 			ioQuery.jogClipSpeedMps = cfg.jogClipSpeedMps;
+			ioQuery.walkStrideScale = cfg.walkStrideScale;
 			if (!isMoving && targetClipSpeed < 0.15f) {
 				const StopBrakingParams bp{
 					.speedMps = m_speedXY,

@@ -237,6 +237,16 @@
     ],
     "Advanced - Body": [
       {
+        "key": "locomotion.walkStridePct",
+        "type": "float",
+        "label": "Walking stride (%)",
+        "hint": "Length of each walking step. Shorter steps come quicker, so your speed stays the same.",
+        "default": 100,
+        "min": 80,
+        "max": 110,
+        "step": 5
+      },
+      {
         "key": "locomotion.armCarriageDeg",
         "type": "float",
         "label": "Arm spread (deg)",

@@ -244,12 +244,12 @@ namespace
 			}
 		};
 
-		// The six columns a,b,c,-a-b,-b-c,-a-c modulo three cover every pair
+		// The columns a,b,c,-a-b,-b-c,-a-c,a+2b+c modulo three cover every pair
 		// of limits and neutral values, including all-low and all-high together.
 		Preferences prefs{};
 		for (int row = 0; row < 27; ++row) {
 			const int a = row % 3, b = row / 3 % 3, c = row / 9;
-			const int levels[]{ a, b, c, (6 - a - b) % 3, (6 - b - c) % 3, (6 - a - c) % 3 };
+			const int levels[]{ a, b, c, (6 - a - b) % 3, (6 - b - c) % 3, (6 - a - c) % 3, (a + 2 * b + c) % 3 };
 			static_assert(std::size(levels) == std::size(kBodySettings));
 			for (std::size_t j = 0; j < std::size(levels); ++j) {
 				const auto& setting = kBodySettings[j];
@@ -3221,30 +3221,36 @@ namespace
 
 		// A walk on flat ground should show the clip's own legs. Lowering the hips for every pinned step
 		// bent Epic's 10 degree knee to 27, and letting go of a lagging ankle jerked it 6 cm at each toe-off.
-		for (const int hz : { 30, 60, 120 }) {
+		// Shorter steps keep that, and a planted toe must not slide back with the rest of the step.
+		for (const float stride : { 1.0f, 0.9f, 0.8f, 0.72f }) for (const int hz : { 30, 60, 120 }) {
 			const auto& clip = db.clips[walkIdx];
 			const float speed = db.frames[clip.startFrameIndex].rootSpeedXY;
 			QueryFeatures query{};
 			query.isMoving = true;
+			query.walkStrideScale = stride;
 			FootLockController ctrl;
 			FootLockController::Config cfg{};
-			cfg.followToeRoll = MotionMatcher::GetGroundedLimits(clip, query, false).followToeRoll;
+			const auto limits = MotionMatcher::GetGroundedLimits(clip, query, false);
+			cfg.followToeRoll = limits.followToeRoll;
+			cfg.shortSteps = limits.strideScale < 1.0f;
 			Check(cfg.followToeRoll, "A straight walk rolls onto the forefoot");
 			float straightest[2]{ 180.0f, 180.0f };
 			float worstJerk = 0.0f;
 			int planted = 0, pinned = 0;
+			float toeFurthest[2]{}, slideBack = 0.0f, hipRise = 0.0f;
 			Vec3 history[2][2][2]{};
 			for (int i = 0; i < 8 * hz; ++i) {
 				Transform world{};
 				world.pos.y = speed * i / hz;
-				const float phase = std::fmod(i / (hz * clip.DurationSec()), 1.0f);
+				const float phase = std::fmod(i / (hz * stride * clip.DurationSec()), 1.0f);
 				auto pose = samplePose(1, phase);
 				const LegFkSnapshot before[2]{ ComputeLegFk(pose, left), ComputeLegFk(pose, right) };
 				const auto& frame = db.frames[clip.startFrameIndex + std::lround(phase * (clip.frameCount - 1))];
 				const auto dbg = ctrl.Apply(pose, left, right, world, { .contactL = frame.contactL,
-					.contactR = frame.contactR, .actualSpeedMps = speed, .effectiveClipSpeedMps = speed,
+					.contactR = frame.contactR, .actualSpeedMps = speed, .effectiveClipSpeedMps = speed / stride,
 					.deltaTime = 1.0f / hz, .cfg = &cfg });
 				const LegFkSnapshot after[2]{ ComputeLegFk(pose, left), ComputeLegFk(pose, right) };
+				hipRise += (after[0].hipsPos.z - before[0].hipsPos.z) / (8 * hz);
 				const float contact[2]{ frame.contactL, frame.contactR };
 				const float lock[2]{ dbg.lockWeightL, dbg.lockWeightR };
 				for (int side = 0; side < 2; ++side) {
@@ -3260,7 +3266,12 @@ namespace
 						past[0] = knee;
 						if (i >= hz) straightest[stage] = std::min(straightest[stage], bend);
 					}
+					Vec3 toe{}, toeFwd{};
+					computeToeState(pose, side == 0 ? left : right, toe, toeFwd);
+					toe = TransformPoint(world, toe);
+					toeFurthest[side] = std::max(toeFurthest[side], toe.y);
 					if (i >= hz) {
+						slideBack = std::max(slideBack, toeFurthest[side] - toe.y);
 						worstJerk = std::max(worstJerk, jerk[1] - jerk[0]);
 						if (contact[side] >= 0.95f) {
 							++planted;
@@ -3269,10 +3280,14 @@ namespace
 					}
 				}
 			}
-			std::printf("  Walk_Loop_F at %d Hz: straightest knee %.1f -> %.1f deg, added jerk %.2f cm, pinned %d of %d\n",
-				hz, straightest[0], straightest[1], 100 * worstJerk, pinned, planted);
+			std::printf("  Walk_Loop_F, %.0f%% steps at %d Hz: straightest knee %.1f -> %.1f deg, added jerk %.2f cm, "
+				"pinned %d of %d, toe slides back %.2f cm, hips %+.2f cm\n",
+				100 * stride, hz, straightest[0], straightest[1], 100 * worstJerk, pinned, planted, 100 * slideBack, 100 * hipRise);
 			Check(straightest[1] < straightest[0] + 5.0f, "Walking knees straighten nearly as far as the clip's");
-			Check(worstJerk < 0.02f, "Letting go of a walking boot does not jerk the knee");
+			// A pop is as large at any frame rate. Below 120 Hz the quicker swing of short steps looks like one.
+			if (stride == 1.0f || hz == 120) Check(worstJerk < 0.02f, "Letting go of a walking boot does not jerk the knee");
+			Check(slideBack < 0.08f, "The toe holds its place until the walking boot leaves");
+			if (stride < 1.0f) Check(hipRise > 0.0f, "Short steps raise the hips instead of bending the knees");
 			Check(pinned > planted * 0.8f, "Walking boots stay pinned while they carry weight");
 		}
 

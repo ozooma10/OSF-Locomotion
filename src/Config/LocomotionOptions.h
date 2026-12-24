@@ -97,6 +97,7 @@ namespace OSF::Locomotion::Config
 		float turnLean = 100.0f;
 		float accelLean = 100.0f;
 		float cameraLook = 100.0f;
+		float walkStride = 100.0f;
 
 		bool operator==(const BodyPercentages&) const = default;
 	};
@@ -134,6 +135,7 @@ namespace OSF::Locomotion::Config
 		{ "locomotion.weightTransferPct", "weighttransferpct", &BodyPercentages::weightTransfer, 0, BodyPercentages::kMaxWeightTransfer },
 		{ "locomotion.slopePosturePct", "slopeposturepct", &BodyPercentages::slopePosture, 0, 125 },
 		{ "locomotion.cameraLookPct", "cameralookpct", &BodyPercentages::cameraLook, 0, 100 },
+		{ "locomotion.walkStridePct", "walkstridepct", &BodyPercentages::walkStride, 80, 110 },
 	};
 
 	struct IniIssues

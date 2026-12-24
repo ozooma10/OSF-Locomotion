@@ -19,10 +19,13 @@ namespace OSF::Locomotion::Matching
 	struct GroundedLimits
 	{
 		static constexpr float kMaxPlaybackRate = 1.48f;
+		// The trailing leg cannot reach a longer walking step without dragging its toe.
+		static constexpr float kMaxWalkStride = 1.05f;
 
 		float minRate = 0.72f;
 		float maxRate = 1.18f;
 		float maxStrideScale = 1.05f;
+		float strideScale = 1.0f;  // chosen step length, made up for by cadence
 		float slowJogMps = 0.0f;
 		bool  followToeRoll = false;
 
@@ -30,6 +33,7 @@ namespace OSF::Locomotion::Matching
 		// accumulate as a backward pelvis offset. IK still needs the raw speed.
 		[[nodiscard]] float TranslationSpeed(float clipSpeed, float actualSpeed) const noexcept
 		{
+			if (strideScale != 1.0f) return clipSpeed * strideScale;
 			if (maxStrideScale <= 1.05f || actualSpeed <= clipSpeed) return clipSpeed;
 			return std::min(actualSpeed, clipSpeed * maxStrideScale);
 		}

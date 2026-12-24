@@ -44,6 +44,7 @@ namespace OSF::Locomotion::Animation
 			float maxAnkleTiltRad = 0.56f;       // ~32 deg max ankle pitch/roll alignment to terrain surface normal
 			float minStrideScale = 0.35f;        // compress horizontal stride smoothly when actualSpeed << clipSpeed (UE5 StrideWarping)
 			float maxStrideScale = 1.05f;        // Cover the remaining speed difference after cadence matching.
+			bool  shortSteps = false;            // the stride is shorter by choice, so shorten the whole step and stand taller
 			float lockStrength = 1.0f;           // [0..1] scale attenuated during high-speed skid braking (> 2.8 m/s)
 			RigMath::Vec3 recoveryOffset[2]{}; // guide a trailing swing directly to the final stance
 			bool  pinForefoot = false;         // allow a heel rise about a world-space ball contact
@@ -256,6 +257,7 @@ namespace OSF::Locomotion::Animation
 		PelvisDynamicsSpring     m_pelvisDyn{};
 		std::array<FootState, 2> m_feet{};
 		float                    m_strideScale = 1.0f;
+		float                    m_shortSteps = 0.0f;
 		float                    m_pelvisDrop = 0.0f;
 		float                    m_pelvisDropVel = 0.0f;
 		float                    m_pelvisLift = 0.0f;

@@ -159,7 +159,7 @@ namespace
 		Check(values.at("locomotion.enabled") == true, "Master defaults on");
 		const auto defaults = values;
 		const auto& arm = entries.at("locomotion.armCarriageDeg");
-		Check(entries.size() == 26 && arm.at("min") == -6 && arm.at("max") == 6 && arm.at("step") == .5,
+		Check(entries.size() == 27 && arm.at("min") == -6 && arm.at("max") == 6 && arm.at("step") == .5,
 			"Only the qualified controls, menu toggle and arm range are published");
 
 		auto& rt = RuntimeConfig::GetSingleton();
@@ -283,7 +283,8 @@ namespace
 
 		const auto body = [](const FeelProfile& p) {
 			return Json::array({ p.suitClearanceScale, p.leanAndLook.turnLeanScale, p.leanAndLook.accelLeanScale,
-				p.pelvisDynamicsScale, p.bodyDynamics.slopePostureScale, p.leanAndLook.cameraLookScale });
+				p.pelvisDynamicsScale, p.bodyDynamics.slopePostureScale, p.leanAndLook.cameraLookScale,
+				p.trajectory.walkStrideScale });
 		};
 		rt.LoadIniText("");
 		refresh();

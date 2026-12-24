@@ -72,6 +72,8 @@ To replay a development F7 capture, set `$csv` to its full path and run the foll
 .\build\windows\x64\releasedbg\osf-locomotion-matching-test.exe --replay "$csv" --verbose
 ```
 
+Add `--walk-stride 80` to replay at another walking stride setting, in percent.
+
 Add `--addon "$pack"` to lay an `.ozzpack` add-on over the built-in clips, with the arm clearance of a female player if the add-on is a female one. Add `--bones "$output"` to write the replayed poses as a bone trace for `tools/detect_pose_snaps.py`. To judge how smooth a set is, replay the same captures with and without it and compare the change in each bone's motion per frame, stage by stage.
 
 For several overlapping add-ons, use `--pack "$basePack" --female-packs "$folder"` or `--pack "$basePack" --male-packs "$folder"` instead of `--addon`. The replay loads both base banks and resolves the directory through the game's pack selector for the chosen sex, holstered, no visible suit, gravity and equipment unknown. Use `--verbose` to see each holstered slot's provider. Empty directories and loader warnings fail the run.

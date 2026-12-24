@@ -112,6 +112,7 @@ Lower **Arm spread** to bring the arms closer to the body. Setting a slider to 0
 
 | Control | INI key under `[General]` | Range | What changes |
 | --- | --- | --- | --- |
+| Walking stride | `WalkStridePct` | 80–110% | Length of each walking step |
 | Arm spread | `ArmCarriageDeg` | −6° to +6° | Arm angle in clothing and suits |
 | Spacesuit arm clearance | `SuitClearancePct` | 75–125% | Extra arm room with a visible suit |
 | Turn lean | `TurnLeanPct` | 0–125% | Sideways lean into turns |
@@ -119,6 +120,8 @@ Lower **Arm spread** to bring the arms closer to the body. Setting a slider to 0
 | Weight transfer | `WeightTransferPct` | 0–105% | Hip dip on steps, stops and landings |
 | Slope posture | `SlopePosturePct` | 0–125% | Upper-body balance on hills and stairs |
 | Head tracking | `CameraLookPct` | 0–100% | Camera-driven head and chest turns. Looking into turns and following other mods’ targets still work. |
+
+**Walking stride** keeps your speed the same, so shorter steps come quicker. The standard walk already reaches nearly as far as the legs allow and stops getting longer at 105%.
 
 At 100%, both lean sliders use the selected style's default. Snappy applies 15% less lean and Weighted applies 10% more than Natural.
 
@@ -128,7 +131,7 @@ Weight transfer and slope posture multiply `PelvisDynamicsScale` and `SlopePostu
 
 Female characters have their own walk, jog, sprint, jumps and idle. The shoulders and head stay steadier while the hips move, the knees straighten more, the jog is more upright with folded elbows, and the idle rests on the right leg. The set loads automatically. Crouching and moving with a drawn weapon use the standard animations.
 
-To use the standard animations instead, delete or hide `SFSE/Plugins/OSF/Locomotion/Packs/OSF_Locomotion_Female.ozzpack` and restart. Any animation pack you install takes priority over it. Adjust **Arm spread** if the arms sit too close or too wide for your body or outfit.
+To use the standard animations instead, delete or hide `SFSE/Plugins/OSF/Locomotion/Packs/OSF_Locomotion_Female.ozzpack` and restart. Any animation pack you install takes priority over it. Adjust **Arm spread** if the arms sit too close or too wide for your body or outfit, and **Walking stride** if the steps look too long or too short.
 
 ## Optional animation packs
 

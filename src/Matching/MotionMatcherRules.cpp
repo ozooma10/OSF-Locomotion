@@ -537,9 +537,12 @@ namespace OSF::Locomotion::Matching
 		bool                 combatMode) noexcept
 	{
 		GroundedLimits limits{};
+		const bool walk = clip.gait == ClipGait::kWalk && !clip.isCrouch;
+		if (walk && (clip.isLoop || (clip.isStart && clip.turnDir == 0))) {
+			limits.strideScale = std::min(query.walkStrideScale, GroundedLimits::kMaxWalkStride);
+		}
 		if (combatMode) return limits;
 
-		const bool walk = clip.gait == ClipGait::kWalk && !clip.isCrouch;
 		const bool run = clip.gait == ClipGait::kRunLoop || clip.gait == ClipGait::kRunStart;
 		const bool sprint = clip.gait == ClipGait::kSprint;
 		if ((run || sprint) && (clip.isLoop || clip.isStart)) limits.maxRate = 1.31f;
@@ -629,6 +632,8 @@ namespace OSF::Locomotion::Matching
 		const float cadenceSpeed = limits.slowJogMps > 0.0f
 			? matchSpeed / limits.slowJogMps * Movement::kJogSpeedMps
 			: matchSpeed;
-		return ComputePlayRate(cadenceSpeed, clipRootSpeedMps, minPlayRate, maxPlayRate);
+		const float cadence = 1.0f / limits.strideScale;
+		return ComputePlayRate(cadenceSpeed * cadence, clipRootSpeedMps, minPlayRate * cadence,
+			std::min(maxPlayRate * cadence, GroundedLimits::kMaxPlaybackRate));
 	}
 }

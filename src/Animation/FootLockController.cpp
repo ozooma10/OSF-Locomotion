@@ -218,7 +218,9 @@ namespace OSF::Locomotion::Animation
 				cfg.minStrideScale, cfg.maxStrideScale);
 			targetStride = 1.0f + (rawRatio - 1.0f) * clipBlend;
 		}
-		m_strideScale += (targetStride - m_strideScale) * std::min(1.0f, dt * 10.0f);
+		const float strideEase = std::min(1.0f, dt * 10.0f);
+		m_strideScale += (targetStride - m_strideScale) * strideEase;
+		m_shortSteps += ((cfg.shortSteps ? 1.0f : 0.0f) - m_shortSteps) * strideEase;
 
 		// Normalize & smoothly track horizontal stride direction in actor-local space.
 		RigMath::Vec3 targetDir = params.strideDirLocal;
@@ -653,6 +655,10 @@ namespace OSF::Locomotion::Animation
 			boundLiftByLeg(fkL, targetL, footProxL);
 			boundLiftByLeg(fkR, targetR, footProxR);
 		}
+		// Feet that land closer together let the hips ride higher. Otherwise short steps walk on bent knees.
+		constexpr float kShortStepLiftM = 0.10f;
+		targetPelvisLift = std::max(targetPelvisLift,
+			kShortStepLiftM * rigScale * m_shortSteps * std::max(0.0f, 1.0f - m_strideScale));
 		Math::ApproachCriticallyDamped(m_pelvisLift, m_pelvisLiftVel, targetPelvisLift, 0.070f, dt);
 		m_pelvisLift = std::clamp(m_pelvisLift, 0.0f, maxUphillLiftM);
 
@@ -1055,7 +1061,7 @@ namespace OSF::Locomotion::Animation
 		float strideWeight = groundProximity;
 		if (m_strideScale < 1.0f) {
 			const float swingCompress = (1.0f - Math::Smoothstep(0.50f, 0.88f, m_strideScale)) * 0.75f;
-			strideWeight = std::max(groundProximity, swingCompress);
+			strideWeight = std::max({ groundProximity, swingCompress, m_shortSteps });
 		}
 		const float effStrideDelta = strideWarpActive ? ((m_strideScale - 1.0f) * strideWeight) : 0.0f;
 		RigMath::Vec3 baseLocal = fk.footPos;

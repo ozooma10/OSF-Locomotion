@@ -30,6 +30,9 @@ namespace OSF::Locomotion::Animation
 		const auto& airStep = in.airStep;
 		const bool isIdleOrStopping = (activeClip.gait == Matching::ClipGait::kIdle) ||
 		                              activeClip.isStop || activeClip.isMicroStep;
+		const float translationSpeed = Matching::MotionMatcher::GetGroundedLimits(activeClip, query, in.combatMode)
+			.TranslationSpeed(sampled.effectiveRootSpeed, query.actualSpeedXY);
+		const float speedGapMps = std::abs(query.actualSpeedXY - translationSpeed);
 		float offsetM = 0.0f;
 		if (in.combatMode) {
 			auto combatPosCfg = in.feelCfg.offsetRoot;
@@ -41,7 +44,6 @@ namespace OSF::Locomotion::Animation
 			combatPosCfg.posIdleStopHalfLifeSec = 0.055f;
 
 			const bool adsOrAir = airStep.isAirbornePose || query.walkMode || activeClip.isStandTurn;
-			const float speedGapMps = std::abs(query.actualSpeedXY - sampled.effectiveRootSpeed);
 			const float speedGapThresh = activeClip.isLoop ? 0.85f : 0.45f;
 			const bool activeStopBrake = (activeClip.isStop || activeClip.isMicroStep) && query.actualSpeedXY >= 0.20f;
 			const bool accumulatePosOffset = !adsOrAir && !airStep.isLandingPose && (
@@ -52,7 +54,7 @@ namespace OSF::Locomotion::Animation
 				activeClip.isPivot || activeClip.isBoxCut || activeClip.isStart || activeStopBrake);
 			offsetM = state.offsetRoot.UpdateTranslation(
 				in.capsulePos.x, in.capsulePos.y,
-				adsOrAir ? 0.0f : sampled.effectiveRootSpeed, 1.0f,
+				adsOrAir ? 0.0f : translationSpeed, 1.0f,
 				accumulatePosOffset ? OffsetRootMode::kAccumulate : OffsetRootMode::kInterpolate,
 				allowWidePosOffset, in.deltaTime, combatPosCfg,
 				adsOrAir || isIdleOrStopping || airStep.isLandingPose);
@@ -64,9 +66,6 @@ namespace OSF::Locomotion::Animation
 				false, in.deltaTime, in.feelCfg.offsetRoot,
 				/*isIdleOrStopping=*/true);
 		} else {
-			const float translationSpeed = Matching::MotionMatcher::GetGroundedLimits(activeClip, query, false)
-				.TranslationSpeed(sampled.effectiveRootSpeed, query.actualSpeedXY);
-			const float speedGapMps = std::abs(query.actualSpeedXY - translationSpeed);
 			const float speedGapThresh = activeClip.isLoop ? 0.85f : 0.35f;
 			const bool isTurn180 = activeClip.isTurn && activeClip.isTurn180;
 			const bool stoppingDecel = !sampled.hasMoveInput && query.desiredSpeedXY < 0.15f && !activeClip.isMicroStep;
@@ -117,6 +116,7 @@ namespace OSF::Locomotion::Animation
 		}
 		const auto limits = Matching::MotionMatcher::GetGroundedLimits(activeClip, query, in.combatMode);
 		cfg.maxStrideScale = limits.maxStrideScale;
+		cfg.shortSteps = limits.strideScale < 1.0f;
 		cfg.followToeRoll = limits.followToeRoll;
 		if (!in.combatMode && !in.lowerBodyOnly && !airStep.ownsPose && !query.slopeState &&
 		    query.sprintHeld && activeClip.gait == Matching::ClipGait::kSprint &&

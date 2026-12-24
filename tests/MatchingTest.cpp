@@ -361,6 +361,49 @@ namespace
 			verify("M_Relaxed_Walk_Loop_F", mover.walkSpeedMps, 1.09f, kSpeedSettings[0], &QueryFeatures::profileWalkSpeedMps);
 			verify("M_Relaxed_Run_Loop_F", mover.jogSpeedMps, 5.00f, kSpeedSettings[1], &QueryFeatures::profileJogSpeedMps);
 			verify("M_Relaxed_Sprint_Loop_F", mover.sprintSpeedMps, 7.75f, kSpeedSettings[2], &QueryFeatures::profileSprintSpeedMps);
+
+			// The stride slider trades step length for cadence at every walking speed, drawn or holstered.
+			// 72% is its lowest setting on the female walk.
+			int walks = 0;
+			float fastest = 0.0f;
+			bool scaled = true, others = true;
+			for (const auto& clip : db.clips) {
+				const bool walk = clip.gait == ClipGait::kWalk && !clip.isCrouch &&
+					(clip.isLoop || (clip.isStart && clip.turnDir == 0));
+				walks += walk;
+				const float root = db.frames[clip.startFrameIndex + clip.frameCount / 2].rootSpeedXY;
+				for (int pct = 70; pct <= 110; ++pct) {
+					QueryFeatures q{};
+					q.isMoving = true;
+					q.walkStrideScale = pct / 100.0f;
+					const float chosen = std::min(q.walkStrideScale, GroundedLimits::kMaxWalkStride);
+					for (const bool combat : { false, true }) {
+						const auto limits = MotionMatcher::GetGroundedLimits(clip, q, combat);
+						if (!walk) {
+							others &= limits.strideScale == 1.0f;
+							continue;
+						}
+						for (auto tick = std::lround(100 * kSpeedSettings[0].min); tick <= std::lround(100 * kSpeedSettings[0].max); tick += 5) {
+							const float speed = tick / 100.0f;
+							const auto stride = [&](const GroundedLimits& budget) {
+								const float rate = MotionMatcher::ComputeGroundedPlayRate(speed, root, 1.0f,
+									combat, clip.isStart, clip.isLoop, true, 1.0f, false, false, false, false, budget);
+								fastest = std::max(fastest, rate);
+								return std::pair{ speed / (rate * root), rate };
+							};
+							auto plain = limits;
+							plain.strideScale = 1.0f;
+							const auto [step, rate] = stride(limits);
+							scaled &= std::abs(step / stride(plain).first - chosen) < 0.001f ||
+								rate == GroundedLimits::kMaxPlaybackRate;
+						}
+					}
+				}
+			}
+			std::printf("  Walking stride: %d walk clips, fastest playback %.2fx\n", walks, fastest);
+			Check(walks > 0 && scaled && fastest <= GroundedLimits::kMaxPlaybackRate,
+				"Each walking step takes the chosen length and cadence makes up the speed");
+			Check(others, "The walking stride leaves every other movement alone");
 		}
 
 		// 1. Standing idle query -> must select Idle clip.
@@ -4076,7 +4119,7 @@ namespace
 	int ReplayCaptureCsv(const std::filesystem::path& csvPath, bool verbose, bool walk,
 		const std::filesystem::path& posePath, const std::filesystem::path& packPath,
 		const std::filesystem::path& addonPath, const std::filesystem::path& bonesPath,
-		Audience audience)
+		Audience audience, float walkStride)
 	{
 		LocomotionPack pack;
 		auto& db = pack.holsteredDb;
@@ -4182,8 +4225,10 @@ namespace
 			std::fprintf(stderr, "Failed to load replay add-on: %s\n", err.c_str());
 			return 1;
 		}
-		return ReplayMovement(*selected, rows, walk, nullptr, csvPath, verbose, posePath,
-			OSF::Locomotion::Config::FeelProfile::MakePreset(OSF::Locomotion::Config::FeelPreset::kNatural),
+		OSF::Locomotion::Config::Preferences prefs{};
+		prefs.options.speedProfile = OSF::Locomotion::Config::SpeedProfile::kFastSprint;
+		prefs.body.walkStride = walkStride;
+		return ReplayMovement(*selected, rows, walk, nullptr, csvPath, verbose, posePath, prefs.Resolve(),
 			bonesPath.empty() ? nullptr : &bones);
 	}
 
@@ -5545,6 +5590,40 @@ namespace
 
 	// A walk landing ends with both feet behind the hips. Whichever boot is standing must hold still while the walk loop takes over.
 	// Pressing sideways just before touchdown also turns the body over the boots as they take weight.
+	// Shorter steps play the clip faster. That extra clip speed must not carry the body off the capsule.
+	void TestWalkStrideStaysCentered(const ResolvedBank& bank)
+	{
+		const auto feel = OSF::Locomotion::Config::FeelProfile::MakePreset(OSF::Locomotion::Config::FeelPreset::kNatural);
+		const AirborneStepResult air{};
+		int starts = 0;
+		for (const auto& clip : bank.Database().clips) {
+			if (clip.gait != ClipGait::kWalk || clip.isCrouch || !(clip.isLoop || (clip.isStart && clip.turnDir == 0))) continue;
+			starts += clip.isStart;
+			for (const auto& [combat, stride] : { std::pair{ false, 1.0f }, { false, 0.72f }, { true, 1.0f }, { true, 0.72f } }) {
+				const auto state = StartSelection(bank);
+				state->displayedPose.resize(static_cast<std::size_t>(bank.Clips().NumJoints()));
+				QueryFeatures q{};
+				q.isMoving = true;
+				q.walkStrideScale = stride;
+				q.actualSpeedXY = bank.ClipSpeeds().walk;
+				SampledFrame sampled{};
+				sampled.hasMoveInput = true;
+				sampled.effectiveRootSpeed = q.actualSpeedXY / stride;
+				float offset = 0.0f;
+				for (int i = 0; i < 240; ++i) {
+					const GroundContactInput contact{ .feelCfg = feel, .airStep = air,
+						.capsulePos = { 0.0f, q.actualSpeedXY * i / 60.0f, 0.0f }, .deltaTime = 1.0f / 60, .combatMode = combat };
+					(void)ApplyRootTranslation(*state, contact, q, clip, sampled);
+					offset = std::max(offset, state->offsetRoot.PosOffsetMagnitude());
+				}
+				if (offset >= 0.005f)
+					std::printf("%s, %.0f%% steps, combat %d: body drifts %.1f cm\n", clip.name.c_str(), 100 * stride, combat, 100 * offset);
+				Check(offset < 0.005f, "Shorter walking steps keep the body over the capsule");
+			}
+		}
+		Check(starts > 0, "Walk starts are covered");
+	}
+
 	void TestWalkLandings(const ResolvedBank& bank)
 	{
 		using namespace OSF::Locomotion::Config;
@@ -6223,6 +6302,7 @@ namespace
 		TestSprintPivotClearance(bank);
 		TestMovingBootClearance(bank);
 		TestLowStepClearance(bank);
+		TestWalkStrideStaysCentered(bank);
 		TestWalkLandings(bank);
 		TestWalkCutEntry(bank);
 		TestTurnPoseSelection();
@@ -7588,6 +7668,7 @@ int main(int argc, char** argv)
 		bool verbose = false, walk = false;
 		std::filesystem::path posePath, packPath, addonPath, bonesPath;
 		auto audience = Audience::Universal;
+		float walkStride = 100.0f;
 		for (int i = 3; i < argc; ++i) {
 			if (std::string_view(argv[i]) == "--pack") {
 				if (++i == argc || !*argv[i]) return 1;
@@ -7600,6 +7681,11 @@ int main(int argc, char** argv)
 				addonPath = argv[i];
 				if (option == "--female-packs") audience = Audience::Female;
 				if (option == "--male-packs") audience = Audience::Male;
+				continue;
+			}
+			if (option == "--walk-stride") {
+				if (++i == argc) return 1;
+				walkStride = std::stof(argv[i]);
 				continue;
 			}
 			if (option == "--bones") {
@@ -7619,7 +7705,7 @@ int main(int argc, char** argv)
 			std::fprintf(stderr, "Pack directory replay requires --pack for the base banks.\n");
 			return 1;
 		}
-		return ReplayCaptureCsv(argv[2], verbose, walk, posePath, packPath, addonPath, bonesPath, audience);
+		return ReplayCaptureCsv(argv[2], verbose, walk, posePath, packPath, addonPath, bonesPath, audience, walkStride);
 	}
 	TestClipTableBounds();
 	TestClipKindClassification();
