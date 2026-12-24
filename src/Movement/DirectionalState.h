@@ -195,6 +195,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 		CapsuleVelocityTracker       capsuleVel{};
 		ViewVelocityCarry            viewCarry{};
 		LoweredWeapon360Controller   lowered360Ctrl{};
+		DrawCarry                    drawCarry{};
 		BlockedRunWatch              blockedRun{};
 		bool                         wasScreenSpaceApplied = false;
 		bool                         was360ActiveIn3P = false;
@@ -221,7 +222,8 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 	[[nodiscard]] bool IsInThirdPersonCameraNow() noexcept;
 	[[nodiscard]] bool IsInFirstPersonCameraNow() noexcept;
 	[[nodiscard]] bool IsPlayerOnGround(const RE::PlayerCharacter* player) noexcept;
-	[[nodiscard]] bool IsPlayerHolstered(const RE::PlayerCharacter* player, const Input::Snapshot& input) noexcept;
+	// The player aims, attacks, bashes or throws, or did a moment ago.
+	[[nodiscard]] bool WantsToFight(const Input::Snapshot& input, bool nativeAiming, bool recentCombatInput) noexcept;
 	[[nodiscard]] bool ProbeHandScannerOpenMainThread(std::uint64_t nowNs = 0) noexcept;
 	// Whether Starfield shows and animates the third-person model itself. Only means anything in first person.
 	[[nodiscard]] bool ProbeSeatedBodyShownMainThread(RE::PlayerCharacter& player) noexcept;

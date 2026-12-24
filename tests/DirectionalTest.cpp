@@ -3086,8 +3086,8 @@ namespace
 			Check(EvaluateWallProbeAllowed(in, bank, false),
 				"LocomotionGate allows wall probe during grounded HolsteredFullBody");
 			const auto gate = EvaluateLocomotionGate(in, bank, groundedAir, false, true);
-			Check(gate.wantsActive && gate.allow360Smooth && !gate.allowCombatSmooth && !gate.realNativeOverride && gate.allowDirectionalStops,
-				"LocomotionGate authorizes 360 SmoothMover and directional stops");
+			Check(gate.wantsActive && gate.allow360Smooth && gate.allowCombatSmooth && !gate.realNativeOverride && gate.allowDirectionalStops,
+				"LocomotionGate authorizes 360 SmoothMover, directional stops and the strafe of a weapon drawn next frame");
 			Check(std::string_view(gate.yieldReason) == "none", "Active gate reports yieldReason 'none'");
 		}
 
@@ -3318,7 +3318,7 @@ namespace
 			check(groundedAir, false, "The master switch stops all movement changes");
 		}
 
-		// 6. Diagnostic yield reason priority (disabled, motionMatchingOff, cameraState, scanner, drawKey)
+		// 6. Diagnostic yield reason priority (disabled, motionMatchingOff, cameraState, scanner)
 		{
 			auto in = makeBase();
 			in.driverEnabled = false;
@@ -3336,10 +3336,66 @@ namespace
 			in.combatBankLoaded = true;
 			Check(std::string_view(ResolveYieldReason(in, AirborneYieldReason::kBoostPack)) == "boostPack",
 				"An open scanner does not hide the real yield reason");
-			in.isScannerOpen = false;
-			in.drawKeyHeld = true;
-			Check(std::string_view(ResolveYieldReason(in, AirborneYieldReason::kNone)) == "drawKey", "Yield reason: drawKey");
 		}
+	}
+
+	// Drawing on the move, with the timing of recorded draws. Starfield asks for 5 m/s throughout.
+	void TestDrawKeepsPace()
+	{
+		constexpr double kFrame = 1.0 / 60.0;
+		struct Range
+		{
+			float slowest = 100.0f;
+			float fastest = 0.0f;
+		};
+		const auto jogAndDraw = [](bool useCarry, double lowersAtSec, double aimsAtSec, double untilSec) {
+			constexpr float kNativeJog = 5.0f;
+			const SmoothMover::Config cfg{};
+			GaitSpeedResolver resolver;
+			SmoothMover mover;
+			LoweredWeapon360Controller lowered;
+			DrawCarry carry;
+			Range range{};
+			for (double t = -2.0; t < untilSec; t += kFrame) {
+				const std::uint8_t weaponState = t < 0.0 ? 0u : (t < 0.12 ? 2u : 3u);
+				const bool aiming = t >= aimsAtSec;
+				const bool free360 = lowered.Update({
+					.nowSec = 10.0 + t, .featureEnabled = true, .inThirdPerson = true, .weaponState = weaponState,
+					.isWeaponLowered = weaponState == 3u && t >= lowersAtSec, .aimHeld = aiming,
+				}).active || weaponState == 0u;
+				const bool carrying = carry.Update(10.0 + t, weaponState, free360, aiming) && useCarry;
+				const auto gait = resolver.Resolve({ .inputMag = 1.0f, .holstered = weaponState == 0u, .vanillaOutSpeed = kNativeJog });
+				if (free360) {
+					(void)mover.Step(0.0f, 1.0f, gait.sprinting, gait.walkMode, 0.0f, 0.0f, static_cast<float>(kFrame), cfg, false, {},
+						gait.effectiveSpeedScale, gait.SpeedOverride());
+				} else {
+					(void)mover.StepStrafe(0.0f, 1.0f, DrawnStrafeSpeed(kNativeJog, gait.targetSpeedMps, carrying),
+						0.0f, static_cast<float>(kFrame), cfg);
+				}
+				if (t < 0.0) continue;
+				range.slowest = std::min(range.slowest, mover.Speed());
+				range.fastest = std::max(range.fastest, mover.Speed());
+			}
+			return range;
+		};
+		constexpr double kNever = 100.0;
+
+		const auto before = jogAndDraw(false, 0.79, kNever, 3.0);
+		Check(before.fastest > 4.7f, "Starfield's speed alone rushes the player through a draw");
+		for (const double lowersAt : { 0.79, 1.36 }) {
+			const auto draw = jogAndDraw(true, lowersAt, kNever, 3.0);
+			Check(draw.slowest > kJogSpeedMps - 0.1f && draw.fastest < kJogSpeedMps + 0.1f, "A draw on the move keeps the jog's pace");
+		}
+		Check(jogAndDraw(true, 0.79, 0.3, 1.3).fastest > 4.7f, "Aiming during the draw goes straight to Starfield's combat speed");
+		Check(jogAndDraw(true, kNever, kNever, 1.45).fastest < kJogSpeedMps + 0.1f &&
+		      jogAndDraw(true, kNever, kNever, 3.0).fastest > 4.7f, "A weapon that stays raised gets Starfield's speed after the draw");
+
+		DrawCarry carry;
+		Check(!carry.Update(1.0, 3u, false, false), "A weapon that was already out has no draw to carry");
+		Check(!carry.Update(2.0, 0u, false, false) && carry.Update(2.1, 1u, false, false) && !carry.Update(2.2, 2u, false, true) &&
+		      !carry.Update(2.3, 3u, false, false), "A fight ends the carry for the rest of the draw");
+		Check(!carry.Update(3.0, 0u, false, false) && carry.Update(3.1, 2u, false, false), "The next draw starts again");
+		Check(!carry.Update(3.2, 3u, true, false) && !carry.Update(3.3, 3u, false, false), "Raising a lowered weapon is not a draw");
 	}
 
 	void TestHudNotices()
@@ -3641,6 +3697,7 @@ int main()
 	TestPairedAnimationHandoff();
 	TestBlockedRunWatch();
 	TestLocomotionGate();
+	TestDrawKeepsPace();
 	TestHudNotices();
 	for (unsigned mask = 0; mask < 32; ++mask) {
 		int calls = 0;

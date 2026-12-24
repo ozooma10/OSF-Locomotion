@@ -720,7 +720,6 @@ namespace OSF::Locomotion::Animation
 				.firstPersonPose = firstPersonPose,
 				.weaponState = ctx.weaponState,
 				.freeArms = freeArms,
-				.drawKeyHeld = ctx.input.IsHeld(Input::Action::kDraw),
 				.isSittingOrSleeping = ctx.isSittingOrSleeping,
 				.furnitureStage = ctx.furnitureStage,
 				.starfieldShowsBody = camera.starfieldShowsBody,

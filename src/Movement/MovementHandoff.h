@@ -62,6 +62,7 @@ namespace OSF::Locomotion::Movement
 	{
 		bool                 directionalEnabled = false;
 		bool                 loweredWeapon360 = false;
+		bool                 drawCarry = false;  // A fresh draw keeps the pace the player had.
 		bool                 combatSnapAlign = false;
 		bool                 freeOrbiting = false;  // Free orbit or vanity camera, detached from actor facing.
 		bool                 scannerOpen = false;

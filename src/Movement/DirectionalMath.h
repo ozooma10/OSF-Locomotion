@@ -584,6 +584,43 @@ namespace OSF::Locomotion::Movement
 			: WeaponDrawnMotionPolicy::kYield;
 	}
 
+	// Starfield raises a weapon as it comes out and lowers it again about 0.9 s later. Until then the
+	// player keeps the chosen pace, unless they aim or attack.
+	class DrawCarry
+	{
+	public:
+		static constexpr double kMaxSec = 1.5;  // Lowering takes up to 1.44 s. Past that the weapon stays raised.
+
+		void Reset() noexcept { *this = {}; }
+
+		[[nodiscard]] bool Update(double nowSec, std::uint8_t weaponState, bool lowered, bool engaged) noexcept
+		{
+			if (weaponState == 0u) {
+				m_holstered = true;
+				m_active = false;
+				return false;
+			}
+			if (m_holstered) {
+				m_holstered = false;
+				m_active = true;
+				m_untilSec = nowSec + kMaxSec;
+			}
+			m_active = m_active && !lowered && !engaged && nowSec < m_untilSec;
+			return m_active;
+		}
+
+	private:
+		bool   m_holstered = false;
+		bool   m_active = false;
+		double m_untilSec = 0.0;
+	};
+
+	// Strafing with a drawn weapon follows Starfield's speed.
+	[[nodiscard]] inline float DrawnStrafeSpeed(float nativeSpeedMps, float gaitSpeedMps, bool drawCarry) noexcept
+	{
+		return drawCarry && gaitSpeedMps > 0.0f ? std::min(nativeSpeedMps, gaitSpeedMps) : nativeSpeedMps;
+	}
+
 	// Engine-free state machine for Weapon-Lowered Free-360° Exploration:
 	//   - Allows free 360° roaming while carrying a fully drawn (or sheathing) weapon in Starfield's
 	//     Relaxed / GunDown posture (`isWeaponLowered == true`).

@@ -531,11 +531,13 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 		       animObjActive || castBlocks || gvIsCasting;
 	}
 
-	bool IsPlayerHolstered(const RE::PlayerCharacter* player, const Input::Snapshot& input) noexcept
+	bool WantsToFight(const Input::Snapshot& input, bool nativeAiming, bool recentCombatInput) noexcept
 	{
-		if (!player) return false;
-		const std::uint8_t weaponState = State::WeaponState(*player);
-		return weaponState == 0 && !input.IsHeld(Input::Action::kDraw);
+		return nativeAiming || recentCombatInput ||
+			input.IsHeld(Input::Action::kSecondaryAttack) ||
+			input.IsHeld(Input::Action::kPrimaryAttack) ||
+			input.IsHeld(Input::Action::kMelee) ||
+			input.IsHeld(Input::Action::kAltAttack);
 	}
 
 	bool ProbeHandScannerOpenMainThread(std::uint64_t nowNs) noexcept
@@ -713,6 +715,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 		rt.math.Reset();
 		rt.gaitResolver.Reset();
 		rt.lowered360Ctrl.Reset();
+		rt.drawCarry.Reset();
 
 		const bool hadOurOwnership = rt.wasScreenSpaceApplied || rt.was360ActiveIn3P;
 		if (rt.wasScreenSpaceApplied) {

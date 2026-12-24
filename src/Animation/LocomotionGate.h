@@ -85,7 +85,6 @@ namespace OSF::Locomotion::Animation
 		bool         firstPersonPose = false;  // kOSFLease_FirstPersonPose held in first person.
 		std::uint8_t weaponState = 0;
 		bool         freeArms = false;  // Drawn with nothing to aim: fists, or a one-handed melee weapon at the side.
-		bool         drawKeyHeld = false;
 
 		// Interaction, scene, and Character Bus leases
 		bool          isSittingOrSleeping = false;
@@ -200,7 +199,7 @@ namespace OSF::Locomotion::Animation
 			} else if (weaponPolicy == Movement::WeaponDrawnMotionPolicy::kCombatStrafeLowerBody) {
 				out.movementMode = BankMode::kCombatLowerBody;
 			}
-		} else if (out.baseCommon && in.weaponState == 0 && !in.drawKeyHeld) {
+		} else if (out.baseCommon && in.weaponState == 0) {
 			const bool forceHolsteredTargetStrafe = forceTargetStrafe && in.combatBankLoaded;
 			const auto holsteredPolicy = Movement::ResolveHolsteredMotionPolicy(
 				in.directionalEnabled && !forceHolsteredTargetStrafe && !in.isScannerOpen,
@@ -283,7 +282,6 @@ namespace OSF::Locomotion::Animation
 		if (in.fullBodyActionHeld) return "interactionHold";
 		if (in.animObjHeld) return "animObjStationary";
 		if (in.powerCastHeld) return "powerCastStationary";
-		if (in.weaponState == 0 && in.drawKeyHeld) return "drawKey";
 		if (in.osfBlocksLocomotion) return "osfScene";
 		if ((in.externalLeaseMask & kOSFLease_YieldFullBodyPose) != 0u) return "externalFullBodyLease";
 		if (airYieldReason != AirborneYieldReason::kNone) return AirborneController::YieldReasonName(airYieldReason);
@@ -369,7 +367,7 @@ namespace OSF::Locomotion::Animation
 		}
 
 		// Pre-authorize the paired weapon-drawn SmoothMover mode while grounded so
-		// lowered-360 <-> combat-strafe carries velocity with zero 1-frame gap.
+		// 360 <-> combat-strafe carries velocity with zero 1-frame gap, also when a weapon is drawn.
 		const bool smoothGrounded = !in.firstPersonPose && !airStep.isAirbornePose && !bank.externalMoveYield;
 		out.allow360Smooth =
 			(drives360 || (bank.movementMode == BankMode::kCombatLowerBody && in.holsteredBankLoaded)) &&
@@ -377,7 +375,7 @@ namespace OSF::Locomotion::Animation
 			smoothGrounded;
 		out.allowCombatSmooth =
 			(out.combatSmoothActive ||
-			 (out.wantsActive && bank.movementMode == BankMode::kWeaponLowered360LowerBody && in.combatBankLoaded)) &&
+			 (out.wantsActive && drives360 && in.combatBankLoaded)) &&
 			smoothGrounded;
 
 		out.allowDirectionalStops =

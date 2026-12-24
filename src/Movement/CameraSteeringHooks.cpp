@@ -233,7 +233,6 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 				osfQuery.flags, osfQuery.hasDetailedFlags, osfQuery.legacyPlaying);
 			const bool osfScene = osfDecision.playing;
 			const auto nowNs = Math::NowSteadyNs();
-			const bool holstered = player && IsPlayerHolstered(player, input);
 			const bool scannerOpen = ProbeHandScannerOpenMainThread(nowNs);
 
 			if (player && !out.paused && rt.extDrive3DActive.load(std::memory_order_acquire)) {
@@ -252,6 +251,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 				out.weaponState = State::WeaponState(*player);
 				out.weaponDrawn = (out.weaponState != 0u);
 			}
+			const bool holstered = player && !out.weaponDrawn;
 
 			const double nowSec = static_cast<double>(nowNs) * 1e-9;
 			const bool preIsAiming = out.weaponDrawn &&
@@ -272,6 +272,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 			out.facingBlocked = facing.Blocked();
 			std::uint32_t reportBlockers = 0u;
 			bool lowered360ActiveNow = false;
+			bool drawCarryNow = false;
 			bool combatSmoothGateNow = false;
 			float preCamWorldYaw = 0.0f;
 			{
@@ -307,6 +308,9 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 					.osfBlocksLocomotion = out.facingBlocked,
 				});
 
+				drawCarryNow = rt.drawCarry.Update(nowSec, out.weaponState, out.lowered360Out.active,
+					WantsToFight(input, preIsAiming, recentCombatInput)) && loweredFeatureEnabled;
+
 				const auto gate = EvaluateDirectionalGate({
 					.enabled = out.enabledNow,
 					.inThirdPersonState = out.inThirdPersonNow,
@@ -319,7 +323,6 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 				out.activeNow = gate.active;
 				if (player) {
 					const auto blockers = facing.Blockers() |
-						BlockIf(!holstered && !out.weaponDrawn, kBlockDrawKey) |
 						BlockIf(out.weaponDrawn && !out.lowered360Out.active, kBlockWeaponDrawn) |
 						BlockIf(!animation.rigCompatible, kBlockSkeleton);
 					Telemetry::DiagLog::Record(Telemetry::DiagLog::kFacingBlockers, blockers);
@@ -410,6 +413,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 			rt.movement.Update([&](SteeringState& steering, CameraState& camera) {
 				camera.directionalEnabled = out.enabledNow;
 				camera.loweredWeapon360 = lowered360ActiveNow;
+				camera.drawCarry = drawCarryNow;
 				camera.scannerOpen = scannerOpen;
 				if (out.inThirdPersonNow && !camera.worldYaw) {
 					camera.worldYaw = preCamWorldYaw;

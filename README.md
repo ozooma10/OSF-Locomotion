@@ -78,6 +78,7 @@ During a stop, pivot or landing, speed and style changes take effect once the an
 - Turn off **360 movement** for camera-facing movement with the new animations.
 - With the **hand scanner** open in third person, you face the camera and strafe at Starfield's own speeds. Starfield poses your arms. 360 movement resumes when you close it.
 - With your **fists** up or a **one-handed melee weapon** lowered, your arms swing with your stride. Starfield poses them while you stand, sneak, aim, attack, block, throw or use a power, and always while you hold a gun.
+- With **360 with lowered weapon** on, drawing a weapon keeps your pace until it is lowered. Aim, attack or keep it raised and you move at Starfield's own combat speed.
 - Turn off **Motion matching** for vanilla animations. 360° movement keeps your speeds, style and first-person movement. Combat footwork, jumps, wall bracing and body tuning turn off with the animations, and their settings are hidden but preserved. Starfield animates at its own pace, so feet can slide at other speeds. Choose the **Vanilla** movement speed for the closest fit.
 - With **Wall bracing** enabled, you raise both hands when you run into a wall with your weapon holstered.
 

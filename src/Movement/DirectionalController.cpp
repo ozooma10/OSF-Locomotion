@@ -179,26 +179,24 @@ namespace OSF::Locomotion::Movement
 			const float lastDt = rt.lastFilterDt.load(std::memory_order_relaxed);
 			const bool specialBlocked = ProbeFirstPersonSpecialStateBlocked(player, input, nowNs, lastDt);
 			bool loweredAllowed = false;
-			if (player && loweredFeatureEnabled && !specialBlocked) {
-				const std::uint8_t weaponState = State::WeaponState(*player);
-				if (weaponState != 0u) {
-					const bool nativeAiming = ProbePlayerNativeAiming(player);
-					const bool recentCombatInput =
-						input.lastCombatInputNs != 0ull &&
-						nowNs >= input.lastCombatInputNs &&
-						(nowNs - input.lastCombatInputNs) <= 150'000'000ull;
-					const bool combatInputNow =
-						input.IsHeld(Input::Action::kSecondaryAttack) ||
-						input.IsHeld(Input::Action::kPrimaryAttack) ||
-						input.IsHeld(Input::Action::kMelee) ||
-						input.IsHeld(Input::Action::kAltAttack) ||
-						recentCombatInput ||
-						Audio::Footsteps::IsCombatRaiseEventActive();
-					if (!nativeAiming && !combatInputNow) {
-						const auto posture = ProbePlayerWeaponPosture(player, weaponState, false, nowNs);
-						loweredAllowed = posture.isWeaponLowered && !posture.combatGraphBusy;
-					}
+			bool engaged = false;
+			const std::uint8_t weaponState = player ? State::WeaponState(*player) : std::uint8_t{ 0 };
+			if (weaponState != 0u && loweredFeatureEnabled && !specialBlocked) {
+				const bool recentCombatInput =
+					input.lastCombatInputNs != 0ull &&
+					nowNs >= input.lastCombatInputNs &&
+					(nowNs - input.lastCombatInputNs) <= 150'000'000ull;
+				engaged = WantsToFight(input, ProbePlayerNativeAiming(player), recentCombatInput);
+				if (!engaged && !Audio::Footsteps::IsCombatRaiseEventActive()) {
+					const auto posture = ProbePlayerWeaponPosture(player, weaponState, false, nowNs);
+					loweredAllowed = posture.isWeaponLowered && !posture.combatGraphBusy;
 				}
+			}
+			if (player) {
+				std::scoped_lock l{ rt.stateLock };
+				const double nowSec = static_cast<double>(nowNs) * 1e-9;
+				loweredAllowed |= rt.drawCarry.Update(nowSec, weaponState, loweredAllowed, engaged) &&
+				                  loweredFeatureEnabled && !specialBlocked;
 			}
 			rt.fpSpecialStateBlocked.store(specialBlocked, std::memory_order_relaxed);
 			rt.fpWeaponLoweredAllowed.store(loweredAllowed, std::memory_order_relaxed);
@@ -384,6 +382,7 @@ namespace OSF::Locomotion::Movement
 		rt.groundController = 0;
 		rt.groundPosition.Reset();
 		rt.lowered360Ctrl.Reset();
+		rt.drawCarry.Reset();
 		rt.was360ActiveIn3P = false;
 		rt.wasSmoothDriving = false;
 		rt.wasFirstPersonDriving = false;

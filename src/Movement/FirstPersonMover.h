@@ -184,9 +184,8 @@ namespace OSF::Locomotion::Movement
 		bool         scannerOpen = false;
 		bool         specialStateBlocked = false; // air/landing/mantle/zero-g/swim/ladder/cover/slide/bleedout/stagger/animObj/powerCast
 		std::uint8_t weaponState = 0u;
-		bool         drawHeld = false;
 		bool         enableLoweredWeapon360 = false;
-		bool         isWeaponLowered = false;
+		bool         isWeaponLowered = false;    // Or on its way out, see DrawCarry.
 		bool         isAiming = false;
 		bool         combatBusy = false;
 	};
@@ -201,7 +200,7 @@ namespace OSF::Locomotion::Movement
 			return false;
 		}
 		if (in.weaponState == 0u) {
-			return !in.drawHeld;
+			return true;
 		}
 		return in.enableLoweredWeapon360 && in.isWeaponLowered && !in.isAiming && !in.combatBusy;
 	}

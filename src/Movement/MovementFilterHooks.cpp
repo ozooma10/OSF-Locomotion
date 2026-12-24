@@ -533,7 +533,6 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 						.scannerOpen = camera.scannerOpen,
 						.specialStateBlocked = rt.fpSpecialStateBlocked.load(std::memory_order_relaxed),
 						.weaponState = weaponState,
-						.drawHeld = input.IsHeld(Input::Action::kDraw),
 						.enableLoweredWeapon360 = enableLowered,
 						.isWeaponLowered = rt.fpWeaponLoweredAllowed.load(std::memory_order_relaxed),
 						.isAiming = isAiming,
@@ -554,7 +553,6 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 							(camera.scannerOpen ? (1u << 9) : 0u) |
 							(rt.fpSpecialStateBlocked.load(std::memory_order_relaxed) ? (1u << 10) : 0u) |
 							((weaponState != 0u) ? (1u << 11) : 0u) |
-							(input.IsHeld(Input::Action::kDraw) ? (1u << 12) : 0u) |
 							(!enableLowered ? (1u << 13) : 0u) |
 							(!rt.fpWeaponLoweredAllowed.load(std::memory_order_relaxed) ? (1u << 14) : 0u) |
 							(isAiming ? (1u << 15) : 0u) |
@@ -795,7 +793,8 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 							const float strafeSurf = NativeSurfaceScale(surface, vanillaOutSpeed);
 							smoothOut = rt.smoothMover.StepStrafe(
 								input.moveX, input.moveY,
-								gaitOut.movementLocked ? 0.0f : (vanillaOutSpeed * strafeSurf),
+								gaitOut.movementLocked ? 0.0f :
+									DrawnStrafeSpeed(vanillaOutSpeed * strafeSurf, gaitOut.targetSpeedMps, weaponDrawnNow && camera.drawCarry),
 								camWorldYaw, deltaTime, moverCfg, sneaking, rmDrive);
 						}
 						rt.wasSmoothDriving = true;
