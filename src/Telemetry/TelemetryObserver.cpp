@@ -50,6 +50,14 @@ namespace OSF::Locomotion::Telemetry
 		std::atomic_bool                     g_cachedPlayerSneaking{ false };
 		std::atomic_bool                     g_hasCachedPlayerSneaking{ false };
 
+		// Either the input refresh or the compose hook can see a new model first.
+		void CachePlayerModel(const RE::BGSModelNode* model) noexcept
+		{
+			if (g_cachedPlayerModelNode.load(std::memory_order_acquire) == model) return;
+			ResetPlayerStateProbeCache();
+			g_cachedPlayerModelNode.store(model, std::memory_order_release);
+		}
+
 		RE::BGSModelNode* ResolvePlayerModelNode(RE::PlayerCharacter* player, RE::BSFadeNode** outRoot) noexcept
 		{
 			if (outRoot) *outRoot = nullptr;
@@ -304,8 +312,7 @@ namespace OSF::Locomotion::Telemetry
 			RuntimeProfiler::ScopedTimer playerHookScope(PerfStage::kHookModelNodePlayerTotal);
 #endif
 			if (matchedByOwnerHandle) {
-				g_cachedPlayerModelNode.store(self, std::memory_order_release);
-				ResetPlayerStateProbeCache();
+				CachePlayerModel(self);
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 				if (g_selfHealLogCount.fetch_add(1u, std::memory_order_relaxed) < 8u) {
 					REX::INFO("[Telemetry] Self-healed mid-frame player BGSModelNode* swap ({} -> {}) via ownerHandle 0x{:08X}",
@@ -636,9 +643,9 @@ namespace OSF::Locomotion::Telemetry
 			if (ownerHandle != 0u) {
 				g_cachedPlayerOwnerHandle.store(ownerHandle, std::memory_order_relaxed);
 			}
-			g_cachedPlayerModelNode.store(model, std::memory_order_release);
+			CachePlayerModel(model);
 		} else if (!player) {
-			g_cachedPlayerModelNode.store(nullptr, std::memory_order_release);
+			CachePlayerModel(nullptr);
 		}
 	}
 

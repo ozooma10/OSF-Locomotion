@@ -7,14 +7,23 @@
 
 namespace OSF::Locomotion::State
 {
-	// The pin exposes both state words but has no named sprint, furniture or
-	// weapon masks. Read the same packed fields in movement and pose sampling.
+	// The pin exposes both state words but lacks names for these masks.
+	// Read the same packed fields in movement and pose sampling.
 	static_assert(offsetof(RE::Actor, actorState1) == 0xF8);
 	static_assert(offsetof(RE::Actor, actorState2) == 0xFC);
 
 	[[nodiscard]] inline bool IsSprinting(const RE::ActorState& state) noexcept
 	{
 		return (state.actorState1 & (1u << 8)) != 0;
+	}
+
+	// Verified on 1.16.244.0 in OSF RE engine.animation_graphs. ID 73188 sets
+	// this for both actors and clears it on failed registration. ID 73165
+	// clears it on teardown. The bPairedLead role can outlive the pair.
+	[[nodiscard]] inline bool IsInPairedAnimation(const RE::ActorState& state) noexcept
+	{
+		constexpr std::uint32_t kPairedAnimation = 1u << 14;
+		return (state.actorState2 & kPairedAnimation) != 0;
 	}
 
 	// Verified 1.16.244.0: ActorState vtable[0x34] ID 100594, which GetSitting calls.

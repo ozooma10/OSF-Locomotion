@@ -7,7 +7,9 @@
 
 #include <array>
 #include <atomic>
+#include <cmath>
 #include <cstdint>
+#include <limits>
 
 namespace OSF::Locomotion::Telemetry
 {
@@ -18,6 +20,16 @@ namespace OSF::Locomotion::Telemetry
 		kInt = 2,
 		kFloat = 3,
 		kAbsent = 4
+	};
+
+	struct GraphEnvironment
+	{
+		bool  stateChanged = false;
+		bool  isBleedingOut = false;
+		bool  isZeroG = false;
+		bool  isSwimming = false;
+		bool  hasGravityScale = false;
+		float nativeGravityScale = 1.0f;
 	};
 
 	template <std::size_t kSlotCount>
@@ -35,10 +47,8 @@ namespace OSF::Locomotion::Telemetry
 				nf.store(0u, std::memory_order_relaxed);
 			}
 			m_frameCounter.store(0u, std::memory_order_relaxed);
-			m_hasCachedGravity.store(false, std::memory_order_relaxed);
-			m_cachedGravityScale.store(1.0f, std::memory_order_relaxed);
-			m_cachedSyncGravity.store(0, std::memory_order_relaxed);
-			m_cachedSyncSwim.store(0, std::memory_order_relaxed);
+			m_cachedGravityScale.store(kUnknownGravity, std::memory_order_relaxed);
+			m_wasSwimming.store(false, std::memory_order_relaxed);
 			m_prevAirborneOrLanding.store(false, std::memory_order_relaxed);
 			m_prevState.store(-1, std::memory_order_relaxed);
 			m_prevWeaponState.store(0xFFu, std::memory_order_relaxed);
@@ -183,20 +193,47 @@ namespace OSF::Locomotion::Telemetry
 			return LoadKind(slot);
 		}
 
-		// Low-frequency cached environmental & hysteresis helpers (reset on world reset / model swap).
-		bool HasCachedGravity() const noexcept { return m_hasCachedGravity.load(std::memory_order_relaxed); }
-		float CachedGravityScale() const noexcept { return m_cachedGravityScale.load(std::memory_order_relaxed); }
-		void SetCachedGravityScale(float val) noexcept
+		// Recheck active blockers on every sample. A previous positive only wakes
+		// the probe, so detaching a graph cannot keep the player swimming or floating.
+		template <typename HolderT, typename NamesT>
+		[[nodiscard]] GraphEnvironment ReadEnvironment(
+			const HolderT& holder, const NamesT& vars, std::uint32_t frame) noexcept
 		{
-			m_cachedGravityScale.store(val, std::memory_order_relaxed);
-			m_hasCachedGravity.store(true, std::memory_order_relaxed);
+			GraphEnvironment out{};
+			std::int32_t state = -1;
+			if (!holder.GetGraphVariableImplInt(vars.state, state)) state = -1;
+			out.stateChanged = StateChanged(state);
+			out.isBleedingOut = state == 6;
+			out.isZeroG = state == 7;
+			out.isSwimming = state == 8;
+
+			const bool refresh = out.stateChanged || frame == 0u;
+			float scale = m_cachedGravityScale.load(std::memory_order_relaxed);
+			// A cached zero always forces a fresh read of both gravity sources.
+			const bool checkGravity = refresh || out.isZeroG || scale == 0.0f;
+			const bool readScale = checkGravity || !std::isfinite(scale) || (frame & 15u) == 0u;
+			if (readScale) {
+				if (!holder.GetGraphVariableImplFloat(vars.gravityScale, scale) || !std::isfinite(scale)) {
+					scale = kUnknownGravity;
+				}
+			}
+			std::int32_t sync = 0;
+			const bool syncZeroG = (checkGravity || (frame & 7u) == 0u) &&
+				holder.GetGraphVariableImplInt(vars.syncGravity, sync) && sync == 1;
+			if (syncZeroG || (std::isfinite(scale) && scale <= 0.02f)) {
+				out.isZeroG = true;
+				scale = 0.0f;
+			}
+			if (readScale || syncZeroG) m_cachedGravityScale.store(scale, std::memory_order_relaxed);
+			out.hasGravityScale = std::isfinite(scale);
+			if (out.hasGravityScale) out.nativeGravityScale = scale;
+
+			if (refresh || out.isSwimming || m_wasSwimming.load(std::memory_order_relaxed) || (frame & 7u) == 1u) {
+				out.isSwimming = out.isSwimming || (holder.GetGraphVariableImplInt(vars.syncSwimState, sync) && sync != 0);
+				m_wasSwimming.store(out.isSwimming, std::memory_order_relaxed);
+			}
+			return out;
 		}
-
-		std::int32_t CachedSyncGravity() const noexcept { return m_cachedSyncGravity.load(std::memory_order_relaxed); }
-		void SetCachedSyncGravity(std::int32_t val) noexcept { m_cachedSyncGravity.store(val, std::memory_order_relaxed); }
-
-		std::int32_t CachedSyncSwim() const noexcept { return m_cachedSyncSwim.load(std::memory_order_relaxed); }
-		void SetCachedSyncSwim(std::int32_t val) noexcept { m_cachedSyncSwim.store(val, std::memory_order_relaxed); }
 
 		bool PrevAirborneOrLanding() const noexcept { return m_prevAirborneOrLanding.load(std::memory_order_relaxed); }
 		void SetPrevAirborneOrLanding(bool val) noexcept { m_prevAirborneOrLanding.store(val, std::memory_order_relaxed); }
@@ -205,6 +242,8 @@ namespace OSF::Locomotion::Telemetry
 		bool WeaponChanged(std::uint8_t val) noexcept { return Changed(m_prevWeaponState, val); }
 
 	private:
+		static constexpr float kUnknownGravity = std::numeric_limits<float>::quiet_NaN();
+
 		// The ordinary frame only needs a load. On an edge use the actual
 		// previous value of the exchange so concurrent resets are still seen.
 		template <class T>
@@ -261,10 +300,8 @@ namespace OSF::Locomotion::Telemetry
 		std::array<std::atomic<std::uint8_t>, kSlotCount>  m_kinds{};
 		std::array<std::atomic<std::uint32_t>, kSlotCount> m_nextAbsentProbeFrame{};
 		std::atomic<std::uint32_t>                         m_frameCounter{ 0u };
-		std::atomic_bool                                  m_hasCachedGravity{ false };
-		std::atomic<float>                                m_cachedGravityScale{ 1.0f };
-		std::atomic<std::int32_t>                         m_cachedSyncGravity{ 0 };
-		std::atomic<std::int32_t>                         m_cachedSyncSwim{ 0 };
+		std::atomic<float>                                m_cachedGravityScale{ kUnknownGravity };
+		std::atomic_bool                                  m_wasSwimming{ false };
 		std::atomic_bool                                  m_prevAirborneOrLanding{ false };
 		std::atomic<std::int32_t>                         m_prevState{ -1 };
 		std::atomic<std::uint8_t>                         m_prevWeaponState{ 0xFFu };

@@ -64,7 +64,7 @@ namespace OSF::Locomotion::Animation
 		bool              isSittingOrSleeping = false;
 		State::FurnitureStage furnitureStage{};
 		bool              isFurnitureExit = false; // bIsFurnitureExit
-		bool              isPairedAnim = false;    // bPairedLead
+		bool              isPairedAnim = false;    // Either participant in a native paired animation
 		bool              isBleedingOut = false;   // bIsBleedingOut || iState == 6
 		bool              isStaggered = false;     // bIsStaggered
 		bool              isAttackingOrBlocking = false; // iAttackState0 or iAttackState2 != 0, or bIsBlocking

@@ -140,7 +140,6 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 		bool          isBleedingOut = false;
 		bool          isStaggered = false;
 		bool          isFurnitureExit = false;
-		bool          isPairedAnim = false;
 		bool          animObjActive = false;
 		bool          gvIsCasting = false;
 	};
@@ -236,7 +235,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 		const RE::PlayerCharacter* player,
 		std::uint64_t              nowNs,
 		FirstPersonGraphSnapshot&  out) noexcept;
-	void InvalidateFirstPersonGraphSnapshot() noexcept;
+	void ResetFirstPersonGraphCache() noexcept;
 	void ResetFirstPersonProbeCache() noexcept;
 	[[nodiscard]] float FirstPersonStyleScale(Config::FeelPreset preset) noexcept;
 	[[nodiscard]] float ReadPlayerSpeedMultScale(RE::PlayerCharacter* player, std::uint64_t nowNs = 0) noexcept;

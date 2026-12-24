@@ -2367,7 +2367,7 @@ namespace
 		auto f3 = guard.Update({ .nowSec = 11.25, .furnitureExit = false, .holdSec = 0.20 });
 		Check(!f3.fullBodyActionHeld, "FurnitureExit releases cleanly after 200ms");
 		auto p1 = guard.Update({ .nowSec = 12.00, .pairedAnim = true, .holdSec = 0.20 });
-		Check(p1.fullBodyActionHeld, "PairedAnim (bPairedLead) triggers fullBodyActionHeld");
+		Check(p1.fullBodyActionHeld, "A paired animation triggers fullBodyActionHeld");
 		auto pJump = guard.Update({ .nowSec = 30.00, .pairedAnim = false, .holdSec = 0.20 });
 		Check(!pJump.fullBodyActionHeld && !pJump.animObjHeld && !pJump.powerCastHeld, "Large time jump resets hysteresis timers cleanly");
 
@@ -2918,6 +2918,33 @@ namespace
 			in.firstPersonPose = true;
 			Check(InteractionYieldGuard{}.Update(in).fullBodyActionHeld, "Actions that move the view still end the first-person pose");
 		}
+	}
+
+	void TestPairedAnimationHandoff()
+	{
+		using namespace OSF::Locomotion::Animation;
+		InteractionYieldGuard guard;
+		LocomotionGateInput in{};
+		in.driverEnabled = in.enableMotionMatching = in.directionalEnabled = true;
+		in.holsteredBankLoaded = in.isThirdPerson = in.rawHasMoveInput = true;
+		in.smoothedSpeedXY = 5.0f;
+		const auto step = [&](double nowSec, bool pairedActive) {
+			in.isPairedAnim = pairedActive;
+			in.fullBodyActionHeld = guard.Update({ .nowSec = nowSec, .pairedAnim = pairedActive }).fullBodyActionHeld;
+			return EvaluateLocomotionGate(in, EvaluateBankGate(in), {}, false, true);
+		};
+		const auto before = step(0.9, false);
+		Check(before.wantsActive && before.allow360Smooth && before.facingBlockers == 0u,
+			"Ordinary running starts immediately with no active pair");
+		const auto active = step(1.0, true);
+		Check(!active.wantsActive && !active.allow360Smooth && active.facingBlockers == kBlockPairedAnimation,
+			"Movement input cannot take over an active paired animation");
+		const auto ending = step(1.1, false);
+		Check(!ending.wantsActive && ending.facingBlockers == kBlockInteractionEnd,
+			"Leaving the pair keeps the short full-body hold");
+		const auto running = step(1.21, false);
+		Check(running.wantsActive && running.allow360Smooth && running.facingBlockers == 0u,
+			"Motion matching and 360 movement resume together after the hold");
 	}
 
 	void TestFacingBlockers()
@@ -3560,6 +3587,7 @@ int main()
 	TestFurniturePose();
 	TestFirstPersonInteractions();
 	TestFacingBlockers();
+	TestPairedAnimationHandoff();
 	TestBlockedRunWatch();
 	TestLocomotionGate();
 	TestHudNotices();
