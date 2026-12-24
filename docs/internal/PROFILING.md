@@ -2,6 +2,8 @@
 
 Use the [development build](DEVELOPMENT.md) for a quick recording, the profiling override for per-stage timing, and the offline benchmark for repeatable comparisons. The release DLL has profiling disabled.
 
+See the [v1.0.0 to December 24 performance comparison](PROFILING_2026-12-24.md) for in-game timings, allocation sources, offline controls and optimization priorities.
+
 ## Compare two builds offline
 
 Run the same suites on the same machine before and after a change.
