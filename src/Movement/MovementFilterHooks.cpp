@@ -169,6 +169,13 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 		// Touchdown can commit motion directly without passing through the delta arbiter.
 		struct CommitMovementDelta
 		{
+			static auto& Original()
+			{
+				static REL::THook hook{ "[Directional] ApplyMovement::CommitMovementDelta (CALL5)",
+					kApplyMovementId, 0x899, Modified };
+				return hook;
+			}
+
 			static void Modified(
 				void* actor, void* moveCtrl, float deltaTime, float* dPos, float* dRot, void* unk6)
 			{
@@ -324,13 +331,6 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 #endif
 				Original()(actor, moveCtrl, deltaTime, dPos, dRot, unk6);
 			}
-
-			static auto& Original()
-			{
-				static REL::THook hook{ "[Directional] ApplyMovement::CommitMovementDelta (CALL5)",
-					kApplyMovementId, 0x899, Modified };
-				return hook;
-			}
 		};
 
 		struct FilterCanPickIdle
@@ -405,6 +405,13 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 
 		struct FilterMovementData
 		{
+			static auto& Original()
+			{
+				static REL::THookVFT hook{ "[Directional] PlayerCharacter::FilterMovementData",
+					kPlayerFilterVtbl, 1, Modified };
+				return hook;
+			}
+
 			static void Modified(void* thisPlus6A0, const void* inData, void* outData, float deltaTime)
 			{
 				Original()(thisPlus6A0, inData, outData, deltaTime);
@@ -883,13 +890,6 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 				} else if (aimCatchUpActive && !nativeOverride && !osfMoveLocked && !osfDecision.blocksLocomotion) {
 					ApplyCombatAimCatchUp(outBytes, camera, camWorldYaw, actorHeading, deltaTime, inputMag, measuredVx, measuredVy);
 				}
-			}
-
-			static auto& Original()
-			{
-				static REL::THookVFT hook{ "[Directional] PlayerCharacter::FilterMovementData",
-					kPlayerFilterVtbl, 1, Modified };
-				return hook;
 			}
 		};
 	}

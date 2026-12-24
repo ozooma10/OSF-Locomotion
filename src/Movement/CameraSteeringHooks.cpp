@@ -484,6 +484,13 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 
 		struct ThirdPersonUpdate
 		{
+			static auto& Original()
+			{
+				static REL::THookVFT hook{ "[Directional] ThirdPersonState::Update",
+					kThirdPersonStateVtbl, 12, Modified };
+				return hook;
+			}
+
 			static void Modified(void* self, void* cameraNode)
 			{
 				Telemetry::DiagLog::Count(Telemetry::DiagLog::kCameraUpdate);
@@ -508,13 +515,6 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 
 				OSF_PERF_SCOPE(Telemetry::PerfStage::kHookDirThirdPersonUpdate);
 				FinalizeThirdPersonUpdate(self, third, bytes, player, cam, pre);
-			}
-
-			static auto& Original()
-			{
-				static REL::THookVFT hook{ "[Directional] ThirdPersonState::Update",
-					kThirdPersonStateVtbl, 12, Modified };
-				return hook;
 			}
 		};
 	}
