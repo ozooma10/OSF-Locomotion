@@ -69,9 +69,7 @@ namespace OSF::Locomotion::Animation
 		}
 
 		const bool chainsValid = left.Valid() && right.Valid() && actorWorld.IsValid();
-		const LegFkSnapshot fkL = chainsValid ? ComputeLegFk(ioPose, left) : LegFkSnapshot{};
-		const LegFkSnapshot fkR = chainsValid ? ComputeLegFk(ioPose, right) : LegFkSnapshot{};
-		const LegFkSnapshot* fks[2]{ &fkL, &fkR };
+		const auto fks = chainsValid ? ComputeLegPairFk(ioPose, left, right) : std::array<LegFkSnapshot, 2>{};
 		const LegChainIndices* chains[2]{ &left, &right };
 
 		for (std::size_t i = 0; i < 2; ++i) {
@@ -81,8 +79,8 @@ namespace OSF::Locomotion::Animation
 				auto pinLocal = RigMath::InversePoint(actorWorld, st.worldPin);
 				pinLocal.y += st.rollForward;
 				st.releaseLocalOffset = {
-					std::clamp((pinLocal.x - fks[i]->footPos.x) * st.weight, -0.25f, 0.25f),
-					std::clamp((pinLocal.y - fks[i]->footPos.y) * st.weight, -0.25f, 0.25f),
+					std::clamp((pinLocal.x - fks[i].footPos.x) * st.weight, -0.25f, 0.25f),
+					std::clamp((pinLocal.y - fks[i].footPos.y) * st.weight, -0.25f, 0.25f),
 					0.0f,
 				};
 				st.hasReleaseOffset = (RigMath::LengthXY(st.releaseLocalOffset) > 0.002f);
@@ -151,9 +149,9 @@ namespace OSF::Locomotion::Animation
 			const bool solveFoot = m_restart.active || walkWeight > 0.0f || st.hasReleaseOffset ||
 			                       st.swingLift > 0.f || std::abs(st.terrain.terrainZ) > 0.0015f ||
 			                       hasTilt || (std::abs(totalComShiftZ) > 0.002f && st.weight > 0.05f);
-			float finalFootRot[4]{ fks[i]->footRot[0], fks[i]->footRot[1], fks[i]->footRot[2], fks[i]->footRot[3] };
+			float finalFootRot[4]{ fks[i].footRot[0], fks[i].footRot[1], fks[i].footRot[2], fks[i].footRot[3] };
 			if (solveFoot) {
-				LegFkSnapshot fkPost = *fks[i];
+				LegFkSnapshot fkPost = fks[i];
 				ShiftForward(fkPost, forwardShift);
 				if (walkWeight > 0.0f && m_walk.releaseSide == static_cast<int>(i))
 					m_walk.BlendSole(fkPost.footRot, walkWeight);
@@ -164,9 +162,9 @@ namespace OSF::Locomotion::Animation
 					fkPost.footPos.z += totalComShiftZ;
 				}
 				const RigMath::Vec3 tgt{
-					fks[i]->footPos.x + st.releaseLocalOffset.x,
-					fks[i]->footPos.y + st.releaseLocalOffset.y,
-					fks[i]->footPos.z + st.terrain.terrainZ + st.swingLift,
+					fks[i].footPos.x + st.releaseLocalOffset.x,
+					fks[i].footPos.y + st.releaseLocalOffset.y,
+					fks[i].footPos.z + st.terrain.terrainZ + st.swingLift,
 				};
 				float ankleTiltQ[4]{ 0.0f, 0.0f, 0.0f, 1.0f };
 				if (hasTilt) {

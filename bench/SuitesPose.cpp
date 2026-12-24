@@ -442,8 +442,7 @@ namespace OSF::Locomotion::Bench
 		auto pose = fx.poseRunA;
 
 		runner.Measure("foot_ik", "FootLockIK::ComputeLegFk(L+R_pair)", [&]() {
-			const auto fl = ComputeLegFk(fx.poseRunA, fx.leftLegChain);
-			const auto fr = ComputeLegFk(fx.poseRunA, fx.rightLegChain);
+			const auto [fl, fr] = ComputeLegPairFk(fx.poseRunA, fx.leftLegChain, fx.rightLegChain);
 			DoNotOptimize(fl.footPos.z + fr.footPos.z);
 		}, 2.0, "leg", "5-bone FK per leg");
 
@@ -481,10 +480,8 @@ namespace OSF::Locomotion::Bench
 
 		// Full FootLockController::Apply regimes
 		const Transform actorWorld{};
-		const LegFkSnapshot preRunL = ComputeLegFk(fx.poseRunA, fx.leftLegChain);
-		const LegFkSnapshot preRunR = ComputeLegFk(fx.poseRunA, fx.rightLegChain);
-		const LegFkSnapshot preIdleL = ComputeLegFk(fx.poseIdle, fx.leftLegChain);
-		const LegFkSnapshot preIdleR = ComputeLegFk(fx.poseIdle, fx.rightLegChain);
+		const auto [preRunL, preRunR] = ComputeLegPairFk(fx.poseRunA, fx.leftLegChain, fx.rightLegChain);
+		const auto [preIdleL, preIdleR] = ComputeLegPairFk(fx.poseIdle, fx.leftLegChain, fx.rightLegChain);
 
 		FootLockController flIdle;
 		FootLockController::Config cfgIdle{};

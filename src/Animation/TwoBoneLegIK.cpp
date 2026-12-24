@@ -8,39 +8,58 @@
 
 namespace OSF::Locomotion::Animation
 {
-	LegFkSnapshot ComputeLegFk(
-		const std::vector<Matching::InertialPoseJoint>& pose,
-		const LegChainIndices&                          chain) noexcept
+	namespace
 	{
-		LegFkSnapshot s{};
-		if (!chain.Valid()) {
-			return s;
+		using Pose = std::vector<Matching::InertialPoseJoint>;
+
+		void ComputeHips(const Pose& pose, const LegChainIndices& chain, LegFkSnapshot& fk) noexcept
+		{
+			const auto& com = pose[chain.com];
+			const auto& hips = pose[chain.hips];
+			fk.hipsPos = RigMath::Vec3{ com.pos[0], com.pos[1], com.pos[2] } +
+			             RigMath::QuatRotate(com.rot, { hips.pos[0], hips.pos[1], hips.pos[2] });
+			Math::QuatMul(com.rot, hips.rot, fk.hipsRot);
 		}
 
-		const auto& jCom = pose[static_cast<std::size_t>(chain.com)];
-		const auto& jHips = pose[static_cast<std::size_t>(chain.hips)];
-		const auto& jThigh = pose[static_cast<std::size_t>(chain.thigh)];
-		const auto& jCalf = pose[static_cast<std::size_t>(chain.calf)];
-		const auto& jFoot = pose[static_cast<std::size_t>(chain.foot)];
+		void ComputeBelowHips(const Pose& pose, const LegChainIndices& chain, LegFkSnapshot& fk) noexcept
+		{
+			const auto& thigh = pose[chain.thigh];
+			const auto& calf = pose[chain.calf];
+			const auto& foot = pose[chain.foot];
+			fk.thighPos = fk.hipsPos + RigMath::QuatRotate(fk.hipsRot, { thigh.pos[0], thigh.pos[1], thigh.pos[2] });
+			Math::QuatMul(fk.hipsRot, thigh.rot, fk.thighRot);
+			fk.calfPos = fk.thighPos + RigMath::QuatRotate(fk.thighRot, { calf.pos[0], calf.pos[1], calf.pos[2] });
+			Math::QuatMul(fk.thighRot, calf.rot, fk.calfRot);
+			fk.footPos = fk.calfPos + RigMath::QuatRotate(fk.calfRot, { foot.pos[0], foot.pos[1], foot.pos[2] });
+			Math::QuatMul(fk.calfRot, foot.rot, fk.footRot);
+			fk.upperLen = RigMath::Length(fk.calfPos - fk.thighPos);
+			fk.lowerLen = RigMath::Length(fk.footPos - fk.calfPos);
+		}
+	}
 
-		const RigMath::Vec3 comPos{ jCom.pos[0], jCom.pos[1], jCom.pos[2] };
-		const float* comRot = jCom.rot;
+	LegFkSnapshot ComputeLegFk(const Pose& pose, const LegChainIndices& chain) noexcept
+	{
+		LegFkSnapshot fk{};
+		if (chain.Valid()) {
+			ComputeHips(pose, chain, fk);
+			ComputeBelowHips(pose, chain, fk);
+		}
+		return fk;
+	}
 
-		s.hipsPos = comPos + RigMath::QuatRotate(comRot, { jHips.pos[0], jHips.pos[1], jHips.pos[2] });
-		Math::QuatMul(comRot, jHips.rot, s.hipsRot);
-
-		s.thighPos = s.hipsPos + RigMath::QuatRotate(s.hipsRot, { jThigh.pos[0], jThigh.pos[1], jThigh.pos[2] });
-		Math::QuatMul(s.hipsRot, jThigh.rot, s.thighRot);
-
-		s.calfPos = s.thighPos + RigMath::QuatRotate(s.thighRot, { jCalf.pos[0], jCalf.pos[1], jCalf.pos[2] });
-		Math::QuatMul(s.thighRot, jCalf.rot, s.calfRot);
-
-		s.footPos = s.calfPos + RigMath::QuatRotate(s.calfRot, { jFoot.pos[0], jFoot.pos[1], jFoot.pos[2] });
-		Math::QuatMul(s.calfRot, jFoot.rot, s.footRot);
-
-		s.upperLen = RigMath::Length(s.calfPos - s.thighPos);
-		s.lowerLen = RigMath::Length(s.footPos - s.calfPos);
-		return s;
+	std::array<LegFkSnapshot, 2> ComputeLegPairFk(
+		const Pose& pose, const LegChainIndices& left, const LegChainIndices& right) noexcept
+	{
+		if (!left.Valid() || !right.Valid() || left.com != right.com || left.hips != right.hips) {
+			return { ComputeLegFk(pose, left), ComputeLegFk(pose, right) };
+		}
+		std::array<LegFkSnapshot, 2> pair{};
+		ComputeHips(pose, left, pair[0]);
+		pair[1].hipsPos = pair[0].hipsPos;
+		std::copy_n(pair[0].hipsRot, 4, pair[1].hipsRot);
+		ComputeBelowHips(pose, left, pair[0]);
+		ComputeBelowHips(pose, right, pair[1]);
+		return pair;
 	}
 
 	bool ApplyToeBendActorSpace(
@@ -231,23 +250,25 @@ namespace OSF::Locomotion::Animation
 		return true;
 	}
 
-	void MoveHipsOverFeet(
-		std::vector<Matching::InertialPoseJoint>& ioPose,
-		const LegChainIndices&                    left,
-		const LegChainIndices&                    right,
-		float                                     offsetZ) noexcept
+	namespace
 	{
-		if (!left.Valid() || !right.Valid() || static_cast<std::size_t>(left.com) >= ioPose.size()) {
-			return;
+		void ShiftHips(Pose& ioPose, const LegChainIndices& left, const LegChainIndices& right,
+			float offsetZ, const std::array<LegFkSnapshot, 2>& before) noexcept
+		{
+			ioPose[left.com].pos[2] += offsetZ;
+			const LegChainIndices* const chains[]{ &left, &right };
+			for (std::size_t i = 0; i < 2; ++i) {
+				auto moved = before[i];
+				for (auto* joint : { &moved.hipsPos, &moved.thighPos, &moved.calfPos, &moved.footPos }) joint->z += offsetZ;
+				(void)SolveTwoBoneLeg(ioPose, *chains[i], before[i].footPos, nullptr, &moved);
+			}
 		}
-		const LegFkSnapshot before[]{ ComputeLegFk(ioPose, left), ComputeLegFk(ioPose, right) };
-		ioPose[static_cast<std::size_t>(left.com)].pos[2] += offsetZ;
-		const LegChainIndices* const chains[]{ &left, &right };
-		for (std::size_t i = 0; i < 2; ++i) {
-			LegFkSnapshot moved = before[i];
-			for (auto* joint : { &moved.hipsPos, &moved.thighPos, &moved.calfPos, &moved.footPos }) joint->z += offsetZ;
-			(void)SolveTwoBoneLeg(ioPose, *chains[i], before[i].footPos, nullptr, &moved);
-		}
+	}
+
+	void MoveHipsOverFeet(Pose& ioPose, const LegChainIndices& left, const LegChainIndices& right, float offsetZ) noexcept
+	{
+		if (!left.Valid() || !right.Valid() || static_cast<std::size_t>(left.com) >= ioPose.size()) return;
+		ShiftHips(ioPose, left, right, offsetZ, ComputeLegPairFk(ioPose, left, right));
 	}
 
 	float ApplyCombatCrouchComHeightLift(
@@ -270,8 +291,7 @@ namespace OSF::Locomotion::Animation
 			return 0.0f;
 		}
 
-		const LegFkSnapshot origL = ComputeLegFk(ioPose, left);
-		const LegFkSnapshot origR = ComputeLegFk(ioPose, right);
+		const auto before = ComputeLegPairFk(ioPose, left, right);
 
 		// Bound liftZ so neither planted leg exceeds 90% of anatomical full reach (keeps natural crouch bend).
 		auto capLiftForLeg = [&](const LegFkSnapshot& fk) noexcept -> float {
@@ -286,12 +306,12 @@ namespace OSF::Locomotion::Animation
 			const float curDz = std::max(0.0f, fk.thighPos.z - fk.footPos.z);
 			return std::max(0.0f, maxDz - curDz);
 		};
-		liftZ = std::min(liftZ, std::min(capLiftForLeg(origL), capLiftForLeg(origR)));
+		liftZ = std::min(liftZ, std::min(capLiftForLeg(before[0]), capLiftForLeg(before[1])));
 		if (liftZ <= 0.002f) {
 			return 0.0f;
 		}
 
-		MoveHipsOverFeet(ioPose, left, right, liftZ);
+		ShiftHips(ioPose, left, right, liftZ, before);
 		return liftZ;
 	}
 }

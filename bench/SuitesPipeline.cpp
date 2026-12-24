@@ -578,8 +578,7 @@ namespace OSF::Locomotion::Bench
 						if (m_combatMode && in.crouch) {
 							(void)ApplyCombatCrouchComHeightLift(pose, m_fx.leftLegChain, m_fx.rightLegChain, 0.80f, 1.0f);
 						}
-						const LegFkSnapshot preL = ComputeLegFk(pose, m_fx.leftLegChain);
-						const LegFkSnapshot preR = ComputeLegFk(pose, m_fx.rightLegChain);
+						const auto [preL, preR] = ComputeLegPairFk(pose, m_fx.leftLegChain, m_fx.rightLegChain);
 						TerrainInput terr{};
 						if (in.slopedTerrain) {
 							terr.left = { true, 0.06f, { 0.12f, -0.25f, 0.961f } };
@@ -643,8 +642,9 @@ namespace OSF::Locomotion::Bench
 				} else if (airStep.justTouchedDown) {
 					m_footstep.ResetWithGrace(0.15f);
 				} else {
+					const auto feet = ComputeLegPairFk(pose, m_fx.leftLegChain, m_fx.rightLegChain);
 					const auto motionOf = [&](std::size_t side, const LegChainIndices& leg) {
-						const auto fk = ComputeLegFk(pose, leg);
+						const auto& fk = feet[side];
 						const auto ankle = TransformPoint(actorW, fk.footPos);
 						return FootMotion{ ankle.x, ankle.y, m_sel.footLock.SoleHeight(side, pose, leg, fk) };
 					};

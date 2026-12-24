@@ -116,7 +116,9 @@ namespace OSF::Locomotion::Animation
 		// on that side would seem to stick out and get tucked into the hip.
 		const float standing = 1.0f - Math::Smoothstep(0.3f, 1.0f, std::max(0.0f, speedMps));
 		const float maxTilt = cfg.maxStandingTiltDeg * kDegToRad;
-		const float tilt = std::clamp(std::atan2(-cRight[2], -cDown[2]), -maxTilt, maxTilt) * standing;
+		const float tilt = standing > 0.0f
+			? std::clamp(std::atan2(-cRight[2], -cDown[2]), -maxTilt, maxTilt) * standing
+			: 0.0f;
 		if (std::abs(tilt) > 1e-6f) {
 			float untilt[4], dLevel[4];
 			Math::QuatAxisAngle(kAxisY, -tilt, untilt);
@@ -147,6 +149,11 @@ namespace OSF::Locomotion::Animation
 			? std::max(0.5f, cfg.maxBoostRateDegS * dt)
 			: 360.0f;
 
+		const float liftRad = totalClavLiftDeg * kDegToRad * influence;
+		const bool hasClavLift = std::abs(liftRad) > 1e-6f;
+		float lift[4];
+		if (hasClavLift) Math::QuatAxisAngle(cFwd, liftRad, lift);
+
 		const auto applySide = [&](std::size_t sideIdx, int clavIdx, int biIdx, int faIdx, int wrIdx, float sign) noexcept {
 			if (static_cast<std::size_t>(clavIdx) >= poseSize ||
 				static_cast<std::size_t>(biIdx) >= poseSize ||
@@ -159,11 +166,9 @@ namespace OSF::Locomotion::Animation
 
 			// 1. Subtle signed clavicle lift/relax matching user Arm Carriage + spacesuit pauldrons.
 			float newClavW[4]{ clavW[0], clavW[1], clavW[2], clavW[3] };
-			const float liftRad = totalClavLiftDeg * kDegToRad * influence;
-			const bool hasClavLift = std::abs(liftRad) > 1e-6f;
 			if (hasClavLift) {
-				float qLift[4];
-				Math::QuatAxisAngle(cFwd, -sign * liftRad, qLift);
+				// The shoulders rotate by opposite angles around the same forward axis.
+				const float qLift[4]{ -sign * lift[0], -sign * lift[1], -sign * lift[2], lift[3] };
 				Math::QuatMul(qLift, clavW, newClavW);
 				const float invChestW[4]{ -chestW[0], -chestW[1], -chestW[2], chestW[3] };
 				Math::QuatMul(invChestW, newClavW, ioPose[static_cast<std::size_t>(clavIdx)].rot);

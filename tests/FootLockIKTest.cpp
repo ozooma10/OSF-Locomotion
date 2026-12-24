@@ -13,6 +13,7 @@
 #include "ozz/animation/runtime/blending_job.h"
 #include "ozz/animation/runtime/sampling_job.h"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdio>
@@ -95,6 +96,40 @@ namespace
 		Check(stack.Empty() && !stack.PrimarySlot(), "Release clears stale slots");
 		Check(stack.PushClip(0, 0.f, false, .1f, 1.f, .2f).ResolveClips(db).has_value(),
 			"A valid clip samples again after release");
+	}
+
+	void TestLegPairFk()
+	{
+		const LegChainIndices left{ 0, 1, 2, 3, 4, 5 };
+		const LegChainIndices right{ 0, 1, 6, 7, 8, 9 };
+		std::vector<InertialPoseJoint> pose(10);
+		for (std::size_t i = 0; i < pose.size(); ++i) {
+			auto& joint = pose[i];
+			const float t = static_cast<float>(i + 1) * 0.13f;
+			joint.pos[0] = t;
+			joint.pos[1] = t * -0.4f;
+			joint.pos[2] = t * 0.2f;
+			joint.rot[1] = std::sin(t);
+			joint.rot[3] = std::cos(t);
+		}
+		const auto check = [&](const LegChainIndices& leg) {
+			const auto pair = ComputeLegPairFk(pose, left, leg);
+			for (std::size_t i = 0; i < 2; ++i) {
+				const auto single = ComputeLegFk(pose, i == 0 ? left : leg);
+				const auto& fk = pair[i];
+				Check(Length(fk.footPos - single.footPos) == 0 && Length(fk.hipsPos - single.hipsPos) == 0 &&
+					fk.upperLen == single.upperLen && fk.lowerLen == single.lowerLen &&
+					std::equal(fk.footRot, fk.footRot + 4, single.footRot),
+					"Paired FK must match independent solves for the current pose");
+			}
+		};
+		check(right);
+		pose[1].pos[2] += 0.03f;
+		check(right);
+		auto separate = right;
+		separate.hips = 5;
+		check(separate);
+		check({});
 	}
 
 	void TestHandbackFootIK()
@@ -5286,6 +5321,7 @@ namespace
 
 int main()
 {
+	TestLegPairFk();
 	TestHipBounceOnClips();
 	TestHipBounceTracking();
 	TestClipHandoffs();
