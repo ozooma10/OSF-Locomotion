@@ -145,6 +145,13 @@ namespace OSF::Locomotion::Animation
 			return (idx < 2u) ? m_feet[idx].terrain.terrainZ : 0.0f;
 		}
 
+		// Height of the boot's lowest point, heel or ball, over the floor under foot 0 (left) or 1 (right).
+		[[nodiscard]] float SoleHeight(
+			std::size_t                                     idx,
+			const std::vector<Matching::InertialPoseJoint>& pose,
+			const LegChainIndices&                          chain,
+			const LegFkSnapshot&                            fk) const noexcept;
+
 		// Returns the active world-space XY pin for a locked stance foot so terrain raycasts
 		// probe the exact stair tread the foot is standing on.
 		[[nodiscard]] bool TryGetLockedFootWorldXY(std::size_t idx, float& outX, float& outY) const noexcept

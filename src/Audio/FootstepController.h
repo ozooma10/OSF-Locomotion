@@ -1,10 +1,13 @@
 #pragma once
 
-// Convert the baked contact_l and contact_r curves into FSTDefaultFootstepSet
-// events (FootLeft, FootRight, FootSprintLeft and FootSprintRight).
+// Turns boots that come down into FSTDefaultFootstepSet events
+// (FootLeft, FootRight, FootSprintLeft and FootSprintRight).
 
 #include <algorithm>
+#include <array>
 #include <cctype>
+#include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <string_view>
 
@@ -21,39 +24,26 @@ namespace OSF::Locomotion::Audio
 		kSneakRight,
 	};
 
+	// Where a boot is once every correction to the pose is done.
+	struct FootMotion
+	{
+		float x = 0.0f;  // world position of the ankle, in metres
+		float y = 0.0f;
+		float soleHeight = 0.0f;  // lowest point of the boot over the floor under it
+	};
+
+	// Sounds a step when a boot that has left its place comes down. The contact curves in the clips mark a
+	// flat foot instead, up to 0.2 s after the heel, and miss feet that a blend puts down.
 	class FootstepController
 	{
 	public:
-		struct Config
-		{
-			float liftThreshold = 0.35f;         // contact below this marks foot as airborne/swinging
-			float strikeThreshold = 0.65f;       // rising above this after swing emits a footstep
-			float sameFootCooldownSec = 0.18f;   // anti-double-step guard on same foot across blends
-			float anyFootCooldownSec = 0.09f;    // minimum L<->R spacing (allows Stop double-plants, blocks 1-frame glitches)
-			float minLoopSpeedMps = 0.18f;       // minimum speed for steady-loop steps
-			float minActionSpeedMps = 0.08f;     // minimum speed for Start/Stop/Turn settle plants
-		};
+		void Reset() noexcept { *this = {}; }
 
-		void Reset() noexcept
-		{
-			m_initialized = false;
-			m_plantedL = true;
-			m_plantedR = true;
-			m_sinceStrikeL = 10.0f;
-			m_sinceStrikeR = 10.0f;
-			m_sinceAnyStrike = 10.0f;
-			m_graceRemainingSec = 0.0f;
-			m_liftedDurationL = 0.0f;
-			m_liftedDurationR = 0.0f;
-			m_lastFootLeft = false;
-		}
-
-		// Resets contact tracking and suppresses synthetic footsteps for graceSec (e.g. on
-		// JumpLand touchdown so Starfield's native JumpLand thud plays without a duplicate step).
+		// Suppresses steps for graceSec, e.g. on touchdown so that only Starfield's own JumpLand thud plays.
 		void ResetWithGrace(float graceSec) noexcept
 		{
 			Reset();
-			m_graceRemainingSec = std::max(0.0f, graceSec);
+			m_graceSec = std::max(0.0f, graceSec);
 		}
 
 		// Maps FootstepKind to exact Starfield.esm FSTP (BGSFootstep) ANAM tag strings.
@@ -92,114 +82,37 @@ namespace OSF::Locomotion::Audio
 			       ieq(tag, "FootSneakRight");
 		}
 
-		// Advances foot-contact edge detection by deltaTime and returns the footstep kind to emit (if any).
+		// Takes the left and the right boot of this frame and returns the step to sound, if any.
 		//   isSneaking        : native Actor::IsSneaking (BGSImpactManager bucket 3 -> FootLeft/FootRight)
 		//   isNativeSprinting : native ActorState::IsSprinting (actor+0xF8 bit 8; BGSImpactManager bucket 2 -> FootSprint*)
-		//   isActionClip      : true for Start / Stop / Turn clips (allows lower-speed brake/pivot plants)
-		//   isIdleOrSpecial   : true for Idle / Idle_Break / Stand<->Crouch (blocks stationary drift steps)
-		//   allowStationary   : true for Stand_Turn / Crouch_Idle_Turn (emits both stepping foot plants at 0.0 m/s)
+		//   quiet             : follow the boots without a sound, e.g. while the player fidgets
 		[[nodiscard]] FootstepKind Update(
-			float         contactL,
-			float         contactR,
-			float         actualSpeedXY,
-			float         deltaTime,
-			bool          isSneaking,
-			bool          isNativeSprinting,
-			bool          isActionClip = false,
-			bool          isIdleOrSpecial = false,
-			const Config& cfg = {},
-			bool          allowStationary = false) noexcept
+			const std::array<FootMotion, 2>& feet,
+			float                            deltaTime,
+			bool                             isSneaking,
+			bool                             isNativeSprinting,
+			bool                             quiet = false) noexcept
 		{
-			const float dt = std::clamp(deltaTime, 0.0f, 0.1f);
-			m_sinceStrikeL = std::min(10.0f, m_sinceStrikeL + dt);
-			m_sinceStrikeR = std::min(10.0f, m_sinceStrikeR + dt);
-			m_sinceAnyStrike = std::min(10.0f, m_sinceAnyStrike + dt);
-			if (m_graceRemainingSec > 0.0f) {
-				m_graceRemainingSec = std::max(0.0f, m_graceRemainingSec - dt);
-			}
-
-			// Seed initial stance on first frame after Reset()/entry so we never emit a phantom step on frame 0.
-			if (!m_initialized) {
-				m_plantedL = (contactL >= 0.50f);
-				m_plantedR = (contactR >= 0.50f);
-				m_liftedDurationL = m_plantedL ? 0.0f : dt;
-				m_liftedDurationR = m_plantedR ? 0.0f : dt;
-				m_initialized = true;
+			if (deltaTime <= 0.0f) {
 				return FootstepKind::kNone;
 			}
+			m_sinceStepSec += deltaTime;
+			m_graceSec = std::max(0.0f, m_graceSec - deltaTime);
 
-			bool strikeL = false;
-			bool strikeR = false;
-
-			if (m_plantedL) {
-				if (contactL <= cfg.liftThreshold) {
-					m_plantedL = false;
-					m_liftedDurationL = dt;
-				}
-			} else {
-				m_liftedDurationL = std::min(5.0f, m_liftedDurationL + dt);
-				if (contactL >= cfg.strikeThreshold) {
-					m_plantedL = true;
-					strikeL = true;
-				}
+			std::array<bool, 2> landed{};
+			for (std::size_t i = 0; i < feet.size(); ++i) {
+				landed[i] = Follow(m_feet[i], feet[i], deltaTime);
 			}
+			m_hasFeet = true;
 
-			if (m_plantedR) {
-				if (contactR <= cfg.liftThreshold) {
-					m_plantedR = false;
-					m_liftedDurationR = dt;
-				}
-			} else {
-				m_liftedDurationR = std::min(5.0f, m_liftedDurationR + dt);
-				if (contactR >= cfg.strikeThreshold) {
-					m_plantedR = true;
-					strikeR = true;
-				}
-			}
-
-			if (!strikeL && !strikeR) {
+			if ((!landed[0] && !landed[1]) || quiet || m_graceSec > 0.0f || m_sinceStepSec < kBetweenFeetSec) {
 				return FootstepKind::kNone;
 			}
-
-			// Gate out stationary Idle/IdleBreak/StanceTransition breathing shifts & micro-drift,
-			// while allowing deliberate 0.0 m/s Stand_Turn / Crouch_Idle_Turn stepping plants.
-			const float minSpeed = allowStationary
-				? 0.0f
-				: (isIdleOrSpecial
-					? 0.25f
-					: (isActionClip ? cfg.minActionSpeedMps : cfg.minLoopSpeedMps));
-			if (actualSpeedXY < minSpeed || m_sinceAnyStrike < cfg.anyFootCooldownSec || m_graceRemainingSec > 0.0f) {
-				return FootstepKind::kNone;
-			}
-
-			const bool canL = strikeL && (m_sinceStrikeL >= cfg.sameFootCooldownSec);
-			const bool canR = strikeR && (m_sinceStrikeR >= cfg.sameFootCooldownSec);
-			if (!canL && !canR) {
-				return FootstepKind::kNone;
-			}
-
-			bool emitLeft = false;
-			if (canL && canR) {
-				// Both feet struck on the exact same frame (rare crossfade edge): pick whichever
-				// foot swung longer (tie-break alternating from previous foot).
-				if (std::abs(m_liftedDurationL - m_liftedDurationR) > 0.02f) {
-					emitLeft = (m_liftedDurationL > m_liftedDurationR);
-				} else {
-					emitLeft = !m_lastFootLeft;
-				}
-			} else {
-				emitLeft = canL;
-			}
-
-			if (emitLeft) {
-				m_sinceStrikeL = 0.0f;
-				m_liftedDurationL = 0.0f;
-			} else {
-				m_sinceStrikeR = 0.0f;
-				m_liftedDurationR = 0.0f;
-			}
-			m_sinceAnyStrike = 0.0f;
-			m_lastFootLeft = emitLeft;
+			const std::size_t side = landed[0] && landed[1] ? 1u - m_lastSide : (landed[1] ? 1u : 0u);
+			m_feet[side].sinceStepSec = 0.0f;
+			m_sinceStepSec = 0.0f;
+			m_lastSide = side;
+			const bool emitLeft = side == 0u;
 
 			// Mirror Starfield's BGSImpactManager::ProcessEvent (1.16.244.0 @ 0x141873e94..0x141873f90)
 			// bucket selection order on FSTDefaultFootstepSet / FSTBarefootFootstepSet:
@@ -213,17 +126,60 @@ namespace OSF::Locomotion::Audio
 			return emitLeft ? FootstepKind::kLeft : FootstepKind::kRight;
 		}
 
-
 	private:
-		bool  m_initialized = false;
-		bool  m_plantedL = true;
-		bool  m_plantedR = true;
-		float m_sinceStrikeL = 10.0f;
-		float m_sinceStrikeR = 10.0f;
-		float m_sinceAnyStrike = 10.0f;
-		float m_graceRemainingSec = 0.0f;
-		float m_liftedDurationL = 0.0f;
-		float m_liftedDurationR = 0.0f;
-		bool  m_lastFootLeft = false;
+		static constexpr float kLiftedM = 0.03f;         // a sole this high has left the floor
+		static constexpr float kShuffleM = 0.15f;        // a boot that never lifts has to go this far
+		static constexpr float kLandedM = 0.02f;
+		static constexpr float kLandedMps = 1.5f;        // a heel still rolls forward as it takes the weight
+		static constexpr float kRestingMps = 0.5f;
+		static constexpr float kTeleportM = 1.0f;        // in one frame
+		static constexpr float kSameFootSec = 0.25f;     // a sprinting foot takes twice as long
+		static constexpr float kBetweenFeetSec = 0.09f;  // both feet can settle at once after a stop
+
+		struct Foot
+		{
+			FootMotion last{};
+			FootMotion planted{};
+			float      sinceStepSec = 10.0f;
+			bool       lifted = false;
+		};
+
+		[[nodiscard]] static float Distance(const FootMotion& a, const FootMotion& b) noexcept
+		{
+			return std::hypot(a.x - b.x, a.y - b.y);
+		}
+
+		// Returns whether the boot landed in this frame.
+		[[nodiscard]] bool Follow(Foot& foot, const FootMotion& now, float deltaTime) const noexcept
+		{
+			foot.sinceStepSec += deltaTime;
+			const float moved = Distance(now, foot.last);
+			foot.last = now;
+			if (!m_hasFeet || moved > kTeleportM) {
+				foot.planted = now;
+				foot.lifted = false;
+				return false;
+			}
+			const bool slow = moved < kLandedMps * deltaTime;
+			const bool resting = moved < kRestingMps * deltaTime;
+			const bool away = Distance(now, foot.planted) > kShuffleM;
+			foot.lifted = foot.lifted || now.soleHeight > kLiftedM || (away && !slow);
+			if (now.soleHeight >= kLandedM) {
+				return false;
+			}
+			// A small turn on the spot shuffles the boots around without lifting them.
+			const bool landed = (foot.lifted && slow) || (away && resting);
+			if (landed || resting) {
+				foot.planted = now;
+				foot.lifted = false;
+			}
+			return landed && foot.sinceStepSec >= kSameFootSec;
+		}
+
+		std::array<Foot, 2> m_feet{};
+		float               m_sinceStepSec = 10.0f;
+		float               m_graceSec = 0.0f;
+		std::size_t         m_lastSide = 1u;
+		bool                m_hasFeet = false;
 	};
 }

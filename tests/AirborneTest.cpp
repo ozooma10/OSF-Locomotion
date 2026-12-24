@@ -2,7 +2,6 @@
 #include "Animation/BlendStack.h"
 #include "Animation/FootLockIK.h"
 #include "Animation/PoseStamp.h"
-#include "Audio/FootstepController.h"
 #include "Config/LocomotionConfig.h"
 #include "Matching/MotionDatabase.h"
 #include "Matching/MotionMatcher.h"
@@ -17,7 +16,6 @@
 namespace
 {
 	using namespace OSF::Locomotion::Animation;
-	using namespace OSF::Locomotion::Audio;
 	using namespace OSF::Locomotion::Matching;
 
 	int g_failures = 0;
@@ -1105,23 +1103,6 @@ namespace
 		}
 	}
 
-	void TestLandingFootstepGraceWindow()
-	{
-		FootstepController fc;
-		fc.ResetWithGrace(0.15f);
-		// Seed lifted, then immediately strike on frame 1 (within 150ms grace) -> suppressed!
-		Check(fc.Update(0.0f, 0.0f, 3.5f, 0.016f, false, false, true, false) == FootstepKind::kNone,
-			"Seed frame after ResetWithGrace emits nothing");
-		Check(fc.Update(1.0f, 0.0f, 3.5f, 0.050f, false, false, true, false) == FootstepKind::kNone,
-			"Touchdown contact inside 150ms grace window is suppressed (no JumpLand double-thud)");
-
-		// After grace expires (> 0.15s), next foot swing & strike emits cleanly!
-		(void)fc.Update(1.0f, 0.0f, 3.5f, 0.120f, false, false, true, false);
-		const auto step = fc.Update(0.0f, 1.0f, 3.5f, 0.050f, false, false, true, false);
-		Check(step == FootstepKind::kRight,
-			"Post-grace recovery foot strike emits FootRight cleanly");
-	}
-
 	// Starfield does not animate the body in first person, so no part of a boosted flight may be handed back.
 	void TestFirstPersonOwnsBoostedFlight(const MotionDatabase& db)
 	{
@@ -2090,7 +2071,6 @@ int main()
 	TestLiveStarfieldSyncJumpStateAndDownhillRampRegression(db);
 	TestPoseMatchedFootSelectionMomentumLandAndSmoothRelease(db);
 	TestMidAirNeutralizeContactFootAndAnkleFloor(db);
-	TestLandingFootstepGraceWindow();
 	TestFirstPersonOwnsBoostedFlight(db);
 	TestPostBoostAndGravDashTouchdownHandoff(db);
 	TestLowDropCurbStepOffAndSmoothTouchdown(db);

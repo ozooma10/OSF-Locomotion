@@ -984,6 +984,31 @@ namespace OSF::Locomotion::Animation
 		return st.toeBendRad * Math::kRadToDeg;
 	}
 
+	float FootLockController::SoleHeight(
+		std::size_t                                     idx,
+		const std::vector<Matching::InertialPoseJoint>& pose,
+		const LegChainIndices&                          chain,
+		const LegFkSnapshot&                            fk) const noexcept
+	{
+		constexpr float kAnkleHeightM = 0.1154f;
+		constexpr float kToeJointHeightM = 0.021f;
+		const auto& ground = m_feet[idx].terrain;
+		const auto  normal = RigMath::Normalize(ground.terrainNormal, { 0.0f, 0.0f, 1.0f });
+		// Measured from the floor under the ankle.
+		const auto height = [&](const RigMath::Vec3& offset) {
+			return RigMath::Dot(offset + RigMath::Vec3{ 0.0f, 0.0f, fk.footPos.z - ground.terrainZ }, normal);
+		};
+		if (!chain.HasToe() || static_cast<std::size_t>(chain.toe) >= pose.size()) {
+			return height({}) - kAnkleHeightM;
+		}
+		// The foot bone points at the toe joint. The heel is on the floor, 6 cm behind the ankle of a standing foot.
+		const auto& toe = pose[static_cast<std::size_t>(chain.toe)].pos;
+		const RigMath::Vec3 heel{ toe[0] * 0.080f, toe[0] * (idx == 0u ? 0.755f : -0.755f), 0.0f };
+		return std::min(
+			height(RigMath::QuatRotate(fk.footRot, heel)),
+			height(RigMath::QuatRotate(fk.footRot, { toe[0], toe[1], toe[2] })) - kToeJointHeightM);
+	}
+
 	// Blending two strides, losing a pin or following a slope can carry a boot along the ground. Measure
 	// how fast the toe really travels and keep a moving one clear, whichever clips are involved.
 	void FootLockController::ClearMovingBoot(

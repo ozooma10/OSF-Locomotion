@@ -724,8 +724,7 @@ namespace OSF::Locomotion::Animation
 			Impl&                          self,
 			const PosePassInput&           pass,
 			const Matching::QueryFeatures& query,
-			const Matching::ClipEntry&     activeClip,
-			const SampledFrame&            sampled) noexcept
+			const Matching::ClipEntry&     activeClip) noexcept
 		{
 			OSF_PERF_SCOPE(Telemetry::PerfStage::kDriverFootstepDetect);
 			Audio::Footsteps::SetLocomotionActive(true);
@@ -737,18 +736,22 @@ namespace OSF::Locomotion::Animation
 				self.footstepCtrl.ResetWithGrace(0.15f);
 				return Audio::FootstepKind::kNone;
 			}
-			if (Audio::Footsteps::IsEnabled() && pass.ctx.player) {
-				const bool isActionStep = activeClip.isStart || activeClip.isStop || activeClip.isMicroStep || activeClip.isTurn ||
-				                          activeClip.isPivot || activeClip.isBoxCut || activeClip.isStandTurn ||
-				                          pass.airStep.isLandingPose;
-				const bool isIdleSpecial = (activeClip.gait == Matching::ClipGait::kIdle) ||
-				                           activeClip.isIdleBreak || activeClip.isStanceTransition;
-				return self.footstepCtrl.Update(
-					sampled.contactL, sampled.contactR, query.actualSpeedXY, pass.deltaTime,
-					pass.ctx.isSneaking, pass.ctx.isSprinting, isActionStep, isIdleSpecial,
-					{}, /*allowStationary=*/activeClip.isStandTurn || activeClip.isMicroStep);
+			const auto& ctx = pass.ctx;
+			if (!Audio::Footsteps::IsEnabled() || !ctx.player || !ctx.hasPreRoot ||
+			    !self.leftLegChain.Valid() || !self.rightLegChain.Valid()) {
+				self.footstepCtrl.Reset();
+				return Audio::FootstepKind::kNone;
 			}
-			return Audio::FootstepKind::kNone;
+			const auto motionOf = [&](std::size_t idx, const LegChainIndices& leg) {
+				const auto fk = ComputeLegFk(self.displayedPose, leg);
+				const auto ankle = RigMath::TransformPoint(ctx.preRoot, fk.footPos);
+				return Audio::FootMotion{ ankle.x, ankle.y, self.footLock.SoleHeight(idx, self.displayedPose, leg, fk) };
+			};
+			// A standing player shifts the feet in these clips without taking a step.
+			const bool fidgeting = (activeClip.isIdleBreak || activeClip.isStanceTransition) && query.actualSpeedXY < 0.25f;
+			return self.footstepCtrl.Update(
+				{ motionOf(0u, self.leftLegChain), motionOf(1u, self.rightLegChain) },
+				pass.deltaTime, ctx.isSneaking, ctx.isSprinting, fidgeting);
 		}
 	}
 
@@ -863,6 +866,6 @@ namespace OSF::Locomotion::Animation
 			OSF_PERF_SCOPE(Telemetry::PerfStage::kDriverStampDisplayedPose);
 			StampDisplayedPose(pass.modelNode, pass.localBuf, stampUpperBody, !externalHeadNeckYield);
 		}
-		return DetectPendingFootstep(*this, pass, query, activeClip, sampled);
+		return DetectPendingFootstep(*this, pass, query, activeClip);
 	}
 }
