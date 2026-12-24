@@ -24,16 +24,17 @@ def armed_checks(rows):
 
 
 def walk_checks(rows):
-    """Whether our clips played each filmed walk at walking speed."""
+    """Whether our clips played each filmed walk at walking speed and the run above it."""
     checks = {}
-    for marker, name in enumerate(('Arms', 'Curves', 'Turns'), 1):
+    for marker, name in enumerate(('Arms', 'Curves', 'Turns', 'Run'), 1):
         moving = [r for r in rows if r['marker'] == marker and r['speed_xy'] > .8]
         if len(moving) < 120:
             checks[name] = ['blocked', f'{len(moving)} moving samples']
             continue
         share = sum(r['mm_lower_owner'] == r['mm_upper_owner'] == 'gasp_360' for r in moving) / len(moving)
         speed = median(r['speed_xy'] for r in moving)
-        checks[name] = ['passed' if share > .95 and speed < 2.2 else 'failed',
+        paced = speed > 3 if name == 'Run' else speed < 2.2
+        checks[name] = ['passed' if share > .95 and paced else 'failed',
                         f'Our clips in {share:.0%} of {len(moving)} moving samples at {speed:.2f} m/s']
     return checks
 

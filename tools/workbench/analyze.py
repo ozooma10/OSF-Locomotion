@@ -546,7 +546,7 @@ def analyze(path, dll, stress=False, sprint_curves=False, combat=False, combat_a
     elif armed:
         report.extend(['', 'This checks who poses the arms and at what speed. Judge the grip, clipping and handovers in the videos.'])
     elif walk:
-        report.extend(['', 'This checks that our clips played at a walk. Judge the arms and lean in the videos.'])
+        report.extend(['', 'This checks that our clips played at a walk and at a run. Judge the arms and lean in the videos.'])
     elif combat or combat_animation:
         report.extend(['', 'The combat route checks motion ownership in the packed workbench. '
                        'The optional playback marker runs the sibling Animation compose probe.'])

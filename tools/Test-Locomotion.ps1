@@ -16,9 +16,9 @@
     transitions and accepts -WithAnimation. Add -SkipBuild, -CaptureMode Visual
     and a -CaptureId to film fists, a pistol, a rifle and a knife. -ReviewDll
     films another workbench build on the same route for comparison. Use -Walk
-    instead of -Combat to film holstered walks. -TurnLean sets that slider. -Wall
-    checks four side-on contacts from the pinned fixture. See
-    docs/internal/WORKBENCH.md.
+    instead of -Combat to film holstered walks, a jog and a sprint. -TurnLean
+    sets that slider. -Wall checks four side-on contacts from the pinned
+    fixture. See docs/internal/WORKBENCH.md.
 
     -MeasureFeel Vanilla|Natural|Snappy|Weighted uses an independent
     recorder and requires -Packed -SkipBuild. Vanilla omits Locomotion.
@@ -799,7 +799,7 @@ try {
         $outcome = 'passed'
         $message = 'Input assertions passed. See workbench.md for coverage and observations.'
         if ($Walk) {
-            $message = "Recorded the walks with Turn lean at $TurnLean%. Visual review pending."
+            $message = "Recorded the walks and the run with Turn lean at $TurnLean%. Visual review pending."
         } elseif ($CaptureId -and $Combat) {
             $message = 'Recorded the armed routes. Arm ownership and speed passed. Visual review pending.'
         } else {

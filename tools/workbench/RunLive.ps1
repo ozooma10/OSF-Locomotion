@@ -24,8 +24,8 @@ $script:ArmedRoutes = [ordered]@{
     KnifeDraw = '00035A48'; KnifeFight = '00035A48'
 }
 
-# Start of each filmed walk, clear of the west wall and the cargo.
-$script:WalkRoutes = [ordered]@{ WalkArms = -9,14; WalkCurves = -6,8; WalkTurns = -6,8 }
+# Start of each filmed walk and the run, clear of the west wall and the cargo.
+$script:WalkRoutes = [ordered]@{ WalkArms = -9,14; WalkCurves = -6,8; WalkTurns = -6,8; RunArms = -9,8 }
 
 function Move-ToStart([double]$X, [double]$Y) {
     foreach ($command in "player.setpos x $X", "player.setpos y $Y") { $null = Invoke-ConsoleCommand $command }

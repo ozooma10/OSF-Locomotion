@@ -39,12 +39,15 @@ class ArmedChecks(unittest.TestCase):
 
 
 class WalkChecks(unittest.TestCase):
-    def test_requires_our_clips_at_walking_speed(self):
+    def test_requires_our_clips_at_each_pace(self):
         def rows(**wrong):
-            return [sample(m) | dict(speed_xy=1.7) | (wrong if m == 2 else {}) for m in (1, 2, 3) for _ in range(150)]
+            return [sample(m) | dict(speed_xy=speed) | (wrong if m == 2 else {})
+                    for m, speed in enumerate((1.7, 1.7, 1.7, 3.8), 1) for _ in range(150)]
         self.assertTrue(all(v[0] == 'passed' for v in walk_checks(rows()).values()))
         for wrong, outcome in ((dict(speed_xy=3.8), 'failed'), (dict(mm_upper_owner='vanilla'), 'failed'), (dict(speed_xy=0), 'blocked')):
             self.assertEqual(walk_checks(rows(**wrong))['Curves'][0], outcome)
+        slow = [r | dict(speed_xy=1.7) for r in rows()]
+        self.assertEqual(walk_checks(slow)['Run'][0], 'failed')
 
 
 class CombatChecks(unittest.TestCase):

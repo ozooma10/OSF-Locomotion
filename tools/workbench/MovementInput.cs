@@ -597,13 +597,14 @@ public sealed class MovementInput
         return trigger;
     }
 
-    // Holstered walks for judging arms and lean. Each stays within about 6 m
-    // of its start.
+    // Holstered walks for judging arms and lean, then a jog and a sprint. The
+    // walks stay within about 6 m of their start and the run within about 11 m.
     public long WalkReview(string name)
     {
-        if (name != "WalkArms" && name != "WalkCurves" && name != "WalkTurns")
+        if (name != "WalkArms" && name != "WalkCurves" && name != "WalkTurns" && name != "RunArms")
             throw new ArgumentException("Unknown walking route", nameof(name));
         const int WalkToggle = 0x14;
+        bool walk = name != "RunArms";
         long trigger = 0;
         void Leg(int key, int ms) { Press(key); Wait(ms); Release(key); }
         void Sweep(int counts, int ms)
@@ -619,7 +620,7 @@ public sealed class MovementInput
             }
         }
         Owned(() => {
-            Leg(WalkToggle, 85); Wait(200);
+            if (walk) { Leg(WalkToggle, 85); Wait(200); }
             try {
                 trigger = Stopwatch.GetTimestamp();
                 if (name == "WalkArms") {
@@ -631,6 +632,12 @@ public sealed class MovementInput
                     Sweep(3300, 4000); Wait(1200);
                     Sweep(-3300, 4000); Wait(700);
                     Release('W');
+                } else if (name == "RunArms") {
+                    // Jog away, toward the camera and side-on. Sprint away and back.
+                    Leg('W', 2000); Leg('S', 2000); Leg('D', 2000); Leg('A', 2000); Wait(500);
+                    foreach (char key in "WS") {
+                        Press(Shift); Leg(key, 1800); Release(Shift); Wait(400);
+                    }
                 } else {
                     Leg('W', 1800); Leg('D', 1600); Leg('W', 1600);
                     Leg('S', 1800); Leg('W', 1800);
@@ -638,7 +645,7 @@ public sealed class MovementInput
                 Wait(700);
             } finally {
                 foreach (int key in new List<int>(held.Keys)) Release(key);
-                Leg(WalkToggle, 85);
+                if (walk) Leg(WalkToggle, 85);
             }
         });
         return trigger;
