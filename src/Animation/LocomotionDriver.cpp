@@ -865,6 +865,7 @@ namespace OSF::Locomotion::Animation
 			trajCfg.walkClipSpeedMps = bankClipSpeeds.walk;
 			trajCfg.jogClipSpeedMps = bankClipSpeeds.jog;
 			trajCfg.sprintClipSpeedMps = bankClipSpeeds.sprint;
+			trajCfg.walkStrideScale *= bankClipSpeeds.walkStride;
 			Matching::QueryFeatures query{};
 			{
 				OSF_PERF_SCOPE(Telemetry::PerfStage::kDriverTrajectoryHistory);

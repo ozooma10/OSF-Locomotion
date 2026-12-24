@@ -129,7 +129,7 @@ Weight transfer and slope posture multiply `PelvisDynamicsScale` and `SlopePostu
 
 ## Female animations
 
-Female characters have their own walk, jog, sprint, jumps and idle. The shoulders and head stay steadier while the hips move, the knees straighten more, the jog is more upright with folded elbows, and the idle rests on the right leg. The set loads automatically. Crouching and moving with a drawn weapon use the standard animations.
+Female characters have their own walk, jog, sprint, jumps and idle. The shoulders and head stay steadier while the hips move, the knees straighten more, the walk takes shorter steps, the jog is more upright with folded elbows, and the idle rests on the right leg. The set loads automatically. Crouching and moving with a drawn weapon use the standard animations.
 
 To use the standard animations instead, delete or hide `SFSE/Plugins/OSF/Locomotion/Packs/OSF_Locomotion_Female.ozzpack` and restart. Any animation pack you install takes priority over it. Adjust **Arm spread** if the arms sit too close or too wide for your body or outfit, and **Walking stride** if the steps look too long or too short.
 

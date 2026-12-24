@@ -416,6 +416,16 @@ namespace
 			decoded.sets[6].rule.when.weaponDrawn == ConditionTest::No &&
 			std::string_view(decoded.sets[7].rule.when.equippedWeapon) == "none", "shortcut or advanced rule mismatch");
 
+		// Only our own female walk starts from a shorter step. Another author's keeps the step it was made with.
+		for (const auto& [id, stride] : { std::pair{ "osf_locomotion_female", 0.90f }, std::pair{ "another_walk", 1.0f } }) {
+			build(R"({"id":")" + std::string(id) + R"(","female":{"walk.forward":"M_Relaxed_Walk_Loop_F"}})");
+			Require(decoded.Load(path, error), error);
+			ResolvedBank bank;
+			Require(base.ApplyOverrides(std::array{ decoded.Item(0) }, bank, error) &&
+				bank.ClipSpeeds().walkStride == stride && base.ClipSpeeds().walkStride == 1.0f,
+				"unexpected walking stride for " + std::string(id));
+		}
+
 		Require(BuildAddon("tools/pack/examples/simple-movement.json", input, path, error), error);
 		for (const char* bad : {
 			R"({"id":"bad"})", R"({"id":"bad","sets":{}})", R"({"id":"bad","female":{}})",

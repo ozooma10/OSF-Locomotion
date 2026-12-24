@@ -3965,6 +3965,7 @@ namespace
 		cfg.walkClipSpeedMps = bank.ClipSpeeds().walk;
 		cfg.jogClipSpeedMps = bank.ClipSpeeds().jog;
 		cfg.sprintClipSpeedMps = bank.ClipSpeeds().sprint;
+		cfg.walkStrideScale *= bank.ClipSpeeds().walkStride;
 		return cfg;
 	}
 

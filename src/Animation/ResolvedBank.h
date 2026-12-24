@@ -29,6 +29,7 @@ namespace OSF::Locomotion::Animation
 			float walk = 1.69f;
 			float jog = 3.83f;
 			float sprint = 5.98f;
+			float walkStride = 1.0f;  // share of the walk clips' own step length to use
 		};
 
 		[[nodiscard]] const Matching::MotionDatabase& Database() const noexcept { return m_db; }
@@ -194,6 +195,11 @@ namespace OSF::Locomotion::Animation
 			m_clipSpeeds.walk = meanSpeed("walk.forward", "combat.walk.forward", 1.69f);
 			m_clipSpeeds.jog = meanSpeed("run.forward", "combat.run.forward", 3.83f);
 			m_clipSpeeds.sprint = meanSpeed("sprint.forward", "combat.sprint.forward", 5.98f);
+
+			// Our female walk keeps the footfalls of Epic's male one, which are long steps for her.
+			// Other packs keep the step they were authored with.
+			const auto walk = FindSlot("walk.forward");
+			if (walk && m_bindings[*walk].provider == "osf_locomotion_female") m_clipSpeeds.walkStride = 0.90f;
 		}
 		static bool SameSkeleton(const ozz::animation::Skeleton& a, const ozz::animation::Skeleton& b)
 		{
