@@ -8,6 +8,8 @@ The [optimization follow-up](OPTIMIZATION_2026-12-24.md) compares the same cours
 
 The [three-build comparison](DEEP_PROFILE_2026-12-24.md) measures the next changes to turn forecasts, joint unpacking and rotations against both that build and v1.0.0. It breaks down graph queries, sampling, leg solves and slow updates.
 
+The [lean, aim and Ozz study](SAMPLING_2026-12-24.md) compares the next build with both references, isolates forced reversals and checks whether long sampling intervals also consume more thread cycles.
+
 ## Compare two builds offline
 
 Run the same suites on the same machine before and after a change.
