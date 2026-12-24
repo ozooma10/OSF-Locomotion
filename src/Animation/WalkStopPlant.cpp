@@ -111,7 +111,7 @@ namespace OSF::Locomotion::Animation
 		// The loop still expects forward travel while the capsule brakes.
 		// Roll about the ball, leaving room to step into the recorded
 		// stance. The swing can pass this bound freely on its way there.
-		const float limit = input.landing.z > 0.0f ? input.landing.y - 0.01f : 0.0f;
+		const float limit = input.landing.z > 0.0f ? std::min(input.landing.y - 0.01f, 0.0f) : 0.0f;
 		const float pivot = anchor.y - std::max(0.04f, toe.y);
 		const float minY = std::lerp(pivot, std::min(limit, pivot), Math::Smoothstep(0.155f, 0.18f, trail.z));
 		if (minY > trail.y) {
