@@ -511,6 +511,16 @@ namespace
 			for (int k = 0; k < 3; ++k) basePose[static_cast<std::size_t>(i)].pos[k] = trs[static_cast<std::size_t>(i)].pos[k];
 			for (int k = 0; k < 4; ++k) basePose[static_cast<std::size_t>(i)].rot[k] = trs[static_cast<std::size_t>(i)].rot[k];
 		}
+		// The idle rests on its right leg with the hips turned. Walks stop and start with level hips between level feet.
+		auto walkPose = basePose;
+		{
+			std::copy_n(lib.restPose[static_cast<std::size_t>(left.hips)].rot, 4, walkPose[static_cast<std::size_t>(left.hips)].rot);
+			const auto thighL = ComputeLegFk(walkPose, left).thighPos, thighR = ComputeLegFk(walkPose, right).thighPos;
+			walkPose[static_cast<std::size_t>(left.com)].pos[0] -= 0.5f * (thighL.x + thighR.x);
+			walkPose[static_cast<std::size_t>(left.com)].pos[2] -= 0.02f;
+			Check(SolveTwoBoneLeg(walkPose, left, { -0.11f, 0.0f, 0.1154f }) && SolveTwoBoneLeg(walkPose, right, { 0.11f, 0.0f, 0.1154f }),
+				"Level feet are within reach");
+		}
 
 		// 1. Direct 2-bone solve: shift left ankle 12cm back & 5cm up -> solver must hit target within 1mm,
 		// preserve bone lengths, keep knee pointing forward (+Y), and keep foot world orientation intact.
@@ -575,7 +585,7 @@ namespace
 			Transform root{};
 			root.row0 = { 0.0f, -1.0f, 0.0f };
 			root.row1 = { 1.0f, 0.0f, 0.0f };
-			auto stride = basePose;
+			auto stride = walkPose;
 			stride[left.com].pos[2] -= 0.11f;
 			SolveTwoBoneLeg(stride, right, { 0.066f, 0.31f, 0.122f });
 			SolveTwoBoneLeg(stride, left, { -0.11f, -0.50f, 0.181f });
@@ -592,7 +602,7 @@ namespace
 			for (int i = 0; i < 90; ++i) {
 				if (i == 3 || i == 33) ctrl.SoftReleasePins();
 				root.pos.x = std::min(0.10f, 0.01f * (i + 1));
-				pose = i < 4 ? stride : basePose;
+				pose = i < 4 ? stride : walkPose;
 				cfg.walkStop.framesLeft = i < 4 ? -1.0f : std::max(0.0f, (32 - i) * 0.5f);
 				ctrl.Apply(pose, left, right, root, { .contactL = 1, .contactR = 1, .deltaTime = dt, .cfg = &cfg });
 				worst = std::max(worst, LengthXY(TransformPoint(root, ComputeLegFk(pose, right).footPos) - pin));
@@ -604,14 +614,14 @@ namespace
 				auto prev = ComputeLegFk(pose, right).footPos;
 				float step = 0.0f;
 				for (int i = 0; i < 25; ++i) {
-					auto next = basePose;
+					auto next = walkPose;
 					if (jump) interrupted.ApplyAirborneRelease(next, left, right, root, dt);
 					else interrupted.Apply(next, left, right, root, { .deltaTime = dt });
 					const auto current = ComputeLegFk(next, right).footPos;
 					step = std::max(step, LengthXY(current - prev));
 					prev = current;
 				}
-				Check(interrupted.WalkSupport() < 0 && step < 0.035f && LengthXY(prev - ComputeLegFk(basePose, right).footPos) < 0.002f,
+				Check(interrupted.WalkSupport() < 0 && step < 0.035f && LengthXY(prev - ComputeLegFk(walkPose, right).footPos) < 0.002f,
 					"An interrupted walk stance and jump release smoothly and fully");
 			}
 			ctrl.Reset();
@@ -631,7 +641,7 @@ namespace
 			cfg.lockStrength = 0.0f;
 			cfg.walkStop.track = true;
 			for (int i = 0; i < 2; ++i) {
-				auto stride = basePose;
+				auto stride = walkPose;
 				stride[left.com].pos[2] -= 0.10f;
 				SolveTwoBoneLeg(stride, right, { sample.x, sample.y + 0.10f, 0.12f });
 				ctrl.Apply(stride, left, right, root, { .contactR = 1, .actualSpeedMps = 1.09f,
@@ -642,7 +652,7 @@ namespace
 			root.pos = root.row1 * 0.10f;
 			const auto anchor = TransformPoint(root, { sample.x, sample.y, 0.1154f });
 			for (int i = 0; i < 60; ++i) {
-				auto pose = basePose;
+				auto pose = walkPose;
 				cfg.walkStop.framesLeft = std::max(sample.heading > 3.0f ? 2.0f : 0.0f, 18.0f - 0.5f * i);
 				ctrl.Apply(pose, left, right, root, { .contactL = 1, .contactR = 1, .deltaTime = dt, .cfg = &cfg });
 			}
@@ -655,7 +665,7 @@ namespace
 				const float t = dt * i;
 				// The capsule moves about 16 cm in the first 0.31 seconds.
 				root.pos = root.row1 * (0.10f + 1.65f * t * t);
-				auto pose = basePose;
+				auto pose = walkPose;
 				ctrl.Apply(pose, left, right, root, { .contactR = 1, .actualSpeedMps = 3.3f * t, .deltaTime = dt,
 					.cfg = &cfg });
 				drift = std::max(drift, LengthXY(TransformPoint(root, ComputeLegFk(pose, right).footPos) - anchor));
@@ -664,13 +674,13 @@ namespace
 			Check(drift < 0.01f, "Right foot stays planted through the first step in both captured headings");
 			for (bool jump : { false, true }) {
 				auto interrupted = ctrl;
-				auto pose = basePose;
+				auto pose = walkPose;
 				for (int i = 0; i < 40; ++i) {
-					pose = basePose;
+					pose = walkPose;
 					if (jump) interrupted.ApplyAirborneRelease(pose, left, right, root, dt);
 					else interrupted.Apply(pose, left, right, root, { .deltaTime = dt });
 				}
-				Check(LengthXY(ComputeLegFk(pose, right).footPos - ComputeLegFk(basePose, right).footPos) < 0.003f,
+				Check(LengthXY(ComputeLegFk(pose, right).footPos - ComputeLegFk(walkPose, right).footPos) < 0.003f,
 					"Jumping or cancelling a restart clears its support correction");
 			}
 		}
@@ -1644,11 +1654,9 @@ namespace
 					clothElSpan * 100.0f, clothWrSpan * 100.0f,
 					suitElSpan * 100.0f, suitWrSpan * 100.0f, ac.Weight());
 				Check(ac.Weight() > 0.98f, "ArmClearanceController ramps smoothly to full spacesuit weight");
-				// Hip pouches and plates need the hands about 60 cm apart. Much past 70 cm they look held out on purpose.
-				Check(suitElSpan > clothElSpan + 0.030f && suitElSpan > 0.500f && suitElSpan < 0.550f,
-					"Spacesuit mode holds the elbows clear of hip pouches and wider than clothing does");
-				Check(suitWrSpan > clothWrSpan + 0.060f && suitWrSpan > 0.610f && suitWrSpan < 0.700f,
-					"Spacesuit mode clears bulky hip armor & pouches without gorilla flare");
+				// TestLiveCaptureSnapRegressions checks the room at the hips. Past 70 cm the hands look held out on purpose.
+				Check(suitElSpan > clothElSpan + 0.030f && suitElSpan < 0.550f, "Spacesuit mode holds the elbows wider than clothing does");
+				Check(suitWrSpan > clothWrSpan + 0.060f && suitWrSpan < 0.700f, "Spacesuit mode widens the hands without gorilla flare");
 				float faDiff = 0.0f;
 				for (int k = 0; k < 4; ++k) {
 					faDiff += std::abs(suitPose[armChain.lForearm].rot[k] - basePose[armChain.lForearm].rot[k]);
@@ -1691,7 +1699,7 @@ namespace
 						last = suit;
 					}
 					// The lift fades on arms that already hang clear, so the slider has little left to add to this idle.
-					if (user == 0) Check(last > first + .005f && first > .61f, "Suit slider widens the arms and its lowest setting still clears the pouches");
+					if (user == 0) Check(last > first + .002f && first > clothing + .05f, "Suit slider widens the arms and its lowest setting stays well outside clothing's");
 					std::printf("  Suit clearance at %+.0f deg: wrist span %.1f to %.1f cm, clothing %.1f cm\n",
 						user, first * 100, last * 100, clothing * 100);
 				}
@@ -3537,8 +3545,7 @@ namespace
 			FootLockController::DebugState dbg{};
 			for (int s = 0; s < 25; ++s) {
 				auto p = idlePose;
-				dbg = fl.Apply(p, left, right, aw, { .contactL = 1.0f, .contactR = 1.0f, .actualSpeedMps = 3.0f,
-					.effectiveClipSpeedMps = 3.0f, .deltaTime = dt, .cfg = &cfg, .terrain = &stair });
+				dbg = fl.Apply(p, left, right, aw, { .contactL = 1.0f, .contactR = 1.0f, .deltaTime = dt, .cfg = &cfg, .terrain = &stair });
 			}
 			const float dropOnStair = dbg.pelvisDrop;
 			Check(dropOnStair > 0.16f, "Stair split builds ~20 cm pelvisDrop before step-off");
@@ -4577,13 +4584,13 @@ namespace
 			armChain.lForearm  = byName["l_forearm"];  armChain.lWrist  = byName["l_wrist"];
 			armChain.rClavicle = byName["r_clavicle"]; armChain.rBiceps = byName["r_biceps"];
 			armChain.rForearm  = byName["r_forearm"];  armChain.rWrist  = byName["r_wrist"];
-			// Compute bind chest world rotation from idlePose[0].
+			// Compute bind chest world rotation as the game does.
 			{
 				float cw[4];
-				for (int k = 0; k < 4; ++k) cw[k] = idlePose[static_cast<std::size_t>(armChain.com)].rot[k];
+				for (int k = 0; k < 4; ++k) cw[k] = lib.restPose[static_cast<std::size_t>(armChain.com)].rot[k];
 				for (int idx : armChain.spine) {
 					float nxt[4];
-					OSF::Locomotion::Math::QuatMul(cw, idlePose[static_cast<std::size_t>(idx)].rot, nxt);
+					OSF::Locomotion::Math::QuatMul(cw, lib.restPose[static_cast<std::size_t>(idx)].rot, nxt);
 					for (int k = 0; k < 4; ++k) cw[k] = nxt[k];
 				}
 				for (int k = 0; k < 4; ++k) armChain.chestBindW[k] = cw[k];
@@ -4664,24 +4671,35 @@ namespace
 					"Sprint arm swing has zero +10.6 deg shoulder / 7.6 cm wrist ArmClearance snap");
 			}
 
-			// 8b. Spacesuit idle full-cycle hip-pouch clearance (hands must stay clear of the pouches, barely tucked in at the widest frame):
-			ArmClearanceController acSuitIdle;
-			float minSuitWrSpanCm = 999.0f;
-			float minLeftOutCm = 999.0f, minRightOutCm = 999.0f;
-			for (int s = 0; s < 60; ++s) {
-				const auto raw = samplePose(0, static_cast<float>(s) / 60.0f);
-				auto suitOut = raw;
-				acSuitIdle.UpdateAndApply(suitOut, armChain, true, dt, {}, 0.0f);
-				const Vec3 lRaw = evalJointPos(raw, lWrChain), rRaw = evalJointPos(raw, rWrChain);
-				const Vec3 lOut = evalJointPos(suitOut, lWrChain), rOut = evalJointPos(suitOut, rWrChain);
-				minSuitWrSpanCm = std::min(minSuitWrSpanCm, (rOut.x - lOut.x) * 100.0f);
-				minLeftOutCm = std::min(minLeftOutCm, (lRaw.x - lOut.x) * 100.0f);
-				minRightOutCm = std::min(minRightOutCm, (rOut.x - rRaw.x) * 100.0f);
+			// 8b. Room between the hands and the hips over the whole idle. He stands turned with one shoulder lower, so
+			//     measure each hand from its own thigh bone. The limits are just under what the level idle before this one had.
+			struct IdleOutfit
+			{
+				const char* name;
+				bool        suit;
+				float       suitClearance;
+				float       leastM;
+			};
+			for (const auto& [name, suit, suitClearance, leastM] : { IdleOutfit{ "cloth", false, 1.0f, 0.15f },
+			         IdleOutfit{ "suit", true, 1.0f, 0.19f }, IdleOutfit{ "suit at the lowest setting", true, 0.75f, 0.18f } }) {
+				ArmClearanceController ac;
+				ArmClearanceController::Config cfg{};
+				cfg.suitClearanceScale = suitClearance;
+				float gap[2]{ 1.0f, 1.0f };
+				for (int s = 0; s < 60; ++s) {
+					auto pose = samplePose(0, static_cast<float>(s) / 60.0f);
+					ac.UpdateAndApply(pose, armChain, suit, dt, cfg);
+					const Vec3 wrists[2]{ evalJointPos(pose, lWrChain), evalJointPos(pose, rWrChain) };
+					const LegFkSnapshot legs[2]{ ComputeLegFk(pose, left), ComputeLegFk(pose, right) };
+					for (int side = 0; side < 2; ++side) {
+						const Vec3 hip = legs[side].thighPos, thigh = legs[side].calfPos - hip;
+						const float along = std::clamp(Dot(wrists[side] - hip, thigh) / Dot(thigh, thigh), 0.0f, 1.0f);
+						gap[side] = std::min(gap[side], Length(wrists[side] - hip - thigh * along));
+					}
+				}
+				std::printf("  IdleHandRoom (%s): L=%.1fcm R=%.1fcm\n", name, gap[0] * 100.0f, gap[1] * 100.0f);
+				Check(std::min(gap[0], gap[1]) > leastM, "Both idle hands keep clear of the hips and pouches");
 			}
-			std::printf("  SpacesuitIdleClearance (full cycle): minWrSpan=%.2fcm (L=%+.2fcm, R=%+.2fcm)\n",
-				minSuitWrSpanCm, minLeftOutCm, minRightOutCm);
-			Check(minSuitWrSpanCm > 61.0f && minLeftOutCm > -0.5f && minRightOutCm > -0.5f,
-				"Spacesuit Stand_Idle_Loop keeps BOTH hands clear of the hip pouches across full cycle");
 		}
 	}
 

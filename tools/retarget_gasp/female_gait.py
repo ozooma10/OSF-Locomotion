@@ -32,6 +32,11 @@ RUNS = ((3.30, "player/female/relaxed_jogforward"), (5.00, "player/female/relaxe
 # GASP direction: angle, game direction, mirrored. The game has no matching back left footwork of its own.
 DIRECTIONS = {"LL": (90, "left", False), "BL": (135, "backwardright", True), "B": (180, "backward", False),
               "BR": (-135, "backwardright", False), "RL": (-90, "right", False)}
+STYLES = ("Relaxed", "Neutral")
+# Every source FemaleGait learns from.
+LOOPS = tuple(f"{folder}/M_{style}_{name}.uasset" for style in STYLES for folder, name in (
+    ("Idle", "Stand_Idle_Loop"), ("Sprint", "Sprint_Loop_F"),
+    *((pace, f"{pace}_Loop_{direction}") for pace in ("Walk", "Run") for direction in ("F", *DIRECTIONS))))
 
 # How many harmonics of the stride her movement may use.
 HARMONICS = {"walk": 5, "jog": 4, "sprint": 3}
@@ -50,6 +55,7 @@ EASE_CHANGE_SEC = 0.07  # how gradually one takes over from the other
 TAKEOFF_SEC = 0.30      # how long she takes to rise into the posture of a jump
 LANDING_SEC = 0.60      # and to come out of it once a foot is down
 HAND_CLEARANCE = 0.125    # m from hip joint to wrist. The game's own walk stays just outside it.
+UNMOVED = 0.002           # m, a smaller change of the body or a foot counts as none
 
 SPINE = ("COM", "C_Waist", "C_Spine", "C_Spine1", "C_Spine2", "C_Chest", "C_Neck", "C_Neck1", "C_Head")
 ARM = ("Clavicle", "Biceps", "Forearm", "Wrist")
@@ -729,6 +735,10 @@ class GameReference:
     flight = None     # how she holds herself in a jump, where that is more than the gait's posture
     fidget = None     # how she shifts about while standing, where that is not Epic's way
     balance = np.inf  # m, how far a fidget may move the body past where the idle holds it. Finite if one leg rests it.
+    change_over = 1.0  # share of a swing within which a foot is back on Epic's path
+    epic_legs = False  # whether Epic's own legs return wherever neither the body nor a foot moves
+    braking_steps = True  # whether a foot that lands while the body still travels moves towards the idle's stance
+    low_landings = True   # a landing changes while it folds the body up as well
 
     def __init__(self, archive: Ba2Archive, skeleton: Skeleton) -> None:
         self.archive, self.skeleton = archive, skeleton
@@ -769,15 +779,17 @@ class FemaleGait:
         self.rig = rig
         self.skeleton = Skeleton(rig)
         self.calm, self.rest_sway = reference.calm, reference.rest_sway
-        self.crouches, self.max_pin = reference.crouches, reference.max_pin
+        self.crouches, self.low_landings, self.max_pin = reference.crouches, reference.low_landings, reference.max_pin
         self.balance, self.hand_swing = reference.balance, reference.hand_swing
         self.flight = reference.flight
         self.hold_in_flight = reference.hold_in_flight if self.flight else None
         self.fidget = reference.fidget
         self.fidget_from_the_hips = reference.fidget_from_the_hips if self.fidget else None
+        self.change_over, self.epic_legs = reference.change_over, reference.epic_legs
+        self.braking_steps = reference.braking_steps
         self.rest_reach = reference.planted_reach.get("idle", MAX_PLANTED_REACH)
         resting = reference.idle(self._motion(load_clip("Idle/M_Relaxed_Stand_Idle_Loop.uasset")))
-        self.styles = {style: self._learn(style, reference, resting, load_clip) for style in ("Relaxed", "Neutral")}
+        self.styles = {style: self._learn(style, reference, resting, load_clip) for style in STYLES}
 
     def _learn(self, style: str, reference, resting: Motion, load_clip) -> Style:
         skeleton = self.skeleton
@@ -811,23 +823,30 @@ class FemaleGait:
         style = self.styles[style or ("Neutral" if "_Neutral_" in clip.name else "Relaxed")]
         crouches, jumps = "_Crouch" in clip.name, self.flight is not None and "_Jump_" in clip.name
         fidgets = self.fidget is not None and "_Stand_Idle_Break" in clip.name
+        upright_only = (crouches and not self.crouches) or ("_Jump_" in clip.name and not self.low_landings)
         if clip.is_loop:
             n = motion.frames - 1
             hand_swing = self.hand_swing if re.search("_Walk_.*_F", clip.name) else np.inf
-            pos, rot = self._transfer(_repeated(motion), style, crouches, jumps, hand_swing)
+            pos, rot = self._transfer(_repeated(motion), style, crouches, jumps, upright_only, hand_swing)
             pos, rot = pos[n:2 * n + 1], rot[n:2 * n + 1]
             pos[-1], rot[-1] = pos[0], rot[0]
         else:
-            pos, rot = self._transfer(motion, style, crouches, jumps, fidgets=fidgets)
+            pos, rot = self._transfer(motion, style, crouches, jumps, upright_only, fidgets=fidgets)
+        return self.rebuilt(clip, pos, rot)
+
+    def rebuilt(self, clip: RetargetedClip, pos, rot) -> RetargetedClip:
+        """`clip` with new poses and the matching data that follows from them."""
         for f in range(1, len(rot)):
             rot[f] = q_near(rot[f], rot[f - 1])
         pos, rot, world_pos = ([[tuple(bone) for bone in frame] for frame in poses.tolist()]
                                for poses in (pos, rot, self.skeleton.world(pos, rot)[0]))
         return rebuild_clip(clip, self.rig, pos, rot, world_pos)
 
-    def _transfer(self, motion: Motion, style: Style, crouches: bool, jumps: bool, hand_swing: Optional[float] = None,
-                  fidgets: bool = False):
-        """`hand_swing` limits the arms of a loop. Any other clip has no whole stride to measure and follows its loop."""
+    def _transfer(self, motion: Motion, style: Style, crouches: bool, jumps: bool, upright_only: bool,
+                  hand_swing: Optional[float] = None, fidgets: bool = False):
+        """`upright_only` leaves Epic's pose alone while the body is low. `hand_swing` limits the arms of a loop. Any other
+        clip has no whole stride to measure and follows its loop.
+        """
         skeleton, fps, n = self.skeleton, motion.fps, motion.frames
         pos, rot = motion.pos.copy(), motion.rot.copy()
         feet = skeleton.ankles(pos, rot)
@@ -835,10 +854,10 @@ class FemaleGait:
         strength = np.ones(n)
         if crouches:
             speed = np.minimum(speed, MAX_WALK)  # a crouched body never breaks into a run
-            if not self.crouches:
-                strength = smooth(ramp(*UPRIGHT, pos[:, skeleton.com, 2] / style.rest[2]), POSTURE_EASE_SEC * fps, keep_ends=True)
-                if strength.max() < 0.01:
-                    return pos, rot
+        if upright_only:
+            strength = smooth(ramp(*UPRIGHT, pos[:, skeleton.com, 2] / style.rest[2]), POSTURE_EASE_SEC * fps, keep_ends=True)
+            if strength.max() < 0.01:
+                return pos, rot
         away = np.ones(n)  # 0 where the clip meets the idle
         for end, frames in ((0, np.arange(n)), (-1, np.arange(n)[::-1])):
             if np.abs(feet[end] - style.stance).max() < 0.02:
@@ -922,10 +941,27 @@ class FemaleGait:
             give = swing_ease + (PLANTED_EASE - swing_ease) * planted
             _solve_leg(skeleton, world_pos, world_rot, rot, i, ankles[:, i], foot_rot[:, i], knee, give,
                        MAX_LEG_REACH + straighter * planted)
+        if self.epic_legs:
+            self._give_back_legs(motion, pos, rot, np.linalg.norm((ankles - feet)[..., :2], axis=2).max(1))
         for helper, bone, share in skeleton.twists:
             roll = share * wrap(skeleton.roll(rot, bone) - skeleton.roll(motion.rot, bone))
             rot[:, helper] = q_unit(q_mul(rot[:, helper], q_exp(roll[:, None] * [1.0, 0.0, 0.0])))
         return pos, rot
+
+    def _give_back_legs(self, motion, pos, rot, moved) -> None:
+        """The solved legs ease into full reach in their own way, which would alter steps that nothing else changes.
+
+        `moved` is how far the feet are from Epic's.
+        """
+        fps, com = motion.fps, self.skeleton.com
+        body = np.linalg.norm(pos[:, com] - motion.pos[:, com], axis=1)
+        changed = (np.maximum(moved, body) > UNMOVED).astype(float)
+        share = smooth(running_max(changed, int(np.ceil(0.1 * fps))), 0.04 * fps).clip(0, 1)
+        share[share < 1e-3] = 0
+        for leg in self.skeleton.legs:
+            for bone in leg[:3]:
+                epic = motion.rot[:, bone]
+                rot[:, bone] = q_unit(q_mul(epic, q_exp(scale(share, q_log(q_mul(q_conj(epic), rot[:, bone]))))))
 
     @staticmethod
     def _flight(contact, fps):
@@ -995,10 +1031,14 @@ class FemaleGait:
                     start = values[a - 1] if a else live
                     end = values[b] if b < n else live
                     across = np.broadcast_to(end - start, live.shape)
-                    values[a:b] = start + scale(ease((frames[a:b] - a + 1) / (b - a + 1)), across)
+                    returning = np.linalg.norm(end) < np.linalg.norm(start)
+                    length = (self.change_over if returning else 1.0) * (b - a + 1)
+                    values[a:b] = start + scale(ease((frames[a:b] - a + 1) / length), across)
 
             shift, yaw = turn(motion.yaw, offsets[:, i]), yaws[:, i].copy()
-            fixed = [0 if a == 0 else b - 1 if b == n else (a + b - 1) // 2 for a, b in planted]
+            least = np.linalg.norm(offsets[:, i], axis=1)
+            fixed = [0 if a == 0 else b - 1 if b == n else (a + b - 1) // 2 if self.braking_steps
+                     else a + int(least[a:b].argmin()) for a, b in planted]
             for (a, b), at in zip(planted, fixed):
                 shift[a:b], yaw[a:b] = turn(motion.yaw[at], offsets[at, i]), yaws[at, i]
             bridge(shift), bridge(yaw)

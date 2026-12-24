@@ -68,7 +68,7 @@ class BankOutputTests(TestCase):
                 mock.patch.object(holstered, "load_gasp_clip"), mock.patch.object(holstered, "retarget_clip"), \
                 mock.patch.object(holstered, "compute_mesh_space_lean_deltas"), \
                 mock.patch.object(holstered, "LevelWalk"), mock.patch.object(holstered, "StandTall"), \
-                mock.patch.object(holstered, "ClosedHands"), \
+                mock.patch.object(holstered, "ClosedHands"), mock.patch.object(holstered, "IdleStance"), \
                 mock.patch.object(holstered, "build_lean_library") as lean, \
                 mock.patch.object(holstered, "build_aim_offset_library", return_value=False) as aim:
             for ok in (False, True):

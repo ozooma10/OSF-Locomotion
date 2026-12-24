@@ -53,7 +53,7 @@ class StandTall:
     def apply(self, clip: RetargetedClip) -> RetargetedClip:
         skeleton, index = self.skeleton, self.index
         pos, before = np.array(clip.sf_local_pos), q_unit(np.array(clip.sf_local_rot))
-        amount = self._standing(clip, pos)
+        amount = self.standing(clip, pos)
         if amount.max() < 0.01:
             return clip
 
@@ -77,7 +77,7 @@ class StandTall:
         hands = [bone for arm in skeleton.arms for bone in arm[2:]]
         return with_rotations(clip, rot, [*wanted, *hands, *(helper for helper, _, _ in skeleton.twists)])
 
-    def _standing(self, clip: RetargetedClip, pos) -> np.ndarray:
+    def standing(self, clip: RetargetedClip, pos) -> np.ndarray:
         """Crouched and sliding poses stay Epic's. Clips that rise or go down ease between the two."""
         if "_Crouch" not in clip.name and "_Slide_" not in clip.name:
             return np.ones(len(pos))

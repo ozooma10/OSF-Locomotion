@@ -13,6 +13,8 @@ from asset_paths import DEFAULT_RIG, DEFAULT_VAULT
 from bank_output import build_bank
 from base_slots import HOLSTERED
 from closed_hands import ClosedHands
+from female_gait import LOOPS
+from idle_stance import IdleStance
 from level_walk import LevelWalk
 from retarget_starfield import (
     AIM_OFFSET_PITCH_DEGS,
@@ -149,7 +151,7 @@ def main() -> int:
     outputs = []
     if not (args.leans_only or args.aimoffset_only):
         required.extend(animations / rel for rel, _ in HOLSTERED_CLIPS)
-        required.extend(animations / f"{rel}.uasset" for rel in ("Idle/M_Neutral_Stand_Idle_Loop", WALK))
+        required.extend(animations / rel for rel in LOOPS)
         outputs.extend(["holstered.mmdb", "holstered.mmdb.json"])
         if not args.mmdb_only:
             outputs.extend(f"clips/{Path(rel).stem}.glb" for rel, _ in HOLSTERED_CLIPS)
@@ -189,19 +191,23 @@ def generate(args: argparse.Namespace, sk_path: Path, out: Path) -> int:
     walk = retarget_clip(load_gasp_clip(args.vault / f"Animations/{WALK}.uasset", uefn_sk), uefn_sk, sf_rig, is_loop=True)
     level, posture, hands = LevelWalk(sf_rig, walk), StandTall(sf_rig, relaxed_idle, walk), ClosedHands(sf_rig)
 
-    built: List[Tuple[RetargetedClip, str]] = []
-    for rel_path, is_loop in HOLSTERED_CLIPS:
-        src = args.vault / "Animations" / rel_path
-        raw = load_gasp_clip(src, uefn_sk)
+    def upright(rel_path: str, is_loop: bool = True) -> RetargetedClip:
+        raw = load_gasp_clip(args.vault / "Animations" / rel_path, uefn_sk)
         # Gaze leveling would erase the nods and downward glances in standing idles.
         is_stand_idle = ("Stand_Idle_" in rel_path)
         is_avoid_micro = ("avoid_idle_move_" in rel_path)
         ret = retarget_clip(
             raw, uefn_sk, sf_rig, is_loop=is_loop, apply_gaze_leveling=not (is_stand_idle or is_avoid_micro)
         )
-        if is_avoid_micro:
+        if is_avoid_micro or "_Neutral_Stand_Idle_" in rel_path:
             apply_mesh_space_upper_body_deltas(ret, neutral_to_relaxed_deltas, sf_rig)
-        ret = hands.apply(posture.apply(level.apply(ret)))
+        return posture.apply(level.apply(ret))
+
+    stance = IdleStance(sf_rig, posture, hands, upright)
+
+    built: List[Tuple[RetargetedClip, str]] = []
+    for rel_path, is_loop in HOLSTERED_CLIPS:
+        ret = hands.apply(stance.apply(upright(rel_path, is_loop)))
         glb_rel = f"clips/{ret.name}.glb"
         if not args.mmdb_only:
             write_glb(ret, sf_rig, out / glb_rel)

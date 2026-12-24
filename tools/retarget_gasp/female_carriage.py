@@ -154,6 +154,10 @@ class CarriageReference:
     flight = FLIGHT
     fidget = FIDGET
     balance = 0.045   # a fidget moves the body at most this far beyond the leg it rests on
+    change_over = 1.0
+    epic_legs = False
+    braking_steps = True
+    low_landings = True
 
     def __init__(self, rig) -> None:
         self.skeleton, self.index = Skeleton(rig), rig.name_to_idx

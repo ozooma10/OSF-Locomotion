@@ -1,7 +1,8 @@
 """Closes the hands of a walking or running body.
 
 Epic's actor walks with flat hands and keeps opening and closing them as he runs. Here a walk carries loose fists and
-anything faster tight ones, which hold still. Standing, sneaking and falling keep his fingers.
+anything faster tight ones, which hold still. Sneaking and falling keep his fingers. Standing hands are left to
+idle_stance.py.
 
 The fist is built from the rig's own finger hinges. No Starfield pose goes into it.
 """
@@ -37,6 +38,10 @@ class ClosedHands:
         share = _closed(clip)
         if share.max() < 0.01:
             return clip
+        return self.close(clip, share)
+
+    def close(self, clip: RetargetedClip, share) -> RetargetedClip:
+        """Bring the fingers closer to the fist by a share per frame of what is left."""
         rot = q_unit(np.array(clip.sf_local_rot))
         for bone, fist in self.fist.items():
             left = q_log(q_mul(q_conj(rot[:, bone]), fist))
@@ -44,15 +49,18 @@ class ClosedHands:
         return with_rotations(clip, rot, list(self.fist))
 
 
+def gait_speed(clip: RetargetedClip) -> np.ndarray:
+    """Speed in m/s. A jump counts as the gait it leaves throughout and a landing as the gait it runs into."""
+    speed = np.array([frame.root_speed_xy for frame in clip.features])
+    return np.full(len(speed), speed[-1 if "_Land_" in clip.name else 0]) if "_Jump_" in clip.name else speed
+
+
 def _closed(clip: RetargetedClip) -> np.ndarray:
     """How far the hands are closed in each frame."""
-    speed = np.array([frame.root_speed_xy for frame in clip.features])
+    speed = gait_speed(clip)
     # Small steps leave the idle at full speed and are over before a hand could close.
     if "_Crouch" in clip.name or "avoid_idle_move_" in clip.name:
         return np.zeros(len(speed))
-    if "_Jump_" in clip.name:
-        # A jump keeps the hands of the gait it leaves, a landing those of the gait it runs into.
-        speed = np.full(len(speed), speed[-1 if "_Land_" in clip.name else 0])
     share = WALK * ramp(*WALKING, speed) + (1 - WALK) * ramp(*JOGGING, speed)
     # They stay closed while a turn reverses.
     share = np.minimum(np.maximum.accumulate(share), np.maximum.accumulate(share[::-1])[::-1])
