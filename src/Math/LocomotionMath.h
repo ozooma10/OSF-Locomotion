@@ -247,12 +247,14 @@ namespace OSF::Locomotion::Math
 		return _mm_mul_ps(q, invN);
 	}
 
-	[[nodiscard]] inline __m128 QuatNormalizeSimd(__m128 q) noexcept
+	inline void QuatNormalizeTo(__m128 q, float out[4]) noexcept
 	{
 		const __m128 n2v = SimdDot4(q, q);
 		const float n2 = _mm_cvtss_f32(n2v);
 		if (n2 <= 1e-12f || !std::isfinite(n2)) {
-			return _mm_setr_ps(0.f, 0.f, 0.f, 1.f);
+			out[0] = out[1] = out[2] = 0.f;
+			out[3] = 1.f;
+			return;
 		}
 		const __m128 r = _mm_rsqrt_ps(n2v);
 		const __m128 inv = _mm_mul_ps(
@@ -260,12 +262,19 @@ namespace OSF::Locomotion::Math
 			_mm_sub_ps(
 				_mm_set1_ps(1.5f),
 				_mm_mul_ps(_mm_mul_ps(_mm_set1_ps(0.5f), n2v), _mm_mul_ps(r, r))));
-		return _mm_mul_ps(q, inv);
+		_mm_storeu_ps(out, _mm_mul_ps(q, inv));
+	}
+
+	[[nodiscard]] inline __m128 QuatNormalizeSimd(__m128 q) noexcept
+	{
+		alignas(16) float normalized[4];
+		QuatNormalizeTo(q, normalized);
+		return _mm_load_ps(normalized);
 	}
 
 	inline void QuatNormalize(float quaternion[4]) noexcept
 	{
-		_mm_storeu_ps(quaternion, QuatNormalizeSimd(_mm_loadu_ps(quaternion)));
+		QuatNormalizeTo(_mm_loadu_ps(quaternion), quaternion);
 	}
 
 	inline void QuatConj(const float q[4], float out[4]) noexcept
@@ -279,7 +288,7 @@ namespace OSF::Locomotion::Math
 	inline void QuatMul(const float lhs[4], const float rhs[4], float out[4]) noexcept
 	{
 		const __m128 prod = QuatMulSimd(_mm_loadu_ps(lhs), _mm_loadu_ps(rhs));
-		_mm_storeu_ps(out, QuatNormalizeSimd(prod));
+		QuatNormalizeTo(prod, out);
 	}
 
 	// Shortest-arc unit quaternion slerp (exact nlerp fallback when angle < ~1.8 deg).
