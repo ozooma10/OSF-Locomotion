@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <limits>
 #include <numbers>
 #include <string>
 #include <vector>
@@ -85,6 +86,28 @@ namespace
 
 		const Vec3 back = InversePoint(*t, worldPt);
 		Check(NearVec(back, { 0.0f, 2.0f, 0.5f }), "InversePoint round-trips world point to exact local");
+	}
+
+	void TestScaledPoseCapture()
+	{
+		float out[4]{};
+		MatrixToUnitQuat(nullptr, out);
+		Check(out[0] == 0 && out[1] == 0 && out[2] == 0 && out[3] == 1, "Absent pose returns identity");
+		for (int i = 0; i < 512; ++i) {
+			const float angle = 0.03125f * i;
+			float q[]{ std::sin(angle), std::cos(2 * angle), std::sin(3 * angle), std::cos(5 * angle) };
+			OSF::Locomotion::Math::QuatNormalize(q);
+			float slot[16]{};
+			QuatToMatrix3x3(q, slot);
+			for (int row = 0; row < 3; ++row) {
+				const float scale = row == 0 ? 0.2f : row == 1 ? 1.1f : 3.5f;
+				for (int col = 0; col < 3; ++col) slot[4 * row + col] *= scale;
+				slot[4 * row + 3] = std::numeric_limits<float>::quiet_NaN();
+			}
+			MatrixToUnitQuat(slot, out);
+			const float dot = q[0]*out[0] + q[1]*out[1] + q[2]*out[2] + q[3]*out[3];
+			Check(Near(std::abs(dot), 1.f, 1e-6f), "Pose capture normalizes each row and ignores padding");
+		}
 	}
 
 	void TestWeaponFollowsHand()
@@ -211,6 +234,7 @@ int main()
 {
 	TestFailedRigRetry();
 	TestRowVectorRoundTrip();
+	TestScaledPoseCapture();
 	TestWeaponFollowsHand();
 	TestComposeAssociativityAndBoneWalk();
 	TestFootSlipTracker();

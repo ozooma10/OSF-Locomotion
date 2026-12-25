@@ -295,32 +295,24 @@ namespace OSF::Locomotion::Math
 	inline void QuatSlerp(const float a[4], const float bIn[4], float fraction, float out[4]) noexcept
 	{
 		const float t = std::clamp(fraction, 0.0f, 1.0f);
-		float bx = bIn[0], by = bIn[1], bz = bIn[2], bw = bIn[3];
-		float dot = a[0] * bx + a[1] * by + a[2] * bz + a[3] * bw;
+		const auto start = _mm_loadu_ps(a);
+		auto end = _mm_loadu_ps(bIn);
+		// Retain the left-to-right dot sum, including at the nlerp threshold.
+		float dot = a[0] * bIn[0] + a[1] * bIn[1] + a[2] * bIn[2] + a[3] * bIn[3];
 		if (dot < 0.0f) {
 			dot = -dot;
-			bx = -bx;
-			by = -by;
-			bz = -bz;
-			bw = -bw;
+			end = _mm_xor_ps(end, _mm_set1_ps(-0.0f));
 		}
 		if (dot > 0.9995f) {
-			out[0] = a[0] + (bx - a[0]) * t;
-			out[1] = a[1] + (by - a[1]) * t;
-			out[2] = a[2] + (bz - a[2]) * t;
-			out[3] = a[3] + (bw - a[3]) * t;
-			QuatNormalize(out);
+			const auto delta = _mm_sub_ps(end, start);
+			QuatNormalizeTo(_mm_add_ps(start, _mm_mul_ps(delta, _mm_set1_ps(t))), out);
 			return;
 		}
 		const float theta = std::acos(std::clamp(dot, -1.0f, 1.0f));
 		const float invSin = 1.0f / std::sin(theta);
-		const float w0 = std::sin((1.0f - t) * theta) * invSin;
-		const float w1 = std::sin(t * theta) * invSin;
-		out[0] = a[0] * w0 + bx * w1;
-		out[1] = a[1] * w0 + by * w1;
-		out[2] = a[2] * w0 + bz * w1;
-		out[3] = a[3] * w0 + bw * w1;
-		QuatNormalize(out);
+		const auto w0 = _mm_set1_ps(std::sin((1.0f - t) * theta) * invSin);
+		const auto w1 = _mm_set1_ps(std::sin(t * theta) * invSin);
+		QuatNormalizeTo(_mm_add_ps(_mm_mul_ps(start, w0), _mm_mul_ps(end, w1)), out);
 	}
 
 	// Trig-free SSE2 cubic-reparameterized hemisphere NLERP (< 0.005 deg error for angles <= 60 deg,

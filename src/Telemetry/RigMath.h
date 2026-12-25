@@ -21,6 +21,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <limits>
 #include <optional>
 #include <string_view>
 
@@ -236,24 +237,26 @@ namespace OSF::Locomotion::RigMath
 			outXyzw[3] = 1.0f;
 			return;
 		}
-		float u[12]{
-			slot16[0], slot16[1], slot16[2], 0.0f,
-			slot16[4], slot16[5], slot16[6], 0.0f,
-			slot16[8], slot16[9], slot16[10], 0.0f
-		};
-		for (int c = 0; c < 3; ++c) {
-			float* axis = u + c * 4;
-			const float lenSq = axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2];
-			if (lenSq > 1e-12f && std::isfinite(lenSq)) {
-				const float inv = 1.0f / std::sqrt(lenSq);
-				axis[0] *= inv;
-				axis[1] *= inv;
-				axis[2] *= inv;
-			}
-		}
-		const float m00 = u[0], m10 = u[1], m20 = u[2];
-		const float m01 = u[4], m11 = u[5], m21 = u[6];
-		const float m02 = u[8], m12 = u[9], m22 = u[10];
+		// Each lane is one basis row. Keep the scalar sum order and use full
+		// precision division. Invalid or tiny axes pass through unchanged.
+		auto xAxis = _mm_loadu_ps(slot16);
+		auto yAxis = _mm_loadu_ps(slot16 + 4);
+		auto zAxis = _mm_loadu_ps(slot16 + 8);
+		auto padding = _mm_setr_ps(1.f, 0.f, 0.f, 0.f);
+		_MM_TRANSPOSE4_PS(xAxis, yAxis, zAxis, padding);
+		const auto lenSq = _mm_add_ps(_mm_add_ps(_mm_mul_ps(xAxis, xAxis), _mm_mul_ps(yAxis, yAxis)), _mm_mul_ps(zAxis, zAxis));
+		const auto valid = _mm_and_ps(_mm_cmpgt_ps(lenSq, _mm_set1_ps(1e-12f)),
+		                              _mm_cmple_ps(lenSq, _mm_set1_ps(std::numeric_limits<float>::max())));
+		const auto one = _mm_set1_ps(1.f);
+		const auto safe = _mm_or_ps(_mm_and_ps(valid, lenSq), _mm_andnot_ps(valid, one));
+		const auto invLength = _mm_div_ps(one, _mm_sqrt_ps(safe));
+		alignas(16) float u[12];
+		_mm_store_ps(u, _mm_mul_ps(xAxis, invLength));
+		_mm_store_ps(u + 4, _mm_mul_ps(yAxis, invLength));
+		_mm_store_ps(u + 8, _mm_mul_ps(zAxis, invLength));
+		const float m00 = u[0], m01 = u[1], m02 = u[2];
+		const float m10 = u[4], m11 = u[5], m12 = u[6];
+		const float m20 = u[8], m21 = u[9], m22 = u[10];
 		const float trace = m00 + m11 + m22;
 		float x = 0.0f, y = 0.0f, z = 0.0f, w = 1.0f;
 		if (trace > 0.0f) {
