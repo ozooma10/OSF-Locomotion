@@ -615,6 +615,7 @@ typedef struct OSFLocomotionAPIv1
 
 	// Runs after stage 200 (pre) and after native composition (post), in registration
 	// order. Supply either or both. Repeated registrations succeed without duplicates.
+	// Accepted from SFSE's kPostPostLoad on.
 	// Keep code and user data alive until process exit. No unregister. Do not block,
 	// throw, call engine services or retain pointers. Returns 1 on success, 0 on refusal.
 	uint8_t(__cdecl* RegisterComposeCallbacks)(

@@ -34,7 +34,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 			static std::uint64_t Modified(void* sink, void* motionData)
 			{
 				const auto* player = RE::PlayerCharacter::GetSingleton();
-				if (!player || sink != static_cast<const RE::BSTEventSink<RE::BSTransformDeltaEvent>*>(player)) {
+				if (!player || sink != static_cast<const RE::BSTEventSink<RE::BSTransformDeltaEvent>*>(player) || !State::InterOp::GameplayReady()) {
 					return Original()(sink, motionData);
 				}
 
@@ -776,7 +776,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 				Original()(thisPlus6A0, inData, outData, deltaTime);
 
 				OSF_PERF_SCOPE(Telemetry::PerfStage::kHookDirFilterMovement);
-				if (!thisPlus6A0 || !outData || !(deltaTime > 1e-4f && deltaTime < 0.25f)) {
+				if (!State::InterOp::GameplayReady() || !thisPlus6A0 || !outData || !(deltaTime > 1e-4f && deltaTime < 0.25f)) {
 					return;
 				}
 				auto* player = RE::PlayerCharacter::GetSingleton();

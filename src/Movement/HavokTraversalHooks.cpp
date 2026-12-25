@@ -2,6 +2,7 @@
 
 #include "API/CharacterBus.h"
 #include "Math/LocomotionMath.h"
+#include "State/InterOp.h"
 #include "Telemetry/RuntimeProfiler.h"
 #include "Telemetry/TelemetryObserver.h"
 #if defined(OSF_LOCOMOTION_WORKBENCH) && OSF_LOCOMOTION_WORKBENCH
@@ -399,7 +400,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 			static void Modified(void* playerObject)
 			{
 				const auto* player = RE::PlayerCharacter::GetSingleton();
-				if (player && playerObject == static_cast<const void*>(player)) {
+				if (player && playerObject == static_cast<const void*>(player) && State::InterOp::GameplayReady()) {
 					auto& bus = API::CharacterBus::GetSingleton();
 					const std::uint32_t leaseMask = bus.ActiveLeaseMask();
 					if ((leaseMask & kOSFLease_TakeOverVanillaMantle) != 0u) {

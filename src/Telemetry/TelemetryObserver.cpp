@@ -528,6 +528,13 @@ namespace OSF::Locomotion::Telemetry
 			}
 		};
 
+		// Null without Animation, and with one too old to share its hook.
+		[[nodiscard]] Compose::Attach AnimationAttach()
+		{
+			const auto animation = REX::W32::GetModuleHandleW(L"OSF Animation.dll");
+			return animation ? reinterpret_cast<Compose::Attach>(REX::W32::GetProcAddress(animation, Compose::kAttach)) : nullptr;
+		}
+
 		// SFHeels raises COM and adjusts the feet, then calls the previous hook. It
 		// installs after Locomotion and Animation, so the locomotion pose would erase
 		// those edits. Drive the pose above it and let the owner below finish.
@@ -550,38 +557,40 @@ namespace OSF::Locomotion::Telemetry
 
 	bool Observer::InstallHook()
 	{
-		if (g_hookInstalled) {
-			return true;
-		}
-		const auto animation = REX::W32::GetModuleHandleW(L"OSF Animation.dll");
-		const auto attach = animation ? reinterpret_cast<Compose::Attach>(
-			REX::W32::GetProcAddress(animation, Compose::kAttach)) : nullptr;
-		if (attach) {
-			if (!attach(&DriveOrRelay)) {
-				REX::ERROR("[Compose] Animation refused shared hook registration");
-				return false;
-			}
-			REX::INFO("[Compose] BGSModelNode::Update owner: Animation (shared)");
-		} else {
-			auto& hook = ModelNodeUpdate<&StandaloneOwner::Modified>();
-			if (!hook.Init() || !hook.Enable()) {
-				REX::ERROR("[Compose] Failed to install BGSModelNode::Update hook");
-				return false;
-			}
-			if (animation) {
-				REX::WARN("[Compose] Legacy Animation hook chain. Update Animation to enable final compose callbacks.");
-			} else {
-				REX::INFO("[Compose] BGSModelNode::Update owner: Locomotion (standalone)");
-			}
-		}
 		const auto sneak = reinterpret_cast<ActorIsSneaking_t>(State::OptionalBinding::Code(kActorIsSneakingId));
 		g_nativeIsSneakingFn.store(sneak, std::memory_order_release);
 		if (!sneak) {
 			REX::WARN("[Telemetry] Native sneak query unavailable, using animation graph flags");
 		}
+		if (AnimationAttach()) return true;
+
+		auto& hook = ModelNodeUpdate<&StandaloneOwner::Modified>();
+		if (!hook.Init() || !hook.Enable()) {
+			REX::ERROR("[Compose] Failed to install BGSModelNode::Update hook");
+			return false;
+		}
+		if (REX::W32::GetModuleHandleW(L"OSF Animation.dll")) {
+			REX::WARN("[Compose] Legacy Animation hook chain. Update Animation to enable final compose callbacks.");
+		} else {
+			REX::INFO("[Compose] BGSModelNode::Update owner: Locomotion (standalone)");
+		}
 		g_hookInstalled = true;
 		return true;
 	}
+
+	void Observer::JoinAnimation()
+	{
+		const auto attach = AnimationAttach();
+		if (g_hookInstalled || !attach) return;
+		if (!attach(&DriveOrRelay)) {
+			REX::ERROR("[Compose] Animation refused shared hook registration");
+			return;
+		}
+		REX::INFO("[Compose] BGSModelNode::Update owner: Animation (shared)");
+		g_hookInstalled = true;
+	}
+
+	bool Observer::IsHooked() noexcept { return g_hookInstalled; }
 
 	void Observer::JoinPoseLayers()
 	{
@@ -674,7 +683,7 @@ std::uint8_t __cdecl OSF::Compose::RegisterCallbacks(
 				REX::W32::GetProcAddress(animation, OSF::Compose::kRegister));
 			return add && add(pre, post, userData);
 		}
-		return OSF::Locomotion::State::InterOp::GameplayReady() &&
+		return OSF::Locomotion::Telemetry::g_hookInstalled &&
 			OSF::Locomotion::Telemetry::g_compose.Register(pre, post, userData);
 	} catch (...) {
 		static std::atomic_flag reported{};

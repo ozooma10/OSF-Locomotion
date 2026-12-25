@@ -20,8 +20,7 @@ namespace
 {
 	using namespace OSF::Locomotion;
 
-	// Interior calls and private movement layouts must be verified together.
-	bool g_gameplayLayoutSupported = false;
+	bool g_hooksInstalled = false;
 
 #if OSF_LOCOMOTION_PROFILING
 	std::string g_runtimeVersion;
@@ -83,6 +82,22 @@ namespace
 		API::CharacterBus::GetSingleton().OnWorldReset();
 	}
 
+	// Runs at plugin load, before Starfield can call the patched code. Every hook passes through until gameplay is ready.
+	[[nodiscard]] bool InstallHooks(const SFSE::LoadInterface& sfse)
+	{
+		// Interior calls and private movement layouts must be verified together.
+		const auto runtime = sfse.RuntimeVersion();
+		if (runtime != SFSE::RUNTIME_SF_1_16_244) {
+			REX::WARN("[Boot] Gameplay hooks disabled on {}. Private layouts and call sites require Starfield 1.16.244.0.", runtime.string());
+			return false;
+		}
+		if (!State::InstallGameplayHooks(Telemetry::Observer::InstallHook, Input::InstallHook, Movement::Directional::InstallHooks)) {
+			return false;
+		}
+		Audio::Footsteps::SetEnabled(Audio::Footsteps::InstallHook());
+		return true;
+	}
+
 	void OnDataLoaded()
 	{
 		const auto plugin = PluginPath();
@@ -96,36 +111,19 @@ namespace
 		auto& driver = Animation::LocomotionDriver::GetSingleton();
 		if (!driver.LoadDefaultDatabase(plugin.parent_path())) {
 			State::InterOp::ShowHudNotice("OSF Locomotion: Could not load movement assets. Using vanilla movement.");
-		}
-	}
-
-	void OnPostDataLoaded()
-	{
-		auto& driver = Animation::LocomotionDriver::GetSingleton();
-		const bool databaseReady = driver.IsLoaded();
-		if (!databaseReady || State::InterOp::GameplayReady()) {
 			return;
 		}
-
-		const bool installed = State::InstallGameplayHooks(g_gameplayLayoutSupported, databaseReady,
-			Telemetry::Observer::InstallHook,
-			Input::Install,
-			Movement::Directional::InstallHooks);
-		if (!installed) {
+		if (!g_hooksInstalled || !Telemetry::Observer::IsHooked()) {
 			REX::ERROR("[Boot] Required layout, compose, input or movement checks failed. Using vanilla movement.");
 			State::InterOp::ShowHudNotice("OSF Locomotion: Startup checks failed. Using vanilla movement.");
 			return;
 		}
 
-		bool audioInstalled = false;
-		try {
-			audioInstalled = Audio::Footsteps::InstallHook();
-		} catch (const std::bad_alloc&) {
-			REX::WARN("[Audio] Could not allocate the optional footstep bridge");
-		}
-		Audio::Footsteps::SetEnabled(audioInstalled);
+		Audio::Footsteps::Start();
+		Input::Start();
+		Movement::Directional::Start();
 		State::InterOp::MarkGameplayReady();
-		REX::INFO("[Boot] Gameplay ready. Footstep Audio Bridge {}", audioInstalled ? "INSTALLED" : "UNAVAILABLE");
+		REX::INFO("[Boot] Gameplay ready. Footstep Audio Bridge {}", Audio::Footsteps::IsEnabled() ? "INSTALLED" : "UNAVAILABLE");
 	}
 
 	void MessageCallback(SFSE::MessagingInterface::Message* msg)
@@ -133,6 +131,7 @@ namespace
 		try {
 			switch (msg->type) {
 			case SFSE::MessagingInterface::kPostLoad: {
+				if (g_hooksInstalled) Telemetry::Observer::JoinAnimation();
 				auto path = PluginPath();
 				LoadConfiguration(path.empty() ? std::filesystem::path("Data/SFSE/Plugins/OSF Locomotion.ini") :
 					path.replace_extension(".ini"));
@@ -141,9 +140,6 @@ namespace
 			case SFSE::MessagingInterface::kPostDataLoad:
 				Config::SettingsBridge::Refresh();
 				OnDataLoaded();
-				break;
-			case SFSE::MessagingInterface::kPostPostDataLoad:
-				OnPostDataLoaded();
 				break;
 			}
 		} catch (const std::exception& error) {
@@ -158,15 +154,10 @@ SFSE_PLUGIN_LOAD(const SFSE::LoadInterface* sfse)
 {
 	SFSE::Init(sfse, { .trampoline = true, .trampolineSize = 512 });
 
-	const auto runtime = sfse->RuntimeVersion();
-	const auto version = runtime.string();
+	const auto version = sfse->RuntimeVersion().string();
 #if OSF_LOCOMOTION_PROFILING
 	g_runtimeVersion = version;
 #endif
-	g_gameplayLayoutSupported = runtime == SFSE::RUNTIME_SF_1_16_244;
-	if (!g_gameplayLayoutSupported) {
-		REX::WARN("[Boot] Gameplay hooks disabled on {}. Private layouts and call sites require Starfield 1.16.244.0.", version);
-	}
 
 	const char* buildFlavorTag = OSF::Locomotion::Build::kDevTelemetry
 		? " [DEV]"
@@ -187,5 +178,8 @@ SFSE_PLUGIN_LOAD(const SFSE::LoadInterface* sfse)
 		REX::ERROR("[Boot] SFSE messaging is unavailable");
 		return false;
 	}
-	return messaging->RegisterListener(MessageCallback);
+	if (!messaging->RegisterListener(MessageCallback)) return false;
+	// SFSE unloads this DLL if the load fails, so it must not fail once a hook is in.
+	g_hooksInstalled = InstallHooks(*sfse);
+	return true;
 }

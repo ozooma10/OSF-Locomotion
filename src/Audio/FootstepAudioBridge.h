@@ -20,7 +20,8 @@ namespace RE
 
 namespace OSF::Locomotion::Audio::Footsteps
 {
-	[[nodiscard]] bool InstallHook();
+	[[nodiscard]] bool InstallHook();  // At plugin load. Passes through until GameplayReady.
+	void Start();                      // Makes Starfield's tags. Call once, before MarkGameplayReady.
 
 	void SetEnabled(bool enabled) noexcept;
 	[[nodiscard]] bool IsEnabled() noexcept;

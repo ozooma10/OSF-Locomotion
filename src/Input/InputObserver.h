@@ -19,7 +19,8 @@ namespace OSF::Locomotion::Input
 		[[nodiscard]] bool IsHeld(Action action) const noexcept { return held.IsHeld(action); }
 	};
 
-	[[nodiscard]] bool Install();
+	[[nodiscard]] bool InstallHook();  // At plugin load. Passes through until GameplayReady.
+	void Start();                      // Reads the hotkeys and bindings. Call once, before MarkGameplayReady.
 	[[nodiscard]] Snapshot ReadSnapshot() noexcept;
 	void ResetState() noexcept;
 }

@@ -15,13 +15,12 @@ namespace OSF::Locomotion::State
 		bool          legacyPlaying = false;
 	};
 
-	// Install the movement hooks last. Input and compose remain pass-through until
-	// the entire required set succeeds. Optional audio has its own fallback.
+	// Install the movement hooks last. Every hook passes through until GameplayReady, so
+	// a partial set changes nothing. Optional audio has its own fallback.
 	template <class Compose, class Input, class Movement>
-	[[nodiscard]] bool InstallGameplayHooks(bool layout, bool database,
-		Compose compose, Input input, Movement movement)
+	[[nodiscard]] bool InstallGameplayHooks(Compose compose, Input input, Movement movement)
 	{
-		return layout && database && compose() && input() && movement();
+		return compose() && input() && movement();
 	}
 
 	namespace InterOp

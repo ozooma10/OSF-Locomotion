@@ -9,8 +9,8 @@
 
 namespace OSF::Locomotion::Movement::Directional
 {
-	// Installs the 1.16.244 hooks and sets initial enabled state from the DirectionalMovement setting.
-	[[nodiscard]] bool InstallHooks();
+	[[nodiscard]] bool InstallHooks();  // At plugin load. The 1.16.244 hooks pass through until GameplayReady.
+	void Start();                       // Takes the initial state from the settings. Call once, before MarkGameplayReady.
 
 	// Hands one finished pose frame to movement. Call once per frame, after clip selection.
 	void PublishAnimation(const AnimationFeedback& feedback) noexcept;

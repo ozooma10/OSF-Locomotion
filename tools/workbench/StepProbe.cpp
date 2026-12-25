@@ -268,15 +268,17 @@ namespace
 		Record(row);
 	}
 
+	// Below Locomotion's hooks, which go in at plugin load.
+	[[nodiscard]] bool InstallInnerHooks()
+	{
+		REL::IHook* inner[]{ &PlayerMoveProbe::Original(), &Arbiter<false>::Original(), &Commit<false>::Original(), &AfterPose::Original() };
+		return OSF::Locomotion::State::InstallMovementHooks(inner);
+	}
+
 	void Connect(SFSE::MessagingInterface::Message* msg)
 	{
 		try {
-			static bool installed{};
-			if (msg->type == SFSE::MessagingInterface::kPostDataLoad) {
-				REL::IHook* inner[]{ &PlayerMoveProbe::Original(), &Arbiter<false>::Original(), &Commit<false>::Original(), &AfterPose::Original() };
-				installed = OSF::Locomotion::State::InstallMovementHooks(inner);
-			}
-			if (msg->type != SFSE::MessagingInterface::kPostPostDataLoad || !installed || g_trace) return;
+			if (msg->type != SFSE::MessagingInterface::kPostPostDataLoad || g_trace) return;
 			const auto module = GetModuleHandleW(L"OSF Locomotion.dll");
 			const auto request = module ? reinterpret_cast<OSF_RequestLocomotionAPI_t>(
 				GetProcAddress(module, "OSF_RequestLocomotionAPI")) : nullptr;
@@ -320,8 +322,15 @@ namespace
 	}
 }
 
-SFSE_PLUGIN_LOAD(const SFSE::LoadInterface* sfse)
+// SFSE preloads every plugin that asks for it before it loads the first one.
+SFSE_PLUGIN_PRELOAD(const SFSE::PreLoadInterface* sfse)
 {
 	SFSE::Init(sfse, { .trampoline = true, .trampolineSize = 128 });
-	return sfse->RuntimeVersion() == SFSE::RUNTIME_SF_1_16_244 && SFSE::GetMessagingInterface()->RegisterListener(Connect);
+	return sfse->RuntimeVersion() == SFSE::RUNTIME_SF_1_16_244 && InstallInnerHooks();
+}
+
+SFSE_PLUGIN_LOAD(const SFSE::LoadInterface* sfse)
+{
+	SFSE::Init(sfse, { .hook = false });  // Would write the inner hooks again, over Locomotion's.
+	return SFSE::GetMessagingInterface()->RegisterListener(Connect);
 }

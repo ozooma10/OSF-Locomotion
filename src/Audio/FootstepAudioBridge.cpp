@@ -4,6 +4,7 @@
 #include "Telemetry/RuntimeProfiler.h"
 #include "State/EngineBindings.h"
 #include "State/EntryPoints.h"
+#include "State/InterOp.h"
 
 #include <atomic>
 #include <chrono>
@@ -138,6 +139,7 @@ namespace OSF::Locomotion::Audio
 		};
 
 		// Intentionally leaked so process teardown never frees BSFixedString into a destroyed pool.
+		// Set before MarkGameplayReady.
 		const CachedFootstepTags* g_cachedTags = nullptr;
 
 		std::atomic_bool          g_installed{ false };
@@ -201,7 +203,7 @@ namespace OSF::Locomotion::Audio
 		{
 			static bool Modified(RE::IAnimationGraphManagerHolder* holder, const RE::BSFixedString& eventName, bool notifySinks)
 			{
-				if (!g_inSyntheticDispatch && holder &&
+				if (!g_inSyntheticDispatch && holder && State::InterOp::GameplayReady() &&
 					holder == static_cast<const RE::IAnimationGraphManagerHolder*>(RE::PlayerCharacter::GetSingleton())) {
 					ObserveExternalTriggerTag(eventName);
 					auto& bus = API::CharacterBus::GetSingleton();
@@ -259,7 +261,7 @@ namespace OSF::Locomotion::Audio
 		RE::BSEventNotifyControl PlayerGraphEvent::Modified(
 			GraphSink* sink, const BSAnimationGraphEventCompat* event, GraphSource* source)
 		{
-			if (!g_inSyntheticDispatch && sink && event && g_cachedTags) {
+			if (!g_inSyntheticDispatch && sink && event && State::InterOp::GameplayReady()) {
 				const auto* player = RE::PlayerCharacter::GetSingleton();
 				if (player && sink == static_cast<const GraphSink*>(player)) {
 					OSF_PERF_SCOPE(Telemetry::PerfStage::kHookFootstepProcessEvent);
@@ -313,15 +315,9 @@ namespace OSF::Locomotion::Audio
 
 	bool Footsteps::InstallHook()
 	{
-		if (g_installed.load(std::memory_order_acquire)) {
-			return true;
-		}
 		if (!State::OptionalBinding::Rva(kPlayerGraphSinkVtbl)) {
 			REX::WARN("[Audio] Player graph sink unavailable");
 			return false;
-		}
-		if (!g_cachedTags) {
-			g_cachedTags = new CachedFootstepTags();
 		}
 
 		auto& hook = PlayerGraphEvent::Original();
@@ -331,9 +327,14 @@ namespace OSF::Locomotion::Audio
 		}
 
 		NotifyAnimationGraph::Install();
-		// Publish the tag cache and predecessor before accepting synthetic steps.
+		// Publish the predecessor before accepting synthetic steps.
 		g_installed.store(true, std::memory_order_release);
 		return true;
+	}
+
+	void Footsteps::Start()
+	{
+		g_cachedTags = new CachedFootstepTags();
 	}
 
 	void Footsteps::SetEnabled(bool enabled) noexcept

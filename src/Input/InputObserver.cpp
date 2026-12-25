@@ -26,7 +26,6 @@ namespace OSF::Locomotion::Input
 {
 	namespace
 	{
-		// Capture the current UI chain only after layout and database checks succeed.
 		struct PerformInputProcessing
 		{
 			static void Modified(RE::BSInputEventReceiver* self, const RE::InputEvent* queueHead);
@@ -39,12 +38,11 @@ namespace OSF::Locomotion::Input
 
 			// UI's BSInputEventReceiver subobject on Steam 1.16.244.
 			static constexpr auto kReceiverVtbl = RE::VTABLE::UI[5];
-			static bool Install();
 		};
 
 		constexpr std::int32_t   kLeftThumbstickId = 0x0B;
 
-		// Written once before MarkGameplayReady publishes the input hook.
+		// Written once by Start.
 		struct Hotkeys
 		{
 			std::int32_t locomotion;
@@ -365,43 +363,41 @@ namespace OSF::Locomotion::Input
 #endif
 		}
 
-		bool PerformInputProcessing::Install()
-		{
-			auto& hook = Original();
-			if (hook.GetEnabled()) return true;
-
-			const auto profile = Config::RuntimeConfig::GetSingleton().Snapshot();
-			g_hotkeys = {
-				.locomotion = profile.locomotionToggleVk,
-				.preset = profile.presetToggleVk,
-#if OSF_LOCOMOTION_VISUALS
-				.movementView = profile.movementViewVk,
-				.freezeView = profile.freezeViewVk,
-#endif
-#if OSF_LOCOMOTION_DEV_TELEMETRY
-				.record = profile.recordToggleVk,
-				.marker = profile.markerVk,
-				.recent = profile.recentVk,
-				.comparePacks = profile.comparePacksVk,
-#endif
-			};
-			SyncBindingsFromControlMap();
-			if (!hook.Init() || !hook.Enable()) {
-				REX::ERROR("[Input] Could not enable {}", hook.GetName());
-				return false;
-			}
-#if OSF_LOCOMOTION_DEV_TELEMETRY
-			if (g_hotkeys.recent) Telemetry::Observer::EnableHistory();
-#endif
-			REX::INFO("[Input] installed read-only UI::PerformInputProcessing hook (ControlMap-backed bindings{})",
-				Build::kDevTelemetry ? "; dev telemetry enabled" : "");
-			return true;
-		}
 	}
 
-	bool Install()
+	bool InstallHook()
 	{
-		return PerformInputProcessing::Install();
+		auto& hook = PerformInputProcessing::Original();
+		if (!hook.Init() || !hook.Enable()) {
+			REX::ERROR("[Input] Could not enable {}", hook.GetName());
+			return false;
+		}
+		REX::INFO("[Input] installed read-only UI::PerformInputProcessing hook (ControlMap-backed bindings{})",
+			Build::kDevTelemetry ? "; dev telemetry enabled" : "");
+		return true;
+	}
+
+	void Start()
+	{
+		const auto profile = Config::RuntimeConfig::GetSingleton().Snapshot();
+		g_hotkeys = {
+			.locomotion = profile.locomotionToggleVk,
+			.preset = profile.presetToggleVk,
+#if OSF_LOCOMOTION_VISUALS
+			.movementView = profile.movementViewVk,
+			.freezeView = profile.freezeViewVk,
+#endif
+#if OSF_LOCOMOTION_DEV_TELEMETRY
+			.record = profile.recordToggleVk,
+			.marker = profile.markerVk,
+			.recent = profile.recentVk,
+			.comparePacks = profile.comparePacksVk,
+#endif
+		};
+		SyncBindingsFromControlMap();
+#if OSF_LOCOMOTION_DEV_TELEMETRY
+		if (g_hotkeys.recent) Telemetry::Observer::EnableHistory();
+#endif
 	}
 
 	Snapshot ReadSnapshot() noexcept
