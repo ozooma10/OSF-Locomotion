@@ -2,7 +2,8 @@
 
 Bodies fall about 2.5 times slower on the Moon, so a pace that is a walk on Earth is already a jog there. Between
 steps both feet leave the ground, and the body hangs. The walk is Epic's jog played slowly, with part of his walk's
-posture mixed in. The jog keeps his push and stretches the time in the air.
+posture mixed in. The jog becomes a lope, shaped after what NASA measured in simulated lunar gravity (TN D-3363): the
+trunk leans, the arms stay bent in front, and the legs wait apart in the air until the next foot is down.
 
 Every step has the same length and timing. The hips follow the Moon's gravity: a parabola in the air, then a push
 that turns the fall around. Planted feet hold still on the ground and the legs are solved to reach them.
@@ -12,7 +13,7 @@ loops of a gait therefore share one rhythm. Starts keep Epic's first step and go
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import cached_property
 from typing import Dict, List, Optional, Tuple
 
@@ -39,22 +40,47 @@ FULL_REACH = 0.997      # a trailing leg straightens nearly all the way, as in E
 
 
 @dataclass(frozen=True)
+class Arms:
+    """How they are carried. Angles are in degrees, forward and up."""
+    swing: float    # share of the jog's own swing
+    upper: float    # upper arms held further forward
+    forearm: float  # forearms held higher
+    float_up: float  # how far they rise as the body hangs
+
+
+@dataclass(frozen=True)
 class Gait:
     contact: float        # seconds each foot is down
     flight: float         # seconds between steps with both feet up
     walk: float = 0.0     # share of the walk's posture
     kick: float = 1.0     # share of the jog's foot height behind the body
     ahead: float = 0.0    # m the feet move forward under the body
+    lean: float = 0.0     # degrees the trunk tips further forward
+    split: float = 0.0    # how much the legs wait in the air, one ahead and one behind
+    tuck: Tuple[float, float] = (0.0, 0.0)  # m the waiting foot behind is held further forward and up
+    arms: Optional[Arms] = None
+    crouch: float = 0.0   # m the hips come down at least, so the planted feet reach the ground
 
     @property
     def step(self) -> float:
         return self.contact + self.flight
 
 
-WALK = Gait(contact=0.36, flight=0.34, walk=0.5, kick=0.6, ahead=0.05)
-JOG = Gait(contact=0.20, flight=0.45, kick=0.85)
+WALK = Gait(contact=0.36, flight=0.34, walk=0.5, kick=0.6, ahead=0.05, lean=6.0)
+JOG = Gait(contact=0.24, flight=0.66, kick=0.45, ahead=-0.08, lean=14.0, split=1.0, tuck=(0.07, 0.04),
+           arms=Arms(swing=0.25, upper=36.0, forearm=24.0, float_up=6.0))
 # A foot that is down for long slides at the push-off, as the game rarely turns at exactly the clip's rate.
-JOG_CURVE = Gait(contact=0.15, flight=0.50, kick=0.85)
+# Its hips would ride higher than on the straight, where the longer reach of the feet pulls them down.
+JOG_CURVE = replace(JOG, contact=0.14, flight=0.76, crouch=0.07)
+
+# How the legs wait in the air: at which share of the flight each has made which share of its way. The one behind
+# trails from the push-off and hurries forward around the landing. The one ahead is in place early.
+TRAILING = ((0.30, 0.40), (0.85, 0.65))
+LEADING = ((0.30, 0.70), (0.80, 0.92))
+# Share of the lean each part of the body gets. The head keeps looking ahead.
+LEAN = {"C_Hips": 0.5, "C_Spine": 0.7, "C_Spine1": 0.85, "C_Spine2": 0.95, "C_Chest": 1.0,
+        "C_Neck": 0.7, "C_Neck1": 0.5, "C_Head": 0.3}
+ARM_LAG_SEC = 0.08  # the arms follow the body's rise and fall
 
 
 def bounce(gait: Gait, time):
@@ -129,10 +155,11 @@ class Clip:
             raise ValueError("expected whole strides with alternating feet")
         return tuple(np.array([step[i] for step in steps]) for i in (0, 1))
 
-    def frames(self, gait: Gait, time, stance: bool):
+    def frames(self, gait: Gait, time, stance: bool, foot: Optional[int] = None):
         """The frames of this loop to show at `time`, in seconds from the first touch-down of the new gait.
 
         `stance` also lines up the lift-offs. Two walking feet share the ground, so only their touch-downs can meet.
+        With a `foot`, the frames are for that leg, which waits in the air as the gait asks.
         """
         (down, up), n = self.steps, len(self.pos)
         count = len(down)
@@ -142,6 +169,12 @@ class Clip:
         if stance:
             x.append(k * gait.step + gait.contact)
             y.append(up[k % count] + turns)
+        if foot is not None and gait.split:
+            aloft = down[(k + 1) % count] + n * ((k + 1) // count) - y[1]
+            for behind, ahead in zip(TRAILING, LEADING):
+                when, way = np.where((k % 2 == foot)[:, None], behind, ahead).T
+                x.append(x[1] + when * gait.flight)
+                y.append(y[1] + (when + gait.split * (way - when)) * aloft)
         order = np.argsort(np.concatenate(x))
         return monotone(np.concatenate(x)[order], np.concatenate(y)[order], time)
 
@@ -235,6 +268,16 @@ class LowGravityGait:
             since = np.mod(time - foot * gait.step, 2 * gait.step) - gait.contact
             swing = np.clip(since / (2 * gait.step - gait.contact), 0, 1)
             lower = (1 - gait.kick) * ramp(0, 0.35, swing) * ramp(0, 0.35, 1 - swing)
+            if gait.split:
+                leg = self._aimed(*self.run.sample(self.run.frames(gait, time, stance=True, foot=foot)))
+                for part in ("toes", "feet", "knees"):
+                    getattr(shown, part)[:, foot] = getattr(leg, part)[:, foot]
+                # A waiting leg rises and falls with the body. The one behind stays up until it swings through.
+                shown.toes[:, foot, 2] += gait.split * np.maximum(0, bounce(gait, time))
+                behind = 1 - ramp(0.75 * gait.flight, gait.flight + 0.8 * gait.contact, since)
+                lower *= 1 - gait.split * behind
+                shown.toes[:, foot, 1:] += scale(behind * ramp(0, 0.5 * gait.flight, since),
+                                                 np.broadcast_to(gait.tuck, (len(time), 2)))
             flat, floor = self._planted[foot]
             shown.toes[:, foot, 2] -= lower * (shown.toes[:, foot, 2] - floor)
             shown.feet[:, foot] = mix(lower, shown.feet[:, foot], np.broadcast_to(flat, (len(time), 4)), rotation=True)
@@ -243,7 +286,43 @@ class LowGravityGait:
         shown.rot = mix(gait.walk, shown.rot, rot, rotation=True)
         shown.pos[:, com] = mix(gait.walk, shown.pos[:, com], pos[:, com])
         shown.pos[:, com, 2] = self._height(gait) + bounce(gait, time)
+        self._carry(gait, time, shown)
         return shown
+
+    def _carry(self, gait: Gait, time, shown: Pose) -> None:
+        """Tip the trunk forward and hold the arms in front of it."""
+        skeleton, before = self.skeleton, shown.rot.copy()
+        world_pos, world_rot = skeleton.world(shown.pos, shown.rot)
+
+        def pitched(bone, degrees):  # swings a hanging limb forward and tips an upright one back
+            return q_mul(q_exp(np.radians(np.broadcast_to(degrees, len(time)))[:, None] * [1.0, 0.0, 0.0]),
+                         world_rot[:, bone])
+
+        wanted = {self.index[name]: pitched(self.index[name], -share * gait.lean) for name, share in LEAN.items()}
+        if gait.arms:
+            risen = bounce(gait, time - ARM_LAG_SEC) / (GRAVITY * gait.flight ** 2 / 8)
+            for arm, means in zip(skeleton.arms, self._arm_angles):
+                for bone, end, mean, held in zip(arm[1:3], arm[2:4], means, (gait.arms.upper, gait.arms.forearm)):
+                    swing = self._pitch(world_pos, bone, end) - mean
+                    wanted[bone] = pitched(bone, held + gait.arms.float_up * risen - (1 - gait.arms.swing) * swing)
+        else:
+            # Tipping the chest would take the arms along. They keep hanging.
+            wanted.update({arm[1]: world_rot[:, arm[1]] for arm in skeleton.arms})
+        pose(skeleton, shown.rot, world_rot, wanted)
+        _roll_helpers(skeleton, before, shown.rot)
+
+    @staticmethod
+    def _pitch(world_pos, bone: int, end: int):
+        """How far forward a hanging limb points, in degrees."""
+        along = world_pos[:, end] - world_pos[:, bone]
+        return np.degrees(np.arctan2(along[:, 1], -along[:, 2]))
+
+    @cached_property
+    def _arm_angles(self):
+        """Mean angles of the upper arm and forearm in the jog, left and right."""
+        world_pos = self.skeleton.world(self.run.pos, self.run.rot)[0]
+        return [[self._pitch(world_pos, bone, end).mean() for bone, end in zip(arm[1:3], arm[2:4])]
+                for arm in self.skeleton.arms]
 
     @cached_property
     def _planted(self):
@@ -291,9 +370,9 @@ class LowGravityGait:
         toe[:, 2] += course.slope * toe[:, 1]
         return toe, q_mul(q_exp(np.array([np.arctan(course.slope), 0.0, 0.0])), rot)
 
-    def _too_high(self, world_pos, ankles, contacts) -> float:
+    def _too_high(self, world_pos, ankles, contacts, least: float) -> float:
         """How far the whole clip has to come down for every planted foot to reach the ground."""
-        need = [0.0]
+        need = [least]
         for (thigh, *_), ankle, contact, length in zip(self.skeleton.legs, ankles, contacts, self.skeleton.leg_length):
             apart = (ankle - world_pos[:, thigh])[contact >= 0.5]
             across = (apart[:, :2] ** 2).sum(1)
@@ -303,12 +382,14 @@ class LowGravityGait:
     # Whole clips
 
     def loop(self, name: str, gait: Gait, course: Course) -> RetargetedClip:
+        if course.slope > 0:
+            gait = replace(gait, lean=0.0)  # Epic's actor already leans into a hill
         count = len(self.run.steps[0])
         time = (np.arange(round(count * gait.step * FPS)) - LEAD) / FPS
         stances = [[(k * gait.step, k * gait.step + gait.contact) for k in range(foot - 4, count + 3, 2)]
                    for foot in (0, 1)]
         return self._clip(name, lambda at: self._bound(gait, at), stances, course, time, is_loop=True,
-                          warping=np.ones(len(time)), entry=(0, round(2 * gait.step * FPS) + 1))
+                          warping=np.ones(len(time)), entry=(0, round(2 * gait.step * FPS) + 1), crouch=gait.crouch)
 
     def start(self, name: str, gait: Gait, source: Clip) -> RetargetedClip:
         """Epic's first step out of the idle, then the loop."""
@@ -343,7 +424,7 @@ class LowGravityGait:
         warping = np.pad(source.warping, (0, max(0, frames - len(source.warping))), mode="edge")[:frames]
         return self._clip(name, shown, stances, course, time, is_loop=False, warping=warping, entry=source.entry)
 
-    def _clip(self, name, shown, stances, course: Course, time, *, is_loop, warping, entry) -> RetargetedClip:
+    def _clip(self, name, shown, stances, course: Course, time, *, is_loop, warping, entry, crouch=0.0) -> RetargetedClip:
         skeleton, com = self.skeleton, self.skeleton.com
         poses = shown(time)
         pos, rot, knees = poses.pos, poses.rot, [poses.knees[:, foot] for foot in (0, 1)]
@@ -359,7 +440,7 @@ class LowGravityGait:
                   for (toe, foot_rot), leg in zip(feet, skeleton.legs)]
         contact = np.stack([np.max([np.clip(np.minimum(time - start, end - time) * FPS / CONTACT_EASE + 0.5, 0, 1)
                                     for start, end in each], 0) for each in stances])
-        lower = self._too_high(skeleton.world(pos, rot)[0], ankles, contact)
+        lower = self._too_high(skeleton.world(pos, rot)[0], ankles, contact, crouch)
         if not is_loop:
             contact[:, 0] = 1.0  # standing
             lower = lower * ramp(0, min(each[1][0] for each in stances), time)

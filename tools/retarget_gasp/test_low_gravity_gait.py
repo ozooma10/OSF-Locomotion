@@ -127,6 +127,41 @@ class LowGravityTests(unittest.TestCase):
             new = [bank(self.world[each][1]) for each in (slot, straight)]
             self.assertAlmostEqual(new[0] - new[1], old[0] - old[1], delta=2.5, msg=slot)
 
+    def pitch(self, slot, bone, end):
+        """How far forward a hanging limb points in each frame, in degrees."""
+        world_pos = self.world[slot][0]
+        along = world_pos[:, end] - world_pos[:, bone]
+        return np.degrees(np.arctan2(along[:, 1], -along[:, 2]))
+
+    def test_the_jog_is_a_lope(self):
+        """The shape NASA measured in simulated lunar gravity (TN D-3363, figures 6, 8 and 10), with half the lean."""
+        slot, gait, skeleton = "run.forward", JOG, self.skeleton
+        self.assertAlmostEqual(1 / gait.step, 1.1, delta=0.1)
+        lean = 180 - np.abs(self.pitch(slot, skeleton.hips, self.index["C_Neck"]))
+        self.assertTrue(18 < lean.mean() < 27, lean.mean())
+        for _, biceps, forearm, wrist in skeleton.arms:  # held bent in front
+            self.assertLess(np.ptp(self.pitch(slot, biceps, forearm)), 35)
+            self.assertGreater(self.pitch(slot, forearm, wrist).min(), 50)
+        # One leg waits behind and the other ahead through the middle of every flight.
+        time = np.mod((np.arange(self.new[slot].num_frames - 1) - LEAD) / FPS, 2 * gait.step)
+        for foot, (thigh, calf, ankle, _) in enumerate(skeleton.legs):
+            upper, lower = (self.pitch(slot, *ends)[:-1] for ends in ((thigh, calf), (calf, ankle)))
+            since = np.mod(time - foot * gait.step, 2 * gait.step) - gait.contact
+            behind = (since > 0.3 * gait.flight) & (since < 0.8 * gait.flight)
+            ahead = (since > gait.step + 0.3 * gait.flight) & (since < gait.step + 0.8 * gait.flight)
+            self.assertTrue((upper[behind] < -20).all() and (upper[ahead] > 20).all(), foot)
+            self.assertGreater((upper - lower)[behind].min(), 30)
+            for held in (behind, ahead):
+                self.assertLess(np.ptp(upper[held]), 20)
+
+    def test_curves_ride_as_high_as_the_straight(self):
+        com = self.skeleton.com
+        for pace in GAITS:
+            straight, *curves = [np.array(clip.sf_local_pos)[:, com, 2].mean() for slot, clip in self.new.items()
+                                 if slot == f"{pace}.forward" or slot.startswith(f"{pace}.arc")]
+            for curve in curves:
+                self.assertAlmostEqual(curve, straight, delta=0.04)
+
     def test_slopes_follow_the_ground(self):
         for slot, rises in (("walk.uphill", True), ("run.downhill", False)):
             world_pos, contact = self.world[slot][0], self.contacts(slot)
@@ -143,7 +178,8 @@ class LowGravityTests(unittest.TestCase):
                 with self.subTest(slot):
                     old, new = self.old[slot], self.new[slot]
                     travel = np.array(new.root_pos_world)[:, 1]
-                    np.testing.assert_allclose(travel, old.distance[:len(travel)], atol=0.01)
+                    both = min(len(travel), len(old.distance))
+                    np.testing.assert_allclose(travel[:both], old.distance[:both], atol=0.01)
                     np.testing.assert_allclose(self.world[slot][0][0], self.skeleton.world(old.pos, old.rot)[0][0], atol=0.002)
                     # The matcher leaves here, so the pose has to exist in the loop.
                     leaving = q_unit(np.array(new.sf_local_rot[len(travel) - START_TAIL]))
