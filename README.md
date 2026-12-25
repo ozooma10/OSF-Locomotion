@@ -76,7 +76,7 @@ During a stop, pivot or landing, speed and style changes take effect once the an
 | Detailed logging | `DetailedLogging` | `false` |
 
 - Turn off **360 movement** for camera-facing movement with the new animations.
-- With the **hand scanner** open in third person, you face the camera and strafe at Starfield's own speeds. Starfield poses your arms. 360 movement resumes when you close it.
+- With the **hand scanner** open, you move as you do with a lowered weapon: at your own speeds in both views, and with 360 movement in third person. Starfield poses your arms. The scanner still points where the camera looks, whichever way you face.
 - While you **carry an object** or drag a body in third person, you face the camera and strafe, so it stays in front of you. 360 movement resumes when you let go.
 - With your **fists** up or a **one-handed melee weapon** lowered, your arms swing with your stride. Starfield poses them while you stand, sneak, aim, attack, block, throw or use a power, and always while you hold a gun.
 - With **360 with lowered weapon** on, drawing a weapon keeps your pace until it is lowered. Aim, attack or keep it raised and you move at Starfield's own combat speed.

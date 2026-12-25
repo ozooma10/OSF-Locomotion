@@ -269,7 +269,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 			const bool powerTargetAimNow = Audio::Footsteps::IsPowerTargetAimActive();
 
 			const auto animation = rt.animation.Read();
-			const auto facing = ReadFacingHandoff(isSittingOrSleeping, scannerOpen, animation, osfDecision);
+			const auto facing = ReadFacingHandoff(isSittingOrSleeping, animation, osfDecision);
 			out.facingBlocked = facing.Blocked();
 			std::uint32_t reportBlockers = 0u;
 			bool lowered360ActiveNow = false;
@@ -341,7 +341,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 					rt.osfMovementLocked.store(false, std::memory_order_relaxed);
 				}
 
-				// BlocksStrafe below leaves only the blockers that face the camera.
+				// BlocksStrafe below leaves only a carried object.
 				const bool holsteredCameraStrafeEligible = !out.weaponDrawn && (!out.enabledNow || out.facingBlocked);
 				const bool strafeMovementEligible =
 					(out.weaponDrawn && out.combatLocomotionEnabled) || holsteredCameraStrafeEligible;

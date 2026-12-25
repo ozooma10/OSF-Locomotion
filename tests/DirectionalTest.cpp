@@ -314,7 +314,7 @@ namespace
 			"Third-person OSF overlay scene keeps 360 screen-space mode active (no camera-lock rotation snap)");
 
 		for (const auto blocked : {
-		         FacingHandoff{ .seated = true }, FacingHandoff{ .scanner = true },
+		         FacingHandoff{ .seated = true },
 		         FacingHandoff{ .animation = kBlockCover }, FacingHandoff{ .movementLease = true },
 		         FacingHandoff{ .animation = kBlockCarriedObject },
 		         FacingHandoff{ .blocksLocomotion = EvaluateOsfPlayback(OsfPlaybackFlags::kAnchored, true, false).blocksLocomotion },
@@ -329,15 +329,10 @@ namespace
 					"Interaction in third person releases both free rotation and screen-space movement");
 			}
 		}
-		Check(!FacingHandoff{ .scanner = true }.BlocksStrafe() && !FacingHandoff{}.BlocksStrafe(),
-			"The scanner leaves camera-facing strafing available");
-		Check(FacingHandoff{ .seated = true, .scanner = true }.BlocksStrafe() &&
-		      FacingHandoff{ .scanner = true, .animation = kBlockLadder }.BlocksStrafe() &&
-		      FacingHandoff{ .scanner = true, .movementLease = true }.BlocksStrafe(),
-			"The scanner does not hide another reason to stop strafing");
-		Check(!FacingHandoff{ .animation = kBlockCarriedObject }.BlocksStrafe() &&
-		      !FacingHandoff{ .scanner = true, .animation = kBlockCarriedObject }.BlocksStrafe() &&
-		      FacingHandoff{ .animation = kBlockCarriedObject | kBlockLadder }.BlocksStrafe(),
+		Check(!FacingHandoff{}.BlocksStrafe() && !FacingHandoff{ .animation = kBlockCarriedObject }.BlocksStrafe() &&
+		      FacingHandoff{ .animation = kBlockCarriedObject | kBlockLadder }.BlocksStrafe() &&
+		      FacingHandoff{ .seated = true, .animation = kBlockCarriedObject }.BlocksStrafe() &&
+		      FacingHandoff{ .animation = kBlockCarriedObject, .movementLease = true }.BlocksStrafe(),
 			"A carried object leaves strafing available unless something else stops it");
 		Check(!CanCorrectCombatAim(false, false, true) && !CanCorrectCombatAim(false, true, false),
 			"Combat preference alone or inactive combat matching cannot turn a stationary character");
@@ -2950,7 +2945,7 @@ namespace
 			Check(gate.wantsActive && bank.targetBankMode == BankMode::kHolsteredStrafeFullBody && !bank.lowerBodyOnly,
 				"The scanner keeps the full first-person pose, armed or not");
 			Check(!gate.allow360Smooth && !gate.allowCombatSmooth && !gate.allowDirectionalStops,
-				"The scanner leaves first-person movement to Starfield");
+				"The scanner never authorizes third-person movement in first person");
 			in.isScannerOpen = false;
 		}
 		in.isSittingOrSleeping = true;
@@ -3214,42 +3209,66 @@ namespace
 				"Moving aimed power cast enables allowPowerTargetAim without interaction-facing block");
 		}
 
-		// The hand scanner strafes toward the view and leaves the upper body to Starfield.
+		// The hand scanner travels like a lowered weapon: our legs, under the arms that Starfield poses.
 		{
-			for (const std::uint8_t weaponState : { std::uint8_t{ 0 }, std::uint8_t{ 3 } }) {
-				for (const bool directional : { false, true }) {
-					auto in = makeBase();
-					in.isScannerOpen = true;
-					in.directionalEnabled = directional;
-					in.weaponState = weaponState;
-					in.loweredWeapon360Active = weaponState != 0;  // The camera can report the scanner a frame late.
-					const auto bank = EvaluateBankGate(in);
-					const auto gate = EvaluateLocomotionGate(in, bank, groundedAir, false, true);
-					Check(bank.targetBankMode == BankMode::kCombatLowerBody && bank.combatMode && bank.lowerBodyOnly,
-						"The scanner strafes the legs only, armed or not, with 360 movement on or off");
-					Check(gate.wantsActive && gate.allowCombatSmooth && !gate.realNativeOverride && gate.facingBlockers == 0u &&
-					      !gate.allowDirectionalStops && !EvaluateWallProbeAllowed(in, bank, false) &&
-					      std::string_view(gate.yieldReason) == "none",
-						"The scanner drives strafing travel without 360 stops or wall bracing");
-				}
+			struct Case
+			{
+				const char*  name;
+				std::uint8_t weaponState;
+				bool         lowered;
+				bool         directional;
+				BankMode     expected;
+			};
+			for (const auto& [name, weaponState, lowered, directional, expected] : {
+			         Case{ "Holstered, the scanner keeps 360 movement", 0, false, true, BankMode::kWeaponLowered360LowerBody },
+			         Case{ "A lowered weapon keeps 360 movement with the scanner open", 3, true, true, BankMode::kWeaponLowered360LowerBody },
+			         Case{ "A raised weapon strafes with the scanner open", 3, false, true, BankMode::kCombatLowerBody },
+			         Case{ "With 360 movement off, the scanner strafes", 0, false, false, BankMode::kCombatLowerBody },
+			     }) {
+				auto in = makeBase();
+				in.isScannerOpen = true;
+				in.weaponState = weaponState;
+				in.loweredWeapon360Active = lowered;
+				in.directionalEnabled = directional;
+				const bool is360 = expected == BankMode::kWeaponLowered360LowerBody;
+				const auto bank = EvaluateBankGate(in);
+				const auto gate = EvaluateLocomotionGate(in, bank, groundedAir, false, true);
+				Check(bank.targetBankMode == expected && bank.combatMode == !is360 && bank.lowerBodyOnly, name);
+				Check(gate.wantsActive && (is360 ? gate.allow360Smooth : gate.allowCombatSmooth) && !gate.realNativeOverride &&
+				      gate.facingBlockers == 0u && gate.allowDirectionalStops == is360 &&
+				      !EvaluateWallProbeAllowed(in, bank, false) && std::string_view(gate.yieldReason) == "none",
+					"The scanner drives the travel, with 360 stops and no wall bracing");
+
+				// Apart from the arms, opening the scanner changes nothing about how the player travels.
+				auto closed = in;
+				closed.isScannerOpen = false;
+				const auto closedBank = EvaluateBankGate(closed);
+				const auto closedGate = EvaluateLocomotionGate(closed, closedBank, groundedAir, false, true);
+				Check(FullBodyBankMode(bank.movementMode) == FullBodyBankMode(closedBank.movementMode) &&
+				      gate.allowCombatSmooth == closedGate.allowCombatSmooth &&
+				      gate.allowDirectionalStops == closedGate.allowDirectionalStops,
+					"Opening the scanner keeps the same travel");
 			}
 
 			auto in = makeBase();
 			in.isScannerOpen = true;
+			in.isPowerTargetAim = in.powerCastHeld = in.rawHasMoveInput = true;
+			const auto cast = EvaluateLocomotionGate(in, EvaluateBankGate(in), groundedAir, false, true);
+			Check(cast.allowPowerTargetAim && EvaluateBankGate(in).movementMode == BankMode::kCombatLowerBody,
+				"An aimed power still faces its target with the scanner open");
+			in.isPowerTargetAim = in.powerCastHeld = false;
+
 			const auto yields = [&](std::string_view reason, const char* message) {
 				const auto bank = EvaluateBankGate(in);
 				const auto gate = EvaluateLocomotionGate(in, bank, groundedAir, false, true);
-				Check(bank.movementMode == BankMode::kNone && !gate.wantsActive && gate.realNativeOverride &&
+				Check(bank.movementMode == BankMode::kNone && !gate.wantsActive &&
 				      !gate.allow360Smooth && !gate.allowCombatSmooth && gate.yieldReason == reason, message);
 			};
-			in.combatBankLoaded = false;
-			yields("scanner", "The scanner stays native without strafe clips");
-			in.combatBankLoaded = true;
 			in.weaponState = 3;
 			in.enableCombatLocomotion = false;
 			yields("combatLocomotionOff", "The scanner stays native with a drawn weapon and combat footwork off");
 			in.weaponState = 0;
-			Check(EvaluateBankGate(in).targetBankMode == BankMode::kCombatLowerBody,
+			Check(EvaluateBankGate(in).targetBankMode == BankMode::kWeaponLowered360LowerBody,
 				"Combat footwork does not control the holstered scanner");
 			in.fullBodyActionHeld = true;
 			yields("interactionHold", "A full-body action still takes over with the scanner open");
@@ -3401,7 +3420,7 @@ namespace
 			check(groundedAir, false, "A movement lease stops 360 travel over vanilla animations");
 			in.externalLeaseMask = 0;
 			in.isScannerOpen = true;
-			check(groundedAir, false, "The scanner stops 360 travel over vanilla animations");
+			check(groundedAir, true, "The scanner keeps 360 travel over vanilla animations");
 			in.isScannerOpen = false;
 			in.directionalEnabled = false;
 			check(groundedAir, false, "Camera-facing movement stays native over vanilla animations");
@@ -3410,7 +3429,7 @@ namespace
 			check(groundedAir, false, "The master switch stops all movement changes");
 		}
 
-		// 6. Diagnostic yield reason priority (disabled, motionMatchingOff, cameraState, scanner)
+		// 6. Diagnostic yield reason priority (disabled, motionMatchingOff, cameraState, boostPack)
 		{
 			auto in = makeBase();
 			in.driverEnabled = false;
@@ -3423,9 +3442,6 @@ namespace
 			Check(std::string_view(ResolveYieldReason(in, AirborneYieldReason::kNone)) == "cameraState", "Yield reason: cameraState");
 			in.isThirdPerson = true;
 			in.isScannerOpen = true;
-			in.combatBankLoaded = false;
-			Check(std::string_view(ResolveYieldReason(in, AirborneYieldReason::kNone)) == "scanner", "Yield reason: scanner");
-			in.combatBankLoaded = true;
 			Check(std::string_view(ResolveYieldReason(in, AirborneYieldReason::kBoostPack)) == "boostPack",
 				"An open scanner does not hide the real yield reason");
 		}
@@ -3788,8 +3804,6 @@ namespace
 			blocked = base;
 			blocked.speedScale = 0.01f;
 			Check(FirstPersonBlockers(blocked) == (1u << 17), "Speed lock alone blocks first person");
-			blocked = base; blocked.scannerOpen = true;
-			Check(FirstPersonBlockers(blocked) != 0, "Scanner open yields Adaptive 1P");
 			blocked = base; blocked.specialStateBlocked = true;
 			Check(FirstPersonBlockers(blocked) != 0, "Special state (slide/cover/mantle/Zero-G/swim/ladder) yields Adaptive 1P");
 			blocked = base; blocked.osfBlocksLocomotion = true;

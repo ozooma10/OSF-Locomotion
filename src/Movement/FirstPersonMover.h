@@ -181,7 +181,6 @@ namespace OSF::Locomotion::Movement
 		bool         onGround = false;
 		bool         seated = false;
 		bool         paralyzed = false;
-		bool         scannerOpen = false;
 		bool         specialStateBlocked = false; // air/landing/mantle/zero-g/swim/ladder/cover/slide/bleedout/stagger/animObj/powerCast
 		std::uint8_t weaponState = 0u;
 		bool         enableLoweredWeapon360 = false;
@@ -191,7 +190,7 @@ namespace OSF::Locomotion::Movement
 		float        speedScale = 1.0f;
 	};
 
-	// Preserve the firstPersonBlockers bits consumed by movement diagnostics.
+	// Preserve the firstPersonBlockers bits consumed by movement diagnostics. Bit 9 is retired.
 	[[nodiscard]] inline std::uint32_t FirstPersonBlockers(const FirstPersonGateInput& in) noexcept
 	{
 		std::uint32_t mask = 0;
@@ -204,7 +203,6 @@ namespace OSF::Locomotion::Movement
 		if (!in.onGround) mask |= 1u << 6;
 		if (in.seated) mask |= 1u << 7;
 		if (in.paralyzed) mask |= 1u << 8;
-		if (in.scannerOpen) mask |= 1u << 9;
 		if (in.specialStateBlocked) mask |= 1u << 10;
 		if (!in.inFirstPerson) mask |= 1u << 12;
 		if (in.weaponState != 0u) {

@@ -196,7 +196,6 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 	[[nodiscard]] float ReadPlayerSpeedMultScale(RE::PlayerCharacter* player, std::uint64_t nowNs = 0) noexcept;
 	[[nodiscard]] FacingHandoff ReadFacingHandoff(
 		bool                       seated,
-		bool                       scanner,
 		const AnimationFeedback&   animation,
 		const OsfPlaybackDecision& scene) noexcept;
 	[[nodiscard]] bool IsExternalMovementYielded() noexcept;

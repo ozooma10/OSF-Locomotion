@@ -170,12 +170,10 @@ namespace OSF::Locomotion::Animation
 		out.leaseYieldAirborne = (in.externalLeaseMask & kOSFLease_YieldAirbornePose) != 0u;
 		out.externalMoveYield = out.leaseYieldMovement || in.extDriveActive || in.isGravDashing || in.isExternalGlide;
 
-		// The scanner aims with the view, so its only mode strafes. In third person Starfield poses the arms.
-		const bool scannerAllowed = !in.isScannerOpen || in.enableMotionMatching;
 		out.baseCommon =
 			in.driverEnabled &&
 			(in.firstPersonPose || (in.isThirdPerson && !in.isFirstPerson)) &&
-			!in.isSittingOrSleeping && scannerAllowed &&
+			!in.isSittingOrSleeping &&
 			!in.fullBodyActionHeld &&
 			!out.stationaryAnimObj &&
 			!out.stationaryPowerCast &&
@@ -183,18 +181,17 @@ namespace OSF::Locomotion::Animation
 			!out.leaseYieldFullBody;
 
 		const bool forceTargetStrafe = in.isPowerTargetAim && in.powerCastHeld;
-		// Starfield holds a carried object in front of the body, so turning toward travel would swing it around the player.
-		const bool facesCamera = in.isScannerOpen || in.isCarryingObject;
 		if (in.firstPersonPose) {
 			// The body always faces the view. The engine's upper body is frozen here, so drive all of it.
 			if (out.baseCommon && in.combatBankLoaded) {
 				out.movementMode = BankMode::kHolsteredStrafeFullBody;
 			}
 		} else if (out.baseCommon && in.weaponState != 0) {
+			// Starfield holds a carried object in front of the body, so turning toward travel would swing it around the player.
 			const auto weaponPolicy = Movement::ResolveWeaponDrawnMotionPolicy(
 				in.enableCombatLocomotion,
 				in.loweredWeapon360Active,
-				forceTargetStrafe || facesCamera,
+				forceTargetStrafe || in.isCarryingObject,
 				in.holsteredBankLoaded,
 				in.combatBankLoaded);
 			if (weaponPolicy == Movement::WeaponDrawnMotionPolicy::kLowered360LowerBody) {
@@ -205,10 +202,11 @@ namespace OSF::Locomotion::Animation
 		} else if (out.baseCommon && in.weaponState == 0) {
 			const bool forceHolsteredTargetStrafe = forceTargetStrafe && in.combatBankLoaded;
 			const auto holsteredPolicy = Movement::ResolveHolsteredMotionPolicy(
-				in.directionalEnabled && !forceHolsteredTargetStrafe && !facesCamera,
+				in.directionalEnabled && !forceHolsteredTargetStrafe && !in.isCarryingObject,
 				in.combatBankLoaded);
+			// Starfield poses the arms that hold the scanner, as it does with a drawn weapon.
 			if (holsteredPolicy == Movement::HolsteredMotionPolicy::kFree360FullBody) {
-				out.movementMode = BankMode::kHolsteredFullBody;
+				out.movementMode = in.isScannerOpen ? BankMode::kWeaponLowered360LowerBody : BankMode::kHolsteredFullBody;
 			} else if (holsteredPolicy == Movement::HolsteredMotionPolicy::kCameraStrafeFullBody) {
 				out.movementMode = in.isScannerOpen ? BankMode::kCombatLowerBody : BankMode::kHolsteredStrafeFullBody;
 			}
@@ -277,7 +275,6 @@ namespace OSF::Locomotion::Animation
 		if (in.weaponState != 0 && !in.enableCombatLocomotion) return "combatLocomotionOff";
 		if (in.weaponState != 0 && !in.loweredWeapon360Active && !in.combatBankLoaded) return "weaponDrawn(noCombatBank)";
 		if (in.isSittingOrSleeping) return "sitting";
-		if (in.isScannerOpen && !in.combatBankLoaded) return "scanner";
 		if (in.isFurnitureExit) return "furnitureExit";
 		if (in.isPairedAnim) return "pairedAnim";
 		if (in.isBleedingOut) return "bleedout";
@@ -315,7 +312,6 @@ namespace OSF::Locomotion::Animation
 			airStep.shouldYieldToVanilla ||
 			bank.externalMoveYield ||
 			in.isSittingOrSleeping ||
-			(in.isScannerOpen && bank.movementMode == BankMode::kNone) ||
 			in.fullBodyActionHeld ||
 			bank.stationaryAnimObj ||
 			bank.stationaryPowerCast ||
@@ -326,7 +322,7 @@ namespace OSF::Locomotion::Animation
 			in.driverEnabled && (in.weaponState == 0) &&
 			!in.isFirstPerson &&
 			in.isThirdPerson &&
-			!in.isSittingOrSleeping && !in.isScannerOpen &&
+			!in.isSittingOrSleeping &&
 			!in.fullBodyActionHeld &&
 			!in.osfBlocksLocomotion &&
 			!bank.leaseYieldFullBody &&

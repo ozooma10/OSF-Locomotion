@@ -445,7 +445,6 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 					.onGround = IsPlayerOnGround(&player),
 					.seated = State::IsSittingOrSleeping(player),
 					.paralyzed = player.IsParalyzed(),
-					.scannerOpen = camera.scannerOpen,
 					.specialStateBlocked = rt.fpSpecialStateBlocked.load(std::memory_order_relaxed),
 					.weaponState = weaponState,
 					.enableLoweredWeapon360 = enableLowered,
@@ -718,8 +717,9 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 					PublishThirdPerson(smoothOut, gaitOut, sample, holsteredActive, smoothAllowed);
 				}
 
-				// Starfield picks its arm swing by this speed, and it runs where a lowered weapon jogs with us.
-				if (holsteredActive && weaponDrawnNow && smoothAllowed && !animation.loweredArmsRun && gaitOut.targetSpeedMps > 0.0f) {
+				// Starfield picks the swing of the arms it poses by this speed, and it runs where we jog.
+				const bool matchArmSwing = weaponDrawnNow ? !animation.loweredArmsRun : camera.scannerOpen;
+				if (holsteredActive && matchArmSwing && smoothAllowed && gaitOut.targetSpeedMps > 0.0f) {
 					*reinterpret_cast<float*>(outBytes + kMovementOutputSpeedOffset) =
 						std::min(vanillaOutSpeed, gaitOut.targetSpeedMps);
 				}

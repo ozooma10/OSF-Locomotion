@@ -252,7 +252,7 @@ namespace OSF::Locomotion::Movement
 		bool masterEnabled = false;
 		bool enabledNow = false;
 		const auto animation = rt.animation.Read();
-		const auto facing = ReadFacingHandoff(isSittingOrSleeping, scannerOpen, animation, osfDecision);
+		const auto facing = ReadFacingHandoff(isSittingOrSleeping, animation, osfDecision);
 		const bool facingBlocked = facing.Blocked();
 		bool motionMatchingEnabled = false;
 		bool combatLocomotionEnabled = false;

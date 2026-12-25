@@ -10,31 +10,27 @@ namespace OSF::Locomotion::Movement
 	enum FacingBlocker : std::uint32_t
 	{
 		kBlockSeated          = 1u << 0,
-		kBlockScanner         = 1u << 1,
-		kBlockOsfScene        = 1u << 2,
-		kBlockMovementLease   = 1u << 3,
-		kBlockFurnitureExit   = 1u << 4,
-		kBlockPairedAnimation = 1u << 5,
-		kBlockStagger         = 1u << 6,
-		kBlockBleedout        = 1u << 7,
-		kBlockParalysis       = 1u << 8,
-		kBlockInteractionEnd  = 1u << 9,  // The short hold after any of the five above.
-		kBlockAnimatedObject  = 1u << 10,
-		kBlockPowerCast       = 1u << 11,
-		kBlockCover           = 1u << 12,
-		kBlockSlide           = 1u << 13,
-		kBlockMantle          = 1u << 14,
-		kBlockLadder          = 1u << 15,
-		kBlockZeroG           = 1u << 16,
-		kBlockSkeleton        = 1u << 17,
-		kBlockWeaponDrawn     = 1u << 18,
-		kBlockCarriedObject   = 1u << 19,
-		kBlockUnknown         = 1u << 20,
+		kBlockOsfScene        = 1u << 1,
+		kBlockMovementLease   = 1u << 2,
+		kBlockFurnitureExit   = 1u << 3,
+		kBlockPairedAnimation = 1u << 4,
+		kBlockStagger         = 1u << 5,
+		kBlockBleedout        = 1u << 6,
+		kBlockParalysis       = 1u << 7,
+		kBlockInteractionEnd  = 1u << 8,  // The short hold after any of the five above.
+		kBlockAnimatedObject  = 1u << 9,
+		kBlockPowerCast       = 1u << 10,
+		kBlockCover           = 1u << 11,
+		kBlockSlide           = 1u << 12,
+		kBlockMantle          = 1u << 13,
+		kBlockLadder          = 1u << 14,
+		kBlockZeroG           = 1u << 15,
+		kBlockSkeleton        = 1u << 16,
+		kBlockWeaponDrawn     = 1u << 17,
+		kBlockCarriedObject   = 1u << 18,
+		kBlockUnknown         = 1u << 19,
 	};
-	inline constexpr std::uint32_t kAllFacingBlockers = (1u << 21) - 1u;
-
-	// These need the player to face the camera, so they end 360 movement but leave strafing available.
-	inline constexpr std::uint32_t kCameraFacingBlockers = kBlockScanner | kBlockCarriedObject;
+	inline constexpr std::uint32_t kAllFacingBlockers = (1u << 20) - 1u;
 
 	[[nodiscard]] constexpr std::uint32_t BlockIf(bool blocked, FacingBlocker blocker) noexcept
 	{
@@ -50,7 +46,6 @@ namespace OSF::Locomotion::Movement
 		};
 		static constexpr Entry kNames[]{
 			{ kBlockSeated, "seated" },
-			{ kBlockScanner, "hand scanner" },
 			{ kBlockOsfScene, "OSF scene" },
 			{ kBlockMovementLease, "another mod" },
 			{ kBlockFurnitureExit, "leaving furniture" },

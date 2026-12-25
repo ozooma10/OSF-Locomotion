@@ -46,7 +46,7 @@ Use the [offline hook check](WORKBENCH.md#offline-hook-check) for any new or cha
 4. Tune against native first-person captures at comparable entry speeds. Start with the Snappy response as a reference. Bound the effect of Natural, Weighted and advanced settings by the first-person stop and reversal limits below. Leave pivot clips, root motion, stop heading, body lean and sprint turn arcs in third person.
 5. Resolve movement ownership once per step. Respect engine locks and blocking scenes. An accepted external drive owns its requested axes. Yield to other movement owners and special native states. Otherwise apply the eligible view's ground command. Preserve engine collision, rotation and vertical movement during ordinary first-person travel. Guard both `ArbiterSetDelta` and the direct `CommitMovementDelta` path against a second application. Apply gait and surface multipliers once. Keep the existing native surface fallback on unowned deltas.
 
-Qualify holstered ground travel first. Then cover drawn weapons, aim, crouch, over-encumbrance, slopes and status effects. Retain native caps and yield when a restricted speed cannot be established. Leave jump, fall, boost, dash, slide, mantle, swimming, zero G, ladder, furniture, scanner and scripted movement native unless an authorized action already owns that move.
+Qualify holstered ground travel first. Then cover drawn weapons, aim, crouch, over-encumbrance, slopes and status effects. Retain native caps and yield when a restricted speed cannot be established. Leave jump, fall, boost, dash, slide, mantle, swimming, zero G, ladder, furniture and scripted movement native unless an authorized action already owns that move.
 
 ### Switching while moving
 

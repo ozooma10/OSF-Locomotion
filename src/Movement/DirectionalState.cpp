@@ -368,13 +368,11 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 
 	FacingHandoff ReadFacingHandoff(
 		bool                       seated,
-		bool                       scanner,
 		const AnimationFeedback&   animation,
 		const OsfPlaybackDecision& scene) noexcept
 	{
 		return {
 			.seated = seated,
-			.scanner = scanner,
 			.blocksLocomotion = scene.blocksLocomotion,
 			.animation = animation.facingBlockers,
 			.movementLease = (API::CharacterBus::GetSingleton().ActiveLeaseMask() & kOSFLease_YieldMovement) != 0u,
