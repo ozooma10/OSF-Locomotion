@@ -316,6 +316,7 @@ namespace
 		for (const auto blocked : {
 		         FacingHandoff{ .seated = true }, FacingHandoff{ .scanner = true },
 		         FacingHandoff{ .animation = kBlockCover }, FacingHandoff{ .movementLease = true },
+		         FacingHandoff{ .animation = kBlockCarriedObject },
 		         FacingHandoff{ .blocksLocomotion = EvaluateOsfPlayback(OsfPlaybackFlags::kAnchored, true, false).blocksLocomotion },
 		         FacingHandoff{ .blocksLocomotion = EvaluateOsfPlayback(OsfPlaybackFlags::kLocksPlayerInput, true, false).blocksLocomotion },
 		     }) {
@@ -334,6 +335,10 @@ namespace
 		      FacingHandoff{ .scanner = true, .animation = kBlockLadder }.BlocksStrafe() &&
 		      FacingHandoff{ .scanner = true, .movementLease = true }.BlocksStrafe(),
 			"The scanner does not hide another reason to stop strafing");
+		Check(!FacingHandoff{ .animation = kBlockCarriedObject }.BlocksStrafe() &&
+		      !FacingHandoff{ .scanner = true, .animation = kBlockCarriedObject }.BlocksStrafe() &&
+		      FacingHandoff{ .animation = kBlockCarriedObject | kBlockLadder }.BlocksStrafe(),
+			"A carried object leaves strafing available unless something else stops it");
 		Check(!CanCorrectCombatAim(false, false, true) && !CanCorrectCombatAim(false, true, false),
 			"Combat preference alone or inactive combat matching cannot turn a stationary character");
 		Check(CanCorrectCombatAim(true, false, false) && CanCorrectCombatAim(false, true, true),
@@ -3248,6 +3253,52 @@ namespace
 				"Combat footwork does not control the holstered scanner");
 			in.fullBodyActionHeld = true;
 			yields("interactionHold", "A full-body action still takes over with the scanner open");
+		}
+
+		// Starfield holds a carried object in front of the body. Turning toward travel would swing it around the player.
+		{
+			const auto camera360 = [](const LocomotionGateInput& in) {
+				const auto gate = EvaluateLocomotionGate(in, EvaluateBankGate(in), AirborneStepResult{}, false, true);
+				return EvaluateDirectionalGate({
+					.enabled = true,
+					.inThirdPersonState = true,
+					.holstered = in.weaponState == 0,
+					.loweredWeapon360 = in.loweredWeapon360Active,
+					.facingBlocked = FacingHandoff{ .animation = gate.facingBlockers }.Blocked(),
+				});
+			};
+			for (const std::uint8_t weaponState : { std::uint8_t{ 0 }, std::uint8_t{ 3 } }) {
+				auto in = makeBase();
+				in.weaponState = weaponState;
+				in.loweredWeapon360Active = weaponState != 0;
+				in.rawHasMoveInput = true;
+				Check(camera360(in).active, "360 movement is on before the grab");
+
+				in.isCarryingObject = true;
+				const auto bank = EvaluateBankGate(in);
+				const auto gate = EvaluateLocomotionGate(in, bank, groundedAir, false, true);
+				const auto strafe = weaponState != 0 ? BankMode::kCombatLowerBody : BankMode::kHolsteredStrafeFullBody;
+				Check(bank.targetBankMode == strafe && bank.combatMode, "Carrying an object strafes, armed or not");
+				Check(gate.wantsActive && gate.allowCombatSmooth && !gate.realNativeOverride &&
+				      gate.facingBlockers == kBlockCarriedObject &&
+				      !gate.allowDirectionalStops && !EvaluateWallProbeAllowed(in, bank, false),
+					"Carrying an object keeps our strafing travel without 360 stops or wall bracing");
+				Check(!camera360(in).active && !camera360(in).wantsScreenSpaceSetting, "Carrying an object faces the camera");
+
+				in.enableMotionMatching = false;
+				Check(EvaluateBankGate(in).targetBankMode == BankMode::kNone && !camera360(in).active,
+					"Carrying an object faces the camera over vanilla animations too");
+				in.enableMotionMatching = true;
+
+				in.isCarryingObject = false;
+				Check(camera360(in).active, "360 movement resumes on release");
+			}
+
+			auto in = makeBase();
+			in.isCarryingObject = true;
+			in.combatBankLoaded = false;
+			Check(EvaluateBankGate(in).movementMode == BankMode::kNone && !camera360(in).active,
+				"Without strafe clips Starfield moves the player with a carried object");
 		}
 
 		// 5. Boostpack / Zero-G / native slide yield and external full-body lease

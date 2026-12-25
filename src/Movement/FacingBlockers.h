@@ -28,9 +28,13 @@ namespace OSF::Locomotion::Movement
 		kBlockZeroG           = 1u << 16,
 		kBlockSkeleton        = 1u << 17,
 		kBlockWeaponDrawn     = 1u << 18,
-		kBlockUnknown         = 1u << 19,
+		kBlockCarriedObject   = 1u << 19,
+		kBlockUnknown         = 1u << 20,
 	};
-	inline constexpr std::uint32_t kAllFacingBlockers = (1u << 20) - 1u;
+	inline constexpr std::uint32_t kAllFacingBlockers = (1u << 21) - 1u;
+
+	// These need the player to face the camera, so they end 360 movement but leave strafing available.
+	inline constexpr std::uint32_t kCameraFacingBlockers = kBlockScanner | kBlockCarriedObject;
 
 	[[nodiscard]] constexpr std::uint32_t BlockIf(bool blocked, FacingBlocker blocker) noexcept
 	{
@@ -64,6 +68,7 @@ namespace OSF::Locomotion::Movement
 			{ kBlockZeroG, "zero gravity" },
 			{ kBlockSkeleton, "incompatible skeleton" },
 			{ kBlockWeaponDrawn, "weapon drawn" },
+			{ kBlockCarriedObject, "carried object" },
 			{ kBlockUnknown, "unknown" },
 		};
 		std::string names;

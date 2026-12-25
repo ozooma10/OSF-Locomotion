@@ -7,6 +7,7 @@
 #include "Audio/FootstepAudioBridge.h"
 #include "Math/LocomotionMath.h"
 #include "Movement/DirectionalController.h"
+#include "State/ActorState.h"
 #include "State/EngineBindings.h"
 #include "State/InterOp.h"
 #include "Telemetry/CaptureRecorder.h"
@@ -198,6 +199,7 @@ namespace OSF::Locomotion::Telemetry
 			ctx.isPowerCasting = s.isPowerCasting;
 			ctx.isPowerTargetAim = s.isPowerTargetAim;
 			ctx.isScannerOpen = s.movement.camera.scannerOpen;
+			ctx.isCarryingObject = State::IsCarryingObject(*player);
 			ctx.isWearingSpacesuit = s.wearingSpacesuit;
 			ctx.osfBlocksLocomotion = s.osfBlocksLocomotion;
 			ctx.hasPreRoot = preRoot.has_value();

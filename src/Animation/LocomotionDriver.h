@@ -72,6 +72,7 @@ namespace OSF::Locomotion::Animation
 		bool              isPowerCasting = false;  // Starborn Power cast active (bLeftHandCasting / CastSelfStart / CastTargetStart -> CastEnd)
 		bool              isPowerTargetAim = false;// Aimed Starborn Power cast windup+fire window (CastTargetStart -> SpellFireLeftHand + follow-through)
 		bool              isScannerOpen = false;   // MonocleMenu / ControlMap kMonocle active
+		bool              isCarryingObject = false;// State::IsCarryingObject
 		bool              isWearingSpacesuit = false;
 		bool              osfBlocksLocomotion = false;
 		bool              hasPreRoot = false;

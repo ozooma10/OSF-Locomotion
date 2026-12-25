@@ -91,6 +91,7 @@ namespace OSF::Locomotion::Animation
 		State::FurnitureStage furnitureStage{};
 		bool          starfieldShowsBody = false;  // In first person, as in a pilot seat.
 		bool          isScannerOpen = false;
+		bool          isCarryingObject = false;
 		bool          isFurnitureExit = false;
 		bool          isPairedAnim = false;
 		bool          isBleedingOut = false;
@@ -182,6 +183,8 @@ namespace OSF::Locomotion::Animation
 			!out.leaseYieldFullBody;
 
 		const bool forceTargetStrafe = in.isPowerTargetAim && in.powerCastHeld;
+		// Starfield holds a carried object in front of the body, so turning toward travel would swing it around the player.
+		const bool facesCamera = in.isScannerOpen || in.isCarryingObject;
 		if (in.firstPersonPose) {
 			// The body always faces the view. The engine's upper body is frozen here, so drive all of it.
 			if (out.baseCommon && in.combatBankLoaded) {
@@ -191,7 +194,7 @@ namespace OSF::Locomotion::Animation
 			const auto weaponPolicy = Movement::ResolveWeaponDrawnMotionPolicy(
 				in.enableCombatLocomotion,
 				in.loweredWeapon360Active,
-				forceTargetStrafe || in.isScannerOpen,
+				forceTargetStrafe || facesCamera,
 				in.holsteredBankLoaded,
 				in.combatBankLoaded);
 			if (weaponPolicy == Movement::WeaponDrawnMotionPolicy::kLowered360LowerBody) {
@@ -202,7 +205,7 @@ namespace OSF::Locomotion::Animation
 		} else if (out.baseCommon && in.weaponState == 0) {
 			const bool forceHolsteredTargetStrafe = forceTargetStrafe && in.combatBankLoaded;
 			const auto holsteredPolicy = Movement::ResolveHolsteredMotionPolicy(
-				in.directionalEnabled && !forceHolsteredTargetStrafe && !in.isScannerOpen,
+				in.directionalEnabled && !forceHolsteredTargetStrafe && !facesCamera,
 				in.combatBankLoaded);
 			if (holsteredPolicy == Movement::HolsteredMotionPolicy::kFree360FullBody) {
 				out.movementMode = BankMode::kHolsteredFullBody;
@@ -355,7 +358,8 @@ namespace OSF::Locomotion::Animation
 			BlockIf(in.isSliding, kBlockSlide) |
 			BlockIf(in.isMantling, kBlockMantle) |
 			BlockIf(in.isClimbingLadder, kBlockLadder) |
-			BlockIf(in.isZeroG, kBlockZeroG);
+			BlockIf(in.isZeroG, kBlockZeroG) |
+			BlockIf(in.isCarryingObject, kBlockCarriedObject);
 		if (in.fullBodyActionHeld) {
 			const auto action =
 				BlockIf(in.isFurnitureExit, kBlockFurnitureExit) |

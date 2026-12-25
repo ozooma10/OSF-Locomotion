@@ -340,7 +340,8 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 					rt.osfMovementLocked.store(false, std::memory_order_relaxed);
 				}
 
-				const bool holsteredCameraStrafeEligible = !out.weaponDrawn && (!out.enabledNow || scannerOpen);
+				// BlocksStrafe below leaves only the blockers that face the camera.
+				const bool holsteredCameraStrafeEligible = !out.weaponDrawn && (!out.enabledNow || out.facingBlocked);
 				const bool strafeMovementEligible =
 					(out.weaponDrawn && out.combatLocomotionEnabled) || holsteredCameraStrafeEligible;
 				combatSmoothGateNow =

@@ -52,4 +52,14 @@ namespace OSF::Locomotion::State
 	{
 		return player.unk10A8;
 	}
+
+	// Verified 1.16.244.0: PlayerCharacter+0xDA4 is the handle of the object or body the player is carrying, which
+	// GetPlayerGrabbedRef (ID 66339) prints. ID 102778 sets it on a grab and ID 102780 zeroes it on release. The
+	// carry update (ID 102779) also zeroes it once the reference is gone.
+	static_assert(offsetof(RE::PlayerCharacter, unk0DA0) == 0xDA0);
+
+	[[nodiscard]] inline bool IsCarryingObject(const RE::PlayerCharacter& player) noexcept
+	{
+		return (player.unk0DA0 >> 32) != 0;
+	}
 }

@@ -726,6 +726,7 @@ namespace OSF::Locomotion::Animation
 				.furnitureStage = ctx.furnitureStage,
 				.starfieldShowsBody = camera.starfieldShowsBody,
 				.isScannerOpen = ctx.isScannerOpen,
+				.isCarryingObject = ctx.isCarryingObject,
 				.isFurnitureExit = ctx.isFurnitureExit,
 				.isPairedAnim = ctx.isPairedAnim,
 				.isBleedingOut = ctx.isBleedingOut,

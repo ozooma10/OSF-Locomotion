@@ -133,8 +133,7 @@ namespace OSF::Locomotion::Movement
 
 		[[nodiscard]] bool Blocked() const noexcept { return Blockers() != 0u; }
 
-		// The scanner ends 360 movement but leaves camera-facing strafing available.
-		[[nodiscard]] bool BlocksStrafe() const noexcept { return (Blockers() & ~kBlockScanner) != 0u; }
+		[[nodiscard]] bool BlocksStrafe() const noexcept { return (Blockers() & ~kCameraFacingBlockers) != 0u; }
 	};
 
 	[[nodiscard]] inline bool CanCorrectCombatAim(bool directional, bool matching, bool combat) noexcept
