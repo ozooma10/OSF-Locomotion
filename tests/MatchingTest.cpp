@@ -25,6 +25,7 @@
 #include "ozz/animation/runtime/blending_job.h"
 #include "ozz/animation/runtime/sampling_job.h"
 
+#include <algorithm>
 #include <charconv>
 #include <cmath>
 #include <cstdio>
@@ -90,6 +91,28 @@ namespace
 
 	void TestQuatMatrixRoundTrip()
 	{
+		for (int i = 0; i < 1024; ++i) {
+			const float a = i * 0.03125f;
+			float q[]{ std::sin(a), std::cos(3 * a), std::sin(5 * a), std::cos(7 * a) };
+			OSF::Locomotion::Math::QuatNormalize(q);
+			const auto [x, y, z, w] = q;
+			const float expected[]{
+				1 - 2 * (y*y + z*z), 2 * (x*y + w*z), 2 * (x*z - w*y), 0,
+				2 * (x*y - w*z), 1 - 2 * (x*x + z*z), 2 * (y*z + w*x), 0,
+				2 * (x*z + w*y), 2 * (y*z - w*x), 1 - 2 * (x*x + y*y), 0,
+			};
+			float rows[16]{};
+			rows[3] = rows[7] = rows[11] = -1;
+			rows[12] = 1;
+			rows[13] = 2;
+			rows[14] = 3;
+			rows[15] = 1.25f;
+			QuatToMatrix3x3(q, rows);
+			Check(std::equal(expected, expected + 12, rows) &&
+				rows[12] == 1 && rows[13] == 2 && rows[14] == 3 && rows[15] == 1.25f,
+				"Rotation rows match scalar evaluation, clear padding and preserve translation and scale");
+		}
+
 		// +90 deg CCW around +Z: (1,0,0) -> (0,1,0), (0,1,0) -> (-1,0,0).
 		const float s = std::sin(std::numbers::pi_v<float> * 0.25f);
 		const float c = std::cos(std::numbers::pi_v<float> * 0.25f);

@@ -506,9 +506,6 @@ namespace OSF::Locomotion::Animation
 			// and NiAVObject::local without reading back from rig->local (avoids store-forwarding stalls).
 			alignas(16) float mat[12];
 			RigMath::QuatToMatrix3x3(src.rot, mat);
-			mat[3] = 0.0f;
-			mat[7] = 0.0f;
-			mat[11] = 0.0f;
 			std::memcpy(slot, mat, sizeof(mat));
 			if (b.writeTranslation) {
 				slot[12] = src.pos[0];
@@ -614,9 +611,6 @@ namespace OSF::Locomotion::Animation
 			const auto& src = livePose[b.ozzIndex];
 			float* slot = localBuf + static_cast<std::size_t>(b.rigIndex) * 16;
 			RigMath::QuatToMatrix3x3(src.rot, slot);
-			slot[3] = 0.0f;
-			slot[7] = 0.0f;
-			slot[11] = 0.0f;
 			if (b.nodeIndex < nodeCount) {
 				if (auto* node = model->nodes[b.nodeIndex].node) {
 					float* nodeLocal = reinterpret_cast<float*>(&node->local);

@@ -294,22 +294,30 @@ namespace OSF::Locomotion::RigMath
 		}
 	}
 
-	// Writes a unit quaternion (x, y, z, w) into a Starfield NiTransform 3x3 rotation block.
-	inline void QuatToMatrix3x3(const float qXyzw[4], float* slot16) noexcept
+	// Write the three padded NiTransform rows. Leave translation and scale untouched.
+	inline void QuatToMatrix3x3(const float qXyzw[4], float* rows) noexcept
 	{
-		const float x = qXyzw[0], y = qXyzw[1], z = qXyzw[2], w = qXyzw[3];
-		const float xx = x * x, yy = y * y, zz = z * z;
-		const float xy = x * y, xz = x * z, yz = y * z;
-		const float wx = w * x, wy = w * y, wz = w * z;
-		slot16[0] = 1.0f - 2.0f * (yy + zz);
-		slot16[1] = 2.0f * (xy + wz);
-		slot16[2] = 2.0f * (xz - wy);
-		slot16[4] = 2.0f * (xy - wz);
-		slot16[5] = 1.0f - 2.0f * (xx + zz);
-		slot16[6] = 2.0f * (yz + wx);
-		slot16[8] = 2.0f * (xz + wy);
-		slot16[9] = 2.0f * (yz - wx);
-		slot16[10] = 1.0f - 2.0f * (xx + yy);
+		// Each lane evaluates the same terms for the cyclic pairs xy, yz, zx.
+		const auto q = _mm_loadu_ps(qXyzw);
+		const auto yzx = _mm_shuffle_ps(q, q, _MM_SHUFFLE(3, 0, 2, 1));
+		const auto zxy = _mm_shuffle_ps(q, q, _MM_SHUFFLE(3, 1, 0, 2));
+		const auto w = _mm_shuffle_ps(q, q, _MM_SHUFFLE(3, 3, 3, 3));
+		const auto squares = _mm_add_ps(_mm_mul_ps(yzx, yzx), _mm_mul_ps(zxy, zxy));
+		const auto products = _mm_mul_ps(q, yzx);
+		const auto twist = _mm_mul_ps(w, zxy);
+		const auto two = _mm_set1_ps(2.f);
+		const auto diag = _mm_sub_ps(_mm_set1_ps(1.f), _mm_mul_ps(two, squares));
+		const auto plus = _mm_mul_ps(two, _mm_add_ps(products, twist));
+		const auto minus = _mm_mul_ps(two, _mm_sub_ps(products, twist));
+
+		// [d0 p0 m2 0], [m0 d1 p1 0], [p2 m1 d2 0] in the engine's row-vector convention.
+		const auto zero = _mm_setzero_ps();
+		const auto row0 = _mm_movelh_ps(_mm_unpacklo_ps(diag, plus), _mm_unpackhi_ps(minus, zero));
+		const auto row1 = _mm_shuffle_ps(_mm_unpacklo_ps(minus, diag), _mm_unpacklo_ps(plus, zero), _MM_SHUFFLE(3, 2, 3, 0));
+		const auto row2 = _mm_shuffle_ps(_mm_unpacklo_ps(_mm_movehl_ps(plus, plus), minus), _mm_unpackhi_ps(diag, zero), _MM_SHUFFLE(1, 0, 3, 0));
+		_mm_storeu_ps(rows, row0);
+		_mm_storeu_ps(rows + 4, row1);
+		_mm_storeu_ps(rows + 8, row2);
 	}
 
 	// Walks rig->parents from boneIndex up to a root slot (in rig->order[0..rootCount) or [0..rootCount))
