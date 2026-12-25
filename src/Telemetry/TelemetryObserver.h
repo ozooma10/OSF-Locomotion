@@ -4,7 +4,11 @@
 
 namespace OSF::Locomotion::Telemetry::Observer
 {
+	// At plugin load. Passes through until GameplayReady. Leaves the hook to Animation if that shares its own.
 	[[nodiscard]] bool InstallHook();
+	// At kPostLoad, when Animation has its hook in whatever the load order.
+	void JoinAnimation();
+	[[nodiscard]] bool IsHooked() noexcept;
 
 	// Moves the pose write above SFHeels once its model hook is in place. Main thread only.
 	void JoinPoseLayers();

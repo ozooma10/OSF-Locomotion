@@ -6,7 +6,7 @@
 
 namespace OSF::Locomotion::State
 {
-	// Movement installs as a unit after data load. Each hook captures the
+	// Movement installs as a unit at plugin load. Each hook captures the
 	// predecessor at its own site, including earlier plugins' detours.
 	[[nodiscard]] inline bool InstallMovementHooks(std::span<REL::IHook* const> hooks)
 	{

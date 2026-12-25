@@ -200,7 +200,7 @@ The third-person player model starts with Starfield's base pose. The three pose 
 
 [Pose layers](LOCOMOTION_BUS_SPEC.md#choose-a-pose-stage) run in ascending priority within each stage. Equal priorities follow registration order. A lower number runs **earlier**. Action priority has no effect on this order.
 
-[Compose callbacks](LOCOMOTION_BUS_SPEC.md#compose-callbacks) run in registration order for the third-person player, including vanilla playback. They exclude NPCs and the separate first-person skeleton. Register either phase or both after SFSE finishes dispatching `kPostPostDataLoad`. The registry holds 32 entries and ignores duplicate callback and user-data combinations.
+[Compose callbacks](LOCOMOTION_BUS_SPEC.md#compose-callbacks) run in registration order for the third-person player, including vanilla playback. They exclude NPCs and the separate first-person skeleton. Register either phase or both from SFSE's `kPostPostLoad` on. They stay silent until gameplay is ready. The registry holds 32 entries and ignores duplicate callback and user-data combinations.
 
 ## Bone transforms
 

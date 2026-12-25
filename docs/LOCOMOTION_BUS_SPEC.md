@@ -259,7 +259,7 @@ Start with a zero handle. Call `api.ReleaseLease(handle)` and clear it on exit. 
 1. At stage 200, resolve `L_Foot` and `L_Toe` with `FindBoneRigIndex` for the current model.
 2. In post-compose, copy both world positions. Place the print at the foot, pointing toward the toe.
 
-Register your callback with `api.RegisterComposeCallbacks(nullptr, OnPost, data)` after SFSE finishes dispatching `kPostPostDataLoad`. Skip the feature on failure. **There is no unregister.** Keep code and data alive until process exit. Never call engine services here.
+Register your callback with `api.RegisterComposeCallbacks(nullptr, OnPost, data)` from `kPostPostLoad` on, for example in `kPostDataLoad`. Skip the feature on failure. **There is no unregister.** Keep code and data alive until process exit. Never call engine services here.
 
 <details>
 <summary>Copy a bone position and handle model changes</summary>

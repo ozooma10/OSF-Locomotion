@@ -7,6 +7,7 @@
 #include "RE/P/ThirdPersonState.h"
 #include "State/ActorState.h"
 #include "State/EngineBindings.h"
+#include "State/InterOp.h"
 #include "Telemetry/DiagLog.h"
 #include "Telemetry/GraphVarCache.h"
 
@@ -390,7 +391,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 
 	bool IsExternal3DTraversalActive() noexcept
 	{
-		if (Runtime().osfMovementLocked.load(std::memory_order_relaxed)) {
+		if (!State::InterOp::GameplayReady() || Runtime().osfMovementLocked.load(std::memory_order_relaxed)) {
 			return false;
 		}
 		const auto extDrive = API::CharacterBus::GetSingleton().QueryActiveMovementDrive();
@@ -400,7 +401,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 
 	bool IsExternalTraversalOwned() noexcept
 	{
-		if (Runtime().osfMovementLocked.load(std::memory_order_relaxed)) {
+		if (!State::InterOp::GameplayReady() || Runtime().osfMovementLocked.load(std::memory_order_relaxed)) {
 			return false;
 		}
 		auto& bus = API::CharacterBus::GetSingleton();

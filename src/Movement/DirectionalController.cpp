@@ -35,6 +35,15 @@ namespace OSF::Locomotion::Movement
 		CollectCameraSteeringHooks(hooks);
 		CollectMovementFilterHooks(hooks);
 
+		if (!State::InstallMovementHooks(hooks)) return false;
+		InstallScreenSpaceEntryHook();
+		REX::INFO("[Directional] Hooks INSTALLED");
+		return true;
+	}
+
+	void Directional::Start()
+	{
+		auto& rt = Runtime();
 		bool enableByDefault = false;
 		{
 			std::scoped_lock l{ rt.stateLock };
@@ -46,16 +55,12 @@ namespace OSF::Locomotion::Movement
 			rt.wasScreenSpaceApplied = false;
 		}
 
-		if (!State::InstallMovementHooks(hooks)) return false;
-		InstallScreenSpaceEntryHook();
-
 		rt.movement.Update([&](SteeringState&, CameraState& camera) { camera.directionalEnabled = enableByDefault; });
 		if (!enableByDefault) {
-			REX::INFO("[Directional] Hooks INSTALLED — 360 directional mode DISABLED by config (master or 360 off; 3D Havok Drive + MantleGuard ACTIVE)");
+			REX::INFO("[Directional] 360 directional mode DISABLED by config (master or 360 off; 3D Havok Drive + MantleGuard ACTIVE)");
 		} else {
-			REX::INFO("[Directional] Hooks INSTALLED — native bUseScreenSpaceMovement:Controls 360 mode + SmoothMover + 3D Havok Drive + MantleGuard ACTIVE");
+			REX::INFO("[Directional] Native bUseScreenSpaceMovement:Controls 360 mode + SmoothMover + 3D Havok Drive + MantleGuard ACTIVE");
 		}
-		return true;
 	}
 
 	void Directional::PublishAnimation(const AnimationFeedback& feedback) noexcept

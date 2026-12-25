@@ -71,6 +71,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 
 			static bool Modified(void* actor)
 			{
+				if (!State::InterOp::GameplayReady()) return Original()(actor);
 				if (reinterpret_cast<std::uintptr_t>(_ReturnAddress()) == Runtime().applyMoveShouldTurnRetAddr) {
 					if (ShouldSuppressPlayerTurnWithCamera(actor)) {
 						return true;
@@ -195,7 +196,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 
 			static void Modified(void* self)
 			{
-				if (State::IsThirdPersonState(self)) {
+				if (State::InterOp::GameplayReady() && State::IsThirdPersonState(self)) {
 					DisarmThirdPersonOwnership(self);
 				}
 				Original()(self);
@@ -498,6 +499,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 
 			static void Modified(void* self, void* cameraNode)
 			{
+				if (!State::InterOp::GameplayReady()) return Original()(self, cameraNode);
 				Telemetry::DiagLog::Count(Telemetry::DiagLog::kCameraUpdate);
 				if (!State::IsThirdPersonState(self)) {
 					Telemetry::DiagLog::Count(Telemetry::DiagLog::kCameraRejected);
