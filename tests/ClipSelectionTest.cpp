@@ -284,11 +284,13 @@ namespace
 		float              heading = 0.0f;
 
 	private:
+		[[nodiscard]] static float StrafeSpeed(const Frame& in) { return in.walk ? 1.8f : 3.75f; }
+
 		[[nodiscard]] float Move(const Frame& in)
 		{
 			const bool active = state.mode == DriveMode::kActive;
 			if (m_combat) {
-				m_move = m_mover.StepStrafe(in.moveX, in.moveY, in.crouch ? 2.0f : 3.75f, in.camYaw, kDt, m_feel.mover,
+				m_move = m_mover.StepStrafe(in.moveX, in.moveY, in.crouch ? 2.0f : StrafeSpeed(in), in.camYaw, kDt, m_feel.mover,
 					in.crouch, sampled.rootMotion);
 				heading = in.camYaw;
 			} else {
@@ -327,7 +329,7 @@ namespace
 					.walkMode = in.walk,
 					.isCrouching = in.crouch,
 					.hasNativeSpeed = true,
-					.nativeSpeedMps = 3.75f,
+					.nativeSpeedMps = StrafeSpeed(in),
 					.offsetRootYawCw = m_offsetCw,
 					.hasAuthVel = true,
 					.authVelX = m_move.velX,
@@ -593,6 +595,47 @@ namespace
 		}
 	}
 
+	// How far the line between the thighs is turned from the capsule, in degrees.
+	[[nodiscard]] float HipTurn(const Player& player)
+	{
+		const auto& skeleton = *player.state.ActiveBank().Motion().Clips().skeleton;
+		const auto position = [&](std::string_view name) {
+			int joint = 0;
+			while (Math::ToLower(skeleton.joint_names()[joint]) != name) ++joint;
+			RigMath::Vec3 point{};
+			for (; joint >= 0; joint = skeleton.joint_parents()[joint]) {
+				const auto& bone = player.state.displayedPose[joint];
+				point = RigMath::QuatRotate(bone.rot, point) + RigMath::Vec3{ bone.pos[0], bone.pos[1], bone.pos[2] };
+			}
+			return point;
+		};
+		const auto hips = position("r_thigh") - position("l_thigh");
+		return Math::WrapPi(player.sampled.offsetRootCw + std::atan2(-hips.y, hips.x)) * 180.0f / kPi;
+	}
+
+	// Straightening out of a diagonal walk with a raised weapon used to throw the hips 120 degrees sideways.
+	void TestStrafesStraightenOut(const Banks& banks)
+	{
+		for (const float side : { -1.0f, 1.0f }) {
+			float most = 0.0f;
+			for (int phase = 0; phase < 24; ++phase) {
+				Player player(banks, FeelPreset::kNatural, true);
+				const int change = 120 + 3 * phase;
+				for (int i = 0; i < change + 60; ++i) {
+					Frame in{ .walk = true };
+					if (i >= 24) in.moveY = i < change ? 0.707f : 1.0f;
+					if (i >= 24 && i < change) in.moveX = 0.707f * side;
+					if (!player.Step(in)) return Fail("diagonal walk: no clip on frame " + std::to_string(i));
+					if (i >= change) most = std::max(most, std::abs(HipTurn(player)));
+				}
+			}
+			if (!(most < 50.0f)) {
+				Fail(std::string(side < 0.0f ? "left" : "right") + " diagonal to forward walk turned the hips " +
+					std::to_string(static_cast<int>(most)) + " degrees");
+			}
+		}
+	}
+
 	[[nodiscard]] bool SameLine(const std::string& expected, const std::string& actual)
 	{
 		// Columns: frame, clip, clip time, then the rest.
@@ -679,6 +722,7 @@ int main(int argc, char** argv)
 
 	TestTurnTravelStaysOffCameraTurns(banks);
 	TestCameraCutsTurnTheRightWay(banks);
+	TestStrafesStraightenOut(banks);
 
 	if (dump) {
 		for (std::uint32_t seed = 0; seed < 120; ++seed) {

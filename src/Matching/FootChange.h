@@ -30,8 +30,8 @@ namespace OSF::Locomotion::Matching
 
 	// These takes change which foot leads during straight travel. They do
 	// not turn the body or decelerate a reversal. Sample just the transfer.
-	// Strafing only. In 360 movement the end of a turn crosses the feet as
-	// well, but there the body faces its travel and these turn it sideways.
+	// Only strafing to the side uses them. The forward pair walks with the
+	// body turned sideways, which no strafe or 360 movement does.
 	class FootChange
 	{
 	public:
@@ -41,28 +41,22 @@ namespace OSF::Locomotion::Matching
 			m_count = 0;
 			for (std::size_t i = 0; i < db.clips.size() && m_count < m_takes.size(); ++i) {
 				const auto& c = db.clips[i];
-				if (c.footChange == FootChangeKind::kNone ||
+				if (c.footChange != FootChangeKind::kSide ||
 				    c.isLoop || c.isJump || c.isCrouch || c.fps != 30.0f || c.frameCount < 12 ||
 				    c.startFrameIndex > db.frames.size() || c.frameCount > db.frames.size() - c.startFrameIndex)
 					continue;
 
 				const bool walk = c.gait == ClipGait::kWalk;
-				const bool forward = c.footChange == FootChangeKind::kForward;
 				const auto* f = db.frames.data() + c.startFrameIndex;
-				// Side takes change R-leading to L-leading in Y. The forward
-				// walk pair instead uncrosses the feet in X. Require a sustained
+				// The takes change R-leading to L-leading in Y. Require a sustained
 				// crossing so a brief early toe pass is not mistaken for it.
-				auto lead = [forward](const MmdbFrame& pose) {
-					return forward ? pose.lFootLocal[0] - pose.rFootLocal[0] :
-					                 pose.rFootLocal[1] - pose.lFootLocal[1];
-				};
+				auto lead = [](const MmdbFrame& pose) { return pose.rFootLocal[1] - pose.lFootLocal[1]; };
 				for (std::uint32_t k = 5; k + 4 < c.frameCount; ++k) {
 					if (!(lead(f[k - 1]) > 0.0f && lead(f[k]) <= 0.0f &&
 					      lead(f[k - 5]) > 0.03f && lead(f[k + 3]) < -0.035f)) continue;
 					const auto& delta = f[k].trajPosXY[1];  // +200 ms
 					const auto axis = Travel(delta[0], delta[1]);
-					if (axis == Axis::kNone || (axis == Axis::kForward) != forward ||
-					    !(std::abs(f[k].rootYawRate) < 0.1f)) continue;
+					if (axis == Axis::kNone || !(std::abs(f[k].rootYawRate) < 0.1f)) continue;
 					m_takes[m_count++] = { static_cast<std::int32_t>(i), k, axis, walk };
 					break;
 				}
@@ -113,9 +107,8 @@ namespace OSF::Locomotion::Matching
 			}
 
 			// One chance on acquisition. Already settled LL/RL loops have
-			// the opposite lead, and a normal forward walk never crosses.
-			const float lead = axis == Axis::kForward ? q.lFootLocal[0] - q.rFootLocal[0] :
-			                                           q.rFootLocal[1] - q.lFootLocal[1];
+			// the opposite lead.
+			const float lead = q.rFootLocal[1] - q.lFootLocal[1];
 			if (m_age < 0.033f || m_age > 0.32f || m_cooldown > 0.0f || !(lead > 0.01f)) return {};
 			if (in.currentClip >= 0 && static_cast<std::size_t>(in.currentClip) < db.clips.size()) {
 				const auto& c = db.clips[in.currentClip];
@@ -125,8 +118,7 @@ namespace OSF::Locomotion::Matching
 
 			// The incoming live feet can cross during the entry blend. In that
 			// case start at the crossing itself to avoid repeating the lead change.
-			const float closing = axis == Axis::kForward ? q.rFootVel[0] - q.lFootVel[0] :
-			                                              q.lFootVel[1] - q.rFootVel[1];
+			const float closing = q.lFootVel[1] - q.rFootVel[1];
 			const bool imminent = closing > 0.0f && lead < closing * 0.045f;
 			// Combined pose tolerance in squared metres, projecting 40 ms of foot velocity.
 			float best = 0.14f;
@@ -139,8 +131,7 @@ namespace OSF::Locomotion::Matching
 				    c.frameCount > db.frames.size() - c.startFrameIndex) continue;
 				for (auto k = imminent ? take.crossing : take.crossing - 5; k <= take.crossing; ++k) {
 					const auto& frame = db.frames[c.startFrameIndex + k];
-					const float recorded = axis == Axis::kForward ? frame.lFootLocal[0] - frame.rFootLocal[0] :
-					                                                 frame.rFootLocal[1] - frame.lFootLocal[1];
+					const float recorded = frame.rFootLocal[1] - frame.lFootLocal[1];
 					if (recorded > lead + 0.08f) continue;
 					const float cost = Cost(frame, q, speed) + (recorded - lead) * (recorded - lead);
 					if (cost < best) {
@@ -155,14 +146,13 @@ namespace OSF::Locomotion::Matching
 		}
 
 	private:
-		enum class Axis { kNone, kLeft, kRight, kForward };
+		enum class Axis { kNone, kLeft, kRight };
 
 		static Axis Travel(float x, float y) noexcept
 		{
 			// Stay within 30 degrees of the recorded root travel.
 			if (std::abs(x) > 0.2f && std::abs(y) < 0.577f * std::abs(x))
 				return x < 0.0f ? Axis::kLeft : Axis::kRight;
-			if (y > 0.2f && std::abs(x) < 0.577f * y) return Axis::kForward;
 			return Axis::kNone;
 		}
 
@@ -195,7 +185,7 @@ namespace OSF::Locomotion::Matching
 			float elapsed = 0.0f;
 			bool walk = false;
 		};
-		std::array<Take, 18> m_takes{};
+		std::array<Take, 16> m_takes{};
 		std::size_t m_count = 0;
 		Active m_active{};
 		Axis m_axis = Axis::kNone;
