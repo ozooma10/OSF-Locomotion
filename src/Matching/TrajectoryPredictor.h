@@ -112,6 +112,8 @@ namespace OSF::Locomotion::Matching
 			float crouchClipSpeedMps = 1.69f;
 			float jogClipSpeedMps = 3.83f;
 			float sprintClipSpeedMps = 5.98f;
+			// Set when a strafe bank goes straight ahead with holstered clips, as in first person.
+			std::optional<GaitClipSpeeds> forwardClips{};
 			float velWindowSec = 0.055f;  // crisp low-lag rolling velocity window on smooth capsule motion
 			bool  crispStops = false;
 			// Standstill intent filter from Idle (overridden per style; 0 ms lag once moving).
@@ -948,7 +950,15 @@ namespace OSF::Locomotion::Matching
 				if (walkOrAds) return std::clamp(cfg.walkClipSpeedMps / StrafeClipSpeedForDir(false, false, true, 1.0f), 0.35f, 1.50f);
 				return jogRatio;
 			}();
-			const float dirClipSpeed = StrafeClipSpeedForDir(in.isCrouching, effSprint, walkOrAds, refDirY) * strafeRatio;
+			float dirClipSpeed = StrafeClipSpeedForDir(in.isCrouching, effSprint, walkOrAds, refDirY) * strafeRatio;
+			float strideScale = cfg.walkStrideScale;
+			if (const auto& clips = cfg.forwardClips) {
+				// The other directions keep the pace of the strafe clips, starting at 45 degrees.
+				const float ahead = std::clamp((refDirY - 0.7071f) / 0.2929f, 0.0f, 1.0f);
+				const float speed = in.isCrouching ? clips->crouch : effSprint ? clips->sprint : walkOrAds ? clips->walk : clips->jog;
+				dirClipSpeed = std::lerp(dirClipSpeed, speed, ahead);
+				strideScale *= std::lerp(1.0f, clips->walkStride, ahead);
+			}
 			float physRefSpeed = in.nativeSpeedMps;
 			if (!(isMoving && in.hasNativeSpeed && physRefSpeed >= 0.65f)) {
 				const float defaultPhysFwd = (in.isCrouching ? 2.05f : (effSprint ? 6.35f : (walkOrAds ? 1.80f : 4.55f))) * strafeRatio;
@@ -1058,7 +1068,7 @@ namespace OSF::Locomotion::Matching
 			ioQuery.profileSprintSpeedMps = cfg.mover.sprintSpeedMps;
 			ioQuery.walkClipSpeedMps = cfg.walkClipSpeedMps;
 			ioQuery.jogClipSpeedMps = cfg.jogClipSpeedMps;
-			ioQuery.walkStrideScale = cfg.walkStrideScale;
+			ioQuery.walkStrideScale = strideScale;
 			if (!isMoving && targetClipSpeed < 0.15f) {
 				const StopBrakingParams bp{
 					.speedMps = m_speedXY,

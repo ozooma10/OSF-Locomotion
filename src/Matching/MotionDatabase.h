@@ -229,6 +229,8 @@ namespace OSF::Locomotion::Matching
 		[[nodiscard]] bool IsTurn90() const noexcept { return isTurn && !isTurn180; }
 		[[nodiscard]] bool IsStrafePivotOrCut() const noexcept { return isPivot || isBoxCut; }
 		[[nodiscard]] bool IsStopOrMicroStep() const noexcept { return isStop || isMicroStep; }
+		// First person moves calmly: no starts, stops, cuts or gait changes.
+		[[nodiscard]] bool PlaysInFirstPerson() const noexcept { return isLoop || isStandTurn || isJump; }
 		[[nodiscard]] bool IsExcludedFromGroundedSearch() const noexcept
 		{
 			return RequiresGroundSelector() || isIdleBreak || isStanceTransition || isJump;
@@ -435,6 +437,16 @@ namespace OSF::Locomotion::Matching
 		{
 			return frameCount > 1 && fps > 0.0f ? static_cast<float>(frameCount - 1) / fps : 0.0f;
 		}
+	};
+
+	// How fast the forward loops of a bank travel, in m/s.
+	struct GaitClipSpeeds
+	{
+		float walk = 1.69f;
+		float jog = 3.83f;
+		float sprint = 5.98f;
+		float crouch = 1.69f;
+		float walkStride = 1.0f;  // share of the walk clips' own step length to use
 	};
 
 	// Pivot pose channels use foot_l relative to foot_r and a shared
@@ -663,7 +675,7 @@ namespace OSF::Locomotion::Matching
 
 				// Dedicated sprint and foot-transfer selectors still need the clip and
 				// its frame data. Neither general search accepts these candidates.
-				if (e.RequiresGroundSelector()) continue;
+				if (e.RequiresGroundSelector() || !e.frameCount) continue;
 
 				const auto idx16 = static_cast<std::uint16_t>(ci);
 				// Holstered buckets (exact mirror of unconditional exclusions in IsClipAllowedForQueryCtx).
@@ -951,6 +963,7 @@ namespace OSF::Locomotion::Matching
 			std::vector<RootSample> path;
 			for (std::size_t c = 0; c < clips.size(); ++c) {
 				auto& e = clips[c];
+				if (!e.frameCount) continue;  // Left out of a first-person bank.
 				if (e.stopStyle != StopStyle::kForward) hasDirectionalStops = true;
 				BuildRootVelocity(e, path);
 

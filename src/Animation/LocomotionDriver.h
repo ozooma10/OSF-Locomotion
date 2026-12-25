@@ -181,7 +181,7 @@ namespace OSF::Locomotion::Animation
 		bool InstallCombat(const std::filesystem::path& source, LocomotionPack& assets);
 
 		void RefreshCombatIdle();
-		bool SelectPlayerPacks(const FrameContext& ctx, bool combat, std::string_view surface);
+		bool SelectPlayerPacks(const FrameContext& ctx, bool combat, bool firstPerson, std::string_view surface);
 
 		std::unique_ptr<Impl> m_impl;
 	};

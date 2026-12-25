@@ -433,7 +433,7 @@ namespace OSF::Locomotion::Matching
 		if (clip.isCrouch != q.isCrouching) {
 			return false;
 		}
-		if (q.loopsOnly && !clip.isLoop && !clip.isStandTurn) {
+		if (q.loopsOnly && !clip.PlaysInFirstPerson()) {
 			return false;
 		}
 

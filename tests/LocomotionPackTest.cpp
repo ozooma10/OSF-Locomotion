@@ -320,6 +320,71 @@ namespace
 		std::cout << "Conditional packs: suit, gravity, draw, equipment, fallback and reset matched\n";
 	}
 
+	// First person strafes with the combat clips and goes straight ahead with the holstered ones, in every state of the packs.
+	void CheckFirstPerson(const ResolvedBank& base, const ResolvedBank& combat, const fs::path& dir)
+	{
+		struct Slots
+		{
+			std::size_t ahead, strafe;
+		};
+		std::vector<Slots> forward;
+		for (std::string gait : { "walk", "run", "sprint", "crouch" })
+			forward.push_back({ base.FindSlot(gait + ".forward").value(), combat.FindSlot("combat." + gait + ".forward").value() });
+		const auto matches = [&](const AnimPacks::Selection& selected) {
+			const auto& holstered = selected.holstered ? *selected.holstered : base;
+			const auto& strafe = selected.combat ? *selected.combat : combat;
+			const auto* bank = selected.firstPerson;
+			Require(bank && bank->ForwardClips() && !holstered.ForwardClips() && !strafe.ForwardClips(), "no first-person bank");
+			Require(bank->ForwardClips()->jog == holstered.ClipSpeeds().jog && bank->ForwardClips()->crouch == holstered.ClipSpeeds().crouch &&
+				bank->ForwardClips()->walkStride == holstered.ClipSpeeds().walkStride &&
+				bank->ClipSpeeds().jog == strafe.ClipSpeeds().jog, "first person lost the pace of its clips");
+			auto expected = strafe.Clips().animations;
+			for (const auto& [ahead, aside] : forward) expected[aside] = holstered.Clips().animations[ahead];
+			Require(bank->Clips().animations == expected, "first person plays other clips than third person ahead or aside");
+			const auto& db = bank->Database();
+			for (std::size_t i = 0; i < db.clips.size(); ++i) {
+				const auto& clip = db.clips[i];
+				Require(static_cast<bool>(clip.frameCount) == clip.PlaysInFirstPerson() &&
+					static_cast<bool>(db.FindPlayableClip(static_cast<std::int32_t>(i))) == clip.PlaysInFirstPerson(), "wrong frames left for " + clip.name);
+				if (clip.frameCount)
+					Require(std::abs(bank->Clips().animations[i]->duration() - clip.DurationSec()) < 0.0001f, "frames of another clip for " + clip.name);
+			}
+			Require(db.frames.size() * 4 < strafe.Database().frames.size(), "first person keeps clips that it never plays");
+			return bank;
+		};
+
+		AnimPacks packs;
+		Require(packs.Load(dir / "missing", base, combat).warnings.empty(), "missing folder reported");
+		const auto* plain = matches(packs.Select({}));
+		Require(packs.Select({ Audience::Female }).firstPerson == plain, "identical first-person bank built twice");
+
+		Require(fs::create_directory(dir), "first-person folder unavailable");
+		const auto manifest = dir / "manifest.json";
+		std::string error;
+		std::ofstream(manifest) << R"({"id":"osf_locomotion_female","female":{"walk.forward":"M_Relaxed_Walk_Slope_down_Loop_F"}})";
+		Require(BuildAddon(manifest, "assets/gasp_holstered/holstered.mmdb", dir / "female.ozzpack", error), error);
+		std::ofstream(manifest) << R"({"id":"moon","sets":[{"when":{"lowGravity":true},"overrides":{
+			"run.forward":"M_Relaxed_Run_Slope_up_Loop_F","combat.run.forward":"M_Relaxed_Run_Loop_F",
+			"combat.run.left":"M_Relaxed_Walk_Loop_F"}}]})";
+		Require(BuildAddon(manifest, "assets/gasp_holstered/holstered.mmdb", dir / "moon.ozzpack", error), error);
+		const auto report = packs.Load(dir, base, combat);
+		Require(report.loaded.size() == 2 && report.warnings.empty(), "first-person packs rejected");
+		for (auto sex : { Audience::Universal, Audience::Male, Audience::Female }) {
+			for (bool drawn : { false, true }) {
+				for (auto low : { std::optional<bool>{}, std::optional{ true }, std::optional{ false } }) {
+					const auto selected = packs.Select({ .player = sex, .weaponDrawn = drawn, .lowGravity = low });
+					const auto* bank = matches(selected);
+					const bool moon = low && *low, female = sex == Audience::Female;
+					Require(bank->Database().clips[forward[1].strafe].name == (moon ? "M_Relaxed_Run_Slope_up_Loop_F" : "M_Relaxed_Run_Loop_F") &&
+						bank->Bindings()[forward[0].strafe].provider == (female ? "osf_locomotion_female" : "base.holstered") &&
+						bank->ForwardClips()->walkStride == (female ? 0.90f : 1.0f) &&
+						bank->ClipSpeeds().walkStride == 1.0f, "a pack did not reach first person");
+				}
+			}
+		}
+		std::cout << "First person: straight ahead and strafing clips matched in every state\n";
+	}
+
 	void CheckMultipleSets(const ResolvedBank& base, const ResolvedBank& combat, const fs::path& dir)
 	{
 		Require(fs::create_directory(dir), "multi-set folder unavailable");
@@ -754,6 +819,7 @@ namespace
 			fs::path folder;
 			~Cleanup() { std::error_code ec; fs::remove_all(folder, ec); }
 		} cleanup{ dir };
+		CheckFirstPerson(base, combat, dir / "first-person");
 		CheckConditions(base, combat, dir / "conditional");
 		CheckMultipleSets(base, combat, dir / "multi");
 		CheckShortcuts(base, combat, dir / "shortcuts");

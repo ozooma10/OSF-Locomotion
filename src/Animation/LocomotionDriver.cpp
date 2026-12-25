@@ -795,8 +795,8 @@ namespace OSF::Locomotion::Animation
 			}
 
 			const auto surface = API::CharacterBus::GetSingleton().QuerySurfaceModifier();
-			const bool packChanged = targetBankMode != BankMode::kNone && m_impl->selectByState &&
-				SelectPlayerPacks(ctx, combatMode, surface.context.View());
+			const bool packChanged = targetBankMode != BankMode::kNone &&
+				SelectPlayerPacks(ctx, combatMode, firstPersonPose, surface.context.View());
 			if (targetBankMode != BankMode::kNone && (packChanged || targetBankMode != m_impl->activeBankMode)) {
 				HandleBankModeTransition(*m_impl, ctx, localBuf, targetBankMode, prevStampedUpper);
 			}
@@ -871,6 +871,7 @@ namespace OSF::Locomotion::Animation
 			trajCfg.jogClipSpeedMps = bankClipSpeeds.jog;
 			trajCfg.sprintClipSpeedMps = bankClipSpeeds.sprint;
 			trajCfg.walkStrideScale *= bankClipSpeeds.walkStride;
+			trajCfg.forwardClips = activeBank.Motion().ForwardClips();
 			Matching::QueryFeatures query{};
 			{
 				OSF_PERF_SCOPE(Telemetry::PerfStage::kDriverTrajectoryHistory);

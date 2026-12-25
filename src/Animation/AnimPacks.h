@@ -123,6 +123,7 @@ namespace OSF::Locomotion::Animation
 		{
 			const ResolvedBank* holstered = nullptr;
 			const ResolvedBank* combat = nullptr;
+			const ResolvedBank* firstPerson = nullptr;  // Also without any pack. Null if the combat bank is missing.
 			bool operator==(const Selection&) const = default;
 		};
 

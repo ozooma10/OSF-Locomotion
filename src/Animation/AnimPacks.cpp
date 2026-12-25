@@ -129,7 +129,14 @@ namespace OSF::Locomotion::Animation
 			std::vector<std::unique_ptr<ResolvedBank>>& variants;
 			AnimPacks::Report& report;
 			std::map<std::vector<std::pair<std::string_view, std::size_t>>, const ResolvedBank*> cache;
+			std::map<std::pair<const ResolvedBank*, const ResolvedBank*>, const ResolvedBank*> firstPerson;
 			std::size_t remaining = 1'000'000;
+			std::size_t remainingFirstPerson = 1'000'000;
+
+			void Warn(const std::string& error)
+			{
+				if (std::ranges::find(report.warnings, error) == report.warnings.end()) report.warnings.push_back(error);
+			}
 
 			const ResolvedBank* Resolve(const ResolvedBank& base, BankKind kind, const PackState& state,
 				const std::vector<Candidate>& candidates, bool unconditional, const ResolvedBank* fallback)
@@ -154,11 +161,27 @@ namespace OSF::Locomotion::Animation
 				auto result = std::make_unique<ResolvedBank>();
 				std::string error;
 				if (!base.ApplyOverrides(winners, *result, error, unconditional ? 1'000'000 : remaining)) {
-					if (std::ranges::find(report.warnings, error) == report.warnings.end()) report.warnings.push_back(error);
+					Warn(error);
 					return fallback;
 				}
 				if (!unconditional) remaining -= result->Database().frames.size();
 				cache.emplace(std::move(key), result.get());
+				return variants.emplace_back(std::move(result)).get();
+			}
+
+			const ResolvedBank* ResolveFirstPerson(const ResolvedBank& holstered, const ResolvedBank& combat, const ResolvedBank* fallback)
+			{
+				if (combat.Bindings().empty()) return nullptr;
+				const std::pair key{ &holstered, &combat };
+				if (const auto it = firstPerson.find(key); it != firstPerson.end()) return it->second;
+				auto result = std::make_unique<ResolvedBank>();
+				std::string error;
+				if (!combat.BuildFirstPerson(holstered, *result, error, remainingFirstPerson)) {
+					Warn(error);
+					return fallback;
+				}
+				remainingFirstPerson -= result->Database().frames.size();
+				firstPerson.emplace(key, result.get());
 				return variants.emplace_back(std::move(result)).get();
 			}
 		};
@@ -274,7 +297,6 @@ namespace OSF::Locomotion::Animation
 			if (Math::ToLower(it->path().extension().string()) == ".ozzpack") paths.push_back(it->path());
 		}
 		if (ec && ec != std::errc::no_such_file_or_directory) report.warnings.push_back("Packs directory: " + ec.message());
-		if (paths.empty()) return report;
 		std::sort(paths.begin(), paths.end());
 		std::size_t bytes = 0;
 		std::vector<AnimPack> packs;
@@ -355,10 +377,13 @@ namespace OSF::Locomotion::Animation
 		VariantBuilder builder{ m_variants, report, {} };
 		auto build = [&](const PackState& state, bool unconditional) {
 			const auto fallback = m_defaults[static_cast<unsigned>(state.player)];
-			return Selection{
+			Selection selection{
 				builder.Resolve(holstered, BankKind::Holstered, state, candidates, unconditional, fallback.holstered),
 				builder.Resolve(combat, BankKind::Combat, state, candidates, unconditional, fallback.combat)
 			};
+			selection.firstPerson = builder.ResolveFirstPerson(selection.holstered ? *selection.holstered : holstered,
+				selection.combat ? *selection.combat : combat, fallback.firstPerson);
+			return selection;
 		};
 		for (unsigned i = 0; i < m_defaults.size(); ++i) {
 			m_defaults[i] = build({ static_cast<Audience>(i) }, true);

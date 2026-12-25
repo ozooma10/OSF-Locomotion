@@ -23,18 +23,12 @@ namespace OSF::Locomotion::Animation
 	class ResolvedBank
 	{
 	public:
-		struct GaitClipSpeeds
-		{
-			float walk = 1.69f;
-			float jog = 3.83f;
-			float sprint = 5.98f;
-			float walkStride = 1.0f;  // share of the walk clips' own step length to use
-		};
-
 		[[nodiscard]] const Matching::MotionDatabase& Database() const noexcept { return m_db; }
 		[[nodiscard]] const ClipLibrary& Clips() const noexcept { return m_clips; }
 		[[nodiscard]] std::span<const ClipBinding> Bindings() const noexcept { return m_bindings; }
-		[[nodiscard]] GaitClipSpeeds ClipSpeeds() const noexcept { return m_clipSpeeds; }
+		[[nodiscard]] Matching::GaitClipSpeeds ClipSpeeds() const noexcept { return m_clipSpeeds; }
+		// Only a first-person bank has these. Its other directions keep the pace in ClipSpeeds().
+		[[nodiscard]] const std::optional<Matching::GaitClipSpeeds>& ForwardClips() const noexcept { return m_forwardClips; }
 
 		// Both loaders already validate the base animation count. Preserve legacy
 		// or partial banks, leaving unrecognized clips playable but untargetable.
@@ -120,8 +114,42 @@ namespace OSF::Locomotion::Animation
 				error = "invalid override count";
 				return false;
 			}
+			return Assemble(winners, false, out, error, frameLimit);
+		}
+
+		// This strafe bank for first person. The body always faces the view there, so it sidesteps and backs up with
+		// the strafe clips, but goes straight ahead with the holstered ones, as in third person. Clips that first person
+		// never plays keep their index but no frames, which leaves a fifth of the bank.
+		[[nodiscard]] bool BuildFirstPerson(const ResolvedBank& holstered, ResolvedBank& out, std::string& error,
+			std::size_t frameLimit = 1'000'000) const
+		{
+			static constexpr std::array<std::pair<std::string_view, std::string_view>, 4> kForward{ {
+				{ "walk.forward", "combat.walk.forward" },
+				{ "run.forward", "combat.run.forward" },
+				{ "sprint.forward", "combat.sprint.forward" },
+				{ "crouch.forward", "combat.crouch.forward" },
+			} };
+			std::vector<Override> forward;
+			for (const auto& [from, to] : kForward) {
+				const auto index = holstered.FindSlot(from);
+				if (!index) {
+					error = "no " + std::string(from) + " for first person";
+					return false;
+				}
+				const std::string_view provider = holstered.m_bindings[*index].provider;
+				forward.push_back({ provider == "base" ? "base.holstered" : provider, to, holstered.m_db, holstered.m_clips, *index });
+			}
+			if (!Assemble(forward, true, out, error, frameLimit)) return false;
+			out.m_clipSpeeds = m_clipSpeeds;
+			out.m_forwardClips = holstered.m_clipSpeeds;
+			return true;
+		}
+
+	private:
+		[[nodiscard]] bool Assemble(std::span<const Override> winners, bool firstPerson, ResolvedBank& out, std::string& error,
+			std::size_t frameLimit) const
+		{
 			std::vector<const Override*> selected(m_bindings.size());
-			std::size_t totalFrames = m_db.frames.size();
 			for (const auto& item : winners) {
 				if (!Accepts(item, error)) return false;
 				const auto index = *FindSlot(item.slot);
@@ -130,9 +158,13 @@ namespace OSF::Locomotion::Animation
 					return false;
 				}
 				selected[index] = &item;
-				totalFrames += item.source.clips[item.index].frameCount;
-				totalFrames -= m_db.clips[index].frameCount;
 			}
+			const auto frameCount = [&](std::size_t i) -> std::uint32_t {
+				if (firstPerson && !m_db.clips[i].PlaysInFirstPerson()) return 0;
+				return selected[i] ? selected[i]->source.clips[selected[i]->index].frameCount : m_db.clips[i].frameCount;
+			};
+			std::size_t totalFrames = 0;
+			for (std::size_t i = 0; i < selected.size(); ++i) totalFrames += frameCount(i);
 			if (totalFrames > frameLimit) {
 				error = "resolved animation banks exceed frame budget, using unconditional fallback";
 				return false;
@@ -160,13 +192,13 @@ namespace OSF::Locomotion::Animation
 				e.glbRelPath = clip.glbRelPath;
 				e.fps = clip.fps;
 				e.startFrameIndex = static_cast<std::uint32_t>(next.frames.size());
-				e.frameCount = clip.frameCount;
+				e.frameCount = frameCount(i);
 				e.hasBakedEntryWindow = clip.hasBakedEntryWindow;
 				e.entryStartFrame = clip.entryStartFrame;
 				e.entryEndFrame = clip.entryEndFrame;
 				next.clips.push_back(std::move(e));
 				const auto first = input.frames.begin() + clip.startFrameIndex;
-				next.frames.insert(next.frames.end(), first, first + clip.frameCount);
+				next.frames.insert(next.frames.end(), first, first + e.frameCount);
 			}
 			next.BuildFrameMetadata();
 			result.RefreshClipSpeeds();
@@ -174,7 +206,6 @@ namespace OSF::Locomotion::Animation
 			return true;
 		}
 
-	private:
 		void RefreshClipSpeeds() noexcept
 		{
 			m_clipSpeeds = {};
@@ -194,6 +225,7 @@ namespace OSF::Locomotion::Animation
 			m_clipSpeeds.walk = meanSpeed("walk.forward", "combat.walk.forward", 1.69f);
 			m_clipSpeeds.jog = meanSpeed("run.forward", "combat.run.forward", 3.83f);
 			m_clipSpeeds.sprint = meanSpeed("sprint.forward", "combat.sprint.forward", 5.98f);
+			m_clipSpeeds.crouch = meanSpeed("crouch.forward", "combat.crouch.forward", 1.69f);
 
 			// Our female walk keeps the footfalls of Epic's male one, which are long steps for her.
 			// Other packs keep the step they were authored with.
@@ -204,6 +236,7 @@ namespace OSF::Locomotion::Animation
 		Matching::MotionDatabase m_db;
 		ClipLibrary              m_clips;
 		std::vector<ClipBinding> m_bindings;
-		GaitClipSpeeds           m_clipSpeeds{};
+		Matching::GaitClipSpeeds m_clipSpeeds{};
+		std::optional<Matching::GaitClipSpeeds> m_forwardClips;
 	};
 }

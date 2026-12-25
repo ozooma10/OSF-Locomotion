@@ -96,7 +96,6 @@ namespace OSF::Locomotion::Animation
 		m_impl->combatBank.loaded = false;
 		m_impl->holsteredBank.SelectVariant(nullptr);
 		m_impl->combatBank.SelectVariant(nullptr);
-		m_impl->selectByState = false;
 		m_impl->packs = {};
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 		m_impl->comparePacks = {};
@@ -178,7 +177,6 @@ namespace OSF::Locomotion::Animation
 				return std::move(report.loaded);
 			};
 			[[maybe_unused]] const auto loaded = load(m_impl->packs, "Packs");
-			m_impl->selectByState = m_impl->packs.HasSexOverrides() || m_impl->packs.HasConditions();
 			bool needsEquipment = m_impl->packs.NeedsEquipment();
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 			const auto compared = load(m_impl->comparePacks, "ComparePacks");
@@ -189,8 +187,6 @@ namespace OSF::Locomotion::Animation
 			};
 			m_impl->packNames = join(loaded);
 			m_impl->comparePackNames = join(compared);
-			// Switching needs per-frame selection even when neither set has conditions.
-			m_impl->selectByState |= !loaded.empty() || !compared.empty();
 			needsEquipment |= m_impl->comparePacks.NeedsEquipment();
 #endif
 			if (needsEquipment && !PackEquipment::Available())
@@ -205,7 +201,6 @@ namespace OSF::Locomotion::Animation
 		} catch (const std::exception& ex) {
 			m_impl->holsteredBank.SelectVariant(nullptr);
 			m_impl->combatBank.SelectVariant(nullptr);
-			m_impl->selectByState = false;
 			m_impl->packs = {};
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 			m_impl->comparePacks = {};
@@ -437,7 +432,7 @@ namespace OSF::Locomotion::Animation
 		}
 	}
 
-	bool LocomotionDriver::SelectPlayerPacks(const FrameContext& ctx, bool combat, std::string_view surface)
+	bool LocomotionDriver::SelectPlayerPacks(const FrameContext& ctx, bool combat, bool firstPerson, std::string_view surface)
 	{
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 		const auto& packs = m_impl->comparing.load() ? m_impl->comparePacks : m_impl->packs;
@@ -459,14 +454,14 @@ namespace OSF::Locomotion::Animation
 		// for conditional add-ons or when logging an actual transition.
 		const auto selected = packs.HasConditions() ? packs.Select(currentState()) : packs.Defaults(player);
 		auto& bank = combat ? m_impl->combatBank : m_impl->holsteredBank;
-		const auto* next = combat ? selected.combat : selected.holstered;
+		const auto* next = !combat ? selected.holstered : firstPerson ? selected.firstPerson : selected.combat;
 		if (!bank.SelectVariant(next)) return false;
 		for (auto& cursor : m_impl->samplingCtxs) cursor.Invalidate();
 		m_impl->sampleCache.Clear();
 		if (combat) RefreshCombatIdle();
 		[[maybe_unused]] const auto state = currentState();
 		REX::DEBUG("[Locomotion] Animation pack transition (bank={}, sex={}, suit={}, drawn={}, lowG={}, surface={}, primary={:08X}, type={})",
-			combat ? "combat" : "holstered", static_cast<unsigned>(state.player), state.spacesuit, state.weaponDrawn,
+			!combat ? "holstered" : firstPerson ? "first person" : "combat", static_cast<unsigned>(state.player), state.spacesuit, state.weaponDrawn,
 			state.lowGravity ? int(*state.lowGravity) : -1, state.surface, state.weapon, kWeaponTypes[static_cast<unsigned>(state.weaponType)]);
 		return true;
 	}

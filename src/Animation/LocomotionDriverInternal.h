@@ -202,7 +202,6 @@ namespace OSF::Locomotion::Animation
 		// Reject NPC updates before taking the player pose lock.
 		std::atomic_bool                   loaded{ false };
 		AnimPacks                          packs;
-		bool                               selectByState = false;
 		Audience                           playerAudience = Audience::Universal;
 		float                              playerBodyBulk = 0.0f;
 #if OSF_LOCOMOTION_DEV_TELEMETRY

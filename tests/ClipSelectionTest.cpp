@@ -63,8 +63,21 @@ namespace
 
 	struct Banks
 	{
-		Bank holstered;
-		Bank combat;
+		Bank         holstered;
+		Bank         combat;
+		ResolvedBank firstPerson;
+
+		[[nodiscard]] bool Load()
+		{
+			if (!holstered.Load("assets/gasp_holstered/holstered.mmdb") || !combat.Load("assets/gasp_combat/combat.mmdb")) return false;
+			ResolvedBank forward, strafe;
+			forward.BindBase(BankKind::Holstered, Matching::MotionDatabase(holstered.db), ClipLibrary(holstered.clips));
+			strafe.BindBase(BankKind::Combat, Matching::MotionDatabase(combat.db), ClipLibrary(combat.clips));
+			std::string error;
+			if (strafe.BuildFirstPerson(forward, firstPerson, error)) return true;
+			Fail("first-person bank: " + error);
+			return false;
+		}
 	};
 
 	// What the player and the game do on one frame.
@@ -90,6 +103,7 @@ namespace
 		float                       seconds;
 		bool                        combat;
 		std::function<Frame(float)> at;
+		bool                        firstPerson = false;  // With a strafe scenario.
 	};
 
 	const std::vector<Scenario>& Scenarios()
@@ -179,6 +193,13 @@ namespace
 			{ "strafe_crouch", 5.0f, true, [](float t) {
 				return Frame{ .moveY = t > 1.8f && t < 3.4f ? -1.0f : 0.0f, .crouch = t > 0.6f && t < 4.2f };
 			} },
+			{ "first_person", 9.0f, true, [](float t) {
+				Frame f{ .sprint = t > 1.6f && t < 2.6f, .walk = t > 6.4f, .crouch = t > 5.2f && t < 6.4f };
+				if (t > 0.4f && t < 8.0f) f.moveY = t < 3.6f || t >= 5.2f ? 1.0f : t < 4.4f ? 0.0f : -1.0f;
+				if (t > 2.6f && t < 4.4f) f.moveX = 1.0f;
+				if (f.moveX != 0.0f && f.moveY != 0.0f) f.moveX = f.moveY = 0.7071f;
+				return f;
+			}, true },
 		};
 		return list;
 	}
@@ -227,9 +248,10 @@ namespace
 	class Player
 	{
 	public:
-		Player(const Banks& banks, FeelPreset preset, bool combat) :
+		Player(const Banks& banks, FeelPreset preset, bool combat, bool firstPerson = false) :
 			m_feel(Config::FeelProfile::MakePreset(preset)),
-			m_combat(combat)
+			m_combat(combat),
+			m_firstPerson(firstPerson)
 		{
 			auto holsteredDb = banks.holstered.db;
 			auto holsteredClips = banks.holstered.clips;
@@ -241,7 +263,9 @@ namespace
 			const auto& clips = state.holsteredBank.Motion().Clips();
 			state.BindSkeleton(clips);
 			state.idleBreak.Configure(state.holsteredBank.Motion().Database());
-			state.activeBankMode = combat ? BankMode::kCombatLowerBody : BankMode::kHolsteredFullBody;
+			state.activeBankMode = firstPerson ? BankMode::kHolsteredStrafeFullBody :
+				combat ? BankMode::kCombatLowerBody : BankMode::kHolsteredFullBody;
+			if (firstPerson) (void)state.combatBank.SelectVariant(&banks.firstPerson);
 
 			std::vector<std::uint16_t> indices;
 			const auto names = clips.skeleton->joint_names();
@@ -250,7 +274,7 @@ namespace
 				auto& joint = m_vanillaPose.emplace_back();
 				std::memcpy(joint.pos, rest.pos, sizeof(joint.pos));
 				std::memcpy(joint.rot, rest.rot, sizeof(joint.rot));
-				if (!combat || BlendTier(Math::ToLower(names[i])) < 2) {
+				if (!combat || firstPerson || BlendTier(Math::ToLower(names[i])) < 2) {
 					indices.push_back(static_cast<std::uint16_t>(i));
 				}
 			}
@@ -269,6 +293,7 @@ namespace
 			const float visualHeading = Move(in);
 			QueryFeatures query{};
 			UpdateTrajectory(in, visualHeading, query);
+			query.loopsOnly = m_firstPerson;
 
 			auto& bank = state.ActiveBank();
 			const auto& db = bank.Motion().Database();
@@ -284,11 +309,19 @@ namespace
 		float              heading = 0.0f;
 
 	private:
+		// Starfield moves the player in first person.
+		[[nodiscard]] float StrafeSpeed(const Frame& in) const
+		{
+			if (!m_firstPerson) return 3.75f;
+			return in.crouch ? 2.0f : in.walk ? Movement::kWalkSpeedMps :
+				in.sprint && in.moveY > 0.0f ? Movement::kSprintSpeedMps : Movement::kJogSpeedMps;
+		}
+
 		[[nodiscard]] float Move(const Frame& in)
 		{
 			const bool active = state.mode == DriveMode::kActive;
 			if (m_combat) {
-				m_move = m_mover.StepStrafe(in.moveX, in.moveY, in.crouch ? 2.0f : 3.75f, in.camYaw, kDt, m_feel.mover,
+				m_move = m_mover.StepStrafe(in.moveX, in.moveY, in.crouch ? 2.0f : StrafeSpeed(in), in.camYaw, kDt, m_feel.mover,
 					in.crouch, sampled.rootMotion);
 				heading = in.camYaw;
 			} else {
@@ -314,6 +347,7 @@ namespace
 			cfg.walkClipSpeedMps = speeds.walk;
 			cfg.jogClipSpeedMps = speeds.jog;
 			cfg.sprintClipSpeedMps = speeds.sprint;
+			cfg.forwardClips = state.ActiveBank().Motion().ForwardClips();
 			if (m_combat) {
 				state.trajectory.UpdateHistoryStrafe(TrajectoryPredictor::StrafeHistoryInput{
 					.timeSec = m_nowSec,
@@ -327,7 +361,7 @@ namespace
 					.walkMode = in.walk,
 					.isCrouching = in.crouch,
 					.hasNativeSpeed = true,
-					.nativeSpeedMps = 3.75f,
+					.nativeSpeedMps = StrafeSpeed(in),
 					.offsetRootYawCw = m_offsetCw,
 					.hasAuthVel = true,
 					.authVelX = m_move.velX,
@@ -393,6 +427,7 @@ namespace
 			out.jumpPressed = in.airborne && m_airSec < 0.1f;
 			out.inReversal = m_combat ? query.strafeReversal : (m_move.inReversalPivot || query.inReversal);
 			out.enteringFromYield = state.mode != DriveMode::kActive;
+			out.firstPersonPose = m_firstPerson;
 			out.inJumpState = in.airborne;
 			out.hasSyncJumpState = true;
 			out.syncJumpState = !in.airborne ? 0 : m_airSec < 0.2f ? 1 : 2;
@@ -432,7 +467,7 @@ namespace
 				.walkMode = in.walk,
 				.inReversalPivot = !m_combat && m_move.inReversalPivot,
 				.combatMode = m_combat,
-				.lowerBodyOnly = m_combat,
+				.lowerBodyOnly = m_combat && !m_firstPerson,
 				.loweredWeapon = in.loweredWeapon,
 				.cameraFreeOrbiting = in.freeOrbit,
 				.wallBlocked = in.wallBlocked,
@@ -445,6 +480,7 @@ namespace
 
 		Config::FeelProfile                      m_feel;
 		bool                                     m_combat;
+		bool                                     m_firstPerson;
 		Movement::SmoothMover                    m_mover;
 		Movement::SmoothMover::StepOutput        m_move{};
 		std::vector<Matching::InertialPoseJoint> m_vanillaPose;
@@ -484,7 +520,7 @@ namespace
 		const std::string label = std::string(scenario.name) + "/" + presetName;
 		out.summary << "# " << label << '\n';
 		if (full) out.full << "# " << label << '\n';
-		Player player(banks, preset, scenario.combat);
+		Player player(banks, preset, scenario.combat, scenario.firstPerson);
 		const auto& state = player.state;
 		std::int32_t previous = -1;
 		const int scripted = static_cast<int>(std::lround(scenario.seconds / kDt));
@@ -593,6 +629,75 @@ namespace
 		}
 	}
 
+	// The body faces the view in first person. It goes straight ahead with the clips of third person and strafes in
+	// every other direction, at the pace of the player and without ever playing a start, stop or cut.
+	void TestFirstPersonDirections(const Banks& banks)
+	{
+		struct Gait
+		{
+			const char* name;
+			const char* ahead;
+			const char* strafe;
+			Frame       keys;
+			float       speed;
+		};
+		const Gait gaits[]{
+			{ "walk", "M_Relaxed_Walk_Loop_F", "M_Neutral_Walk_Loop_", { .walk = true }, Movement::kWalkSpeedMps },
+			{ "jog", "M_Relaxed_Run_Loop_F", "M_Neutral_Run_Loop_", {}, Movement::kJogSpeedMps },
+			{ "sprint", "M_Relaxed_Sprint_Loop_F", "M_Neutral_Sprint_Loop_", { .sprint = true }, Movement::kSprintSpeedMps },
+			{ "crouch", "M_Relaxed_Crouch_Loop_F", "M_Neutral_Crouch_Loop_", { .crouch = true }, 2.0f },
+		};
+		struct Direction
+		{
+			const char* name;
+			float       x, y;
+		};
+		constexpr float kDiagonal = 0.7071f;
+		constexpr Direction directions[]{ { "F", 0, 1 }, { "FL", -kDiagonal, kDiagonal }, { "FR", kDiagonal, kDiagonal }, { "LL", -1, 0 },
+			{ "RL", 1, 0 }, { "B", 0, -1 }, { "BL", -kDiagonal, -kDiagonal }, { "BR", kDiagonal, -kDiagonal } };
+		for (const auto& gait : gaits) {
+			for (const auto& direction : directions) {
+				if (gait.keys.sprint && direction.y <= 0) continue;
+				// Ahead, to the side and ahead again, so that both ways between the two kinds of clip are played.
+				Player player(banks, FeelPreset::kNatural, true, true);
+				const std::string label = std::string("first person ") + gait.name + ' ' + direction.name;
+				for (int i = 0; i < 360; ++i) {
+					const float t = static_cast<float>(i) * kDt;
+					const bool aside = t >= 2.4f && t < 4.2f;
+					Frame in = gait.keys;
+					if (t > 0.4f) {
+						in.moveX = aside ? direction.x : 0.0f;
+						in.moveY = aside ? direction.y : 1.0f;
+					}
+					const auto* clip = player.Step(in);
+					if (!clip || !clip->isLoop) {
+						Fail(label + " left the loops for " + (clip ? clip->name : "nothing"));
+						break;
+					}
+					if (t < 1.4f || (t >= 2.4f && t < 3.2f) || (t >= 4.2f && t < 5.4f)) continue;
+					const bool ahead = !aside || direction.y == 1;
+					const auto expected = ahead ? std::string(gait.ahead) : std::string(gait.strafe) + direction.name;
+					// The mover slows the player down off the straight line, so measure the pace straight ahead only.
+					const float pace = player.state.playRate * player.sampled.clipRootSpeed;
+					if (clip->name != expected || (!aside && std::abs(pace / gait.speed - 1.0f) > 0.06f)) {
+						Fail(label + " after " + std::to_string(t) + " s: " + clip->name + " at " + std::to_string(pace) + " m/s");
+						break;
+					}
+				}
+			}
+		}
+		for (std::uint32_t seed = 0; seed < 15; ++seed) {
+			const auto play = RandomPlay(seed);
+			Player player(banks, FeelPreset::kNatural, true, true);
+			for (int i = 0; i < 1500; ++i) {
+				const auto* clip = player.Step(play.at(static_cast<float>(i) * kDt));
+				if (clip && clip->PlaysInFirstPerson() && clip->frameCount) continue;
+				Fail("first person, random play " + std::to_string(seed) + ": " + (clip ? clip->name : "no clip"));
+				break;
+			}
+		}
+	}
+
 	[[nodiscard]] bool SameLine(const std::string& expected, const std::string& actual)
 	{
 		// Columns: frame, clip, clip time, then the rest.
@@ -663,10 +768,7 @@ int main(int argc, char** argv)
 	}
 
 	Banks banks;
-	if (!banks.holstered.Load("assets/gasp_holstered/holstered.mmdb") ||
-	    !banks.combat.Load("assets/gasp_combat/combat.mmdb")) {
-		return 1;
-	}
+	if (!banks.Load()) return 1;
 	Traces traces;
 	traces.summary << "banks " << banks.holstered.db.clips.size() << ' ' << banks.holstered.db.frames.size() << ' '
 	               << banks.combat.db.clips.size() << ' ' << banks.combat.db.frames.size() << '\n';
@@ -679,6 +781,7 @@ int main(int argc, char** argv)
 
 	TestTurnTravelStaysOffCameraTurns(banks);
 	TestCameraCutsTurnTheRightWay(banks);
+	TestFirstPersonDirections(banks);
 
 	if (dump) {
 		for (std::uint32_t seed = 0; seed < 120; ++seed) {
