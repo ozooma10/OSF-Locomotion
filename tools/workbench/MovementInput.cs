@@ -651,6 +651,21 @@ public sealed class MovementInput
         return trigger;
     }
 
+    public long IdleReview(bool stops)
+    {
+        const int WalkToggle = 0x14;
+        long trigger = 0;
+        void Leg(int key, int ms, int rest) { Press(key); Wait(ms); Release(key); Wait(rest); }
+        Owned(() => {
+            trigger = Stopwatch.GetTimestamp();
+            if (!stops) { Wait(14000); return; }
+            // Walk toward the camera, then jog across it and toward it.
+            Leg(WalkToggle, 85, 200); Leg('S', 1500, 2700); Leg(WalkToggle, 85, 100);
+            Leg('D', 1200, 2700); Leg('S', 1100, 2900);
+        });
+        return trigger;
+    }
+
     public void ToggleMoving() => Owned(() => {
         Press('S'); Wait(900);
         const int f6 = 117;

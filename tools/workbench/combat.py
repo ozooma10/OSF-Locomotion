@@ -6,6 +6,9 @@ from statistics import median
 # Weapon, whether our arms swing, and whether Starfield animates at our speed. A pistol keeps its calmer run.
 ARMED_DRAWS = {1: ('Fists', True, True), 3: ('Pistol', False, False), 5: ('Rifle', False, True), 7: ('Knife', True, True)}
 
+# Marker order of the filmed idle.
+IDLE_ROUTES = 'Clothes, front', 'Clothes, angle', 'Clothes, side', 'Clothes, stops', 'Suit, front', 'Suit, angle', 'Starfield'
+
 
 def armed_checks(rows):
     checks = {}
@@ -36,6 +39,24 @@ def walk_checks(rows):
         paced = speed > 3 if name == 'Run' else speed < 2.2
         checks[name] = ['passed' if share > .95 and paced else 'failed',
                         f'Our clips in {share:.0%} of {len(moving)} moving samples at {speed:.2f} m/s']
+    return checks
+
+
+def idle_checks(rows, names):
+    """Whether he stood in our idle in each filmed clip, and in Starfield's in the last one."""
+    checks = {}
+    for marker, name in enumerate(IDLE_ROUTES, 1):
+        still = [r for r in rows if r['marker'] == marker and r['speed_xy'] < .05]
+        if len(still) < 240:
+            checks[name] = ['blocked', f'{len(still)} standing samples']
+            continue
+        ours = [names[int(r['mm_clip'])] if r['mm_active'] and r['mm_lower_owner'] == r['mm_upper_owner'] == 'gasp_360' else ''
+                for r in still]
+        share = sum(map(bool, ours)) / len(ours)
+        fidgets = sorted({clip.rsplit('_', 1)[-1] for clip in ours if 'Stand_Idle_Break' in clip})
+        good = not share if name == 'Starfield' else share > .95
+        checks[name] = ['passed' if good else 'failed',
+                        f'Our clips in {share:.0%} of {len(still)} standing samples, fidgets {", ".join(fidgets) or "none"}']
     return checks
 
 

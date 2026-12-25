@@ -476,7 +476,7 @@ def workbench_profile(folder):
     return speed['profile'], speed['targets'][2]
 
 
-def analyze(path, dll, stress=False, sprint_curves=False, combat=False, combat_animation=False, wall=False, armed=False, walk=False):
+def analyze(path, dll, stress=False, sprint_curves=False, combat=False, combat_animation=False, wall=False, armed=False, walk=False, idle=False):
     perf = json.loads(path.with_name(path.name.replace('locomotion_', 'perf_')).with_suffix('.json').read_text())
     build = perf['metadata']['build_id']
     guid, age = build.split('-')
@@ -501,6 +501,9 @@ def analyze(path, dll, stress=False, sprint_curves=False, combat=False, combat_a
     elif armed or walk:
         from combat import armed_checks, walk_checks
         checks = (walk_checks if walk else armed_checks)(rows)
+    elif idle:
+        from combat import idle_checks
+        checks = idle_checks(rows, names)
     elif combat or combat_animation:
         from combat import combat_checks
         checks = combat_checks(rows, combat_animation)
@@ -510,7 +513,7 @@ def analyze(path, dll, stress=False, sprint_curves=False, combat=False, combat_a
         checks['Step timing'] = uneven_steps(rows)
     else:
         checks = score(rows, names)
-    if not sprint_curves and not armed and not walk and (stress or any(r['marker'] >= 7 for r in rows)):
+    if not sprint_curves and not armed and not walk and not idle and (stress or any(r['marker'] >= 7 for r in rows)):
         from stress import stress_checks
         checks.update(stress_checks(rows, sprint_mps))
     if replays:
@@ -547,6 +550,8 @@ def analyze(path, dll, stress=False, sprint_curves=False, combat=False, combat_a
         report.extend(['', 'This checks who poses the arms and at what speed. Judge the grip, clipping and handovers in the videos.'])
     elif walk:
         report.extend(['', 'This checks that our clips played at a walk and at a run. Judge the arms and lean in the videos.'])
+    elif idle:
+        report.extend(['', "This checks that our idle played, and Starfield's own in the last clip. Judge the stance in the videos."])
     elif combat or combat_animation:
         report.extend(['', 'The combat route checks motion ownership in the packed workbench. '
                        'The optional playback marker runs the sibling Animation compose probe.'])
@@ -575,12 +580,13 @@ if __name__ == '__main__':
     mode.add_argument('--combat-animation', action='store_true', help='require Animation playback and handback too')
     mode.add_argument('--armed', action='store_true', help='score the filmed weapons')
     mode.add_argument('--walk', action='store_true', help='score the filmed walks')
+    mode.add_argument('--idle', action='store_true', help='score the filmed idle')
     mode.add_argument('--wall', action='store_true', help='check side-on wall contacts')
     mode.add_argument('--stress', action='store_true', help='require the extended input markers')
     mode.add_argument('--sprint-curves', action='store_true', help='only the three sprint circles')
     args = parser.parse_args()
     try:
-        raise SystemExit(analyze(args.capture, args.dll, args.stress, args.sprint_curves, args.combat, args.combat_animation, args.wall, args.armed, args.walk))
+        raise SystemExit(analyze(args.capture, args.dll, args.stress, args.sprint_curves, args.combat, args.combat_animation, args.wall, args.armed, args.walk, args.idle))
     except (Missing, OSError, ValueError, KeyError, TypeError, struct.error) as e:
         print(f'Cannot validate workbench evidence. {e}')
         raise SystemExit(2)

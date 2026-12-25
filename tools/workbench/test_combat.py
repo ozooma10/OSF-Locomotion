@@ -1,6 +1,6 @@
 import unittest
 
-from combat import ARMED_DRAWS, armed_checks, combat_checks, walk_checks
+from combat import ARMED_DRAWS, IDLE_ROUTES, armed_checks, combat_checks, idle_checks, walk_checks
 
 
 def sample(marker, owner='gasp_360', x=0, y=0, playing=False):
@@ -48,6 +48,21 @@ class WalkChecks(unittest.TestCase):
             self.assertEqual(walk_checks(rows(**wrong))['Curves'][0], outcome)
         slow = [r | dict(speed_xy=1.7) for r in rows()]
         self.assertEqual(walk_checks(slow)['Run'][0], 'failed')
+
+
+class IdleChecks(unittest.TestCase):
+    def test_requires_our_idle_and_then_starfields(self):
+        names = ['M_Relaxed_Stand_Idle_Loop', 'M_Relaxed_Stand_Idle_Break_v01']
+        def rows(marker=0, **wrong):
+            return [dict(marker=m, speed_xy=0, mm_active=name != 'Starfield', mm_clip=i % 2, mm_lower_owner='gasp_360',
+                         mm_upper_owner='gasp_360') | (wrong if m == marker else {})
+                    for m, name in enumerate(IDLE_ROUTES, 1) for i in range(300)]
+        checks = idle_checks(rows(), names)
+        self.assertTrue(all(v[0] == 'passed' for v in checks.values()))
+        self.assertIn('v01', checks['Suit, front'][1])
+        self.assertEqual(idle_checks(rows(5, mm_upper_owner='vanilla'), names)['Suit, front'][0], 'failed')
+        self.assertEqual(idle_checks(rows(5, speed_xy=2), names)['Suit, front'][0], 'blocked')
+        self.assertEqual(idle_checks(rows(7, mm_active=True), names)['Starfield'][0], 'failed')
 
 
 class CombatChecks(unittest.TestCase):

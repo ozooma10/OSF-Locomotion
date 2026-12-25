@@ -27,6 +27,13 @@ $script:ArmedRoutes = [ordered]@{
 # Start of each filmed walk and the run, clear of the west wall and the cargo.
 $script:WalkRoutes = [ordered]@{ WalkArms = -9,14; WalkCurves = -6,8; WalkTurns = -6,8; RunArms = -9,8 }
 
+# What he wears and the way he faces, in degrees from the camera's view. Starfield's own idle comes last, with Locomotion off.
+$script:IdleOutfits = @{ Clothes = , '002456F4'; Suit = '001E2B18', '001E2B19' }
+$script:IdleRoutes = [ordered]@{
+    ClothesFront = 'Clothes', 180; ClothesAngle = 'Clothes', 225; ClothesSide = 'Clothes', 90; ClothesStops = 'Clothes', 180
+    SuitFront = 'Suit', 180; SuitAngle = 'Suit', 135; Starfield = 'Clothes', 180
+}
+
 function Move-ToStart([double]$X, [double]$Y) {
     foreach ($command in "player.setpos x $X", "player.setpos y $Y") { $null = Invoke-ConsoleCommand $command }
     Start-Sleep -Milliseconds 900
@@ -50,9 +57,25 @@ function Initialize-ArmedRoute([string]$Name, [string]$Equipped) {
     return $weapon
 }
 
+function Initialize-IdleRoute([string]$Name, [string]$Worn) {
+    $outfit, $heading = $script:IdleRoutes[$Name]
+    if ($outfit -ne $Worn) {
+        $null = Invoke-ConsoleCommand 'player.unequipall'
+        foreach ($item in $script:IdleOutfits[$outfit]) {
+            foreach ($command in "player.additem $item 1", "player.equipitem $item") { $null = Invoke-ConsoleCommand $command }
+        }
+    }
+    Move-ToStart -6 8
+    $null = Invoke-ConsoleCommand "player.setangle z $heading"
+    Start-Sleep -Milliseconds 2500
+    # Last, because these frames still count toward the previous marker.
+    if ($Name -eq 'Starfield') { Send-Key 117 80 }
+    return $outfit
+}
+
 # Called only by Test-Locomotion.ps1 after the fixture and native handshake.
 function Invoke-LocomotionWorkbench {
-    param([switch]$Stress, [switch]$AlignLane, [switch]$Wall, [switch]$SprintCurves, [switch]$Combat, [switch]$Walk, [switch]$WithAnimation)
+    param([switch]$Stress, [switch]$AlignLane, [switch]$Wall, [switch]$SprintCurves, [switch]$Combat, [switch]$Walk, [switch]$Idle, [switch]$WithAnimation)
     $game = Get-OwnedGame
     $state = Get-GameState
     $status = Invoke-Input 'status'
@@ -97,11 +120,12 @@ function Invoke-LocomotionWorkbench {
         if ($WithAnimation) { $scenarios += 'Playback' }
     }
     if ($CaptureId) {
-        $scenarios = if ($Combat) { @($script:ArmedRoutes.Keys) } elseif ($Walk) { @($script:WalkRoutes.Keys) } else { 'AD','DA','JumpLeft','JumpRight','WallStop' }
+        $scenarios = if ($Combat) { @($script:ArmedRoutes.Keys) } elseif ($Walk) { @($script:WalkRoutes.Keys) } elseif ($Idle) { @($script:IdleRoutes.Keys) } else { 'AD','DA','JumpLeft','JumpRight','WallStop' }
         $marker = 0
         $equipped = ''
         # The follower otherwise walks through the picture.
-        if ($Combat -or $Walk) { $null = Invoke-ConsoleCommand '00005986.tai' }
+        if ($Combat -or $Walk -or $Idle) { $null = Invoke-ConsoleCommand '00005986.tai' }
+        if ($Idle) { $null = Invoke-ConsoleCommand 'fov 70 70' }
     }
     $captureError = $null
     foreach ($name in $scenarios) {
@@ -116,6 +140,7 @@ function Invoke-LocomotionWorkbench {
             Start-Sleep -Milliseconds 500
         }
         if ($CaptureId -and $Combat) { $equipped = Initialize-ArmedRoute $name $equipped }
+        if ($Idle) { $equipped = Initialize-IdleRoute $name $equipped }
         if ($Walk) {
             $x, $y = $script:WalkRoutes[$name]
             Move-ToStart $x $y
@@ -124,7 +149,7 @@ function Invoke-LocomotionWorkbench {
         if ($CaptureId) {
             $marker++
             $action = if ($Combat) { { $driver.ArmedReview(($name -creplace '^.*(?=Draw|Fight)')) } }
-                elseif ($Walk) { { $driver.WalkReview($name) } } else { { $driver.ReviewAction($name) } }
+                elseif ($Walk) { { $driver.WalkReview($name) } } elseif ($Idle) { { $driver.IdleReview($name -eq 'ClothesStops') } } else { { $driver.ReviewAction($name) } }
             if ($CaptureMode -eq 'Standard') {
                 Start-Sleep -Milliseconds 1800
                 $null = & $action
@@ -242,7 +267,8 @@ function Invoke-LocomotionWorkbench {
     if ($SprintCurves) { $analysisArgs += '--sprint-curves' }
     if ($Combat) { $analysisArgs += $(if ($CaptureId) { '--armed' } elseif ($WithAnimation) { '--combat-animation' } else { '--combat' }) }
     if ($Walk) { $analysisArgs += '--walk' }
-    if ($CaptureId -and -not ($Combat -or $Walk)) {
+    if ($Idle) { $analysisArgs += '--idle' }
+    if ($CaptureId -and -not ($Combat -or $Walk -or $Idle)) {
         & python -B (Join-Path $PSScriptRoot 'review_motion.py') $csvPath $script:WorkbenchDll $CaptureMode | Out-Host
     } else {
         & python (Join-Path $PSScriptRoot 'analyze.py') @analysisArgs | Out-Host
