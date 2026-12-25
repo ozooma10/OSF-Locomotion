@@ -246,6 +246,11 @@ namespace
 		Math::QuatPitchX(-0.20f, live[5].rot);   // Live Starfield weapon-draw pose
 
 		UpperBodyReleaseBlender blender;
+		blender.StartReacquire(outgoing);
+		blender.BindSkeleton(outgoing.size());
+		Check(!blender.IsActive(), "Skeleton binding cancels an outstanding return");
+		blender.Start({});
+		Check(!blender.IsActive(), "Reserved space is not a valid outgoing pose");
 		blender.Start(outgoing, 0.12f);
 		const std::vector<std::uint16_t> upperIdx{ 4, 5, 6, 7 };
 

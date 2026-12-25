@@ -227,7 +227,7 @@ namespace OSF::Locomotion::Animation
 		const int numJoints = hClips.NumJoints();
 		m_impl->BindSkeleton(hClips);
 		m_impl->livePose.resize(static_cast<std::size_t>(numJoints));
-		m_impl->upperBodyRelease.Reset();
+		m_impl->upperBodyRelease.BindSkeleton(m_impl->livePose.size());
 
 		m_impl->ozzJointByLower.clear();
 #if OSF_LOCOMOTION_DEV_TELEMETRY

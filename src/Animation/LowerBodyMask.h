@@ -433,6 +433,13 @@ namespace OSF::Locomotion::Animation
 			kReacquireToLocomotion = 2u,
 		};
 
+		// The first draw or return can happen inside compose. Allocate at skeleton load.
+		void BindSkeleton(std::size_t jointCount)
+		{
+			Reset();
+			m_srcPose.reserve(jointCount);
+		}
+
 		void Reset() noexcept
 		{
 			m_mode = Mode::kInactive;
@@ -442,18 +449,12 @@ namespace OSF::Locomotion::Animation
 
 		void Start(const std::vector<Math::PoseJoint>& outgoingFullPose, float durationSec = 0.12f)
 		{
-			m_srcPose = outgoingFullPose;
-			m_elapsed = 0.0f;
-			m_duration = std::clamp(durationSec, 0.04f, 0.35f);
-			m_mode = m_srcPose.empty() ? Mode::kInactive : Mode::kReleaseToVanilla;
+			Begin(outgoingFullPose, durationSec, Mode::kReleaseToVanilla);
 		}
 
 		void StartReacquire(const std::vector<Math::PoseJoint>& outgoingVanillaPose, float durationSec = 0.16f)
 		{
-			m_srcPose = outgoingVanillaPose;
-			m_elapsed = 0.0f;
-			m_duration = std::clamp(durationSec, 0.04f, 0.35f);
-			m_mode = m_srcPose.empty() ? Mode::kInactive : Mode::kReacquireToLocomotion;
+			Begin(outgoingVanillaPose, durationSec, Mode::kReacquireToLocomotion);
 		}
 
 		[[nodiscard]] bool IsActive() const noexcept { return m_mode != Mode::kInactive; }
@@ -543,6 +544,14 @@ namespace OSF::Locomotion::Animation
 		}
 
 	private:
+		void Begin(const std::vector<Math::PoseJoint>& pose, float durationSec, Mode mode)
+		{
+			m_srcPose = pose;
+			m_elapsed = 0.0f;
+			m_duration = std::clamp(durationSec, 0.04f, 0.35f);
+			m_mode = pose.empty() ? Mode::kInactive : mode;
+		}
+
 		std::vector<Math::PoseJoint> m_srcPose;
 		float                        m_elapsed = 0.0f;
 		float                        m_duration = 0.12f;
