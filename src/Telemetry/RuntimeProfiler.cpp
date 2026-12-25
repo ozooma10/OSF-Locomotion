@@ -151,6 +151,10 @@ namespace OSF::Locomotion::Telemetry
 		}
 	}
 
+	// MSVC still evaluates '= default' at compile time.
+	RuntimeProfiler::RuntimeProfiler() noexcept {}
+	RuntimeProfiler RuntimeProfiler::s_instance;
+
 	void RuntimeProfiler::NameCurrentThread(const char* name) noexcept
 	{
 		if (!name || !*name) return;
