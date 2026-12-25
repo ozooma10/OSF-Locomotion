@@ -223,16 +223,12 @@ namespace OSF::Locomotion::Bench
 		}, static_cast<double>(numJoints), "joint", "full skeleton log-map");
 
 		runner.Measure("sampling_blend", "Inertializer::RecordHistory(driven_66)", [&]() {
-			iner.RecordFinalDisplayedPose(
-				fx.poseRunA, dt,
-				fx.drivenOzzIndices.data(), fx.drivenOzzIndices.size());
+			iner.RecordFinalDisplayedPose(fx.poseRunA, dt, &fx.fullHistory);
 			DoNotOptimize(iner.IsActive());
 		}, static_cast<double>(fx.drivenOzzIndices.size()), "bone", "holstered every-frame cost");
 
 		runner.Measure("sampling_blend", "Inertializer::RecordHistory(lower_waist)", [&]() {
-			iner.RecordFinalDisplayedPose(
-				fx.poseRunA, dt,
-				fx.lowerAndWaistOzzIndices.data(), fx.lowerAndWaistOzzIndices.size());
+			iner.RecordFinalDisplayedPose(fx.poseRunA, dt, &fx.lowerHistory);
 			DoNotOptimize(iner.IsActive());
 		}, static_cast<double>(fx.lowerAndWaistOzzIndices.size()), "bone", "combat lower-body cost");
 

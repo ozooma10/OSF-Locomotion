@@ -727,9 +727,8 @@ namespace OSF::Locomotion::Animation
 				sprintReach && approaching, reaching && self.wall.Braking(), !sprintReach && approaching);
 			{
 				OSF_PERF_SCOPE(Telemetry::PerfStage::kDriverInertializerRecord);
-				const auto& recordIndices = outStampUpperBody ? self.binding.drivenOzzIndices : self.binding.lowerAndWaistOzzIndices;
-				self.inertializer.RecordFinalDisplayedPose(
-					self.displayedPose, pass.deltaTime, recordIndices.data(), recordIndices.size());
+				const auto& history = outStampUpperBody ? self.binding.fullHistory : self.binding.lowerHistory;
+				self.inertializer.RecordFinalDisplayedPose(self.displayedPose, pass.deltaTime, &history);
 			}
 			// Keep wallReach outside inertializer history so escape transitions never replay contact poses.
 			self.wallReach.Apply(self.displayedPose, self.armClearanceChain, canBrace,

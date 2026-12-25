@@ -200,7 +200,7 @@ namespace OSF::Locomotion::Animation
 		const std::vector<Matching::InertialPoseJoint>* entryPose = nullptr;
 		std::optional<float>           entryBlendSec;
 		// Joints that keep pose history for dead blending.
-		std::span<const std::uint16_t> recordJoints;
+		const Matching::PoseHistoryJoints* recordJoints = nullptr;
 	};
 
 	struct SampledFrame

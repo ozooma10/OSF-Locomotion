@@ -59,6 +59,8 @@ namespace OSF::Locomotion::Bench
 		std::vector<std::string>             ozzNames;
 		std::vector<std::uint8_t>            ozzJointBlendTier;
 		std::vector<ozz::math::SimdFloat4>   ozzBlendTierFactor;
+		Matching::PoseHistoryJoints          fullHistory;
+		Matching::PoseHistoryJoints          lowerHistory;
 		std::vector<std::uint16_t>           drivenOzzIndices;
 		std::vector<std::uint16_t>           lowerAndWaistOzzIndices;
 		std::vector<std::uint16_t>           upperOnlyOzzIndices;
@@ -295,6 +297,8 @@ namespace OSF::Locomotion::Bench
 					}
 				}
 			}
+			fullHistory.Bind(drivenOzzIndices);
+			lowerHistory.Bind(lowerAndWaistOzzIndices);
 			Animation::BuildBlendTierFactors(ozzJointBlendTier, numSoaJoints, ozzBlendTierFactor);
 
 			auto findJ = [&](const char* name) -> int {

@@ -12,11 +12,51 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <span>
 #include <vector>
 
 namespace OSF::Locomotion::Matching
 {
 	using InertialPoseJoint = Math::PoseJoint;
+
+	// Compile the rig's driven indices once. Unbound joints must retain their
+	// previous values when a bank records only part of the skeleton.
+	class PoseHistoryJoints
+	{
+	public:
+		void Bind(std::span<const std::uint16_t> joints)
+		{
+			m_ranges.clear();
+			m_count = joints.size();
+			for (const auto joint : joints) {
+				if (!m_ranges.empty() && m_ranges.back().end == joint) {
+					++m_ranges.back().end;
+				} else {
+					m_ranges.push_back({ joint, joint + 1u });
+				}
+			}
+		}
+
+		[[nodiscard]] std::size_t Count() const noexcept { return m_count; }
+
+		void Copy(const InertialPoseJoint* src, InertialPoseJoint* dst, std::size_t size) const noexcept
+		{
+			for (const auto& range : m_ranges) {
+				if (range.begin >= size) continue;
+				const auto count = std::min<std::size_t>(range.end, size) - range.begin;
+				std::memcpy(dst + range.begin, src + range.begin, count * sizeof(InertialPoseJoint));
+			}
+		}
+
+	private:
+		struct Range
+		{
+			std::uint32_t begin;
+			std::uint32_t end;
+		};
+		std::vector<Range> m_ranges;
+		std::size_t        m_count = 0;
+	};
 
 	class Inertializer
 	{
@@ -83,8 +123,7 @@ namespace OSF::Locomotion::Matching
 		void RecordFinalDisplayedPose(
 			const std::vector<InertialPoseJoint>& finalPose,
 			float                                 deltaTime,
-			const std::uint16_t*                  drivenIndices = nullptr,
-			std::size_t                           drivenCount = 0) noexcept
+			const PoseHistoryJoints*              joints = nullptr) noexcept
 		{
 			const std::size_t n = finalPose.size();
 			if (n != m_poseRing[0].size() || n == 0u) return;
@@ -93,18 +132,14 @@ namespace OSF::Locomotion::Matching
 				const std::uint8_t nextSlot = m_curSlot ^ 1u;
 				InertialPoseJoint* const dst = m_poseRing[nextSlot].data();
 				const InertialPoseJoint* const src = finalPose.data();
-				if (drivenIndices && drivenCount > 0u) {
+				if (joints && joints->Count() > 0u) {
+					const auto drivenCount = joints->Count();
 					if (!m_ringSynced || m_lastDrivenCount != drivenCount) {
 						std::memcpy(dst, m_poseRing[m_curSlot].data(), n * sizeof(InertialPoseJoint));
 						m_ringSynced = true;
 						m_lastDrivenCount = drivenCount;
 					}
-					for (std::size_t idx = 0; idx < drivenCount; ++idx) {
-						const std::size_t j = drivenIndices[idx];
-						if (j < n) {
-							dst[j] = src[j];
-						}
-					}
+					joints->Copy(src, dst, n);
 				} else {
 					std::memcpy(dst, src, n * sizeof(InertialPoseJoint));
 					m_ringSynced = false;

@@ -147,6 +147,24 @@ namespace
 
 	void TestInertializerContinuityAndDecay()
 	{
+		// A partial mask may end mid-range after a rig change. Missing bones
+		// and holes must keep their old values.
+		PoseHistoryJoints mask;
+		const std::uint16_t sparse[]{ 0, 1, 3, 4, 5, 6, 9 };
+		mask.Bind(sparse);
+		InertialPoseJoint source[5]{};
+		InertialPoseJoint saved[5]{};
+		for (auto& joint : source) joint.pos[0] = 1.f;
+		mask.Copy(source, saved, 5);
+		Check(saved[0].pos[0] == 1.f && saved[1].pos[0] == 1.f && saved[2].pos[0] == 0.f &&
+			saved[3].pos[0] == 1.f && saved[4].pos[0] == 1.f, "Partial history respects gaps and rig bounds");
+		const std::uint16_t other[]{ 2 };
+		mask.Bind(other);
+		source[0].pos[0] = 2.f;
+		mask.Copy(source, saved, 5);
+		Check(mask.Count() == 1 && saved[0].pos[0] == 1.f && saved[2].pos[0] == 1.f,
+			"Rebinding replaces the previous joint ranges");
+
 		Inertializer iner;
 		iner.Resize(2);
 
@@ -215,9 +233,11 @@ namespace
 		postWarp[1].rot[2] = std::sin(0.6f);
 		postWarp[1].rot[3] = std::cos(0.6f);
 		const std::uint16_t drivenIdx[2]{ 0, 1 };
+		PoseHistoryJoints driven;
+		driven.Bind(drivenIdx);
 		for (int f = 0; f < 4; ++f) {
 			inerWarp.Update(preWarp, 1.0f / 60.0f, out, /*recordHistory=*/false);
-			inerWarp.RecordFinalDisplayedPose(postWarp, 1.0f / 60.0f, drivenIdx, 2);
+			inerWarp.RecordFinalDisplayedPose(postWarp, 1.0f / 60.0f, &driven);
 		}
 		inerWarp.TriggerTransition(postWarp, 0.14f);
 		inerWarp.Update(postWarp, 1.0f / 60.0f, out);
@@ -4003,11 +4023,13 @@ namespace
 		return cfg;
 	}
 
-	std::vector<std::uint16_t> AllJoints(const ClipLibrary& lib)
+	PoseHistoryJoints AllJoints(const ClipLibrary& lib)
 	{
 		std::vector<std::uint16_t> joints(static_cast<std::size_t>(lib.NumJoints()));
 		std::iota(joints.begin(), joints.end(), std::uint16_t{ 0 });
-		return joints;
+		PoseHistoryJoints history;
+		history.Bind(joints);
+		return history;
 	}
 
 	struct GroundedPose
@@ -4466,7 +4488,7 @@ namespace
 				.walkMode = walking,
 				.inReversalPivot = out.inReversalPivot,
 				.entryBlendSec = 0.0f,
-				.recordJoints = allJoints,
+				.recordJoints = &allJoints,
 			};
 			const auto* selected = SelectAndSampleClips(*state, input, q, sampled);
 			if (!selected) {
@@ -6551,7 +6573,7 @@ namespace
 					.walkMode = nativeWalk,
 					.inReversalPivot = out.inReversalPivot,
 					.entryBlendSec = 0.0f,
-					.recordJoints = allJoints,
+					.recordJoints = &allJoints,
 				};
 				const auto* selected = SelectAndSampleClips(state, input, q, sampled);
 				if (!selected) {

@@ -92,6 +92,8 @@ namespace OSF::Locomotion::Animation
 		std::vector<BoundBone>       bones;
 		std::size_t                  lowerWaistEnd = 0;  // [0..lowerWaistEnd) = lower + waist
 		std::size_t                  bodyUpperEnd = 0;   // [lowerWaistEnd..bodyUpperEnd) = upper non-head
+		Matching::PoseHistoryJoints  fullHistory;
+		Matching::PoseHistoryJoints  lowerHistory;
 		std::vector<std::uint16_t>   drivenOzzIndices;
 		std::vector<std::uint16_t>   lowerAndWaistOzzIndices;
 		std::vector<std::uint16_t>   upperOnlyOzzIndices;
@@ -135,6 +137,8 @@ namespace OSF::Locomotion::Animation
 			lowerWaistEnd = 0;
 			bodyUpperEnd = 0;
 			bones.clear();
+			fullHistory.Bind({});
+			lowerHistory.Bind({});
 			drivenOzzIndices.clear();
 			lowerAndWaistOzzIndices.clear();
 			upperOnlyOzzIndices.clear();

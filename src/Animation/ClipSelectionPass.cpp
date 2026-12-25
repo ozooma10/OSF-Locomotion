@@ -111,8 +111,8 @@ namespace OSF::Locomotion::Animation
 			.entryPose = useExternalHandback ? &handback.pose : &livePose,
 			.entryBlendSec = entryBlendSec,
 			.recordJoints = IsLowerBodyOnlyBankMode(activeBankMode)
-				? binding.lowerAndWaistOzzIndices
-				: binding.drivenOzzIndices,
+				? &binding.lowerHistory
+				: &binding.fullHistory,
 		};
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 		const bool stanceChanged = mode == DriveMode::kActive && ctx.isSneaking != prevIsSneaking;

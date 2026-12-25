@@ -243,6 +243,7 @@ namespace
 			state.idleBreak.Configure(state.holsteredBank.Motion().Database());
 			state.activeBankMode = combat ? BankMode::kCombatLowerBody : BankMode::kHolsteredFullBody;
 
+			std::vector<std::uint16_t> indices;
 			const auto names = clips.skeleton->joint_names();
 			for (std::size_t i = 0; i < static_cast<std::size_t>(clips.NumJoints()); ++i) {
 				const auto& rest = clips.restPose[i];
@@ -250,9 +251,10 @@ namespace
 				std::memcpy(joint.pos, rest.pos, sizeof(joint.pos));
 				std::memcpy(joint.rot, rest.rot, sizeof(joint.rot));
 				if (!combat || BlendTier(Math::ToLower(names[i])) < 2) {
-					m_recordJoints.push_back(static_cast<std::uint16_t>(i));
+					indices.push_back(static_cast<std::uint16_t>(i));
 				}
 			}
+			m_recordJoints.Bind(indices);
 		}
 
 		[[nodiscard]] const Matching::ClipEntry* Step(const Frame& in)
@@ -436,7 +438,7 @@ namespace
 				.wallBlocked = in.wallBlocked,
 				.wallPlanted = in.handsOnWall,
 				.entryPose = &m_vanillaPose,
-				.recordJoints = m_recordJoints,
+				.recordJoints = &m_recordJoints,
 			};
 			return SelectAndSampleClips(state, input, query, sampled);
 		}
@@ -446,7 +448,7 @@ namespace
 		Movement::SmoothMover                    m_mover;
 		Movement::SmoothMover::StepOutput        m_move{};
 		std::vector<Matching::InertialPoseJoint> m_vanillaPose;
-		std::vector<std::uint16_t>               m_recordJoints;
+		Matching::PoseHistoryJoints              m_recordJoints;
 		Frame                                    m_last{};
 		double                                   m_nowSec = 0.0;
 		std::uint64_t                            m_inputChangeNs = 1;

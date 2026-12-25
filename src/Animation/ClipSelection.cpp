@@ -1291,7 +1291,7 @@ namespace OSF::Locomotion::Animation
 			{
 				OSF_PERF_SCOPE(Telemetry::PerfStage::kDriverInertializerRecord);
 				self.stackInertializer.RecordFinalDisplayedPose(
-					self.displayedPose, pass.deltaTime, pass.recordJoints.data(), pass.recordJoints.size());
+					self.displayedPose, pass.deltaTime, pass.recordJoints);
 			}
 			if (self.leftLegChain.Valid() && self.rightLegChain.Valid()) {
 				OSF_PERF_SCOPE(Telemetry::PerfStage::kDriverPoseHistoryFk);

@@ -247,6 +247,12 @@ namespace OSF::Locomotion::Animation
 			}
 		}
 
+		// Ozz order coalesces history copies, independent of the rig write order.
+		std::ranges::sort(binding.drivenOzzIndices);
+		std::ranges::sort(binding.lowerAndWaistOzzIndices);
+		binding.fullHistory.Bind(binding.drivenOzzIndices);
+		binding.lowerHistory.Bind(binding.lowerAndWaistOzzIndices);
+
 		// Partition bound bones into [lower+waist | upper non-head | head+neck] ordered by rigIndex
 		// so StampDisplayedPose runs a single branchless prefix loop with linear rig->local access.
 		auto boneTier = [](const BoundBone& b) noexcept -> std::uint8_t {

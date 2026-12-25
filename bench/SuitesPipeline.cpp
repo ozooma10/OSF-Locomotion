@@ -441,6 +441,7 @@ namespace OSF::Locomotion::Bench
 				col.Record(E2EStage::kAirborneUpdate, mark() - t0, usPerTick);
 
 				// Stages 04-11: shipped clip selection. Its own profiler scopes provide the timings.
+				const auto& history = m_combatMode ? m_fx.lowerHistory : m_fx.fullHistory;
 				const auto& recordJoints = m_combatMode ? m_fx.lowerAndWaistOzzIndices : m_fx.drivenOzzIndices;
 				const ClipSelectionInput selection{
 					.feelCfg = feel,
@@ -462,7 +463,7 @@ namespace OSF::Locomotion::Bench
 					.combatMode = m_combatMode,
 					.lowerBodyOnly = m_combatMode,
 					.entryPose = m_combatMode ? &m_fx.poseVanillaLive : &m_fx.poseIdle,
-					.recordJoints = recordJoints,
+					.recordJoints = &history,
 				};
 				const ClipEntry* selected = nullptr;
 				{
@@ -616,7 +617,7 @@ namespace OSF::Locomotion::Bench
 				// Stage 18: Inertializer RecordFinalDisplayedPose
 				if (flags.finalPoseHistory) {
 					t0 = mark();
-					m_sel.inertializer.RecordFinalDisplayedPose(pose, deltaTime, recordJoints.data(), recordJoints.size());
+					m_sel.inertializer.RecordFinalDisplayedPose(pose, deltaTime, &history);
 					col.Record(E2EStage::kInertializerRecord, mark() - t0, usPerTick);
 				}
 
