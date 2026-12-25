@@ -1139,9 +1139,9 @@ namespace OSF::Locomotion::Matching
 					yawSum += frames[e.startFrameIndex + f].rootYawRate * invFps;
 					frameRemainingYawCcw[e.startFrameIndex + f] = yawSum;
 				}
-				// In one sprint variant the root keeps facing forward through
-				// the braking stride. Identify it from motion even in mirrored banks.
-				e.turnsAfterPlant = e.isTurn && e.isTurn180 && e.gait == ClipGait::kSprint &&
+				// In one walking and one sprint variant the root keeps facing forward through
+				// the braking stride. Identify them from motion even in mirrored banks.
+				e.turnsAfterPlant = e.IsTurn180() &&
 					e.apexFrame < e.frameCount && std::abs(frameRemainingYawCcw[e.startFrameIndex + e.apexFrame]) > 2.35f;
 				if (e.RefacingStop())
 					e.stopFoot = e.name.ends_with("_Lfoot") ? -1 : e.name.ends_with("_Rfoot") ? 1 : 0;

@@ -1033,7 +1033,7 @@ namespace OSF::Locomotion::Animation
 			const bool finishAtRest = query.crouchPivotHeading.has_value() && activeClip.isCrouch;
 			if (activeClip.isTurn) {
 				if (sig.entering) self.turnPhase.Reset();
-				auto turnCfg = pass.feelCfg.TurnTiming(db, activeClip, sprintPlant);
+				auto turnCfg = pass.feelCfg.TurnTiming(activeClip, sprintPlant);
 				turnCfg.finishAtRest = finishAtRest;
 				out.turnMatch = self.turnPhase.Update(
 					db, self.currentClip, activeClip, self.localTimeSec, Matching::MotionMatcher::TurnExitFrame(activeClip),

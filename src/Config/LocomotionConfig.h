@@ -44,6 +44,8 @@ namespace OSF::Locomotion::Config
 			float crouchTurn180HalfLifeSec = 0.20f;
 			float startTurn180HalfLifeSec = 0.55f;
 			float walkTurn180HalfLifeSec = 0.095f;
+			float walkPlantHalfLifeSec = 0.65f;
+			float walkPlantMaxOffsetRad = 2.2f;
 			float runTurn90HalfLifeSec = 0.13f;
 			float walkTurn90HalfLifeSec = 0.31f;
 			float walkTurn90MaxOffsetRad = 1.75f;
@@ -81,8 +83,7 @@ namespace OSF::Locomotion::Config
 		[[nodiscard]] float CurveLag(bool moving, float speed) const noexcept;
 
 		[[nodiscard]] Matching::TurnPhaseMatcher::Config TurnTiming(
-			const Matching::MotionDatabase& db, const Matching::ClipEntry& clip,
-			bool sprintPlant = false) const noexcept;
+			const Matching::ClipEntry& clip, bool sprintPlant = false) const noexcept;
 
 		[[nodiscard]] Animation::OffsetRootBoneController::Config RootRotation(
 			const Matching::ClipEntry& clip, const Matching::StopFacing& brake,

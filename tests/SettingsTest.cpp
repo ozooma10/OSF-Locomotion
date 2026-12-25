@@ -643,15 +643,14 @@ namespace
 			"CurveLag smooth-camera ramp applies on Natural while Snappy/Weighted stay 0 below 1.1 m/s");
 
 		// 2. TurnTiming policy drives jog push-off matching, sprint push-off cadence, and crouch min rate.
-		const OSF::Locomotion::Matching::MotionDatabase emptyDb{};
 		OSF::Locomotion::Matching::ClipEntry runTurn180{};
 		runTurn180.isTurn = true;
 		runTurn180.isTurn180 = true;
 		runTurn180.gait = OSF::Locomotion::Matching::ClipGait::kRunTurn;
 
-		const auto natRun = natural.TurnTiming(emptyDb, runTurn180, /*sprintPlant=*/true);
-		const auto snapRun = snappy.TurnTiming(emptyDb, runTurn180, /*sprintPlant=*/true);
-		const auto wgtRun = weighted.TurnTiming(emptyDb, runTurn180, /*sprintPlant=*/true);
+		const auto natRun = natural.TurnTiming(runTurn180, /*sprintPlant=*/true);
+		const auto snapRun = snappy.TurnTiming(runTurn180, /*sprintPlant=*/true);
+		const auto wgtRun = weighted.TurnTiming(runTurn180, /*sprintPlant=*/true);
 		Check(natRun.matchPushOffYaw && natRun.restorePushOffCadence &&
 		      std::abs(natRun.minRate - 0.98f) < 1e-5f && std::abs(natRun.maxRate - 1.05f) < 1e-5f,
 			"Natural TurnTiming policy matches jog push-off yaw and restores sprint cadence");
@@ -663,8 +662,8 @@ namespace
 		crouchTurn180.isTurn = true;
 		crouchTurn180.isTurn180 = true;
 		crouchTurn180.gait = OSF::Locomotion::Matching::ClipGait::kCrouch;
-		Check(std::abs(natural.TurnTiming(emptyDb, crouchTurn180).minRate - 1.00f) < 1e-5f &&
-		      std::abs(weighted.TurnTiming(emptyDb, crouchTurn180).minRate - 0.90f) < 1e-5f,
+		Check(std::abs(natural.TurnTiming(crouchTurn180).minRate - 1.00f) < 1e-5f &&
+		      std::abs(weighted.TurnTiming(crouchTurn180).minRate - 0.90f) < 1e-5f,
 			"Natural TurnTiming policy holds crouch 180 minRate at base scale");
 
 		// 3. RootRotation policy enables clip-specific overrides only where configured.

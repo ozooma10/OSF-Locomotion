@@ -16,7 +16,7 @@ namespace OSF::Locomotion::Config
 	}
 
 	Matching::TurnPhaseMatcher::Config FeelProfile::TurnTiming(
-		const Matching::MotionDatabase& db, const Matching::ClipEntry& clip, bool sprintPlant) const noexcept
+		const Matching::ClipEntry& clip, bool sprintPlant) const noexcept
 	{
 		Matching::TurnPhaseMatcher::Config cfg{};
 		const float scale = std::clamp(turn180SpeedScale, 0.85f, 1.50f);
@@ -35,11 +35,8 @@ namespace OSF::Locomotion::Config
 		// If the foot plants after a large authored turn, share that rotation
 		// with the capsule to avoid turning twice.
 		if (turnTiming.capLateWalkReversalYaw &&
-		    clip.IsTurn180() && clip.gait == Matching::ClipGait::kWalk && clip.fps > 0.0f) {
-			const float plant = Matching::TurnPhaseMatcher::ApexFrame(db, clip) / clip.fps;
-			if (std::abs(Matching::TurnPhaseMatcher::RemainingYawCcw(db, clip, plant)) < 135.0f * Math::kDegToRad)
-				cfg.maxYawScale = turnTiming.lateWalkReversalMaxYawScale;
-		}
+		    clip.IsTurn180() && clip.gait == Matching::ClipGait::kWalk && !clip.turnsAfterPlant)
+			cfg.maxYawScale = turnTiming.lateWalkReversalMaxYawScale;
 		return cfg;
 	}
 
@@ -63,8 +60,15 @@ namespace OSF::Locomotion::Config
 			cfg.accumulateHalfLifeSec = rootRotation.startTurn180HalfLifeSec;
 		// Follow a walk reversal through the plant, then ease any
 		// residual mesh rotation out during the standing step.
-		if (clip.IsTurn180() && clip.gait == Matching::ClipGait::kWalk)
+		if (clip.IsTurn180() && clip.gait == Matching::ClipGait::kWalk) {
 			cfg.accumulateHalfLifeSec = rootRotation.walkTurn180HalfLifeSec;
+			// One clip strides out while its root still faces the approach.
+			// Hurrying the body to the capsule swings that step sideways.
+			if (clip.turnsAfterPlant) {
+				cfg.accumulateHalfLifeSec = rootRotation.walkPlantHalfLifeSec;
+				cfg.maxOffsetTurnRad = rootRotation.walkPlantMaxOffsetRad;
+			}
+		}
 		if (clip.IsTurn90() && clip.gait == Matching::ClipGait::kRunTurn)
 			cfg.accumulateHalfLifeSec = rootRotation.runTurn90HalfLifeSec;
 		// On a walking cut the capsule can turn well ahead of the

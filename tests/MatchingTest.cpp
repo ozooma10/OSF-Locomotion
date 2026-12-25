@@ -6133,6 +6133,73 @@ namespace
 		}
 	}
 
+	// Hold W, then S, long enough to cover every stride phase. One walking half turn keeps its root
+	// facing the approach until after the plant. If the body gets round before that clip does, its
+	// next forward step lands beside the character.
+	void TestWalkHalfTurns(const ResolvedBank& bank)
+	{
+		using namespace OSF::Locomotion::Math;
+		const auto& db = bank.Database();
+		struct Worst { int runs = 0; float spread = 0.0f, past = 0.0f, drag = 0.0f, settle = 0.0f; };
+		std::map<std::int32_t, Worst> turns;
+		for (int hz : { 30, 60, 120, 144 }) {
+			for (float direction : { 1.0f, -1.0f }) {
+				for (int approach = 90; approach < 126; approach += 3) {
+					const int change = (30 + approach) * hz / 60;
+					const float start = direction < 0.0f ? kPi : 0.0f, target = start + kPi;
+					std::vector<ReplayRow> rows;
+					for (int i = 0; i < change + 2 * hz; ++i) {
+						const float y = i * 60 < 30 * hz ? 0.0f : i < change ? direction : -direction;
+						rows.push_back({ 1.0f / hz, 0.0f, y, 0, start, 0, 0, (i + 1) / double(hz) });
+					}
+					std::vector<ReplayFacing> frames;
+					if (ReplayMovement(bank, rows, true, &frames, {}, false, {}) || frames.size() != rows.size()) {
+						Check(false, "Walking half turn returned an incomplete pose trace");
+						continue;
+					}
+					const auto turn = std::find_if(frames.begin() + change, frames.end(), [&](const ReplayFacing& f) {
+						return db.clips[f.clip].IsTurn180();
+					});
+					if (turn == frames.end()) {
+						Check(false, "A walking reversal plays a half turn");
+						continue;
+					}
+					auto& worst = turns[turn->clip];
+					++worst.runs;
+					const float side = static_cast<float>(db.clips[turn->clip].turnDir);
+					float drag[2]{};
+					for (int i = change; i < std::ssize(frames); ++i) {
+						const auto& now = frames[i];
+						if (std::abs(WrapPi(now.capsule - target)) < 5.0f * kDegToRad) {
+							// Both feet belong under the body along the new line of travel.
+							worst.spread = std::max(worst.spread, std::abs(now.ankle[1].x - now.ankle[0].x));
+							worst.past = std::max(worst.past, side * WrapPi(now.pelvis - target) * kRadToDeg);
+						}
+						for (int foot : { 0, 1 }) {
+							// From the plant onwards, how far a toe travels without lifting clear.
+							const bool low = i > change + hz / 3 && now.toe[foot].z < 0.035f && now.ankle[foot].z < 0.15f;
+							drag[foot] = low ? drag[foot] + LengthXY(now.toe[foot] - frames[i - 1].toe[foot]) : 0.0f;
+							worst.drag = std::max(worst.drag, drag[foot]);
+						}
+					}
+					worst.settle = std::max(worst.settle, std::abs(WrapPi(frames.back().visual - target)) * kRadToDeg);
+				}
+			}
+		}
+		int late = 0;
+		for (const auto& [index, worst] : turns) {
+			const auto& clip = db.clips[index];
+			late += clip.turnsAfterPlant;
+			std::printf("  %s%s: %d runs, feet %.0f cm apart, hips %.0f deg past, toe drag %.0f cm, settles within %.1f deg\n",
+				clip.name.c_str(), clip.turnsAfterPlant ? " (late)" : "", worst.runs, 100.0f * worst.spread, worst.past, 100.0f * worst.drag, worst.settle);
+			Check(worst.spread < 0.35f && worst.past < 20.0f, "A walking half turn brings the feet and hips round together");
+			// A toe can graze the height limit for the whole step at 30 Hz.
+			Check(worst.drag < 0.35f, "A walking half turn lifts each foot around instead of dragging it");
+			Check(worst.settle < 2.0f, "A walking half turn ends facing the new direction");
+		}
+		Check(turns.size() == 4 && late == 1, "Walking reversals cover both feet and sides, one of which turns after its plant");
+	}
+
 	void TestPivotTiming(const ResolvedBank& bank)
 	{
 		using namespace OSF::Locomotion::Math;
@@ -6375,6 +6442,7 @@ namespace
 		TestTurnPoseSelection();
 		TestReversalMomentum(bank);
 		TestMoverHalfTurns(bank);
+		TestWalkHalfTurns(bank);
 		TestPivotTiming(bank);
 		TestPivotRelease(bank);
 		std::unordered_map<std::string, int> byName;
