@@ -14,6 +14,8 @@ The [graph, foot IK and driver study](DRIVER_2026-12-24.md) compares both baseli
 
 The [live trace and native footstep study](TRACE_2026-12-24.md) separates recorder cost from movement work, compares both trace orders and checks detected footsteps against calls to the player event handler. Stage totals now accumulate per worker. The rolling percentiles still use the last 2,048 samples per stage across all workers.
 
+The [weapon and strafe study](WEAPON_2026-12-24.md) compares six traces and 170 offline cases. The first-draw allocation disappeared. Strafe p99 improved against the previous build, while overall trace mean was 3.06% slower. The optimized stats-only and clean controls were incomplete.
+
 The [gameplay timing study](GAMEPLAY_2026-12-24.md) compares the original release, the recorder build and the optimized pose pipeline. Use original engine compose time and actual travel to check session differences. The paired run measured about 0.49 µs saved across four pose stages. Full timer and trace results varied more across sessions.
 
 ## Compare two builds offline
