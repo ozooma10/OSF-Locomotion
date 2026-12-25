@@ -30,6 +30,8 @@ namespace OSF::Locomotion::Matching
 
 	// These takes change which foot leads during straight travel. They do
 	// not turn the body or decelerate a reversal. Sample just the transfer.
+	// Strafing only. In 360 movement the end of a turn crosses the feet as
+	// well, but there the body faces its travel and these turn it sideways.
 	class FootChange
 	{
 	public:
@@ -79,7 +81,7 @@ namespace OSF::Locomotion::Matching
 			const MotionDatabase& db, const QueryFeatures& q, const FootChangeInput& in) noexcept
 		{
 			if (!m_count) return {};
-			if (!in.enabled || !(in.dt > 0.0f && in.dt <= 0.1f) ||
+			if (!in.enabled || !q.strafeMode || !(in.dt > 0.0f && in.dt <= 0.1f) ||
 			    !q.isMoving || q.isCrouching || q.sprintHeld || q.brakingFromSprint ||
 			    q.inReversal || q.strafeReversal || q.strafeCut90 || q.sustainedCut90 ||
 			    q.preparingWalkCut || q.steerSprint || !(q.turnAngleRad < 0.70f)) {
@@ -89,10 +91,7 @@ namespace OSF::Locomotion::Matching
 			m_cooldown = std::max(0.0f, m_cooldown - in.dt);
 			const auto axis = Travel(in.moveX, in.moveY);
 			const float speed = std::sqrt(in.velX * in.velX + in.velY * in.velY) / std::clamp(q.speedScale, 0.35f, 2.0f);
-			// A lowering weapon can leave the new 360 bank facing sideways for
-			// a few frames. Do not restart the strafe transfer during that turn.
-			const bool aligned = axis != Axis::kNone && (q.strafeMode || axis == Axis::kForward) &&
-				axis == Travel(in.velX, in.velY) &&
+			const bool aligned = axis != Axis::kNone && axis == Travel(in.velX, in.velY) &&
 				(q.walkMode ? (speed >= 1.05f && speed <= 2.5f) : (speed >= 2.2f && speed <= 5.2f));
 			if (!aligned || m_axis != axis) {
 				m_active = {};

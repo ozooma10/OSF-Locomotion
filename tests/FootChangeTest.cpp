@@ -230,6 +230,16 @@ namespace
 		lowered.strafeMode = false;
 		for (int i = 0; i < 8; ++i)
 			Check(!selector.Update(db, lowered, in), "No new side change while a lowered weapon turns back to travel");
+		// The end of a walking turn crosses the feet as the forward clip does, but the body already faces its travel.
+		auto turning = db.frames[db.clips[2].startFrameIndex + 36];
+		auto walk = q;
+		walk.walkMode = true;
+		walk.strafeMode = false;
+		walk.actualSpeedXY = turning.rootSpeedXY;
+		SetFeet(walk, turning);
+		const FootChangeInput ahead{ .enabled = true, .dt = 1.0f / 60, .velY = turning.rootSpeedXY, .moveY = 1.0f };
+		for (int i = 0; i < 60; ++i)
+			Check(!selector.Update(db, walk, ahead), "No forward change while the body faces its travel");
 		auto settled = q;
 		settled.rFootLocal[1] = -0.26f;
 		for (int i = 0; i < 60; ++i)
