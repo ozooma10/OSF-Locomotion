@@ -12,54 +12,90 @@ namespace OSF::Locomotion::Animation
 	{
 		using Pose = std::vector<Matching::InertialPoseJoint>;
 
-		void ComputeHips(const Pose& pose, const LegChainIndices& chain, LegFkSnapshot& fk) noexcept
+		// Keep the chain in registers until a consumer needs the individual joints.
+		struct JointFrame
 		{
-			const auto& com = pose[chain.com];
-			const auto& hips = pose[chain.hips];
-			fk.hipsPos = RigMath::Vec3{ com.pos[0], com.pos[1], com.pos[2] } +
-			             RigMath::QuatRotate(com.rot, { hips.pos[0], hips.pos[1], hips.pos[2] });
-			Math::QuatMul(com.rot, hips.rot, fk.hipsRot);
+			__m128 pos;
+			__m128 rot;
+
+			[[nodiscard]] __m128 Position(const Matching::InertialPoseJoint& child) const noexcept
+			{
+				const auto* p = child.pos;
+				return _mm_add_ps(pos, Math::QuatRotVecSimd(rot, _mm_setr_ps(p[0], p[1], p[2], 0.f)));
+			}
+
+			[[nodiscard]] JointFrame Compose(const Matching::InertialPoseJoint& child) const noexcept
+			{
+				const auto product = Math::QuatMulSimd(rot, _mm_loadu_ps(child.rot));
+				return { Position(child), Math::QuatNormalizeSimd(product) };
+			}
+		};
+
+		[[nodiscard]] RigMath::Vec3 Xyz(__m128 p) noexcept
+		{
+			return { _mm_cvtss_f32(p), _mm_cvtss_f32(_mm_shuffle_ps(p, p, _MM_SHUFFLE(1, 1, 1, 1))),
+			         _mm_cvtss_f32(_mm_shuffle_ps(p, p, _MM_SHUFFLE(2, 2, 2, 2))) };
 		}
 
-		void ComputeBelowHips(const Pose& pose, const LegChainIndices& chain, LegFkSnapshot& fk) noexcept
+		[[nodiscard]] JointFrame Hips(const Pose& pose, const LegChainIndices& chain) noexcept
 		{
-			const auto& thigh = pose[chain.thigh];
-			const auto& calf = pose[chain.calf];
-			const auto& foot = pose[chain.foot];
-			fk.thighPos = fk.hipsPos + RigMath::QuatRotate(fk.hipsRot, { thigh.pos[0], thigh.pos[1], thigh.pos[2] });
-			Math::QuatMul(fk.hipsRot, thigh.rot, fk.thighRot);
-			fk.calfPos = fk.thighPos + RigMath::QuatRotate(fk.thighRot, { calf.pos[0], calf.pos[1], calf.pos[2] });
-			Math::QuatMul(fk.thighRot, calf.rot, fk.calfRot);
-			fk.footPos = fk.calfPos + RigMath::QuatRotate(fk.calfRot, { foot.pos[0], foot.pos[1], foot.pos[2] });
-			Math::QuatMul(fk.calfRot, foot.rot, fk.footRot);
+			const auto& com = pose[chain.com];
+			const JointFrame root{ _mm_setr_ps(com.pos[0], com.pos[1], com.pos[2], 0.f), _mm_loadu_ps(com.rot) };
+			return root.Compose(pose[chain.hips]);
+		}
+
+		[[nodiscard]] bool SharedHips(const LegChainIndices& left, const LegChainIndices& right) noexcept
+		{
+			return left.com == right.com && left.hips == right.hips;
+		}
+
+		[[nodiscard]] LegFkSnapshot Leg(const Pose& pose, const LegChainIndices& chain, const JointFrame& hips) noexcept
+		{
+			const auto thigh = hips.Compose(pose[chain.thigh]);
+			const auto calf = thigh.Compose(pose[chain.calf]);
+			const auto foot = calf.Compose(pose[chain.foot]);
+			LegFkSnapshot fk;
+			fk.hipsPos = Xyz(hips.pos);
+			fk.thighPos = Xyz(thigh.pos);
+			fk.calfPos = Xyz(calf.pos);
+			fk.footPos = Xyz(foot.pos);
+			_mm_storeu_ps(fk.hipsRot, hips.rot);
+			_mm_storeu_ps(fk.thighRot, thigh.rot);
+			_mm_storeu_ps(fk.calfRot, calf.rot);
+			_mm_storeu_ps(fk.footRot, foot.rot);
 			fk.upperLen = RigMath::Length(fk.calfPos - fk.thighPos);
 			fk.lowerLen = RigMath::Length(fk.footPos - fk.calfPos);
+			return fk;
 		}
 	}
 
 	LegFkSnapshot ComputeLegFk(const Pose& pose, const LegChainIndices& chain) noexcept
 	{
-		LegFkSnapshot fk{};
-		if (chain.Valid()) {
-			ComputeHips(pose, chain, fk);
-			ComputeBelowHips(pose, chain, fk);
-		}
-		return fk;
+		if (!chain.Valid()) return {};
+		return Leg(pose, chain, Hips(pose, chain));
 	}
 
 	std::array<LegFkSnapshot, 2> ComputeLegPairFk(
 		const Pose& pose, const LegChainIndices& left, const LegChainIndices& right) noexcept
 	{
-		if (!left.Valid() || !right.Valid() || left.com != right.com || left.hips != right.hips) {
+		if (!left.Valid() || !right.Valid() || !SharedHips(left, right)) {
 			return { ComputeLegFk(pose, left), ComputeLegFk(pose, right) };
 		}
-		std::array<LegFkSnapshot, 2> pair{};
-		ComputeHips(pose, left, pair[0]);
-		pair[1].hipsPos = pair[0].hipsPos;
-		std::copy_n(pair[0].hipsRot, 4, pair[1].hipsRot);
-		ComputeBelowHips(pose, left, pair[0]);
-		ComputeBelowHips(pose, right, pair[1]);
-		return pair;
+		const auto hips = Hips(pose, left);
+		return { Leg(pose, left, hips), Leg(pose, right, hips) };
+	}
+
+	FootPositions ComputeFootPositions(
+		const Pose& pose, const LegChainIndices& left, const LegChainIndices& right) noexcept
+	{
+		if (!left.Valid() || !right.Valid()) return {};
+		const auto ankle = [&](const JointFrame& hips, const LegChainIndices& chain) {
+			const auto calf = hips.Compose(pose[chain.thigh]).Compose(pose[chain.calf]);
+			return Xyz(calf.Position(pose[chain.foot]));
+		};
+		const auto hips = Hips(pose, left);
+		const auto other = SharedHips(left, right) ? hips : Hips(pose, right);
+		return { Xyz(hips.pos), ankle(hips, left), ankle(other, right) };
 	}
 
 	bool ApplyToeBendActorSpace(

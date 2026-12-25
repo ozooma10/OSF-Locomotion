@@ -58,6 +58,19 @@ namespace OSF::Locomotion::Animation
 		const LegChainIndices&                          left,
 		const LegChainIndices&                          right) noexcept;
 
+	// Pose history needs positions before warping, without IK lengths or ankle rotations.
+	struct FootPositions
+	{
+		RigMath::Vec3 hips;
+		RigMath::Vec3 left;
+		RigMath::Vec3 right;
+	};
+
+	[[nodiscard]] FootPositions ComputeFootPositions(
+		const std::vector<Matching::InertialPoseJoint>& pose,
+		const LegChainIndices&                          left,
+		const LegChainIndices&                          right) noexcept;
+
 	// The pitch test and the bend use the same unmodified toe orientation.
 	struct ToeOrientation
 	{

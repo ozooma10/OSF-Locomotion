@@ -247,15 +247,12 @@ namespace OSF::Locomotion::Math
 		return _mm_mul_ps(q, invN);
 	}
 
-	inline void QuatNormalize(float quaternion[4]) noexcept
+	[[nodiscard]] inline __m128 QuatNormalizeSimd(__m128 q) noexcept
 	{
-		const __m128 q = _mm_loadu_ps(quaternion);
 		const __m128 n2v = SimdDot4(q, q);
 		const float n2 = _mm_cvtss_f32(n2v);
 		if (n2 <= 1e-12f || !std::isfinite(n2)) {
-			quaternion[0] = quaternion[1] = quaternion[2] = 0.0f;
-			quaternion[3] = 1.0f;
-			return;
+			return _mm_setr_ps(0.f, 0.f, 0.f, 1.f);
 		}
 		const __m128 r = _mm_rsqrt_ps(n2v);
 		const __m128 inv = _mm_mul_ps(
@@ -263,7 +260,12 @@ namespace OSF::Locomotion::Math
 			_mm_sub_ps(
 				_mm_set1_ps(1.5f),
 				_mm_mul_ps(_mm_mul_ps(_mm_set1_ps(0.5f), n2v), _mm_mul_ps(r, r))));
-		_mm_storeu_ps(quaternion, _mm_mul_ps(q, inv));
+		return _mm_mul_ps(q, inv);
+	}
+
+	inline void QuatNormalize(float quaternion[4]) noexcept
+	{
+		_mm_storeu_ps(quaternion, QuatNormalizeSimd(_mm_loadu_ps(quaternion)));
 	}
 
 	inline void QuatConj(const float q[4], float out[4]) noexcept
@@ -277,20 +279,7 @@ namespace OSF::Locomotion::Math
 	inline void QuatMul(const float lhs[4], const float rhs[4], float out[4]) noexcept
 	{
 		const __m128 prod = QuatMulSimd(_mm_loadu_ps(lhs), _mm_loadu_ps(rhs));
-		const __m128 n2v = SimdDot4(prod, prod);
-		const float n2 = _mm_cvtss_f32(n2v);
-		if (n2 <= 1e-12f || !std::isfinite(n2)) {
-			out[0] = out[1] = out[2] = 0.0f;
-			out[3] = 1.0f;
-			return;
-		}
-		const __m128 r = _mm_rsqrt_ps(n2v);
-		const __m128 inv = _mm_mul_ps(
-			r,
-			_mm_sub_ps(
-				_mm_set1_ps(1.5f),
-				_mm_mul_ps(_mm_mul_ps(_mm_set1_ps(0.5f), n2v), _mm_mul_ps(r, r))));
-		_mm_storeu_ps(out, _mm_mul_ps(prod, inv));
+		_mm_storeu_ps(out, QuatNormalizeSimd(prod));
 	}
 
 	// Shortest-arc unit quaternion slerp (exact nlerp fallback when angle < ~1.8 deg).
@@ -553,11 +542,8 @@ namespace OSF::Locomotion::Math
 		out[3] = std::cos(h);
 	}
 
-	inline void QuatRotVec(const float q[4], const float v[3], float out[3]) noexcept
+	[[nodiscard]] inline __m128 QuatRotVecSimd(__m128 quat, __m128 vec) noexcept
 	{
-		// Rotate xyz in parallel. The calling pose may store only three floats.
-		const __m128 quat = _mm_loadu_ps(q);
-		const __m128 vec = _mm_setr_ps(v[0], v[1], v[2], 0.f);
 		const __m128 yzx = _mm_shuffle_ps(quat, quat, _MM_SHUFFLE(3, 0, 2, 1));
 		const __m128 zxy = _mm_shuffle_ps(quat, quat, _MM_SHUFFLE(3, 1, 0, 2));
 		const auto cross = [&](const __m128 x) {
@@ -566,7 +552,12 @@ namespace OSF::Locomotion::Math
 		};
 		const __m128 t = _mm_mul_ps(_mm_set1_ps(2.f), cross(vec));
 		const __m128 w = _mm_shuffle_ps(quat, quat, _MM_SHUFFLE(3, 3, 3, 3));
-		const __m128 rotated = _mm_add_ps(_mm_add_ps(vec, _mm_mul_ps(w, t)), cross(t));
+		return _mm_add_ps(_mm_add_ps(vec, _mm_mul_ps(w, t)), cross(t));
+	}
+
+	inline void QuatRotVec(const float q[4], const float v[3], float out[3]) noexcept
+	{
+		const auto rotated = QuatRotVecSimd(_mm_loadu_ps(q), _mm_setr_ps(v[0], v[1], v[2], 0.f));
 		std::memcpy(out, &rotated, 3 * sizeof(float));
 	}
 

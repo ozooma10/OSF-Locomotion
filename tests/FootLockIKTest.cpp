@@ -164,13 +164,36 @@ namespace
 		}
 		const auto check = [&](const LegChainIndices& leg) {
 			const auto pair = ComputeLegPairFk(pose, left, leg);
+			const auto positions = ComputeFootPositions(pose, left, leg);
+			if (leg.Valid()) {
+				Check(Length(positions.left - pair[0].footPos) == 0 && Length(positions.right - pair[1].footPos) == 0 &&
+					Length(positions.hips - pair[0].hipsPos) == 0, "Pose history uses the exact unwarped endpoints");
+			}
 			for (std::size_t i = 0; i < 2; ++i) {
-				const auto single = ComputeLegFk(pose, i == 0 ? left : leg);
+				const auto& chain = i == 0 ? left : leg;
+				const auto single = ComputeLegFk(pose, chain);
 				const auto& fk = pair[i];
 				Check(Length(fk.footPos - single.footPos) == 0 && Length(fk.hipsPos - single.hipsPos) == 0 &&
 					fk.upperLen == single.upperLen && fk.lowerLen == single.lowerLen &&
 					std::equal(fk.footRot, fk.footRot + 4, single.footRot),
 					"Paired FK must match independent solves for the current pose");
+				if (!chain.Valid()) continue;
+				// Independent walk using only the public vector and quaternion operations.
+				const auto& root = pose[chain.com];
+				Vec3 pos{ root.pos[0], root.pos[1], root.pos[2] };
+				float rot[4];
+				std::copy_n(root.rot, 4, rot);
+				const auto verify = [&](int joint, Vec3 expectedPos, const float* expectedRot) {
+					const auto& child = pose[joint];
+					pos = pos + QuatRotate(rot, { child.pos[0], child.pos[1], child.pos[2] });
+					OSF::Locomotion::Math::QuatMul(rot, child.rot, rot);
+					Check(pos.x == expectedPos.x && pos.y == expectedPos.y && pos.z == expectedPos.z &&
+						std::equal(rot, rot + 4, expectedRot), "Full FK preserves every joint transform");
+				};
+				verify(chain.hips, fk.hipsPos, fk.hipsRot);
+				verify(chain.thigh, fk.thighPos, fk.thighRot);
+				verify(chain.calf, fk.calfPos, fk.calfRot);
+				verify(chain.foot, fk.footPos, fk.footRot);
 			}
 		};
 		check(right);
@@ -180,6 +203,18 @@ namespace
 		separate.hips = 5;
 		check(separate);
 		check({});
+		for (int i = 0; i < 256; ++i) {
+			for (std::size_t j = 0; j < pose.size(); ++j) {
+				const float a = 0.03125f * static_cast<float>(i + 1) * static_cast<float>(j + 1);
+				auto& q = pose[j].rot;
+				q[0] = std::sin(a);
+				q[1] = std::cos(2 * a);
+				q[2] = std::sin(3 * a);
+				q[3] = std::cos(4 * a);
+				OSF::Locomotion::Math::QuatNormalize(q);
+			}
+			check(right);
+		}
 	}
 
 	void TestHandbackFootIK()

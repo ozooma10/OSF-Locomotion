@@ -135,7 +135,7 @@ namespace OSF::Locomotion::Animation
 			float                                           velDt) noexcept
 		{
 			if (!left.Valid() || !right.Valid()) return;
-			const auto [fkL, fkR] = ComputeLegPairFk(pose, left, right);
+			const auto positions = ComputeFootPositions(pose, left, right);
 			if (valid && velDt > 1e-3f && velDt < 0.25f) {
 				const float invDt = 1.0f / velDt;
 				const auto blendVel = [invDt](RigMath::Vec3& vel, const RigMath::Vec3& cur, const RigMath::Vec3& prev) noexcept {
@@ -146,17 +146,17 @@ namespace OSF::Locomotion::Animation
 					vel.y += (vy - vel.y) * 0.70f;
 					vel.z += (vz - vel.z) * 0.70f;
 				};
-				blendVel(lFootVel, fkL.footPos, lFoot);
-				blendVel(rFootVel, fkR.footPos, rFoot);
-				blendVel(hipsVel, fkL.hipsPos, hips);
+				blendVel(lFootVel, positions.left, lFoot);
+				blendVel(rFootVel, positions.right, rFoot);
+				blendVel(hipsVel, positions.hips, hips);
 			} else {
 				lFootVel = {};
 				rFootVel = {};
 				hipsVel = {};
 			}
-			lFoot = fkL.footPos;
-			rFoot = fkR.footPos;
-			hips = fkL.hipsPos;
+			lFoot = positions.left;
+			rFoot = positions.right;
+			hips = positions.hips;
 			valid = true;
 		}
 
