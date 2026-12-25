@@ -905,8 +905,6 @@ namespace OSF::Locomotion::Matching
 			const bool hasMoveInput = Movement::HasActiveMoveInput(mag);
 			const bool isMoving = UpdateMoveInputHysteresis(mag, hasMoveInput, frameDt, false, cfg);
 
-			const float cosC = std::cos(in.camYawRad);
-			const float sinC = std::sin(in.camYawRad);
 			const float cosH = std::cos(visualHeadingRad);
 			const float sinH = std::sin(visualHeadingRad);
 			float desDirX = 0.0f;
@@ -914,6 +912,8 @@ namespace OSF::Locomotion::Matching
 			float moveLocalX = 0.0f;
 			float moveLocalY = 0.0f;
 			if (isMoving) {
+				const float cosC = std::cos(in.camYawRad);
+				const float sinC = std::sin(in.camYawRad);
 				const float invMag = 1.0f / mag;
 				const float nx = in.moveX * invMag;
 				const float ny = in.moveY * invMag;
@@ -927,9 +927,6 @@ namespace OSF::Locomotion::Matching
 			// scaled proportionally when a slower conditional pack is active.
 			// Compare with the combat clips' own forward speeds: they run and walk faster than the holstered set.
 			const float jogRatio = std::clamp(cfg.jogClipSpeedMps / StrafeClipSpeedForDir(false, false, false, 1.0f), 0.35f, 1.50f);
-			const float walkRatio = std::clamp(cfg.walkClipSpeedMps / StrafeClipSpeedForDir(false, false, true, 1.0f), 0.35f, 1.50f);
-			const float crouchRatio = std::clamp(cfg.crouchClipSpeedMps / 1.69f, 0.35f, 1.50f);
-			const float sprintRatio = std::clamp(cfg.sprintClipSpeedMps / StrafeClipSpeedForDir(false, true, false, 1.0f), 0.35f, 1.50f);
 			const bool effSprint = !in.isCrouching && in.sprintHeld && isMoving && (moveLocalY > 0.25f);
 			const bool nativeSlow = in.hasNativeSpeed && (in.nativeSpeedMps > 0.10f) && (in.nativeSpeedMps <= 2.45f * jogRatio);
 			const bool walkOrAds = !in.isCrouching && !effSprint &&
@@ -945,13 +942,19 @@ namespace OSF::Locomotion::Matching
 				refDirY = velLocalY;
 			}
 
-			const float strafeRatio = in.isCrouching ? crouchRatio : (effSprint ? sprintRatio : (walkOrAds ? walkRatio : jogRatio));
+			const auto strafeRatio = [&]() noexcept {
+				if (in.isCrouching) return std::clamp(cfg.crouchClipSpeedMps / 1.69f, 0.35f, 1.50f);
+				if (effSprint) return std::clamp(cfg.sprintClipSpeedMps / StrafeClipSpeedForDir(false, true, false, 1.0f), 0.35f, 1.50f);
+				if (walkOrAds) return std::clamp(cfg.walkClipSpeedMps / StrafeClipSpeedForDir(false, false, true, 1.0f), 0.35f, 1.50f);
+				return jogRatio;
+			}();
 			const float dirClipSpeed = StrafeClipSpeedForDir(in.isCrouching, effSprint, walkOrAds, refDirY) * strafeRatio;
-			const float defaultPhysFwd = (in.isCrouching ? 2.05f : (effSprint ? 6.35f : (walkOrAds ? 1.80f : 4.55f))) * strafeRatio;
-			const float defaultPhysDir = defaultPhysFwd * (dirClipSpeed / std::max(0.5f, StrafeClipSpeedForDir(in.isCrouching, effSprint, walkOrAds, 1.0f) * strafeRatio));
-			const float physRefSpeed = (isMoving && in.hasNativeSpeed && in.nativeSpeedMps >= 0.65f)
-				? in.nativeSpeedMps
-				: defaultPhysDir;
+			float physRefSpeed = in.nativeSpeedMps;
+			if (!(isMoving && in.hasNativeSpeed && physRefSpeed >= 0.65f)) {
+				const float defaultPhysFwd = (in.isCrouching ? 2.05f : (effSprint ? 6.35f : (walkOrAds ? 1.80f : 4.55f))) * strafeRatio;
+				const float forward = StrafeClipSpeedForDir(in.isCrouching, effSprint, walkOrAds, 1.0f) * strafeRatio;
+				physRefSpeed = defaultPhysFwd * (dirClipSpeed / std::max(0.5f, forward));
+			}
 			const float mocapScale = std::clamp(dirClipSpeed / std::max(0.45f, physRefSpeed), 0.80f, 1.35f);
 
 			const float targetClipSpeed = isMoving ? (dirClipSpeed * (walkOrAds && mag < 0.55f ? std::max(0.65f, mag / 0.55f) : mag)) : 0.0f;
@@ -973,14 +976,13 @@ namespace OSF::Locomotion::Matching
 			// respecting the +-52 deg OffsetRootBone combat envelope around the capsule heading.
 			constexpr float kMaxComFromCap = 0.91f;
 			constexpr float kMinTurnHeadroom = 0.30f;
-			const float offsetWrapped = Math::WrapPi(in.offsetRootYawCw);
-			const float capCamErrCw = Math::WrapPi(in.camYawRad - in.headingRad);
 			const float camErrCw = Math::WrapPi(in.camYawRad - visualHeadingRad);
-			const float camErrSign = (camErrCw >= 0.0f) ? 1.0f : -1.0f;
-			const float wallRoomRad = kMaxComFromCap - (offsetWrapped * camErrSign);
-			const bool  capsuleTurningTowardCam = (m_smoothedHeadingYawRateCw * camErrSign) >= 0.35f;
 			float turnInPlaceDeltaCw = 0.0f;
 			if (!isMoving && m_speedXY < 0.30f) {
+				const float offsetWrapped = Math::WrapPi(in.offsetRootYawCw);
+				const float camErrSign = (camErrCw >= 0.0f) ? 1.0f : -1.0f;
+				const float wallRoomRad = kMaxComFromCap - (offsetWrapped * camErrSign);
+				const bool capsuleTurningTowardCam = (m_smoothedHeadingYawRateCw * camErrSign) >= 0.35f;
 				const bool hasReachableHeadroom = capsuleTurningTowardCam || (wallRoomRad >= kMinTurnHeadroom);
 				const bool sameDirSpin = (camErrCw * m_smoothedCamYawRateCw > 0.0f);
 				const bool capsuleRotatedPastFeet =
@@ -996,7 +998,7 @@ namespace OSF::Locomotion::Matching
 					const float sameDirLead = sameDirSpin ? (m_smoothedCamYawRateCw * 0.28f) : 0.0f;
 					float desiredDelta = camErrCw + sameDirLead;
 					if (!capsuleTurningTowardCam &&
-					    std::abs(capCamErrCw) > kMaxComFromCap &&
+					    std::abs(Math::WrapPi(in.camYawRad - in.headingRad)) > kMaxComFromCap &&
 					    std::abs(m_smoothedCamYawRateCw) < 0.50f) {
 						desiredDelta = std::copysign(std::min(std::abs(desiredDelta), std::max(0.0f, wallRoomRad)), camErrCw);
 					}
@@ -1297,33 +1299,33 @@ namespace OSF::Locomotion::Matching
 			SampleStep step{ .prevVelX = m_velX, .prevVelY = m_velY };
 			Push({ in.timeSec, in.capX, in.capY, sampleHeading });
 
-			// Compute physical capsule velocity over rolling window, then prefer SmoothMover's
-			// noiseless analytical velocity when active and consistent with unobstructed motion.
-			const Sample pastVel = SamplePast(in.timeSec - velWindowSec);
-			const double velDt = in.timeSec - pastVel.t;
-			float rawVelX = 0.0f;
-			float rawVelY = 0.0f;
-			float rawSpd = 0.0f;
-			if (velDt > 0.01) {
-				rawVelX = static_cast<float>((in.capX - pastVel.x) / velDt);
-				rawVelY = static_cast<float>((in.capY - pastVel.y) / velDt);
-				rawSpd = FastHypot(rawVelX, rawVelY);
+			const bool hasVelocity = in.hasAuthVel && std::isfinite(in.authVelX) && std::isfinite(in.authVelY);
+			const float speed = hasVelocity ? FastHypot(in.authVelX, in.authVelY) : 0.0f;
+			constexpr float kCollisionSpeedLoss = 1.50f;
+			if (hasVelocity) {
+				m_velX = in.authVelX;
+				m_velY = in.authVelY;
+				m_speedXY = speed;
 			}
-			if (in.hasAuthVel && std::isfinite(in.authVelX) && std::isfinite(in.authVelY)) {
-				const float authSpd = FastHypot(in.authVelX, in.authVelY);
-				if (velDt > 0.03 && rawSpd < authSpd * 0.50f && (authSpd - rawSpd) > 1.50f) {
-					// Wall/elevator collision override: blend toward measured physical displacement so feet never skate.
+
+			// A nonnegative measured speed cannot fall more than the entire
+			// requested speed. Keep recording samples even during slow strafes.
+			if (!hasVelocity || speed > kCollisionSpeedLoss) {
+				const Sample pastVel = SamplePast<false>(in.timeSec - velWindowSec);
+				const double velDt = in.timeSec - pastVel.t;
+				const float rawVelX = velDt > 0.01 ? static_cast<float>((in.capX - pastVel.x) / velDt) : 0.0f;
+				const float rawVelY = velDt > 0.01 ? static_cast<float>((in.capY - pastVel.y) / velDt) : 0.0f;
+				const float rawSpeed = FastHypot(rawVelX, rawVelY);
+				if (!hasVelocity) {
+					m_velX = rawVelX;
+					m_velY = rawVelY;
+					m_speedXY = rawSpeed;
+				} else if (velDt > 0.03 && rawSpeed < speed * 0.50f && speed - rawSpeed > kCollisionSpeedLoss) {
+					// Retain the wall/elevator override when displacement falls behind.
 					m_velX = 0.5f * (in.authVelX + rawVelX);
 					m_velY = 0.5f * (in.authVelY + rawVelY);
-				} else {
-					m_velX = in.authVelX;
-					m_velY = in.authVelY;
+					m_speedXY = FastHypot(m_velX, m_velY);
 				}
-				m_speedXY = FastHypot(m_velX, m_velY);
-			} else {
-				m_velX = rawVelX;
-				m_velY = rawVelY;
-				m_speedXY = rawSpd;
 			}
 
 			if (in.simDtSec > 1e-4f && std::isfinite(in.simDtSec)) {
@@ -1439,6 +1441,7 @@ namespace OSF::Locomotion::Matching
 			return m_ring[idx];
 		}
 
+		template <bool interpolateHeading = true>
 		[[nodiscard]] Sample SamplePast(double targetTime) const noexcept
 		{
 			if (m_count == 0) return {};
@@ -1450,7 +1453,7 @@ namespace OSF::Locomotion::Matching
 					const double span = newer.t - older.t;
 					const float  a = span > 1e-6 ? static_cast<float>((targetTime - older.t) / span) : 0.0f;
 					// Shortest-arc heading interpolation
-					const float dh = Math::WrapPi(newer.heading - older.heading);
+					const float dh = interpolateHeading ? Math::WrapPi(newer.heading - older.heading) : 0.0f;
 					return {
 						targetTime,
 						older.x + (newer.x - older.x) * a,

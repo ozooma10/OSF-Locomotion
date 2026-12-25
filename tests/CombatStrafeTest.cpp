@@ -403,6 +403,23 @@ namespace
 			{ "BR",  0.71f,-0.71f, 2.9f, "_Loop_BR", nullptr },
 		};
 
+		// A slow authoritative strafe must still feed the history used
+		// immediately on acceleration, collision or loss of the velocity source.
+		for (const float speed : { 1.49f, 1.50f, 1.51f }) {
+			TrajectoryPredictor history;
+			QueryFeatures q{};
+			const auto config = WithCombatSpeeds();
+			for (int i = 0; i <= 24; ++i) {
+				history.UpdateHistoryStrafe({ .timeSec = i / 120.0, .moveX = 1.f,
+					.hasAuthVel = true, .authVelX = speed }, q, config);
+			}
+			Check(history.SmoothedVelX() == (speed > 1.5f ? 0.5f * speed : speed),
+				"Stationary capsule uses the strict collision speed threshold");
+			history.UpdateHistoryStrafe({ .timeSec = 25 / 120.0, .capX = 0.02f }, q, config);
+			Check(std::abs(history.SmoothedVelX() - 0.02f / config.velWindowSec) < 1e-5f,
+				"Strafe retains displacement history when authoritative velocity vanishes");
+		}
+
 		TrajectoryPredictor pred;
 		for (float heading : { 0.0f, 1.35f }) {
 			for (const auto& dc : runDirs) {
