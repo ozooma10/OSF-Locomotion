@@ -1031,7 +1031,8 @@ class FemaleGait:
                     start = values[a - 1] if a else live
                     end = values[b] if b < n else live
                     across = np.broadcast_to(end - start, live.shape)
-                    returning = np.linalg.norm(end) < np.linalg.norm(start)
+                    # Not when he turns on the spot, where the offset only changes direction.
+                    returning = np.linalg.norm(end) < 0.99 * np.linalg.norm(start if a else live[0])
                     length = (self.change_over if returning else 1.0) * (b - a + 1)
                     values[a:b] = start + scale(ease((frames[a:b] - a + 1) / length), across)
 

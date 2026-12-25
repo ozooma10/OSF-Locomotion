@@ -771,7 +771,7 @@
       "startFrame": 6931,
       "isLoop": false,
       "peakRootSpeedMps": 3.835,
-      "minFootZ": 0.1122,
+      "minFootZ": 0.1144,
       "maxFootZ": 0.5786,
       "entryWindow": [
         20,
@@ -1883,7 +1883,7 @@
       "startFrame": 15789,
       "isLoop": false,
       "peakRootSpeedMps": 0.0,
-      "minFootZ": -0.0012,
+      "minFootZ": -0.0028,
       "maxFootZ": 0.549,
       "entryWindow": [
         20,
@@ -1899,7 +1899,7 @@
       "startFrame": 15875,
       "isLoop": false,
       "peakRootSpeedMps": 0.0,
-      "minFootZ": 0.0007,
+      "minFootZ": -0.0023,
       "maxFootZ": 0.4918,
       "entryWindow": [
         19,
@@ -2103,7 +2103,7 @@
       "startFrame": 16882,
       "isLoop": false,
       "peakRootSpeedMps": 11.074,
-      "minFootZ": 0.0662,
+      "minFootZ": 0.0647,
       "maxFootZ": 0.5766,
       "entryWindow": [
         15,
@@ -2488,7 +2488,7 @@
       "isLoop": false,
       "peakRootSpeedMps": 1.482,
       "minFootZ": 0.1154,
-      "maxFootZ": 0.281
+      "maxFootZ": 0.2823
     },
     {
       "name": "M_Neutral_avoid_idle_move_0_6m_FL_Lfoot",
@@ -2559,7 +2559,7 @@
       "startFrame": 20280,
       "isLoop": false,
       "peakRootSpeedMps": 1.298,
-      "minFootZ": 0.1122,
+      "minFootZ": 0.1103,
       "maxFootZ": 0.2001
     },
     {
@@ -2679,7 +2679,7 @@
       "startFrame": 21105,
       "isLoop": false,
       "peakRootSpeedMps": 1.697,
-      "minFootZ": 0.1063,
+      "minFootZ": 0.106,
       "maxFootZ": 0.3092,
       "entryWindow": [
         27,
@@ -2775,7 +2775,7 @@
       "startFrame": 21794,
       "isLoop": false,
       "peakRootSpeedMps": 1.697,
-      "minFootZ": 0.1124,
+      "minFootZ": 0.1123,
       "maxFootZ": 0.309,
       "entryWindow": [
         26,
@@ -2791,7 +2791,7 @@
       "startFrame": 21919,
       "isLoop": false,
       "peakRootSpeedMps": 1.697,
-      "minFootZ": 0.1118,
+      "minFootZ": 0.1122,
       "maxFootZ": 0.309,
       "entryWindow": [
         25,
@@ -2919,7 +2919,7 @@
       "startFrame": 22597,
       "isLoop": false,
       "peakRootSpeedMps": 3.835,
-      "minFootZ": 0.1124,
+      "minFootZ": 0.1129,
       "maxFootZ": 0.5779,
       "entryWindow": [
         15,
@@ -2951,7 +2951,7 @@
       "startFrame": 22757,
       "isLoop": false,
       "peakRootSpeedMps": 3.835,
-      "minFootZ": 0.1122,
+      "minFootZ": 0.1124,
       "maxFootZ": 0.5779,
       "entryWindow": [
         15,
@@ -3047,7 +3047,7 @@
       "startFrame": 23213,
       "isLoop": false,
       "peakRootSpeedMps": 1.792,
-      "minFootZ": 0.0285,
+      "minFootZ": 0.0287,
       "maxFootZ": 0.466,
       "entryWindow": [
         2,

@@ -1,8 +1,8 @@
 """Stands the standard idle at ease, much like Starfield's own men.
 
 Epic's actor waits square to the front with his weight in the middle and sways from side to side, which looks blank.
-Here he stands quietly with the body and feet turned to the right, the left foot ahead, a little more weight on the right
-leg and the chin up. The shoulders stay level and the arms hang.
+Here he stands quietly with the body and feet turned to the right, the feet closer together and the left one ahead, a
+little more weight on the right leg and the chin up. The shoulders stay level and the arms hang.
 
 FemaleGait carries the pose into every clip that starts, ends or passes through the idle. Once he moves, all of it is
 gone and the clips are what they were. Epic's fidgets keep their looks around and lose most of the rest.
@@ -39,14 +39,14 @@ class Arm:
 @dataclass(frozen=True)
 class Stance:
     """Metres and degrees. Pairs are left and right, triples are hips, chest and head."""
-    weight: float = 0.04  # body moved to the right
+    weight: float = 0.01  # body moved to the right
     lift: float = -0.005  # body raised, as far as the legs allow
     turned: Tuple[float, float, float] = (-13.0, -12.0, -1.0)  # counter-clockwise
     raised: Tuple[float, float, float] = (-1.5, 0.0, 3.5)      # tipped back
     rolled: Tuple[float, float, float] = (2.0, -1.0, 1.0)      # right side up
-    feet: Tuple[Tuple[float, float], ...] = ((0.0, 0.055), (0.0, 0.0))  # moved to the right and ahead
-    toes: Tuple[float, float] = (-16.0, 20.0)  # turned out
-    knees: Tuple[float, float] = (2.0, 0.0)    # turned out further than the foot
+    feet: Tuple[Tuple[float, float], ...] = ((0.02, 0.045), (-0.06, 0.0))  # moved to the right and ahead
+    toes: Tuple[float, float] = (-10.0, 12.0)  # turned out
+    knees: Tuple[float, float] = (0.0, -10.0)  # turned out further than the foot
     arms: Tuple[Arm, Arm] = (Arm(out=24.0, ahead=-4.0, elbow=28.0, inward=10.0),
                              Arm(out=21.0, ahead=-5.0, elbow=29.0, inward=18.0))
     fist: float = 0.15    # how far the hands close

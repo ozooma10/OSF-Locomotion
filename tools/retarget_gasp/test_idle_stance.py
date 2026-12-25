@@ -5,7 +5,7 @@ import numpy as np
 
 from asset_paths import DEFAULT_RIG, DEFAULT_VAULT
 from closed_hands import ClosedHands
-from female_gait import LOOPS, Skeleton, q_conj, q_log, q_mul, q_rotate, unit
+from female_gait import LOOPS, Skeleton, q_conj, q_log, q_mul, q_rotate, turn, unit
 from idle_stance import FIDGET, STANCE, IdleStance
 from retarget_starfield import apply_mesh_space_upper_body_deltas, compute_mesh_space_lean_deltas, load_starfield_rig, retarget_clip
 from stand_tall import StandTall
@@ -22,6 +22,7 @@ LANDINGS = ("Jump/M_Relaxed_Jump_F_Land_Stand_Heavy_Lfoot", "Jump/M_Relaxed_Jump
 BENDS = ("Idle/M_Relaxed_Stand_Idle_Break_v09", "Idle/M_Relaxed_Stand_Idle_Break_v10")
 CROUCH_DOWN = "Crouch/M_Relaxed_Transition_Stand_to_Crouch"
 WALK_TURN = "Walk/M_Relaxed_Walk_Turn_180_L_Lfoot"
+STAND_TURN = "Idle/M_Relaxed_Stand_Turn_180_R"
 UNTOUCHED = (WALK, "Run/M_Relaxed_Run_Loop_F", "Crouch/M_Relaxed_Crouch_Loop_F", "Jump/M_Relaxed_Jump_Loop_Fall")
 
 
@@ -54,7 +55,7 @@ class IdleStanceTests(unittest.TestCase):
 
         cls.stance = IdleStance(rig, posture, hands, learn)
         cls.pairs = {}
-        for source in (IDLE, *STARTS, *STOPS, *STEPS, *LANDINGS, *BENDS, CROUCH_DOWN, WALK_TURN, *UNTOUCHED):
+        for source in (IDLE, *STARTS, *STOPS, *STEPS, *LANDINGS, *BENDS, CROUCH_DOWN, WALK_TURN, STAND_TURN, *UNTOUCHED):
             clip = upright(source)
             cls.pairs[source] = clip, cls.stance.apply(clip)
 
@@ -85,6 +86,7 @@ class IdleStanceTests(unittest.TestCase):
         self.assertAlmostEqual((now - was)[:, com, 0].mean(), STANCE.weight, delta=0.001)
         nearer = np.abs(now[:, feet, 0] - now[:, com, :1]).mean(0)
         self.assertLess(nearer[1], nearer[0] - 0.05)
+        self.assertAlmostEqual(np.ptp(now[:, feet, 0], axis=1).mean(), 0.24, delta=0.005)  # Epic's are 32 cm apart
         for i, out in ((0, 1), (1, -1)):
             heading = np.degrees(self.skeleton.foot_heading(turned[:, feet[i]], i)).mean()
             self.assertAlmostEqual(out * heading, STANCE.toes[i], delta=0.5)
@@ -146,6 +148,14 @@ class IdleStanceTests(unittest.TestCase):
                     self.assertAlmostEqual(moved[0, leg[2]], np.linalg.norm(STANCE.feet[i]), delta=0.01)
                     # The body still settles then, which the leg gives way to by a few millimetres.
                     self.assertLess(moved[up + int(np.ceil(0.5 * (down - up))):, leg[2]].max(), 0.01)
+
+    def test_feet_take_a_whole_step_to_cross_over_in_a_standing_turn(self):
+        """The right foot is already leaving the ground in the first frame, and once jerked aside there."""
+        old, new = self.pairs[STAND_TURN]
+        yaw = np.array(old.root_yaw_world)
+        moved = (self.world(new)[0] - self.world(old)[0])[:, [leg[2] for leg in self.skeleton.legs], :2]
+        across = np.stack([turn(yaw, moved[:, i]) for i in (0, 1)], 1)
+        self.assertLess(np.linalg.norm(np.diff(across, axis=0), axis=-1).max(), 0.025)
 
     def test_braking_foot_lands_near_epics_footprint(self):
         """The game finds that foot by how far ahead of the hips it is, then holds it in place. A jog brakes so hard that
