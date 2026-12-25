@@ -56,6 +56,19 @@ Every clip of that pack needs its female version. The two sets hold the body 7 t
 
 `--carriage` builds the pack that releases ship, from [Epic's own loops with a steadier upper body](../../tools/retarget_gasp/female_carriage.py). The hips keep their sway, drop and turn while the shoulders, head and bounce calm down. The same transfer carries that into the other clips. No Starfield pose goes into it. It covers the 252 holstered slots and leaves crouched poses as they are, since the game's sexes sneak and fight alike. The walk rises over each leg, so the knees straighten nearly as far as the plugin's foot placement allows. Epic's actor swings the left hand much further than the right, so forward walks hold both to about 30 cm. The jog also stands up straighter, with the elbows folded and the arms swinging from the shoulder. The sprint folds them too, and turns the hips and chest further against each other than Epic's. In a jump she comes out of Epic's forward hunch, bends the elbows and brings the hands and knees closer, part of the way to the game's women. That starts at push-off and is gone 0.6 s after touchdown, so jumps still meet the ground clips. Strafes and backpedals take only the arms, because Epic already runs those upright. Its idle rests on the right leg with the left hip dropped, which puts it 11 cm from the combat idle on average, against 9 cm for the standard one. The standing fidgets shift her weight onto the left leg where Epic's actor bends or twists his trunk, with steadier shoulders and calmer hands. They still start and end in that idle.
 
+[The low-gravity builder](../../tools/retarget_gasp/build_low_gravity_pack.py) is a prototype and not part of releases. It makes a lunar walk and jog out of the finished standard and female clips and writes one add-on with both to `build/low_gravity_pack`. [The gait](../../tools/retarget_gasp/low_gravity_gait.py) keeps the standard speeds, 1.69 and 3.83 m/s, and hangs the body between steps for as long as the Moon's gravity allows. A walk there is Epic's jog played slowly with half of his walk's posture, a step every 0.70 s with 0.34 s in the air. The jog steps every 0.65 s with 0.45 s in the air. The pack covers 22 slots per sex: the forward loops with their curves and slopes, and the straight starts. The matcher holds a straight start for over two seconds, so without those a short trip would never reach the loop.
+
+- The `lowGravity` condition is one cutoff at 0.8 G, so the lunar gait also plays on Mars or a 0.7 G planet. Fitting the hang to the planet needs a change in the plugin.
+- Stops, turns, turning starts and changes between walk and jog keep Epic's clips, because [their entry and exit frames](../../src/Matching/MotionMatcherRules.cpp) are fixed. In replays, letting go of a lunar walk slides the landing foot a median of 13 cm instead of 7.
+- Jog curves touch the ground for 0.15 s instead of 0.20. The game rarely turns at the clip's exact rate, and a longer contact drags the toe at push-off.
+
+```powershell
+python tools/retarget_gasp/build_low_gravity_pack.py --female build/female_pack/work/female_gasp.mmdb
+python tools/workbench/low_gravity/preview.py build/low_gravity_preview --bank "$env:XSE_SF_MODS_PATH/OSF Locomotion/SFSE/Plugins/OSF/Locomotion/Locomotion.ozzpack"
+```
+
+The second command replays both gaits through the matcher and writes `comparison.html`, which shows them side by side. Its output folder must not exist yet.
+
 | Library | Clips | Frames | Files besides the GLBs and JSON manifests |
 | --- | ---: | ---: | --- |
 | Holstered | 252 | 29,132 | `holstered.mmdb`, `holstered_leans.mmlp`, `holstered_aimoffset.mmao` |
