@@ -636,6 +636,41 @@ namespace
 		}
 	}
 
+	// Side foot changes start with the hips turned left. They keep the legs apart while the hips
+	// still are, but used to swing them back by up to 60 degrees once they had turned right.
+	void TestSideStepsKeepTheHipsTurning(const Banks& banks)
+	{
+		struct Step { const char* name; float x, y; bool walk, helps; };
+		constexpr Step steps[] = {
+			{ "walk forward right to right", 1, 1, true, false }, { "jog forward right to right", 1, 1, false, false },
+			{ "walk back left to left", -1, -1, true, false }, { "jog back left to left", -1, -1, false, false },
+			{ "walk forward left to left", -1, 1, true, true }, { "jog back right to right", 1, -1, false, true },
+		};
+		for (const auto& step : steps) {
+			float back = 0.0f;
+			bool played = false;
+			for (int phase = 0; phase < 24; ++phase) {
+				Player player(banks, FeelPreset::kNatural, true);
+				const int change = 120 + 3 * phase;
+				float strides = 180.0f, during = 180.0f;
+				for (int i = 0; i < change + 75; ++i) {
+					Frame in{ .walk = step.walk };
+					if (i >= 24) in.moveX = i < change ? 0.707f * step.x : step.x;
+					if (i >= 24 && i < change) in.moveY = 0.707f * step.y;
+					const auto* clip = player.Step(in);
+					if (!clip) return Fail(std::string(step.name) + ": no clip on frame " + std::to_string(i));
+					if (i < change - 40) continue;
+					auto& low = i < change || i >= change + 50 ? strides : during;
+					low = std::min(low, HipTurn(player));
+					played |= i >= change && clip->footChange == Matching::FootChangeKind::kSide;
+				}
+				back = std::max(back, strides - during);
+			}
+			if (step.helps && !played) Fail(std::string(step.name) + " never changed feet");
+			if (!(back < 20.0f)) Fail(std::string(step.name) + " turned the hips back " + std::to_string(static_cast<int>(back)) + " degrees");
+		}
+	}
+
 	[[nodiscard]] bool SameLine(const std::string& expected, const std::string& actual)
 	{
 		// Columns: frame, clip, clip time, then the rest.
@@ -723,6 +758,7 @@ int main(int argc, char** argv)
 	TestTurnTravelStaysOffCameraTurns(banks);
 	TestCameraCutsTurnTheRightWay(banks);
 	TestStrafesStraightenOut(banks);
+	TestSideStepsKeepTheHipsTurning(banks);
 
 	if (dump) {
 		for (std::uint32_t seed = 0; seed < 120; ++seed) {

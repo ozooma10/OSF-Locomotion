@@ -167,7 +167,9 @@ namespace
 			const auto positions = ComputeFootPositions(pose, left, leg);
 			if (leg.Valid()) {
 				Check(Length(positions.left - pair[0].footPos) == 0 && Length(positions.right - pair[1].footPos) == 0 &&
-					Length(positions.hips - pair[0].hipsPos) == 0, "Pose history uses the exact unwarped endpoints");
+					Length(positions.hips - pair[0].hipsPos) == 0 &&
+					Length(positions.hipAxis - (pair[1].thighPos - pair[0].thighPos)) == 0,
+					"Pose history uses the exact unwarped endpoints");
 			}
 			for (std::size_t i = 0; i < 2; ++i) {
 				const auto& chain = i == 0 ? left : leg;

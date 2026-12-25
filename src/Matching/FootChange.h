@@ -19,6 +19,7 @@ namespace OSF::Locomotion::Matching
 		float moveX = 0.0f, moveY = 0.0f;  // movement intent in the same axes
 		std::int32_t currentClip = -1;
 		float localTimeSec = 0.0f;
+		float hipsCw = 0.0f;  // displayed hips from the body's heading, positive to the right
 	};
 
 	struct FootChangeSample
@@ -110,6 +111,9 @@ namespace OSF::Locomotion::Matching
 			// the opposite lead.
 			const float lead = q.rFootLocal[1] - q.lFootLocal[1];
 			if (m_age < 0.033f || m_age > 0.32f || m_cooldown > 0.0f || !(lead > 0.01f)) return {};
+			// The takes start with the hips turned left. Hips that already turned
+			// right keep the legs apart, and a take would swing them back.
+			if (in.hipsCw > 0.07f) return {};
 			if (in.currentClip >= 0 && static_cast<std::size_t>(in.currentClip) < db.clips.size()) {
 				const auto& c = db.clips[in.currentClip];
 				if (c.RequiresGroundSelector() || c.isTurn || c.isPivot || c.isBoxCut || c.isStandTurn || c.isJump ||

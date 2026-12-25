@@ -224,6 +224,11 @@ namespace
 		lowered.strafeMode = false;
 		for (int i = 0; i < 8; ++i)
 			Check(!selector.Update(db, lowered, in), "No new side change while a lowered weapon turns back to travel");
+		selector.Reset();
+		auto turned = in;
+		turned.hipsCw = 0.2f;
+		for (int i = 0; i < 60; ++i)
+			Check(!selector.Update(db, q, turned), "Hips that already face the new lead do not turn back");
 		// The feet cross as in the forward clip, but its body is turned sideways.
 		const auto& crossed = db.frames[db.clips[2].startFrameIndex + 36];
 		auto walk = q;
