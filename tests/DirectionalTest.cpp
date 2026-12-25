@@ -1843,7 +1843,8 @@ namespace
 		Check(near(ResolveMoveInput({ .y = -1 }, 0.9f, 0.9f, false), 0.0f, -1.0f), "Keys win over the stick");
 		const auto stick = ResolveMoveInput({}, 0.3f, 0.4f, false);
 		Check(near(stick, 0.3f, 0.4f) && stick.usingStick, "A partial stick keeps its travel");
-		Check(!ResolveMoveInput({}, 0.03f, 0.04f, false).usingStick, "Stick drift is not stick input");
+		const auto drift = ResolveMoveInput({}, 0.03f, 0.04f, false);
+		Check(near(drift, 0.0f, 0.0f) && !drift.usingStick, "Stick drift is not stick input");
 
 		const auto hands = ResolveMoveInput({}, 0.0f, 0.0f, true);
 		Check(near(hands, 0.0f, 1.0f) && !hands.usingStick, "Auto-move holds forward with nothing pressed");
@@ -1851,6 +1852,8 @@ namespace
 		const auto steered = ResolveMoveInput({}, 0.5f, -0.2f, true);
 		Check(steered.usingStick && Near(steered.x / steered.y, 0.5f) && Near(std::hypot(steered.x, steered.y), 1.0f),
 			"Auto-move steers with the stick and stays at full forward");
+		const auto drifting = ResolveMoveInput({}, 0.07f, -0.03f, true);
+		Check(near(drifting, 0.0f, 1.0f) && !drifting.usingStick, "Stick drift does not steer auto-move");
 
 		// Run the third-person chain on Starfield's jog and toggled walk speeds.
 		constexpr float dt = 1.0f / 60.0f;

@@ -312,12 +312,13 @@ namespace OSF::Locomotion::Input
 	[[nodiscard]] inline MoveInput ResolveMoveInput(
 		const MovementButtons& buttons, float stickX, float stickY, bool autoMove) noexcept
 	{
-		const bool useButtons = buttons.x || buttons.y;
-		MoveInput  out{
-			.x = useButtons ? static_cast<float>(buttons.x) : stickX,
-			.y = useButtons ? static_cast<float>(buttons.y) : stickY,
-			.usingStick = !useButtons && Movement::HasActiveMoveInput(std::hypot(stickX, stickY)),
-		};
+		MoveInput out{};
+		if (buttons.x || buttons.y) {
+			out.x = static_cast<float>(buttons.x);
+			out.y = static_cast<float>(buttons.y);
+		} else if (Movement::HasActiveMoveInput(std::hypot(stickX, stickY))) {
+			out = { .x = stickX, .y = stickY, .usingStick = true };
+		}
 		if (autoMove) out.y = 1.0f;
 		if (const float mag = std::hypot(out.x, out.y); mag > 1.0f) {
 			out.x /= mag;
