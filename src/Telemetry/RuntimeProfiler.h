@@ -349,11 +349,7 @@ namespace OSF::Locomotion::Telemetry
 		static_assert((kFrameRingSize & kFrameRingMask) == 0u, "kFrameRingSize must be a power of 2");
 		static_assert((kWallRingSize & kWallRingMask) == 0u, "kWallRingSize must be a power of 2");
 
-		static RuntimeProfiler& GetSingleton() noexcept
-		{
-			static RuntimeProfiler instance;
-			return instance;
-		}
+		static RuntimeProfiler& GetSingleton() noexcept { return s_instance; }
 
 		[[nodiscard]] static std::int64_t NowTicks() noexcept
 		{
@@ -582,7 +578,11 @@ namespace OSF::Locomotion::Telemetry
 		};
 
 	private:
-		RuntimeProfiler() = default;
+		// Keep the constructor and instance in RuntimeProfiler.cpp, and the large arrays below without {}.
+		// Otherwise MSVC expands every element in each including file, which took about 5 GB per file.
+		// Their elements still start at zero or their member defaults.
+		RuntimeProfiler() noexcept;
+		static RuntimeProfiler s_instance;
 
 		struct ThreadBucket;
 
@@ -815,20 +815,20 @@ namespace OSF::Locomotion::Telemetry
 		std::atomic<std::uint32_t>                                               m_desiredTraceCapacity{ kDefaultTraceRingCapacity };
 		std::array<std::atomic<double>, static_cast<std::size_t>(BootStage::kCount)> m_bootMs{};
 		std::array<std::atomic<std::uint64_t>, kStageCount>                       m_calls{};
-		std::array<std::array<std::atomic<std::uint32_t>, kStageCount>, kRingSize> m_recent{};
-		StageRow                                                                 m_overflow{};
-		std::array<ThreadBucket, kMaxThreads>                                    m_threads{};
+		std::array<std::array<std::atomic<std::uint32_t>, kStageCount>, kRingSize> m_recent;
+		StageRow                                                                 m_overflow;
+		std::array<ThreadBucket, kMaxThreads>                                    m_threads;
 		std::atomic<std::uint64_t>                                               m_frameWriteIdx{ 0 };
 		std::atomic<std::uint64_t>                                               m_spikesOver300{ 0 };
 		std::atomic<std::uint64_t>                                               m_spikesOver500{ 0 };
 		std::atomic<std::uint64_t>                                               m_spikesOver1000{ 0 };
-		std::array<FrameSlot, kFrameRingSize>                                    m_frameRing{};
+		std::array<FrameSlot, kFrameRingSize>                                    m_frameRing;
 		std::atomic<std::int64_t>                                                m_lastMainFrameTicks{ 0 };
 		std::atomic<std::uint64_t>                                               m_wallFrames{ 0 };
 		std::atomic<std::uint64_t>                                               m_wallGapFrames{ 0 };
 		std::atomic<std::uint64_t>                                               m_wallTotalTicks{ 0 };
 		std::atomic<std::uint32_t>                                               m_wallWriteIdx{ 0 };
-		std::array<std::atomic<std::uint32_t>, kWallRingSize>                    m_wallRing{};
+		std::array<std::atomic<std::uint32_t>, kWallRingSize>                    m_wallRing;
 		std::mutex                                                               m_ringLock;
 		std::shared_ptr<TraceRing>                                               m_traceRing;
 		std::atomic<TraceRing*>                                                  m_activeTraceRing{ nullptr };
