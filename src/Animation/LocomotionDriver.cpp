@@ -619,9 +619,11 @@ namespace OSF::Locomotion::Animation
 			m_impl->lastStampedHeadNeck, &replay);
 	}
 
-	DriverStatus LocomotionDriver::PreComposeUpdate(RE::BGSModelNode* modelNode, const FrameContext& rawCtx)
+	DriverStatus LocomotionDriver::PreComposeUpdate(RE::BGSModelNode* modelNode, FrameContext& ctx)
 	{
-		auto ctx = rawCtx;  // WallResponse may project intent along a wall while leaving input untouched.
+#if OSF_LOCOMOTION_VISUALS
+		const auto rawCtx = ctx;
+#endif
 		const bool firstPersonPose = ctx.cameraState == RE::CameraState::kFirstPerson &&
 			(ctx.externalLeaseMask & kOSFLease_FirstPersonPose) != 0u;
 		if (firstPersonPose) ctx.cameraPitchRad = 0.0f;  // Looking down would bend the torso into the camera.
@@ -686,6 +688,7 @@ namespace OSF::Locomotion::Animation
 			const bool armsSwinging = !ctx.isSneaking &&
 				(rawHasMoveInput || m_impl->trajectory.SmoothedSpeedXY() >= 0.25f);
 
+			const bool paralyzed = ctx.player && ctx.player->IsParalyzed();
 			const auto interactYield = m_impl->interactionGuard.Update({
 				.nowSec = ctx.nowSec,
 				.firstPersonPose = firstPersonPose,
@@ -694,7 +697,7 @@ namespace OSF::Locomotion::Animation
 				.furnitureExit = ctx.isFurnitureExit,
 				.pairedAnim = ctx.isPairedAnim,
 				.staggered = ctx.isStaggered,
-				.paralyzed = ctx.player && ctx.player->IsParalyzed(),
+				.paralyzed = paralyzed,
 				.bleedingOut = ctx.isBleedingOut,
 				.freeArms = freeArms,
 				.armsBusy = armsBusy,
@@ -727,7 +730,7 @@ namespace OSF::Locomotion::Animation
 				.isPairedAnim = ctx.isPairedAnim,
 				.isBleedingOut = ctx.isBleedingOut,
 				.isStaggered = ctx.isStaggered,
-				.isParalyzed = ctx.player && ctx.player->IsParalyzed(),
+				.isParalyzed = paralyzed,
 				.fullBodyActionHeld = interactYield.fullBodyActionHeld,
 				.animObjHeld = interactYield.animObjHeld,
 				.powerCastHeld = interactYield.powerCastHeld,
@@ -830,6 +833,9 @@ namespace OSF::Locomotion::Animation
 			auto& activeBank = m_impl->ActiveBank();
 			const bool allowWall = EvaluateWallProbeAllowed(
 				gateIn, bankGate, activeBank.airborne.IsAirborneOrLanding());
+			// Blocked movement feeds back the capsule velocity before wall projection.
+			const float capsuleVelX = authMotion.velX;
+			const float capsuleVelY = authMotion.velY;
 			UpdateWallResponseProbe(*m_impl, ctx, feelCfg, clampedDt, allowWall, resolvePhysWorld);
 
 			const bool blocked = m_impl->wall.Blocked();
@@ -921,8 +927,8 @@ namespace OSF::Locomotion::Animation
 			}
 			Movement::AnimationFeedback feedback{
 				.rigCompatible = true,
-				.capsuleVelX = blocked ? rawCtx.movement.motion.velX : m_impl->trajectory.SmoothedVelX(),
-				.capsuleVelY = blocked ? rawCtx.movement.motion.velY : m_impl->trajectory.SmoothedVelY(),
+				.capsuleVelX = blocked ? capsuleVelX : m_impl->trajectory.SmoothedVelX(),
+				.capsuleVelY = blocked ? capsuleVelY : m_impl->trajectory.SmoothedVelY(),
 			};
 
 			float liveLFoot[3]{};

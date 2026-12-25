@@ -151,7 +151,8 @@ namespace OSF::Locomotion::Animation
 
 		// Called inside BGSModelNode::Update on the player BEFORE original compose.
 		// Stamps rig->local->data in-place when active or smoothly releasing.
-		DriverStatus PreComposeUpdate(RE::BGSModelNode* modelNode, const FrameContext& ctx);
+		// The driver may project the caller's private pose inputs along a wall.
+		DriverStatus PreComposeUpdate(RE::BGSModelNode* modelNode, FrameContext& ctx);
 
 		// Replays can write a fresh local buffer, but must never bind a new rig or advance state.
 		[[nodiscard]] bool RestampCachedPose(RE::BGSModelNode* modelNode,
