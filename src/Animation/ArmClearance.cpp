@@ -187,7 +187,11 @@ namespace OSF::Locomotion::Animation
 			const float uOut = sign * (u[0] * cRight[0] + u[1] * cRight[1] + u[2] * cRight[2]);
 			const float uDn = u[0] * cDown[0] + u[1] * cDown[1] + u[2] * cDown[2];
 			const float dnGate = Math::Smoothstep(0.15f, 0.60f, uDn);
-			const float abdDeg = std::atan2(uOut, std::max(1e-4f, uDn)) * kRadToDeg;
+			const float hangDnGate = Math::Smoothstep(cfg.hangUdnLo, cfg.hangUdnHi, uDn);
+			// When both gates close the target is zero. Still advance smoothing
+			// and apply any remaining correction while the weapon comes up.
+			const bool raised = dnGate == 0.0f && hangDnGate == 0.0f;
+			const float abdDeg = raised ? 0.0f : std::atan2(uOut, std::max(1e-4f, uDn)) * kRadToDeg;
 
 			// Measure elbow flexion when splay tuck, athletic carriage, or spacesuit clearance uses it.
 			float elbowGate = 1.0f;
@@ -195,7 +199,7 @@ namespace OSF::Locomotion::Animation
 				(splayRatio > 1e-4f) ||
 				(athleticRatio > 1e-4f && dnGate > 1e-4f) ||
 				(dnGate > 1e-4f && (std::abs(bulkExtraDeg) > 1e-4f || bulk > 0.01f));
-			if (needElbowGate && wrIdx >= 0 && static_cast<std::size_t>(wrIdx) < poseSize) {
+			if (!raised && needElbowGate && wrIdx >= 0 && static_cast<std::size_t>(wrIdx) < poseSize) {
 				float faW[4], faRaw[3];
 				Math::QuatMul(biW, ioPose[static_cast<std::size_t>(faIdx)].rot, faW);
 				Math::QuatRotVec(faW, ioPose[static_cast<std::size_t>(wrIdx)].pos, faRaw);
@@ -204,9 +208,15 @@ namespace OSF::Locomotion::Animation
 					const float invFa = 1.0f / faLen;
 					const float dotUF = std::clamp(
 						(u[0] * faRaw[0] + u[1] * faRaw[1] + u[2] * faRaw[2]) * invFa, -1.0f, 1.0f);
-					const float elbowFlexDeg = std::acos(dotUF) * kRadToDeg;
-					elbowGate = 1.0f - Math::Smoothstep(
-						cfg.hangElbowFlexLoDeg, cfg.hangElbowFlexHiDeg, elbowFlexDeg);
+					// acos(0.6) < 54 degrees and acos(0.2) > 78 degrees.
+					// Skip trig only inside a constant part of the configured ramp.
+					const float lo = cfg.hangElbowFlexLoDeg;
+					const float hi = cfg.hangElbowFlexHiDeg;
+					if (dotUF <= 0.2f && hi <= 78.0f) {
+						elbowGate = 0.0f;
+					} else if (!(dotUF >= 0.6f && std::min(lo, hi) >= 54.0f)) {
+						elbowGate = 1.0f - Math::Smoothstep(lo, hi, std::acos(dotUF) * kRadToDeg);
+					}
 				}
 			}
 
@@ -216,7 +226,6 @@ namespace OSF::Locomotion::Animation
 
 			// 2b. Hanging-arm wide-splay soft compression (gates to 0 on bent Run/Sprint arms & raised gestures),
 			//     complemented smoothly by optional clothing-only athletic carriage compression on bent/running arms.
-			const float hangDnGate = Math::Smoothstep(cfg.hangUdnLo, cfg.hangUdnHi, uDn);
 			const float hangGate = hangDnGate * elbowGate;
 			float splayTuckDeg = 0.0f;
 			if (splayRatio > 1e-4f && hangGate > 1e-4f) {
