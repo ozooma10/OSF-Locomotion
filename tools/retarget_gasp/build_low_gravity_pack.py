@@ -15,12 +15,13 @@ from typing import Dict, List, Tuple
 
 import numpy as np
 
-from asset_paths import DEFAULT_RIG
+import toolkit  # noqa: F401
 from base_slots import HOLSTERED
 from build_female_pack import REPO_ROOT, _build_pack_with_exe, _find_pack_exe
-from female_gait import Skeleton
-from low_gravity_gait import JOG, JOG_CURVE, WALK, Clip, Course, LowGravityGait
-from retarget_starfield import RetargetedClip, StarfieldRig, load_starfield_rig, write_glb, write_mmdb
+from osf_anim.core import RetargetedClip, Skeleton, StarfieldRig, load_starfield_rig
+from osf_anim.io import write_glb, write_mmdb
+from osf_anim.modifiers.low_gravity import JOG, JOG_CURVE, WALK, Clip, Course, LowGravityGait
+from osf_anim.paths import DEFAULT_RIG
 
 PACK_ID = "osf_locomotion_low_gravity"
 PACK_FILE = "OSF_Locomotion_Low_Gravity.ozzpack"

@@ -116,7 +116,7 @@ def fit(window, take, rt, sk, poses, contacts, *, stopping):
     points, axes = sk.world(pos, rot)
     for side, (_, _, ankle, _) in enumerate(sk.legs):
         pole = gait.unit(smooth_signal(sk.knee(points, axes, side), 2.))
-        gait._solve_leg(sk, points, axes, rot, side, targets[side], axes[:, ankle], pole, give=.018)
+        gait.solve_leg(sk, points, axes, rot, side, targets[side], axes[:, ankle], pole, give=.018)
     clear_hands(sk, points, axes, rot)
     result = replace(take, name=take.name + '_MotionBricks', sf_local_pos=take.sf_local_pos.copy(),
                      sf_local_rot=take.sf_local_rot.copy())

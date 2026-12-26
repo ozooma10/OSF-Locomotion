@@ -11,13 +11,13 @@ import argparse
 import json
 from pathlib import Path
 
-from accad_bvh import build_loops
-from asset_paths import DEFAULT_RIG, DEFAULT_VAULT
-from bandai_bvh import extract_relaxed_finger_rots
+import toolkit  # noqa: F401
 from build_female_pack import PACK_PRIORITY, REPO_ROOT, _build_pack_with_exe, _find_pack_exe
-from female_style import retarget_gasp_female_clip
-from retarget_starfield import load_starfield_rig, write_glb, write_mmdb
-from uasset_reader import load_gasp_clip, load_uefn_skeleton
+from osf_anim.core import load_starfield_rig
+from osf_anim.io import load_gasp_clip, load_uefn_skeleton, write_glb, write_mmdb
+from osf_anim.modifiers import retarget_gasp_female_clip
+from osf_anim.paths import DEFAULT_RIG, DEFAULT_VAULT
+from osf_anim.retarget import build_accad_loops, extract_relaxed_finger_rots
 
 
 def main() -> None:
@@ -35,7 +35,7 @@ def main() -> None:
     skeleton = load_uefn_skeleton(args.vault / "Meshes/SK_UEFN_Mannequin.uasset")
     raw = load_gasp_clip(args.vault / "Animations/Idle/M_Relaxed_Stand_Idle_Loop.uasset", skeleton)
     idle = retarget_gasp_female_clip(raw, skeleton, rig, is_loop=True, apply_gaze_leveling=False)
-    loops = build_loops(args.source, rig, idle, extract_relaxed_finger_rots(idle, rig))
+    loops = build_accad_loops(args.source, rig, idle, extract_relaxed_finger_rots(idle, rig))
 
     (args.out / "clips").mkdir(parents=True, exist_ok=True)
     for clip in loops.values():

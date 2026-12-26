@@ -8,7 +8,7 @@
 //   - Starfield heading H is CLOCKWISE from +Y: forward(H) = (sin H, cos H).
 //   - RH quaternion q_z(theta) = (0, 0, sin(theta/2), cos(theta/2)) rotates CCW (+Z).
 //     Therefore a CLOCKWISE heading offset `yawCw` corresponds to RH Z-angle `-yawCw`.
-//   - retarget_starfield.py stores MmdbFrame::rootYawRate as CCW rad/s (+Z):
+//   - osf_anim's MMDB writer stores MmdbFrame::rootYawRate as CCW rad/s (+Z):
 //     left turn => rootYawRate > 0 => clipDeltaHeadingCw = -rootYawRate * playRate * dt < 0.
 
 #include "Matching/Inertializer.h"

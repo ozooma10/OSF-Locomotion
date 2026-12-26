@@ -17,13 +17,15 @@ from motionbricks.model.soma.engine import MotionBricksSOMAEngine
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "tools/retarget_gasp"))
-from asset_paths import DEFAULT_RIG, DEFAULT_VAULT
+import toolkit  # noqa: F401
 from base_slots import HOLSTERED
-from retarget_starfield import (
-    compute_fk, load_starfield_rig, q_conj, q_from_vectors, q_mul, q_nlerp, q_rot,
-    rebuild_clip, retarget_clip, write_glb, write_mmdb, _solve_two_bone_leg_ik,
+from osf_anim.core import (
+    compute_fk, load_starfield_rig, q_conj_s as q_conj, q_from_vectors, q_mul_s as q_mul, q_nlerp, q_rot,
+    rebuild_clip, solve_two_bone_leg_ik,
 )
-from uasset_reader import load_gasp_clip, load_uefn_skeleton
+from osf_anim.io import load_gasp_clip, load_uefn_skeleton, write_glb, write_mmdb
+from osf_anim.paths import DEFAULT_RIG, DEFAULT_VAULT
+from osf_anim.retarget import retarget_clip
 
 BANK = ROOT / "assets/gasp_holstered"
 MB = ROOT / "build/motionbricks"
@@ -213,7 +215,7 @@ def bake(rt, base, first, poses, contacts):
             target = targets[k][0][i] - base.root_pos_world[f]
             toe = rt.sf["LR"[k] + "_Toe"]
             target[2] = max(target[2], p[leg[2]][2] - p[toe][2] + .012)
-            _solve_two_bone_leg_ik(rt.rig, rt.parents, pos[f], rot[f], r, *leg, target)
+            solve_two_bone_leg_ik(rt.rig, rt.parents, pos[f], rot[f], r, *leg, target)
         pos[f][com] = tuple((1-w) * np.array(base.sf_local_pos[f][com]) + w * np.array(pos[f][com]))
         rot[f] = [q_nlerp(a, b, w) for a, b in zip(base.sf_local_rot[f], rot[f])]
         old = features[f]

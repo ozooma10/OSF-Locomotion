@@ -7,8 +7,9 @@ import sys
 import numpy as np
 
 from compare import STOP, read_case
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from pose_preview import write_pair
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "retarget_gasp"))
+import toolkit  # noqa: F401
+from osf_anim.review.schematic_viewer import write_schematic_pair
 
 JOINTS = ["c_hips", "c_spine2", "c_chest", "c_neck", "c_head"]
 JOINTS += [s + "_" + name for s in "lr" for name in ("thigh", "calf", "foot", "toe")]
@@ -43,8 +44,9 @@ def main():
     parser.add_argument("run", type=Path)
     args = parser.parse_args()
     data = tracks(args.run / "replay")
-    write_pair(args.run, Path(__file__), data, "Sprint to stop", "Orange marks the selected leg",
-               "Recorded joints after foot placement")
+    write_schematic_pair(args.run, Path(__file__).with_name("preview.html"), data, brand="OSF Locomotion",
+                         title="Sprint to stop", leg_note="Orange marks the selected leg",
+                         caption="Recorded joints after foot placement")
 
 
 if __name__ == "__main__":

@@ -65,6 +65,18 @@ def ensure_bank(folder, bank, slots, options, *, repair=False, force=False, newe
         raise ValueError(f"could not rebuild {bank}")
 
 
+def builder_sources():
+    """Everything that shapes the clips. Without the toolkit only the recipes here count, and nothing can be rebuilt."""
+    yield from (path for path in PIPELINE.glob("*.py")
+                if not path.name.startswith("test_") and path.name != "dev_banks.py")
+    try:
+        from toolkit import PACKAGE
+    except ImportError:
+        return
+    for part in ("core", "io", "retarget", "modifiers"):
+        yield from (PACKAGE / part).glob("*.py")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repair", action="store_true", help="rebuild missing, stale or incomplete banks")
@@ -77,10 +89,7 @@ def main():
         options.extend(["--vault", args.vault])
     if args.rig:
         options.extend(["--rig", args.rig])
-    newest = 0
-    if args.repair:
-        newest = max(p.stat().st_mtime_ns for p in PIPELINE.glob("*.py")
-                     if not p.name.startswith("test_") and p.name != "dev_banks.py")
+    newest = max(path.stat().st_mtime_ns for path in builder_sources()) if args.repair else 0
     try:
         for bank, slots in BANKS.items():
             ensure_bank(ASSETS / f"gasp_{bank}", bank, slots, options, repair=args.repair,

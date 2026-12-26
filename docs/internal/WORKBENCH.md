@@ -15,7 +15,7 @@ python -m unittest discover -s tools/profiling -v
 python -m unittest discover -s tools/retarget_gasp -p "test_*.py" -v
 ```
 
-The C++ tests exercise movement, poses, matching, integration and pack loading. Run `--body-stops` from the repository root for the [full weight transfer sweep](archive/SETTINGS_BASELINE.md#phase-3-body-controls). It applies the normal stop limits at every slider step, with and without a spacesuit. The Python suites test movement analysis, profiling reports and asset generation. The retargeting suite skips its integration cases when the sample or skeleton is missing.
+The C++ tests exercise movement, poses, matching, integration and pack loading. Run `--body-stops` from the repository root for the [full weight transfer sweep](archive/SETTINGS_BASELINE.md#phase-3-body-controls). It applies the normal stop limits at every slider step, with and without a spacesuit. The Python suites test movement analysis, profiling reports and asset generation. The asset generation suite here covers the recipes, slot lists and published libraries. The motion itself is tested in OSF Animation Tools with `pytest`.
 
 Run `--menu-stops` for 25,656 walk and jog stops at 30, 60, 120 and 144 Hz. This includes the [original cases](archive/SETTINGS_BASELINE.md#complete-menu), 27 mixed profiles across the [wider Custom ranges](../../README.md#custom-speeds), every added walk and jog step at all six stopping distances, and the full Snappy jog range with and without a spacesuit. The standard matching test checks every slider step against the forward walk, jog and sprint loops. Verify sprint stops and the appearance of the new extremes separately in game.
 

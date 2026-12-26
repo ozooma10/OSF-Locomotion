@@ -4,8 +4,12 @@ import io
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
-from unittest import TestCase, mock
+from unittest import SkipTest, TestCase, mock
 
+try:
+    import toolkit  # noqa: F401
+except ImportError as error:
+    raise SkipTest(str(error)) from None
 import bank_output
 import build_combat_set as combat
 import build_holstered_set as holstered

@@ -1,5 +1,6 @@
 """Pin the catalog to historical bank indices even on machines without source assets."""
 import json
+import struct
 from dataclasses import replace
 from pathlib import Path
 from unittest import TestCase, mock
@@ -46,6 +47,32 @@ class BaseSlotTests(TestCase):
         del poses["Run_L"]["r_forearm"]
         with self.assertRaisesRegex(ValueError, "48 joints"):
             wall_poses.generate(poses)
+
+    def test_aim_table(self):
+        mmao_path = Path(__file__).resolve().parents[2] / "assets/gasp_holstered/holstered_aimoffset.mmao"
+        if not mmao_path.is_file():
+            self.skipTest("holstered_aimoffset.mmao not built yet")
+        raw = mmao_path.read_bytes()
+        magic, ver, sc, yc, pc, bc = struct.unpack_from("<4sIIIII", raw, 0)
+        self.assertEqual(magic, b"MMAO")
+        self.assertEqual(ver, 1)
+        self.assertEqual((sc, yc, pc, bc), (2, 7, 3, 16))
+        expected_size = 24 + yc * 4 + pc * 4 + bc * 36 + sc * yc * pc * bc * 16
+        self.assertEqual(len(raw), expected_size)
+        yaws = struct.unpack_from(f"<{yc}f", raw, 24)
+        pitches = struct.unpack_from(f"<{pc}f", raw, 24 + yc * 4)
+        self.assertEqual(yaws, (-135.0, -90.0, -45.0, 0.0, 45.0, 90.0, 135.0))
+        self.assertEqual(pitches, (-90.0, 0.0, 90.0))
+        # Center (X=0 [yi=3], Y=0 [pi=1]) for both Stand and Crouch must be exact identity (0,0,0,1).
+        q_off = 24 + yc * 4 + pc * 4 + bc * 36
+        for stance in range(sc):
+            cell_idx = ((stance * pc + 1) * yc + 3) * bc
+            for b in range(bc):
+                qx, qy, qz, qw = struct.unpack_from("<4f", raw, q_off + (cell_idx + b) * 16)
+                self.assertAlmostEqual(qx, 0.0, places=5)
+                self.assertAlmostEqual(qy, 0.0, places=5)
+                self.assertAlmostEqual(qz, 0.0, places=5)
+                self.assertAlmostEqual(qw, 1.0, places=5)
 
     def test_reject_duplicate_or_malformed_slot(self):
         for slot in ("walk.forward", "invalid..key", ""):

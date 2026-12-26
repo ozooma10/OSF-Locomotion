@@ -9,19 +9,14 @@ import sys
 from pathlib import Path
 from typing import List, Tuple
 
-from asset_paths import DEFAULT_RIG, DEFAULT_VAULT
+import toolkit  # noqa: F401
 from bank_output import build_bank
 from base_slots import COMBAT
-from closed_hands import ClosedHands
-from retarget_starfield import (
-    RetargetedClip,
-    load_starfield_rig,
-    retarget_clip,
-    write_glb,
-    write_mmdb,
-)
-from stand_tall import StandTall
-from uasset_reader import load_gasp_clip, load_uefn_skeleton
+from osf_anim.core import RetargetedClip, load_starfield_rig
+from osf_anim.io import load_gasp_clip, load_uefn_skeleton, write_glb, write_mmdb
+from osf_anim.modifiers import ClosedHands, StandTall
+from osf_anim.paths import DEFAULT_RIG, DEFAULT_VAULT
+from osf_anim.retarget import retarget_clip
 
 DEFAULT_OUT = Path(__file__).resolve().parents[2] / "assets" / "gasp_combat"
 

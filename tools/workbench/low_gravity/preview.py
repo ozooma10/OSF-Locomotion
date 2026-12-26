@@ -13,13 +13,14 @@ from pathlib import Path
 import numpy as np
 
 ROOT = Path(__file__).resolve().parents[3]
-sys.path[:0] = [str(ROOT / "tools"), str(ROOT / "tools/workbench")]
+sys.path[:0] = [str(ROOT / "tools"), str(ROOT / "tools/retarget_gasp")]
 from detect_pose_snaps import STAGE_FINAL_WORLD, read_bone_trace
-from pose_preview import write_pair
+import toolkit  # noqa: F401
+from osf_anim.review.schematic_viewer import write_schematic_pair
 
 HZ = 60
 BIN = ROOT / "build/windows/x64/releasedbg"
-# The joints pose-view.js draws, in its order.
+# The joints pose_view.js draws, in its order.
 JOINTS = [1, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 17, 18, 19, 21, 22, 23]
 WALK, JOG = 1.7, 5.0  # native speeds that ask for each gait
 
@@ -98,9 +99,9 @@ def main():
         folder.mkdir()
         write_input(folder / "input.csv", parts)
         data[name] = dict(label=label, rows=[lane(*replay(folder, "earth", bank)), lane(*replay(folder, "luna", bank, addon))])
-    write_pair(out, Path(__file__), data, "Lunar walk and jog", "Orange marks the left leg",
-               "The plugin's own movement and clip selection on flat ground")
-    print(out / "comparison.html")
+    print(write_schematic_pair(
+        out, Path(__file__).with_name("preview.html"), data, brand="OSF Locomotion", title="Lunar walk and jog",
+        leg_note="Orange marks the left leg", caption="The plugin's own movement and clip selection on flat ground"))
 
 
 if __name__ == "__main__":

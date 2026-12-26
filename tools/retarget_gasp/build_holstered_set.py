@@ -9,31 +9,28 @@ import sys
 from pathlib import Path
 from typing import List, Tuple
 
-from asset_paths import DEFAULT_RIG, DEFAULT_VAULT
+import toolkit  # noqa: F401
 from bank_output import build_bank
 from base_slots import HOLSTERED
-from closed_hands import ClosedHands
-from female_gait import LOOPS
-from idle_stance import IdleStance
-from level_walk import LevelWalk
-from retarget_starfield import (
+from osf_anim.core import RetargetedClip, load_starfield_rig
+from osf_anim.io import (
     AIM_OFFSET_PITCH_DEGS,
     AIM_OFFSET_STANCES,
     AIM_OFFSET_YAW_DEGS,
     LEAN_POSE_SLOTS,
-    RetargetedClip,
     aim_offset_pose_filename,
     apply_mesh_space_upper_body_deltas,
     compute_mesh_space_lean_deltas,
-    load_starfield_rig,
-    retarget_clip,
+    load_gasp_clip,
+    load_uefn_skeleton,
     write_aim_offset_mmao,
     write_glb,
     write_lean_poses_mmlp,
     write_mmdb,
 )
-from stand_tall import StandTall
-from uasset_reader import load_gasp_clip, load_uefn_skeleton
+from osf_anim.modifiers import LOOPS, ClosedHands, IdleStance, LevelWalk, StandTall
+from osf_anim.paths import DEFAULT_RIG, DEFAULT_VAULT
+from osf_anim.retarget import retarget_clip
 
 DEFAULT_OUT = Path(__file__).resolve().parents[2] / "assets" / "gasp_holstered"
 

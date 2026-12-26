@@ -98,7 +98,7 @@ namespace OSF::Locomotion::Animation
 			}
 		}
 
-		// Planar travel. Positive yaw turns +Y toward -X, as in motion_features.py.
+		// Planar travel. Positive yaw turns +Y toward -X, as in osf_anim.core.features.
 		struct Travel
 		{
 			double x = 0, y = 0, yaw = 0;
@@ -219,7 +219,7 @@ namespace OSF::Locomotion::Animation
 			return out;
 		}
 
-		// Same features as motion_features.py, which bakes the built-in banks.
+		// Same features as osf_anim.core.features, which bakes the built-in banks.
 		void Bake(Sampler& pose, std::size_t index, const std::filesystem::path& source, const ClipSpec& spec,
 			const std::string& name, Matching::MotionDatabase& db, std::ostream& log)
 		{

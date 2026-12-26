@@ -7,8 +7,9 @@ import sys
 
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from pose_preview import write_pair
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'retarget_gasp'))
+import toolkit  # noqa: F401
+from osf_anim.review.schematic_viewer import write_schematic_pair
 
 JOINTS = [1, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 17, 18, 19, 21, 22, 23]
 LABELS = {
@@ -67,8 +68,9 @@ def main():
     if args.sweep:
         example = next(s for s in specs(args.sweep) if s['name'] == 'stop_54')
         data['stop_54'] = comparison(args.sweep / 'stop_54', example)
-    write_pair(args.run, Path(__file__), data, 'Female walking transitions', 'Orange marks the left leg',
-               'Current female replay and fitted MotionBricks poses')
+    write_schematic_pair(args.run, Path(__file__).with_name('preview.html'), data, brand='OSF Locomotion',
+                         title='Female walking transitions', leg_note='Orange marks the left leg',
+                         caption='Current female replay and fitted MotionBricks poses')
 
 
 if __name__ == '__main__':

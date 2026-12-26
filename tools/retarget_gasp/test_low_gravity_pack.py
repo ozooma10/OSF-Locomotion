@@ -1,35 +1,18 @@
-"""Tests for the lunar walk and jog."""
+"""Tests for the lunar walk and jog as built from the standard library."""
 import unittest
+from unittest import SkipTest
 
 import numpy as np
 
-from asset_paths import DEFAULT_RIG
+try:
+    import toolkit  # noqa: F401
+except ImportError as error:
+    raise SkipTest(str(error)) from None
 from build_low_gravity_pack import COURSES, DEFAULT_BANK, GAITS, SOURCES, STARTS, read_clip
-from female_gait import Skeleton, q_unit, spans, turn
-from level_walk import tilt
-from low_gravity_gait import (FPS, GRAVITY, JOG, JOG_CURVE, LEAD, PLANTED_REACH, START_TAIL, WALK, Course,
-                              LowGravityGait, bounce, monotone)
-from retarget_starfield import load_starfield_rig
-
-
-class BounceTests(unittest.TestCase):
-    def test_hips_fall_with_the_moons_gravity_and_are_never_pulled_down(self):
-        for gait in (WALK, JOG, JOG_CURVE):
-            with self.subTest(gait):
-                time = np.linspace(0, 2 * gait.step, 4001)
-                step = time[1]
-                pull = np.diff(bounce(gait, time), 2) / step ** 2
-                middle = np.mod(time[1:-1], gait.step)
-                air = (middle > gait.contact + 2 * step) & (middle < gait.step - 2 * step)
-                np.testing.assert_allclose(pull[air], -GRAVITY, atol=1e-3)
-                self.assertGreater(pull.min(), -GRAVITY - 1e-3)
-                # A jump in height or speed between the ground and the air would show as a far stronger push.
-                self.assertLess(pull.max(), GRAVITY * (gait.step * np.pi / gait.contact / 2 - 1) + 1e-3)
-
-    def test_clock_meets_every_step_and_never_runs_back(self):
-        x, y = np.array([0, 0.2, 0.65, 0.85, 1.3]), np.array([0, 5.5, 10.9, 16.2, 21.8])
-        np.testing.assert_allclose(monotone(x, y, x), y, atol=1e-9)
-        self.assertGreater(np.diff(monotone(x, y, np.linspace(0, 1.3, 500))).min(), 0)
+from osf_anim.core import Skeleton, load_starfield_rig, q_unit, spans, turn
+from osf_anim.modifiers.level import tilt
+from osf_anim.modifiers.low_gravity import FPS, JOG, JOG_CURVE, LEAD, PLANTED_REACH, START_TAIL, Course, LowGravityGait
+from osf_anim.paths import DEFAULT_RIG
 
 
 @unittest.skipUnless(DEFAULT_BANK.is_file() and DEFAULT_RIG.is_file(), "needs the generated holstered library")

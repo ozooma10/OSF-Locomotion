@@ -1,7 +1,7 @@
 #pragma once
 
 // Engine-free binary v1 Motion-Matching Database (.mmdb) reader.
-// Matches OSF Locomotion/tools/retarget_gasp/retarget_starfield.py byte-for-byte.
+// Matches osf_anim/io/mmdb.py in OSF Animation Tools byte for byte.
 
 #include <algorithm>
 #include <array>

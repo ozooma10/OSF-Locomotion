@@ -15,7 +15,7 @@ sys.path[:0] = [str(ROOT / 'tools'), str(ROOT / 'tools/workbench')]
 from detect_pose_snaps import STAGE_FINAL_WORLD, read_bone_trace
 from sprint_stops import generate as mb
 from sprint_stops.compare import EXE
-import female_gait as gait
+from osf_anim import core as gait
 
 PRE = 24
 COUNT = 144

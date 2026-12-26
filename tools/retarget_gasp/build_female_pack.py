@@ -1,12 +1,12 @@
 """Build female animation add-on packs (.ozzpack) for OSF Locomotion.
 
 Builds OSF_Locomotion_Female.ozzpack from Epic's GASP 5.8 vault. It covers all 568 holstered and combat slots.
-Every clip takes its gait from the installed game's own female animations (female_gait.py).
+Every clip takes its gait from the installed game's own female animations (osf_anim.modifiers.gait_transfer).
 
-Pass --carriage to steady Epic's own walk, run and idle instead (female_carriage.py). It uses no Starfield
+Pass --carriage to steady Epic's own walk, run and idle instead (osf_anim.modifiers.carriage). It uses no Starfield
 animations and covers the holstered slots. Drawn weapons keep the standard clips, as the game's sexes share those.
 
-Pass --styled to build the earlier female_style.py pack under the same name. It uses no Starfield animations:
+Pass --styled to build the earlier pack of osf_anim.modifiers.female_style under the same name. It uses no Starfield animations:
 Q-angle knee-pole alignment, narrower idle/walk stance, subtle pelvic obliquity, upright thoracic posture
 and natural feminine arm carriage.
 
@@ -24,24 +24,21 @@ from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-from asset_paths import DEFAULT_RIG, DEFAULT_VAULT, GAME_ANIMATIONS
-from ba2_reader import Ba2Archive
-from bandai_bvh import extract_relaxed_finger_rots, load_bvh, retarget_bandai_loop
+import toolkit  # noqa: F401
 from base_slots import COMBAT, HOLSTERED, BaseClip
-from female_carriage import CarriageReference
-from female_gait import FemaleGait, GameReference, Skeleton
-from female_style import apply_female_style_to_clip
-from level_walk import LevelWalk
-from retarget_starfield import (
-    RetargetedClip,
+from osf_anim.core import RetargetedClip, Skeleton, load_starfield_rig
+from osf_anim.io import (
+    Ba2Archive,
     apply_mesh_space_upper_body_deltas,
     compute_mesh_space_lean_deltas,
-    load_starfield_rig,
-    retarget_clip,
+    load_gasp_clip,
+    load_uefn_skeleton,
     write_glb,
     write_mmdb,
 )
-from uasset_reader import load_gasp_clip, load_uefn_skeleton
+from osf_anim.modifiers import CarriageReference, FemaleGait, GameReference, LevelWalk, apply_female_style_to_clip
+from osf_anim.paths import DEFAULT_RIG, DEFAULT_VAULT, GAME_ANIMATIONS
+from osf_anim.retarget import extract_relaxed_finger_rots, load_bvh, retarget_bandai_loop, retarget_clip
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_OUT = REPO_ROOT / "build" / "female_pack"
