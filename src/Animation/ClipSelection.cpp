@@ -1219,6 +1219,7 @@ namespace OSF::Locomotion::Animation
 			const ClipSelectionInput&  pass,
 			const ClipLibrary&         clips,
 			const Matching::ClipEntry& activeClip,
+			const Matching::QueryFeatures& query,
 			const SampledSlots&        slotsState,
 			bool                       entering,
 			SampledFrame&              out) noexcept
@@ -1262,7 +1263,9 @@ namespace OSF::Locomotion::Animation
 				}
 			} else {
 				if (out.SwitchedClip()) {
-					if (ReleasesFeet(out.switchReason) || activeClip.isTurn || activeClip.isStart ||
+					// Armed legs change clips in mid-step, and the body carries on over the boot that stands.
+					if (pass.combatMode && !query.loopsOnly ? pass.airStep.ownsPose :
+					    ReleasesFeet(out.switchReason) || activeClip.isTurn || activeClip.isStart ||
 					    activeClip.isPivot || activeClip.isBoxCut || activeClip.isStandTurn ||
 					    activeClip.isStop || activeClip.isMicroStep ||
 					    activeClip.gait == Matching::ClipGait::kIdle) {
@@ -1456,7 +1459,7 @@ namespace OSF::Locomotion::Animation
 			rootYaw, sprintPlant, out);
 
 		BlendAndInertializePreWarp(
-			self, pass, clips, *selectedClip, slotsState,
+			self, pass, clips, *selectedClip, query, slotsState,
 			sig.entering, out);
 
 		return selectedClip;

@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <optional>
+#include <utility>
 
 namespace OSF::Locomotion::Animation
 {
@@ -16,6 +17,19 @@ namespace OSF::Locomotion::Animation
 			fk.thighPos.y += shift;
 			fk.calfPos.y += shift;
 			fk.footPos.y += shift;
+		}
+
+		// Adds a turn about the ankle under the tilt that fits the sole to the ground.
+		void TurnBoot(float yaw, float ioTilt[4]) noexcept
+		{
+			const float turn[4]{ 0.0f, 0.0f, std::sin(0.5f * yaw), std::cos(0.5f * yaw) };
+			Math::QuatMul(ioTilt, turn, ioTilt);
+		}
+
+		void ReleaseHeading(float& offset, float& velocity, float deltaTime) noexcept
+		{
+			Math::DecayCriticallyDamped(offset, velocity, 0.06f, deltaTime);
+			if (std::abs(offset) < 0.002f && std::abs(velocity) < 0.02f) offset = velocity = 0.0f;
 		}
 	}
 
@@ -49,6 +63,7 @@ namespace OSF::Locomotion::Animation
 			m_feet[0].hasReleaseOffset || m_feet[1].hasReleaseOffset ||
 			m_feet[0].pivotOffset != 0.f || m_feet[1].pivotOffset != 0.f ||
 			m_feet[0].swingLift != 0.f || m_feet[1].swingLift != 0.f ||
+			m_feet[0].headingOffset != 0.f || m_feet[1].headingOffset != 0.f ||
 			m_feet[0].weight > 0.005f || m_feet[1].weight > 0.005f ||
 			m_feet[0].terrain.HasResidual() || m_feet[1].terrain.HasResidual() ||
 			std::abs(m_feet[0].toeBendRad) > 0.002f || std::abs(m_feet[1].toeBendRad) > 0.002f;
@@ -89,6 +104,8 @@ namespace OSF::Locomotion::Animation
 				st.hasReleaseOffset = true;
 			}
 			st.pivotOffset = 0.f;
+			st.hasPinYaw = false;
+			ReleaseHeading(st.headingOffset, st.headingOffsetVel, dt);
 			st.locked = false;
 			st.hasWorldPin = false;
 			st.softReleasePending = false;
@@ -146,9 +163,10 @@ namespace OSF::Locomotion::Animation
 		for (std::size_t i = 0; i < 2; ++i) {
 			const auto& st = m_feet[i];
 			const bool hasTilt = (st.terrain.terrainNormal.z < 0.9995f);
+			const bool isTurned = st.headingOffset != 0.0f;
 			const bool solveFoot = m_restart.active || walkWeight > 0.0f || st.hasReleaseOffset ||
 			                       st.swingLift > 0.f || std::abs(st.terrain.terrainZ) > 0.0015f ||
-			                       hasTilt || (std::abs(totalComShiftZ) > 0.002f && st.weight > 0.05f);
+			                       hasTilt || isTurned || (std::abs(totalComShiftZ) > 0.002f && st.weight > 0.05f);
 			float finalFootRot[4]{ fks[i].footRot[0], fks[i].footRot[1], fks[i].footRot[2], fks[i].footRot[3] };
 			if (solveFoot) {
 				LegFkSnapshot fkPost = fks[i];
@@ -170,8 +188,9 @@ namespace OSF::Locomotion::Animation
 				if (hasTilt) {
 					RigMath::QuatFromVectors({ 0.0f, 0.0f, 1.0f }, st.terrain.terrainNormal, ankleTiltQ);
 				}
+				if (isTurned) TurnBoot(st.headingOffset, ankleTiltQ);
 				SolveTwoBoneLeg(
-					ioPose, *chains[i], tgt + m_walk.offset[i] * walkWeight + m_restart.offset[i], hasTilt ? ankleTiltQ : nullptr, &fkPost,
+					ioPose, *chains[i], tgt + m_walk.offset[i] * walkWeight + m_restart.offset[i], hasTilt || isTurned ? ankleTiltQ : nullptr, &fkPost,
 					nullptr, finalFootRot);
 			}
 			if (std::abs(st.toeBendRad) > 0.002f && chains[i]->HasToe()) {
@@ -534,10 +553,20 @@ namespace OSF::Locomotion::Animation
 			}
 		}
 
+		const auto turnBoot = [&](std::size_t idx, const RigMath::Vec3& toe, float ioTilt[4], bool& ioHasTilt, bool& ioShouldSolve) {
+			HoldHeading(idx, toe, actorWorld, cfg, dt);
+			if (m_feet[idx].headingOffset == 0.0f) return;
+			TurnBoot(m_feet[idx].headingOffset, ioTilt);
+			ioHasTilt = ioShouldSolve = true;
+		};
+		turnBoot(0, swingToeL, ankleTiltQL, hasTiltL, shouldSolveL);
+		turnBoot(1, swingToeR, ankleTiltQR, hasTiltR, shouldSolveR);
+
 		// A carried plant and the first steps after it place both boots themselves.
 		const bool placed = m_restart.active || m_walk.support >= 0 || m_walk.elapsed > 0.0f;
-		ClearMovingBoot(0, terrainActive ? RigMath::QuatRotate(ankleTiltQL, swingToeL) : swingToeL, effWeightL, !placed, targetFrame, targetL, shouldSolveL);
-		ClearMovingBoot(1, terrainActive ? RigMath::QuatRotate(ankleTiltQR, swingToeR) : swingToeR, effWeightR, !placed, targetFrame, targetR, shouldSolveR);
+		const auto heldDown = [&](std::size_t idx, float weight) { return cfg.holdStance && !m_feet[idx].locked ? 0.0f : weight; };
+		ClearMovingBoot(0, terrainActive || hasTiltL ? RigMath::QuatRotate(ankleTiltQL, swingToeL) : swingToeL, heldDown(0, effWeightL), !placed, targetFrame, targetL, shouldSolveL);
+		ClearMovingBoot(1, terrainActive || hasTiltR ? RigMath::QuatRotate(ankleTiltQR, swingToeR) : swingToeR, heldDown(1, effWeightR), !placed, targetFrame, targetR, shouldSolveR);
 
 		// 4. Unified pelvis vertical height (drop + uphill lift).
 		const float footProxL = proxL;
@@ -993,6 +1022,30 @@ namespace OSF::Locomotion::Animation
 		return std::min(
 			height(RigMath::QuatRotate(fk.footRot, heel)),
 			height(RigMath::QuatRotate(fk.footRot, { toe[0], toe[1], toe[2] })) - kToeJointHeightM);
+	}
+
+	void FootLockController::HoldHeading(
+		std::size_t               idx,
+		const RigMath::Vec3&      toeOffset,
+		const RigMath::Transform& actorWorld,
+		const Config&             cfg,
+		float                     deltaTime) noexcept
+	{
+		constexpr float kMaxTurnRad = 0.9f;
+		auto& st = m_feet[idx];
+		if (!cfg.holdStance || !st.locked || RigMath::LengthXY(toeOffset) < 0.02f) {
+			st.hasPinYaw = false;
+			ReleaseHeading(st.headingOffset, st.headingOffsetVel, deltaTime);
+			return;
+		}
+		const auto toe = RigMath::TransformPoint(actorWorld, toeOffset) - actorWorld.pos;
+		const float clipYaw = std::atan2(toe.y, toe.x);
+		if (!st.hasPinYaw) {
+			st.hasPinYaw = true;
+			st.pinYaw = clipYaw + st.headingOffset;
+		}
+		const float previous = std::exchange(st.headingOffset, std::clamp(Math::WrapPi(st.pinYaw - clipYaw), -kMaxTurnRad, kMaxTurnRad));
+		if (deltaTime > 1e-4f) st.headingOffsetVel = (st.headingOffset - previous) / deltaTime;
 	}
 
 	// Blending two strides, losing a pin or following a slope can carry a boot along the ground. Measure

@@ -594,6 +594,128 @@ namespace
 		}
 	}
 
+	// An armed body turns with the camera over boots that stand still, on the flat and on a ramp.
+	void TestArmedStance(const std::vector<InertialPoseJoint>& base, const LegChainIndices& left, const LegChainIndices& right)
+	{
+		using namespace OSF::Locomotion::Math;
+		constexpr float dt = 1.0f / 60.0f;
+		const auto turned = [](float yaw) {
+			Transform root{};
+			root.row0 = { std::cos(yaw), std::sin(yaw), 0.0f };
+			root.row1 = { -std::sin(yaw), std::cos(yaw), 0.0f };
+			return root;
+		};
+		struct Boot { Vec3 ankle, toe, sole; float yaw; };
+		const auto flat = ComputeLegFk(base, left);
+		const auto boot = [&](const std::vector<InertialPoseJoint>& pose, const Transform& root) {
+			const auto fk = ComputeLegFk(pose, left);
+			const auto& local = pose[left.toe].pos;
+			const Vec3 toe = QuatRotate(fk.footRot, { local[0], local[1], local[2] });
+			float inverse[4], change[4];
+			QuatConj(flat.footRot, inverse);
+			QuatMul(fk.footRot, inverse, change);
+			const Vec3 forward = TransformPoint(root, toe) - root.pos;
+			return Boot{ TransformPoint(root, fk.footPos), TransformPoint(root, fk.footPos + toe),
+				QuatRotate(change, { 0, 0, 1 }), std::atan2(forward.y, forward.x) };
+		};
+		FootLockController::Config held{};
+		held.lockAcquireRate = 40.0f;
+		held.maxHorizontalDriftM = 0.30f;
+		held.holdStance = true;
+		held.swingClearance = 0.07f;
+		const auto step = [&](FootLockController& feet, const FootLockController::Config& cfg, const Transform& root, float contact, const TerrainInput* ground) {
+			auto pose = base;
+			feet.Apply(pose, left, right, root, { .contactL = contact, .contactR = contact, .deltaTime = dt, .cfg = &cfg, .terrain = ground });
+			return boot(pose, root);
+		};
+		constexpr float kTurn = 0.6f;
+		for (const float grade : { 0.0f, 0.2f }) {
+			// The probes are in actor space, so a ramp turns under the body.
+			const auto groundAt = [&](float yaw) {
+				const Vec3 slope{ grade * std::sin(yaw), grade * std::cos(yaw), 0.0f };
+				const float up = 1.0f / std::sqrt(1.0f + grade * grade);
+				const auto probe = [&](const LegChainIndices& leg) {
+					const auto at = ComputeLegFk(base, leg).footPos;
+					return TerrainFootSample{ true, slope.x * at.x + slope.y * at.y, { -slope.x * up, -slope.y * up, up } };
+				};
+				return TerrainInput{ .left = probe(left), .right = probe(right) };
+			};
+			FootLockController feet;
+			Boot start{}, now{};
+			for (int i = 0; i < 60; ++i) {
+				const auto ground = groundAt(0.0f);
+				start = step(feet, held, turned(0.0f), 1.0f, &ground);
+			}
+			float drift = 0.0f, twist = 0.0f;
+			for (int i = 1; i <= 40; ++i) {
+				const float yaw = kTurn * i / 40.0f;
+				const auto ground = groundAt(yaw);
+				now = step(feet, held, turned(yaw), 1.0f, &ground);
+				drift = std::max(drift, LengthXY(now.toe - start.toe));
+				twist = std::max(twist, std::abs(WrapPi(now.yaw - start.yaw)));
+			}
+			const float tilt = std::acos(std::clamp(now.sole.z, -1.0f, 1.0f));
+			std::printf("  Armed turn on a %.0f%% grade: toe drifts %.1f mm, boot twists %.1f deg, sole tilts %.1f deg\n",
+				grade * 100.0f, drift * 1000.0f, twist * 57.29578f, tilt * 57.29578f);
+			Check(drift < 0.005f && twist < 0.05f, "A turning armed body leaves its planted boot where it stands");
+			Check(std::abs(tilt - std::atan(grade)) < 0.05f, "A boot that holds its direction still lies on the ground");
+
+			FootLockController::Config plain{};
+			FootLockController unheld;
+			Boot clip{};
+			for (int i = 0; i < 60; ++i) {
+				const auto ground = groundAt(kTurn);
+				clip = step(unheld, plain, turned(kTurn), 0.0f, &ground);
+			}
+			Check(std::abs(WrapPi(clip.yaw - now.yaw)) > 0.5f, "Without the armed stance a boot turns with its body");
+
+			// Let go, on the ground and by jumping.
+			for (const bool jump : { false, true }) {
+				auto released = feet;
+				const auto ground = groundAt(kTurn);
+				auto previous = now;
+				float fastest = 0.0f;
+				for (int i = 0; i < 40; ++i) {
+					Boot next{};
+					if (jump) {
+						auto pose = base;
+						released.ApplyAirborneRelease(pose, left, right, turned(kTurn), dt);
+						next = boot(pose, turned(kTurn));
+					} else {
+						next = step(released, held, turned(kTurn), 0.0f, &ground);
+					}
+					fastest = std::max(fastest, std::abs(WrapPi(next.yaw - previous.yaw)));
+					previous = next;
+				}
+				Check(fastest < 0.12f, "A lifted boot turns to its body without a jump");
+				// In the air the boot leaves the ramp's tilt behind too.
+				const float ownYaw = jump ? boot(base, turned(kTurn)).yaw : clip.yaw;
+				Check(std::abs(WrapPi(previous.yaw - ownYaw)) < 0.05f, "A lifted boot ends in the clip's direction");
+			}
+		}
+
+		// A boot whose pin is out of reach lifts on its way to the clip instead of being dragged there.
+		const auto draggedAfterLoss = [&](bool holdStance) {
+			auto cfg = held;
+			cfg.holdStance = holdStance;
+			FootLockController feet;
+			Vec3 planted{}, previous{};
+			float dragged = 0.0f;
+			Transform root{};
+			for (int i = 0; i < 60; ++i) {
+				if (i >= 20) root.pos.y = std::min(0.40f, 0.05f * (i - 19));
+				const auto toe = step(feet, cfg, root, 1.0f, nullptr).toe;
+				if (i == 19) planted = previous = toe;
+				if (i > 19 && toe.z - planted.z < 0.01f) dragged += LengthXY(toe - previous);
+				previous = toe;
+			}
+			return dragged;
+		};
+		const float armed = draggedAfterLoss(true), usual = draggedAfterLoss(false);
+		std::printf("  Boot that loses its pin: dragged %.1f cm armed, %.1f cm otherwise\n", armed * 100.0f, usual * 100.0f);
+		Check(armed < 0.8f * usual, "An armed boot that loses its pin steps");
+	}
+
 	void TestTwoBoneExactReachAndFootLock()
 	{
 		MotionDatabase db;
@@ -1793,6 +1915,7 @@ namespace
 				TestRestingFootOnStepEdge(basePose, left, right);
 				TestLandingBoot(basePose, withToe(left, "l_toe"), withToe(right, "r_toe"));
 				TestSwingLiftOnSlopes(basePose, withToe(left, "l_toe"), withToe(right, "r_toe"));
+				TestArmedStance(basePose, withToe(left, "l_toe"), withToe(right, "r_toe"));
 
 				for (float user : { -6.0f, 0.0f, 6.0f }) {
 					float first = 0, last = 0, clothing = 0;

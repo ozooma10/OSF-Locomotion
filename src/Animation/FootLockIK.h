@@ -68,6 +68,7 @@ namespace OSF::Locomotion::Animation
 			float pelvisDynamicsScale = 1.0f;    // [0..2] user/INI strength scale (0 disables cleanly, 1.0 = default)
 			float maxDynamicPelvisDipM = 0.095f; // max secondary downward pelvis compression at 1.0x (9.5 cm ceiling)
 			bool  enableToeArticulation = true;  // ground-plane heel-to-toe roll & slope toe conformance when toe chain is bound
+			bool  holdStance = false;            // a pinned boot keeps its direction too, and one that loses its pin steps
 			bool  followToeRoll = false;         // straight walking and running loops can roll onto the forefoot
 			float maxToeDorsiflexRad = 0.62f;    // ~35.5 deg realistic max upward boot-toe flex during push-off / uphill ramps
 			float maxToePlantarFlexRad = 0.22f;  // ~12.6 deg max downward toe bend to conform to downhill slopes
@@ -191,6 +192,10 @@ namespace OSF::Locomotion::Animation
 			bool             softReleasePending = false;
 			bool             awaitingLift = false;  // prevents instant re-pin teleport after tether break or clip switch
 			float            weight = 0.0f;
+			bool             hasPinYaw = false;
+			float            pinYaw = 0.0f;         // world direction of the pinned boot, CCW
+			float            headingOffset = 0.0f;  // turns the clip's boot back to it
+			float            headingOffsetVel = 0.0f;
 			TerrainFootState terrain{};
 			float            toeBendRad = 0.0f;     // smoothed actor-space toe pitch delta (+ = dorsiflex up)
 			RigMath::Vec3    lastToeHingeFootLocal{}; // cached well-conditioned foot-local toe hinge axis
@@ -249,6 +254,13 @@ namespace OSF::Locomotion::Animation
 			float                  contact,
 			const RigMath::Vec3&   toeOffset,
 			const FootTargetFrame& frame) noexcept;
+
+		void HoldHeading(
+			std::size_t               idx,
+			const RigMath::Vec3&      toeOffset,
+			const RigMath::Transform& actorWorld,
+			const Config&             cfg,
+			float                     deltaTime) noexcept;
 
 		void ClearMovingBoot(
 			std::size_t            idx,

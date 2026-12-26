@@ -175,7 +175,12 @@ namespace OSF::Locomotion::Animation
 		                                  query.actualSpeedXY < 0.08f);
 		const auto* primarySlot = state.blendStack.PrimarySlot();
 		const float primaryWeight = primarySlot ? primarySlot->weight : 1.0f;
-		if (activeClip.isIdleBreak || activeClip.isStanceTransition || turningInPlace ||
+		if (in.combatMode && !query.loopsOnly && !airStep.ownsPose && !activeClip.isIdleBreak && !activeClip.isStanceTransition) {
+			// An armed body faces the camera, so it turns, stops and changes direction over its planted boots.
+			cfg.lockAcquireRate = 40.0f;
+			cfg.maxHorizontalDriftM = 0.30f;
+			cfg.holdStance = true;
+		} else if (activeClip.isIdleBreak || activeClip.isStanceTransition || turningInPlace ||
 		    state.inertializer.IsActive() || idleSettlingOrStill) {
 			cfg.lockStrength = 0.0f;
 		} else if (airStep.isLandingPose) {
