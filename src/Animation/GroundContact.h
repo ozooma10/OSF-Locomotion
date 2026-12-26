@@ -55,14 +55,6 @@ namespace OSF::Locomotion::Animation
 		const SampledFrame&            sampled,
 		float                          wallBrace = 0.0f) noexcept;
 
-	// How much of the pose comes from clips made for a slope.
-	struct SlopeClipWeights
-	{
-		float up = 0.0f;
-		float down = 0.0f;
-	};
-	[[nodiscard]] SlopeClipWeights ComputeSlopeClipWeights(const ClipSelectionState& state, const Matching::ClipEntry& activeClip) noexcept;
-
 	// Foot lock settings for a pose on the ground. The caller adds the terrain.
 	[[nodiscard]] FootLockController::Config MakeFootLockConfig(
 		const ClipSelectionState&      state,

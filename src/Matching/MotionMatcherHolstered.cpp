@@ -97,20 +97,9 @@ namespace OSF::Locomotion::Matching
 			const MotionMatcher::QueryEvalContext& ctx,
 			bool                                   isCurrentClip) noexcept
 		{
-			// Slope loops (M_Relaxed_{Walk,Run}_Slope_{up,down}_Loop_F):
-			//   - Only allowed on genuine uphill/downhill terrain grades while cruising forward in Walk or Run.
-			//   - When slopeState != 0 and cruising steadily in Walk/Run, prefer the matching Slope loop.
-			if (clip.slopeDir != 0) {
-				if (!ctx.activelyMoving || ctx.wantsSprint || ctx.sharpCut90 || ctx.sharpRev180 ||
-				    q.slopeState != clip.slopeDir) {
-					return false;
-				}
-			} else if (clip.isLoop && (clip.gait == ClipGait::kWalk || clip.gait == ClipGait::kRunLoop)) {
-				if (ctx.activelyMoving && !ctx.wantsSprint && q.slopeState != 0 &&
-				    !ctx.sharpCut90 && !ctx.sharpRev180 && q.turnAngleRad < 0.90f) {
-					return false;
-				}
-			}
+			// The slope loops were made for one steep hill, so changing to them jolts the whole body. The level
+			// loops and the foot placement suit every slope.
+			if (clip.slopeDir != 0) return false;
 
 			// Cruise Loop minimum speed floor (UE 5.8 GASP Chooser: Starts own standstill/low-speed launch,
 			// Loops only take over once real physical speed builds).

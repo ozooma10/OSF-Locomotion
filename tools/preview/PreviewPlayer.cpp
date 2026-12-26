@@ -320,8 +320,6 @@ namespace OSF::Locomotion::Offline
 			.isSprinting = m_body.query.sprintHeld,
 			.isSneaking = m_body.input.crouch,
 			.isTurn180 = clip.isTurn && clip.isTurn180,
-			.isSlopeClip = clip.slopeDir != 0,
-			.uphillSlopeClipWeight = ComputeSlopeClipWeights(state, clip).up,
 			.travelSlopeRad = m_body.footing.estimator.SmoothedSlopeRad(),
 			.hasGroundNormal = m_body.footing.hasNormal,
 			.groundNormalWorld = { normal.x, normal.y, normal.z },

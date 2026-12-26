@@ -260,8 +260,6 @@ namespace OSF::Locomotion::Animation
 				gbdIn.isSprinting = query.sprintHeld || ctx.isSprinting;
 				gbdIn.isSneaking = ctx.isSneaking;
 				gbdIn.isTurn180 = activeClip.isTurn && activeClip.isTurn180;
-				gbdIn.isSlopeClip = (activeClip.slopeDir != 0);
-				gbdIn.uphillSlopeClipWeight = ComputeSlopeClipWeights(self, activeClip).up;
 				gbdIn.travelSlopeRad = self.slopeEstimator.SmoothedSlopeRad();
 				gbdIn.hasGroundNormal = self.hasLastGroundNormal;
 				gbdIn.groundNormalWorld[0] = self.lastGroundNormalWorld.x;

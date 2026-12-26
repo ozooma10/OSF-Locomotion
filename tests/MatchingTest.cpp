@@ -411,8 +411,8 @@ namespace
 					"A sharp cut restores the normal playback and stride limits");
 				q.turnAngleRad = 0;
 				q.slopeState = 1;
-				Check(MotionMatcher::GetGroundedLimits(*clip, q, false).maxStrideScale == ik.maxStrideScale,
-					"Slope transitions keep their original reach");
+				const auto hill = MotionMatcher::GetGroundedLimits(*clip, q, false);
+				Check(hill.maxRate == limits.maxRate && hill.maxStrideScale == limits.maxStrideScale, "Steps keep their length and pace on a slope");
 			};
 			using OSF::Locomotion::Config::kSpeedSettings;
 			verify("M_Relaxed_Walk_Loop_F", mover.walkSpeedMps, 1.09f, kSpeedSettings[0], &QueryFeatures::profileWalkSpeedMps);
@@ -1206,7 +1206,7 @@ namespace
 				Check(dropouts == 0, "Sprinting never drops out of Sprint_Loop_F during curve/slope speed dips");
 			}
 
-			// 7f. Slope loop matching (Walk/Run uphill & downhill ramps + Sprint stays in Sprint_Loop_F):
+			// 7f. Slopes keep the level loops. The feet follow the ground instead.
 			{
 				auto querySlope = [&](float spd, bool sprint, bool walk, std::int8_t slopeState) {
 					TrajectoryPredictor tp;
@@ -1224,18 +1224,11 @@ namespace
 					return db.clips[res.clipIndex].name;
 				};
 
-				const auto runUp = querySlope(4.25f, false, false, +1);
-				const auto runDown = querySlope(4.25f, false, false, -1);
-				const auto walkUp = querySlope(1.65f, false, true, +1);
-				const auto walkDown = querySlope(1.65f, false, true, -1);
-				const auto sprUp = querySlope(6.35f, true, false, +1);
-				std::printf("  Slope matching: runUp=%s runDown=%s walkUp=%s walkDown=%s sprUp=%s\n",
-					runUp.c_str(), runDown.c_str(), walkUp.c_str(), walkDown.c_str(), sprUp.c_str());
-				Check(Contains(runUp, "Run_Slope_up_Loop_F"), "Uphill jog selects M_Relaxed_Run_Slope_up_Loop_F");
-				Check(Contains(runDown, "Run_Slope_down_Loop_F"), "Downhill jog selects M_Relaxed_Run_Slope_down_Loop_F");
-				Check(Contains(walkUp, "Walk_Slope_up_Loop_F"), "Uphill walk selects M_Relaxed_Walk_Slope_up_Loop_F");
-				Check(Contains(walkDown, "Walk_Slope_down_Loop_F"), "Downhill walk selects M_Relaxed_Walk_Slope_down_Loop_F");
-				Check(Contains(sprUp, "Sprint_Loop"), "Uphill sprint stays cleanly in Sprint_Loop_F (never drops to Run slope)");
+				for (const std::int8_t slope : { -1, 1 }) {
+					Check(Contains(querySlope(1.65f, false, true, slope), "Relaxed_Walk_Loop"), "A walk on a slope plays the level loop");
+					Check(Contains(querySlope(4.25f, false, false, slope), "Relaxed_Run_Loop"), "A jog on a slope plays the level loop");
+					Check(Contains(querySlope(6.35f, true, false, slope), "Relaxed_Sprint_Loop"), "A sprint on a slope plays the level loop");
+				}
 			}
 
 			// 7g. Closed-loop Sprint 90-deg right/left turns (keyboard overlap W->W+D->D, mouse-assisted turns,
@@ -5355,6 +5348,73 @@ namespace
 		}
 	}
 
+	// The feet follow a hill. The legs must not jerk where it starts and ends, and the boots stay on the ground.
+	void TestHills(const ResolvedBank& bank)
+	{
+		using namespace OSF::Locomotion::Math;
+		constexpr int kHz = 60;
+		constexpr float dt = 1.0f / kHz;
+		const auto feel = OSF::Locomotion::Config::FeelProfile::MakePreset(OSF::Locomotion::Config::FeelPreset::kNatural);
+		struct Walk { float jolt = 0.0f, lowestToe = 1.0f, plantedToe = 0.0f; };
+		const auto walkOver = [&](float slopeDeg, bool walk, bool sprint) {
+			Body player(bank, feel);
+			player.footing.hills.slopeRad = slopeDeg * kDegToRad;
+			const auto& hills = player.footing.hills;
+			struct Leg { Vec3 parts[3]{}, before[3]{}; int planted = 0; };
+			Leg legs[2]{};
+			Walk result{};
+			for (int i = 0; player.y < 2.0f * (hills.kLevelM + hills.kSlopeM) + 4.0f && i < 30 * kHz; ++i) {
+				const BodyInput in{ .timeSec = i * double(dt), .dt = dt, .moveY = i < kHz ? 0.0f : 1.0f, .sprint = sprint, .walk = walk };
+				if (!player.Select(in)) {
+					Check(false, "The hills gave no pose");
+					return result;
+				}
+				auto& state = *player.selection;
+				const auto selection = player.SelectionInput();
+				const auto& clip = player.Clip();
+				(void)PlaceRoot(state, selection, player.query, clip, player.sampled);
+				const auto placed = PlaceFeet(state, player.brake, selection, player.query, clip, player.sampled, false, &player.footing);
+				const auto& pose = state.displayedPose;
+				for (int side = 0; side < 2; ++side) {
+					const auto& chain = side ? state.rightLegChain : state.leftLegChain;
+					const auto fk = ComputeLegFk(pose, chain);
+					const auto& toe = pose[chain.toe].pos;
+					const Vec3 boot = QuatRotate(fk.footRot, { toe[0], toe[1], toe[2] });
+					const Vec3 parts[]{ Normalize(fk.calfPos - fk.thighPos), Normalize(fk.footPos - fk.calfPos), Normalize(boot) };
+					auto& leg = legs[side];
+					const bool settled = i > 3 * kHz;
+					for (int part = 0; part < 3; ++part) {
+						if (settled) {
+							const float jolt = Length(parts[part] - leg.parts[part] * 2.0f + leg.before[part]) * kHz * kRadToDeg;
+							result.jolt = std::max(result.jolt, jolt);
+						}
+						leg.before[part] = leg.parts[part];
+						leg.parts[part] = parts[part];
+					}
+					if (!settled) continue;
+					const Vec3 tip = TransformPoint(placed.actorWorld, fk.footPos + boot);
+					const float height = tip.z - hills.HeightAt(tip.y);
+					result.lowestToe = std::min(result.lowestToe, height);
+					// The toes come down after the heel.
+					leg.planted = (side ? player.sampled.contactR : player.sampled.contactL) > 0.95f ? leg.planted + 1 : 0;
+					if (leg.planted > kHz / 8) result.plantedToe = std::max(result.plantedToe, height);
+				}
+			}
+			return result;
+		};
+		for (const auto& [name, walk, sprint] : { std::tuple{ "walk", true, false }, { "jog", false, false }, { "sprint", false, true } }) {
+			const auto flat = walkOver(0.0f, walk, sprint);
+			for (const float slope : { 12.0f, 20.0f }) {
+				const auto hill = walkOver(slope, walk, sprint);
+				std::printf("  Hills, %s at %.0f deg: legs jerk %.0f deg/s per frame (flat %.0f), toes %.1f cm at the lowest, %.1f cm when planted (flat %.1f)\n",
+					name, slope, hill.jolt, flat.jolt, 100.0f * hill.lowestToe, 100.0f * hill.plantedToe, 100.0f * flat.plantedToe);
+				Check(hill.jolt < flat.jolt * (sprint ? 2.0f : 1.3f), "The legs move over hills almost as smoothly as on the flat");
+				Check(hill.lowestToe > -0.02f, "Boots stay out of the hill");
+				Check(hill.plantedToe < flat.plantedToe + 0.04f, "Planted boots rest on the hill");
+			}
+		}
+	}
+
 	// Low steps drag the same way when they blend. Turn a walk or a crouch, then let go.
 	void TestLowStepClearance(const ResolvedBank& bank)
 	{
@@ -6218,6 +6278,7 @@ namespace
 		TestSprintPivotClearance(bank);
 		TestMovingBootClearance(bank);
 		TestLowStepClearance(bank);
+		TestHills(bank);
 		TestWalkStrideStaysCentered(bank);
 		TestWalkLandings(bank);
 		TestWalkCutEntry(bank);

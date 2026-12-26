@@ -292,8 +292,8 @@ namespace
 		const auto stairAng = ComputeBodySlopeAngles(flatN, true, 0.0f, 0.42f, 0.0f, 3.0f);
 		EXPECT(stairAng.forwardSlopeRad > 0.38f);
 
-		// 2. Uphill sprint vs dedicated GASP slope loop non-doubling check.
-		auto runSlopeCase = [&](bool isSlopeClip, bool downhill, float scale = 1.0f) {
+		// 2. Lean into a climb and back on the way down.
+		auto runSlopeCase = [&](bool downhill, float scale = 1.0f) {
 			GroundedBodyDynamicsController ctrl;
 			auto slopeCfg = cfg;
 			slopeCfg.slopePostureScale = scale;
@@ -305,8 +305,7 @@ namespace
 				in.speedXY = 5.0f;
 				in.velY = downhill ? -5.0f : 5.0f;
 				in.visualWorldHeadingRad = downhill ? Math::kPi : 0.0f;
-				in.isSprinting = !isSlopeClip && !downhill;
-				in.isSlopeClip = isSlopeClip;
+				in.isSprinting = !downhill;
 				in.hasGroundNormal = true;
 				in.groundNormalWorld[0] = uphillNormal[0];
 				in.groundNormalWorld[1] = uphillNormal[1];
@@ -315,40 +314,14 @@ namespace
 			}
 			return out;
 		};
-		const auto uphillFlatClip = runSlopeCase(false, false);
-		const auto uphillSlopeClip = runSlopeCase(true, false);
-		const auto downhillFlatClip = runSlopeCase(false, true);
-		EXPECT(uphillFlatClip.postureFwdPitchRad > 0.060f);   // strong climb lean on Sprint/flat clip
-		EXPECT(uphillSlopeClip.postureFwdPitchRad > 0.0f &&
-		       uphillSlopeClip.postureFwdPitchRad < uphillFlatClip.postureFwdPitchRad * 0.25f);  // no doubling!
-		EXPECT(downhillFlatClip.postureFwdPitchRad < -0.045f);  // braking lean-back descending
+		EXPECT(runSlopeCase(false).postureFwdPitchRad > 0.060f);
+		EXPECT(runSlopeCase(true).postureFwdPitchRad < -0.045f);
 
 		float lastPitch = 0;
 		for (int pct = 5; pct <= 125; pct += 5) {
-			const auto pitch = -runSlopeCase(false, true, pct / 100.0f).postureFwdPitchRad;
+			const auto pitch = -runSlopeCase(true, pct / 100.0f).postureFwdPitchRad;
 			EXPECT(pitch > lastPitch && pitch <= cfg.maxDownhillPitchRad * 1.25f);
 			lastPitch = pitch;
-		}
-
-		// 2b. Uphill Slope_up clip on a 22-deg staircase eases excess 30-deg hill-scramble hunch upright.
-		{
-			GroundedBodyDynamicsController ctrl;
-			GroundedBodyDynamicsOutput out{};
-			for (int i = 0; i < 90; ++i) {
-				GroundedBodyDynamicsInput in{};
-				in.dt = dt;
-				in.groundedActive = true;
-				in.speedXY = 3.83f;
-				in.velY = 3.83f;
-				in.isSlopeClip = true;
-				in.uphillSlopeClipWeight = 1.0f;
-				in.hasGroundNormal = true;
-				in.groundNormalWorld[0] = uphillNormal[0];
-				in.groundNormalWorld[1] = uphillNormal[1];
-				in.groundNormalWorld[2] = uphillNormal[2];
-				out = ctrl.Update(in, cfg);
-			}
-			EXPECT(out.postureFwdPitchRad < -0.055f && out.postureFwdPitchRad > -0.14f);
 		}
 
 		// 3. Cross-slope: ground slopes UP to character's RIGHT (+X), so normal tilts LEFT (-X).

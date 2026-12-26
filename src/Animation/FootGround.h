@@ -89,11 +89,12 @@ namespace OSF::Locomotion::Animation
 				});
 				if (!toe.valid || toe.normalWorld.z <= 0.72f) continue;
 				auto&       hit = hits[i];
-				const float base = hit.valid ? hit.groundWorldZ : root.pos.z;
+				const auto  slope = hit.valid ? SlopeOf(hit.normalWorld) : RigMath::Vec3{};
+				const float base = (hit.valid ? hit.groundWorldZ : root.pos.z) + RigMath::Dot(slope, strideWorld) * lookAheadM;
 				const float rise = toe.groundWorldZ - base;
 				if (rise <= 0.02f || rise > 0.27f) continue;
+				hit.groundWorldZ = (hit.valid ? hit.groundWorldZ : root.pos.z) + rise * aheadW;
 				hit.valid = true;
-				hit.groundWorldZ = base + rise * aheadW;
 				if (contacts[i] < 0.50f && aheadW > 0.50f) hit.normalWorld = toe.normalWorld;
 			}
 		}
@@ -103,15 +104,18 @@ namespace OSF::Locomotion::Animation
 		const auto sample = [&](std::size_t i) -> TerrainFootSample {
 			const auto& hit = hits[i];
 			if (!hit.valid) return {};
-			const auto local = RigMath::InversePoint(root, { probes[i].x, probes[i].y, hit.groundWorldZ });
+			const auto  local = RigMath::InversePoint(root, { probes[i].x, probes[i].y, hit.groundWorldZ });
+			const auto  normal = RigMath::Normalize({
+				RigMath::Dot(hit.normalWorld, root.row0),
+				RigMath::Dot(hit.normalWorld, root.row1),
+				RigMath::Dot(hit.normalWorld, root.row2),
+			}, { 0.0f, 0.0f, 1.0f });
+			const RigMath::Vec3 probe{ local.x, local.y, 0.0f };
 			return {
 				.valid = true,
-				.groundLocalZ = std::max(local.z - in.penetrationM, lowestZ),
-				.normalLocal = RigMath::Normalize({
-					RigMath::Dot(hit.normalWorld, root.row0),
-					RigMath::Dot(hit.normalWorld, root.row1),
-					RigMath::Dot(hit.normalWorld, root.row2),
-				}, { 0.0f, 0.0f, 1.0f }),
+				.groundLocalZ = std::max(local.z - in.penetrationM, std::min(lowestZ, RigMath::Dot(SlopeOf(normal), probe))),
+				.normalLocal = normal,
+				.probeLocal = probe,
 			};
 		};
 		FootGround out{ .terrain = { sample(0u), sample(1u) }, .hasNormal = hits[0].valid || hits[1].valid };

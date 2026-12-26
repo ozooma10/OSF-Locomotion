@@ -114,8 +114,6 @@ namespace OSF::Locomotion::Animation
 		bool  isSprinting = false;
 		bool  isSneaking = false;
 		bool  isTurn180 = false;
-		bool  isSlopeClip = false;          // true for GASP M_Relaxed_*_Slope_{up,down}_Loop_F
-		float uphillSlopeClipWeight = 0.0f; // [0..1] BlendStack weight of active _Slope_up_ clips (eases 30-deg hunch on stairs)
 		float travelSlopeRad = 0.0f;        // smoothed travel slope (+ uphill, - downhill)
 		bool  hasGroundNormal = false;
 		float groundNormalWorld[3]{ 0.0f, 0.0f, 1.0f };
@@ -150,7 +148,6 @@ namespace OSF::Locomotion::Animation
 			float downhillPitchGain = 0.21f;        // torso brace-back / slope radian descending
 			float maxUphillPitchRad = 0.118f;       // ~6.8 deg max forward climb lean (sprinting/stairs/steep)
 			float maxDownhillPitchRad = 0.086f;     // ~4.9 deg max downhill braking brace-back
-			float slopeClipResidualScale = 0.18f;   // non-doubling attenuation while GASP Slope_up/down loops play
 			float crossSlopeDeadzoneRad = 0.070f;   // ~4.0 deg cross-slope deadzone
 			float crossSlopeRollGain = 0.14f;       // subtle lateral equilibrium counter-roll
 			float maxCrossSlopeRollRad = 0.055f;    // ~3.15 deg max side-slope counter-roll
@@ -203,7 +200,7 @@ namespace OSF::Locomotion::Animation
 
 			const float speed = std::max(0.0f, std::isfinite(in.speedXY) ? in.speedXY : 0.0f);
 
-			// 2. Grounded longitudinal slope pitch (smart non-doubling with GASP Slope_up/down loops):
+			// 2. Grounded longitudinal slope pitch:
 			float targetSlopePitch = 0.0f;
 			const float absFwdSlope = std::abs(m_smoothedFwdSlope);
 			if (absFwdSlope > cfg.slopeDeadzoneRad && slopeScale > 1e-4f) {
@@ -213,25 +210,14 @@ namespace OSF::Locomotion::Animation
 				const float sprintBoost = (in.isSprinting && m_smoothedFwdSlope > 0.0f) ? 1.15f : 1.0f;
 				const float stanceScale = in.isSneaking ? 0.60f : 1.0f;
 				const float turnScale = in.isTurn180 ? 0.35f : 1.0f;
-				const float slopeClipMask = in.isSlopeClip ? cfg.slopeClipResidualScale : 1.0f;
 
 				if (m_smoothedFwdSlope > 0.0f) {
-					const float raw = effSlope * cfg.uphillPitchGain * slopeMoveScale * sprintBoost * stanceScale * turnScale * slopeClipMask;
+					const float raw = effSlope * cfg.uphillPitchGain * slopeMoveScale * sprintBoost * stanceScale * turnScale;
 					targetSlopePitch = Math::SoftClamp(raw, cfg.maxUphillPitchRad) * slopeScale;
 				} else {
-					const float raw = effSlope * cfg.downhillPitchGain * slopeMoveScale * stanceScale * turnScale * slopeClipMask;
+					const float raw = effSlope * cfg.downhillPitchGain * slopeMoveScale * stanceScale * turnScale;
 					targetSlopePitch = -Math::SoftClamp(raw, cfg.maxDownhillPitchRad) * slopeScale;
 				}
-			}
-			// GASP Walk/Run_Slope_up_Loop_F were captured on a steep 30-deg hill scramble (+20..33 deg
-			// forward torso lean); gently open excess torso hunch on normal stairs & ramps (< 35 deg)
-			// so uphill climbing reads upright and athletic rather than hunched/crouched.
-			const float uphillW = std::clamp(in.uphillSlopeClipWeight, 0.0f, 1.0f);
-			if (uphillW > 1e-3f && !in.isSneaking && slopeScale > 1e-4f) {
-				const float mildSlopeFrac = 1.0f - Math::Smoothstep(0.42f, 0.66f, std::max(0.0f, m_smoothedFwdSlope));
-				const float runHunchBoost = Math::Smoothstep(2.0f, 3.6f, speed);
-				const float maxEaseRad = 0.065f + 0.045f * runHunchBoost; // ~3.7 deg walk -> ~6.3 deg run
-				targetSlopePitch -= maxEaseRad * uphillW * mildSlopeFrac * std::min(slopeScale, 1.25f);
 			}
 
 			// 3. Lateral cross-slope counter-roll (normal tilts right -> uphill is left -> roll torso slightly left (-)):

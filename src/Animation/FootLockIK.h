@@ -13,6 +13,7 @@
 
 #include <array>
 #include <cstddef>
+#include <optional>
 #include <vector>
 
 namespace OSF::Locomotion::Animation
@@ -52,9 +53,6 @@ namespace OSF::Locomotion::Animation
 			float stopSupportStrength = 0.0f;
 			RigMath::Vec3 stopPlantLocal{};     // where the clip's support ankle will be when the capsule stops
 			float stopReturnDistance = 0.0f;    // authored XY distance to the final plant
-			float slopeClipWeight = 0.0f;        // [0..1] continuous BlendStack weight of active Slope_up/down clips (prevents crossfade Z pops)
-			float uphillSlopeClipWeight = 0.0f;  // [0..1] continuous BlendStack weight of active _Slope_up_ clips only
-			float downhillSlopeClipWeight = 0.0f;// [0..1] continuous BlendStack weight of active _Slope_down_ clips only
 			float travelSlopeRad = 0.0f;         // smoothed travel slope (+ uphill, - downhill) from SlopeEstimator
 			bool  isCrouching = false;           // true while sneaking/crouching (protects kneeling knee headroom & toe idle pose)
 			bool  clampAnkleFloor = false;       // true during landing blends so boots never sink below the floor plane (0.108m)
@@ -214,6 +212,9 @@ namespace OSF::Locomotion::Animation
 			bool             hasPrevToe = false;
 			float            swingLift = 0.f;       // smoothed ankle raise that clears a moving boot
 			float            swingLiftVel = 0.f;
+			float            heelRoll = 0.0f;       // how far a heel has risen over the toe because the leg is too short
+			float            heelRollVel = 0.0f;
+			RigMath::Vec3    heelRollDir{};         // actor-local way it rolls
 			RigMath::Vec3    releaseLocalOffset{};  // actor-local offset frozen at unlock
 			RigMath::Vec3    releaseLocalVel{};     // C1 critically-damped release velocity
 		};
@@ -224,7 +225,6 @@ namespace OSF::Locomotion::Animation
 			const Config&             cfg;
 			float                     actualSpeedMps = 0.0f;
 			float                     deltaTime = 0.0f;
-			float                     effSlopeW = 0.0f;
 			RigMath::Vec3             strideDirLocal{ 0.0f, 1.0f, 0.0f };
 			RigMath::Vec3             signedMoveDirLocal{ 0.0f, 1.0f, 0.0f };
 			bool                      strideWarpActive = false;
@@ -271,6 +271,10 @@ namespace OSF::Locomotion::Animation
 			RigMath::Vec3&         target,
 			bool&                  shouldSolve) noexcept;
 
+		// Keeps the ground under the feet in place while the actor turns.
+		// Returns how far the actor has risen since the last frame, or nothing after a teleport.
+		[[nodiscard]] std::optional<float> FollowActor(const RigMath::Transform& actorWorld) noexcept;
+
 		StrideRestart            m_restart{};
 		WalkPlant                m_walk{};
 		PelvisDynamicsSpring     m_pelvisDyn{};
@@ -282,9 +286,10 @@ namespace OSF::Locomotion::Animation
 		float                    m_pelvisLift = 0.0f;
 		float                    m_pelvisLiftVel = 0.0f;
 		float                    m_uphillMove = 0.0f;
+		float                    m_onSlope = 0.0f;  // 0 on level ground and steps, 1 on a slope
+		float                    m_onSlopeVel = 0.0f;
 		RigMath::Vec3            m_strideDirLocal{ 0.0f, 1.0f, 0.0f };
 		bool                     m_hasStrideDir = false;
-		float                    m_prevCapZ = 0.0f;
-		bool                     m_hasPrevCapZ = false;
+		std::optional<RigMath::Transform> m_prevActor{};
 	};
 }

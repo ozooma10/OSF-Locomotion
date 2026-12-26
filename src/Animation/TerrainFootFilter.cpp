@@ -23,20 +23,15 @@ namespace OSF::Locomotion::Animation
 		return m_floor;
 	}
 
-	void TerrainFootState::DecayAirborne(float dt, float decay, float footRotDecay) noexcept
+	void TerrainFootState::DecayAirborne(float dt, float footRotDecay) noexcept
 	{
 		hasTerrain = true;
-		slopeContact *= decay;
-		if (slopeContact < 0.005f) {
-			slopeContact = 0.0f;
-		}
 		Math::DecayCriticallyDamped(terrainZ, terrainZVel, 0.036f, dt);
 		rawTerrainZ = terrainZ;
 		if (std::abs(terrainZ) < 0.0015f && std::abs(terrainZVel) < 0.01f) {
 			terrainZ = 0.0f;
 			rawTerrainZ = 0.0f;
 			terrainZVel = 0.0f;
-			slopeContact = 0.0f;
 		}
 		terrainNormal = RigMath::Normalize({
 			terrainNormal.x * footRotDecay,
@@ -54,15 +49,17 @@ namespace OSF::Locomotion::Animation
 	{
 		const float dt = params.deltaTime;
 		const float rapidDesc = std::clamp(params.rapidDescentBlend, 0.0f, 1.0f);
+		const auto  slope = sample.valid ? SlopeOf(sample.normalLocal) : RigMath::Vec3{};
 		float targetZ = 0.0f;
 		float cliffSupport = 1.0f;
 		if (sample.valid) {
 			const float rawZ = sample.groundLocalZ;
-			if (rawZ < -params.maxWalkableDropOffM) {
+			const float ledgeZ = rawZ - std::min(RigMath::Dot(slope, sample.probeLocal), 0.0f);
+			if (ledgeZ < -params.maxWalkableDropOffM) {
 				// Foot overhanging a cliff/dropoff deeper than a walkable stair/curb (> 28 cm):
 				// smoothly fade downward pull & normal tilt toward neutral before the ray misses at -0.65 m
 				// so edges never crush the pelvis to 0.60 m, drag feet below the capsule, or snap on ray miss.
-				cliffSupport = 1.0f - Math::Smoothstep(params.maxWalkableDropOffM, params.cliffDropOffFadeEndM, -rawZ);
+				cliffSupport = 1.0f - Math::Smoothstep(params.maxWalkableDropOffM, params.cliffDropOffFadeEndM, -ledgeZ);
 				targetZ = std::max(rawZ, -params.maxWalkableDropOffM) * cliffSupport;
 			} else {
 				targetZ = std::clamp(rawZ, -params.maxTerrainFootOffsetM, params.maxTerrainFootOffsetM);
@@ -74,6 +71,13 @@ namespace OSF::Locomotion::Animation
 				targetZ *= (1.0f - 0.85f * rapidDesc);
 			}
 		}
+		if (st.hasTerrain) {
+			// A boot that moves along a slope takes the change in height at once. Only steps need smoothing.
+			const float climb = targetZ - st.rawTerrainZ;
+			const float ramp = RigMath::Dot(slope, sample.probeLocal - st.probe);
+			if (climb * ramp > 0.0f) st.terrainZ += std::copysign(std::min(std::abs(climb), std::abs(ramp)), climb);
+		}
+		st.probe = sample.probeLocal;
 		if (st.hasTerrain && params.validCapZStep) {
 			// Only a planted/locked foot stands on a fixed world tread (where actor-local Z
 			// drifts by -deltaCapZ each frame). Shift only toward targetZ without overshooting
@@ -115,16 +119,9 @@ namespace OSF::Locomotion::Animation
 		if (!st.hasTerrain && sample.valid) {
 			st.terrainZ = targetZ;
 			st.terrainZVel = 0.0f;
-			st.slopeContact = std::clamp(contact, 0.0f, 1.0f);
 			st.terrainNormal = targetN;
 			st.hasTerrain = true;
 		} else {
-			const float cClamp = std::clamp(contact, 0.0f, 1.0f);
-			if (std::abs(cClamp - st.slopeContact) > 1e-6f) {
-				st.slopeContact += (cClamp - st.slopeContact) * Math::ExpAlpha(dt, 0.016f);
-			} else {
-				st.slopeContact = cClamp;
-			}
 			const float prevTerrZ = st.terrainZ;
 			// Rising onto a walkable stair riser while moving needs responsive yet smooth upward
 			// tracking (30 ms / 3.2 m/s clears 19 cm risers cleanly with zero single-frame

@@ -4,10 +4,18 @@
 
 #include "Telemetry/RigMath.h"
 
+#include <algorithm>
 #include <cmath>
 
 namespace OSF::Locomotion::Animation
 {
+	// How far the ground rises per metre along x and y.
+	[[nodiscard]] inline RigMath::Vec3 SlopeOf(const RigMath::Vec3& normal) noexcept
+	{
+		const float scale = -1.0f / std::max(normal.z, 0.45f);
+		return { normal.x * scale, normal.y * scale, 0.0f };
+	}
+
 	// What a ray found below a foot.
 	struct TerrainProbeHit
 	{
@@ -40,6 +48,7 @@ namespace OSF::Locomotion::Animation
 		bool          valid = false;
 		float         groundLocalZ = 0.0f;               // ground height relative to actor root Z (0 = flat)
 		RigMath::Vec3 normalLocal{ 0.0f, 0.0f, 1.0f };   // unit walkable surface normal in actor-local space
+		RigMath::Vec3 probeLocal{};                      // where the ray went down (x, y), in actor-local space
 	};
 
 	struct TerrainInput
@@ -53,8 +62,8 @@ namespace OSF::Locomotion::Animation
 		bool          hasTerrain = false;
 		float         terrainZ = 0.0f;
 		float         rawTerrainZ = 0.0f;
+		RigMath::Vec3 probe{};               // where the height was taken, in actor-local space
 		float         terrainZVel = 0.0f;
-		float         slopeContact = 0.0f;   // 16 ms smoothed contact for slopeDesiredZ (eliminates 30 fps contact slams)
 		RigMath::Vec3 terrainNormal{ 0.0f, 0.0f, 1.0f };
 
 		void ResetToFlat() noexcept
@@ -62,9 +71,15 @@ namespace OSF::Locomotion::Animation
 			hasTerrain = true;
 			terrainZ = 0.0f;
 			rawTerrainZ = 0.0f;
+			probe = {};
 			terrainZVel = 0.0f;
-			slopeContact = 0.0f;
 			terrainNormal = { 0.0f, 0.0f, 1.0f };
+		}
+
+		// The floor under a point near the probe.
+		[[nodiscard]] float HeightAt(const RigMath::Vec3& pointLocal) const noexcept
+		{
+			return terrainZ + RigMath::Dot(SlopeOf(terrainNormal), pointLocal - probe);
 		}
 
 		[[nodiscard]] bool HasResidual() const noexcept
@@ -74,7 +89,7 @@ namespace OSF::Locomotion::Animation
 			       terrainNormal.z < 0.9995f;
 		}
 
-		void DecayAirborne(float dt, float decay, float footRotDecay) noexcept;
+		void DecayAirborne(float dt, float footRotDecay) noexcept;
 	};
 
 	struct TerrainFilterParams

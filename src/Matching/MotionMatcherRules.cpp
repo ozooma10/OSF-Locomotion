@@ -561,7 +561,7 @@ namespace OSF::Locomotion::Matching
 		limits.followToeRoll = straight && (walk || run || sprint);
 		if (!straight || !query.isMoving || query.inReversal || query.isCircling ||
 		    query.strafeMode || query.isCrouching || clip.isCrouch ||
-		    query.sustainedCurveDir != 0 || query.slopeState != 0 || clip.slopeDir != 0 ||
+		    query.sustainedCurveDir != 0 ||
 		    clip.isTurn || clip.isPivot || clip.isJump || clip.isTransition) {
 			return limits;
 		}
