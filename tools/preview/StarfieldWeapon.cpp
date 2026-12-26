@@ -15,7 +15,7 @@ namespace OSF::Locomotion::Offline
 		constexpr double kStaysRaisedSec = 0.9;  // After the weapon came out or was last needed.
 
 		// The human movement types in Starfield.esm.
-		constexpr float kWalk = 1.09f, kRun = 5.0f, kRunBack = 4.4f, kSprint = 7.7f;
+		constexpr float kWalk = 1.09f, kSprint = 7.7f;
 		constexpr float kAim = 2.5f, kBlock = 1.09f;
 		constexpr float kSneakWalk = 0.72f, kSneakRun = 1.74f, kSneakAim = 0.81f;
 	}
@@ -68,6 +68,7 @@ namespace OSF::Locomotion::Offline
 		if (m_aimed) return full * (m_grip == WeaponGrip::kMelee || m_grip == WeaponGrip::kFists ? kBlock : kAim);
 		if (walk) return full * kWalk;
 		if (sprint && MaySprint(moveX, moveY)) return full * kSprint;
-		return full * std::hypot(moveX * kRun, moveY * (moveY < 0.0f ? kRunBack : kRun)) / mag;
+		const auto run = m_lowered ? ArmedRun{} : m_raisedRun;
+		return full * std::hypot(moveX * run.side, moveY * (moveY < 0.0f ? run.back : run.ahead)) / mag;
 	}
 }

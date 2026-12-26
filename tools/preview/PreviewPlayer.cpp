@@ -72,7 +72,7 @@ namespace OSF::Locomotion::Offline
 			.spine0 = find("c_spine"), .spine1 = find("c_spine1"), .spine2 = find("c_spine2"), .chest = find("c_chest"),
 		};
 		m_release.BindSkeleton(m_joints.size());
-		m_weapon = std::make_unique<StarfieldWeapon>(assets.weapon, lower);
+		m_weapon = std::make_unique<StarfieldWeapon>(assets.weapon, lower, assets.armedRun);
 	}
 
 	void PreviewPlayer::Step(const Input& in, std::vector<char>& out)
