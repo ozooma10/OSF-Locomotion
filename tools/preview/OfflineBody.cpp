@@ -1,6 +1,7 @@
 #include "OfflineBody.h"
 
 #include "Animation/AnimPacks.h"
+#include "Animation/LowerBodyMask.h"
 #include "Animation/StopFootLock.h"
 #include "Math/LocomotionMath.h"
 
@@ -15,11 +16,46 @@ namespace OSF::Locomotion::Offline
 
 	namespace
 	{
+		constexpr float kStarfieldTurnRadS = 3.14f;  // From its movement types.
+
 		void UseBank(LocomotionBank& into, const ResolvedBank& bank)
 		{
 			into.SelectVariant(&bank);
 			into.BindRoles(bank.Database());
 			into.loaded = true;
+		}
+
+		// Which way the hips point in the idle clips, as the driver finds it when it loads the combat bank.
+		void FindIdleHips(ClipSelectionState& state)
+		{
+			auto& bank = state.combatBank;
+			const auto& clips = bank.Motion().Clips();
+			const auto joints = JointsByName(clips);
+			const auto find = [&](bool crouch, float (&into)[4]) {
+				const auto& entries = bank.Motion().Database().clips;
+				const auto idle = std::ranges::find_if(entries, [crouch](const auto& clip) {
+					return clip.gait == ClipGait::kIdle && clip.isLoop && clip.isCrouch == crouch;
+				});
+				if (idle == entries.end()) return false;
+				ozz::animation::SamplingJob job;
+				job.animation = clips.animations[static_cast<std::size_t>(idle - entries.begin())].get();
+				job.context = &state.samplingCtxs[0];
+				job.output = ozz::make_span(state.slotSoa[0]);
+				if (!job.Run()) return false;
+				UnpackSoaToAoS(state.slotSoa[0], clips.NumJoints(), state.targetPose);
+				Math::QuatMul(state.targetPose[joints.at("com")].rot, state.targetPose[joints.at("c_hips")].rot, into);
+				Math::QuatNormalize(into);
+				return true;
+			};
+			bank.hasIdleHipsRef = find(false, bank.standIdleHipsActorRef);
+			if (!find(true, bank.crouchIdleHipsActorRef)) std::ranges::copy(bank.standIdleHipsActorRef, bank.crouchIdleHipsActorRef);
+		}
+
+		[[nodiscard]] PoseHistoryJoints Bound(const std::vector<std::uint16_t>& joints)
+		{
+			PoseHistoryJoints history;
+			history.Bind(joints);
+			return history;
 		}
 
 		[[nodiscard]] GroundContactInput ContactFor(const ClipSelectionInput& in, bool suited) noexcept
@@ -31,6 +67,8 @@ namespace OSF::Locomotion::Offline
 				.headingRad = in.headingRad,
 				.deltaTime = in.deltaTime,
 				.isSneaking = in.isSneaking,
+				.combatMode = in.combatMode,
+				.lowerBodyOnly = in.lowerBodyOnly,
 				.wearingSpacesuit = suited,
 			};
 		}
@@ -73,6 +111,7 @@ namespace OSF::Locomotion::Offline
 		cfg.jogClipSpeedMps = bank.ClipSpeeds().jog;
 		cfg.sprintClipSpeedMps = bank.ClipSpeeds().sprint;
 		cfg.walkStrideScale *= bank.ClipSpeeds().walkStride;
+		cfg.forwardClips = bank.ForwardClips();
 		return cfg;
 	}
 
@@ -80,9 +119,18 @@ namespace OSF::Locomotion::Offline
 	{
 		std::vector<std::uint16_t> joints(static_cast<std::size_t>(clips.NumJoints()));
 		std::iota(joints.begin(), joints.end(), std::uint16_t{ 0 });
-		PoseHistoryJoints history;
-		history.Bind(joints);
-		return history;
+		return Bound(joints);
+	}
+
+	std::vector<std::uint16_t> LowerJoints(const ClipLibrary& clips)
+	{
+		std::vector<std::uint16_t> joints;
+		const auto names = clips.skeleton->joint_names();
+		for (int i = 0; i < clips.NumJoints(); ++i) {
+			const auto name = Math::ToLower(names[i]);
+			if (IsLowerBodyBoneName(name) || IsWaistBridgeBoneName(name)) joints.push_back(static_cast<std::uint16_t>(i));
+		}
+		return joints;
 	}
 
 	ArmClearanceChainIndices ArmChain(const std::unordered_map<std::string, int>& joints, const ClipLibrary& clips)
@@ -119,6 +167,7 @@ namespace OSF::Locomotion::Offline
 				if (bank.FindSlot(addon.slots[i])) items.push_back(addon.Item(i));
 			}
 		}
+		if (items.empty()) return true;  // It is for the other bank.
 		ResolvedBank resolved;
 		if (!bank.ApplyOverrides(items, resolved, error)) return false;
 		bank = std::move(resolved);
@@ -174,24 +223,30 @@ namespace OSF::Locomotion::Offline
 		return out;
 	}
 
-	Body::Body(const ResolvedBank& bank, const Config::FeelProfile& feel, float x, float y, float heading)
-		: bank(bank)
-		, feel(feel)
-		, selection(StartSelection(bank))
+	Body::Body(const ResolvedBank& holstered, const Config::FeelProfile& feel, float x, float y, float heading, const ResolvedBank* combat)
+		: feel(feel)
+		, allJoints(AllJoints(holstered.Clips()))
+		, lowerJoints(Bound(LowerJoints(holstered.Clips())))
+		, selection(StartSelection(holstered))
 		, x(x)
 		, y(y)
 		, heading(heading)
-		, m_trajectory(TrajectoryFor(this->feel, bank))
-		, m_history(AllJoints(bank.Clips()))
 	{
-		m_airborne.Configure(bank.Database());
+		if (combat) {
+			UseBank(selection->combatBank, *combat);
+			FindIdleHips(*selection);
+		}
 		m_mover.SyncFromActual(x, y, 0.0f, 0.0f);
 	}
 
 	bool Body::Select(const BodyInput& in)
 	{
-		const auto& db = bank.Database();
-		auto& state = *selection;
+		Move(in);
+		return Choose();
+	}
+
+	void Body::Move(const BodyInput& in)
+	{
 		const float mag = std::hypot(in.moveX, in.moveY);
 		if (m_started && (std::abs(in.moveX - input.moveX) > 0.05f || std::abs(in.moveY - input.moveY) > 0.05f))
 			m_inputChangeNs = static_cast<std::uint64_t>((in.timeSec + 1.0) * 1e9);
@@ -200,8 +255,12 @@ namespace OSF::Locomotion::Offline
 		const float dt = in.dt;
 
 		walking = in.walk && mag > 0.08f;
-		sprinting = !walking && in.sprint && mag > 0.08f;
+		sprinting = !walking && !in.crouch && in.sprint && mag > 0.08f;
 		move = {};
+		if (in.strafing) {
+			Strafe(mag);
+			return;
+		}
 		if (airStep.isAirbornePose) {
 			// Starfield carries the body through the air while the mod only turns it.
 			move.velX = m_mover.VelX();
@@ -220,33 +279,114 @@ namespace OSF::Locomotion::Offline
 		heading = Movement::Wrap2Pi(heading + commitYaw);
 		x += move.velX * dt;
 		y += move.velY * dt;
+	}
 
-		previousVisualHeading = state.mode == DriveMode::kActive ? state.offsetRoot.VisualWorldHeading(heading) : heading;
+	void Body::Strafe(float mag)
+	{
+		const auto& in = input;
+		const float dt = in.dt;
+		const auto gait = m_drawnGait.Resolve({
+			.inputMag = mag,
+			.usingGamepadStick = mag < 0.99f,
+			.sprinting = sprinting,
+			.sneaking = in.crouch,
+			.holstered = false,
+			.vanillaOutSpeed = in.nativeSpeedMps,
+			.walkSpeedMps = feel.mover.walkSpeedMps,
+			.crouchSpeedMps = feel.mover.crouchSpeedMps,
+			.crouchWalkSpeedMps = feel.mover.crouchWalkSpeedMps,
+			.jogSpeedMps = feel.mover.jogSpeedMps,
+			.sprintSpeedMps = feel.mover.sprintSpeedMps,
+		});
+		walking = gait.walkMode;
+		sprinting = gait.sprinting;
+		if (airStep.isAirbornePose) {
+			move.velX = m_mover.VelX();
+			move.velY = m_mover.VelY();
+			move.speed = std::hypot(move.velX, move.velY);
+			m_mover.SyncFromActual(x + move.velX * dt, y + move.velY * dt, move.velX, move.velY);
+		} else {
+			// The stops that turn the body belong to 360 travel.
+			auto drive = sampled.rootMotion;
+			if (drive.mode == Movement::RootMotionMode::kStopFacing || drive.mode == Movement::RootMotionMode::kCrouchStopFacing) drive = {};
+			move = m_mover.StepStrafe(in.moveX, in.moveY, in.drawCarry ? std::min(in.nativeSpeedMps, gait.targetSpeedMps) : in.nativeSpeedMps,
+				in.cameraYaw, dt, feel.mover, in.crouch, drive);
+		}
+		// Starfield turns a moving player with the view and leaves a standing one behind.
+		const bool follows = mag > 0.08f || move.speed >= 1.25f;
+		const float behind = Math::WrapPi(in.cameraYaw - heading);
+		const float vanilla = follows ? std::clamp(behind / dt, -kStarfieldTurnRadS, kStarfieldTurnRadS) : 0.0f;
+		move.yawVelRadS = Movement::ComputeCombatStationaryAimAngVel(in.cameraYaw, heading, vanilla, dt, true, false, mag, move.speed,
+			in.snapAlign, in.snapAlign ? 12.0f : 8.0f);
+		previousHeading = heading;
+		heading = Movement::Wrap2Pi(heading + move.yawVelRadS * dt);
+		x += move.velX * dt;
+		y += move.velY * dt;
+	}
+
+	bool Body::Choose(const FootPoseHistory* starfieldFeet)
+	{
+		const auto& in = input;
+		auto& state = *selection;
+		auto& bank = state.ActiveBank();
+		const auto& db = bank.Motion().Database();
+		const auto trajectory = TrajectoryFor(feel, bank.Motion());
+		const bool combat = IsStrafeBankMode(state.activeBankMode);
+		const bool active = state.mode == DriveMode::kActive;
+		const float mag = std::hypot(in.moveX, in.moveY);
+		const float dt = in.dt;
+
+		const bool standing = active && !Movement::HasActiveMoveInput(mag) && state.trajectory.SmoothedSpeedXY() < 0.30f;
+		previousVisualHeading = !active ? heading : !combat ? state.offsetRoot.VisualWorldHeading(heading) :
+			Math::Wrap2Pi(heading + (standing ? state.offsetRoot.AbsorbedYawOffsetCw(heading) : state.offsetRoot.VisualYawOffsetCw()));
 		const auto movement = m_mover.CapturePredictionState();
 		query = {};
-		state.trajectory.UpdateHistory({
-			.timeSec = in.timeSec,
-			.capX = x,
-			.capY = y,
-			.headingRad = previousVisualHeading,
-			.camYawRad = in.cameraYaw,
-			.moveX = in.moveX,
-			.moveY = in.moveY,
-			.sprintHeld = sprinting,
-			.walkMode = walking,
-			.inReversalHint = move.inReversalPivot,
-			.isCrouching = in.crouch,
-			.committedTurnSign = move.committedTurnSign,
-			.hasAuthVel = true,
-			.authVelX = move.velX,
-			.authVelY = move.velY,
-			.capsuleTurnSign = move.activeTurnSign,
-			.simDtSec = dt,
-			.moverState = &movement,
-			.outgoing = db.FindPlayableClip(state.currentClip),
-		}, query, m_trajectory);
-		CarryWalkSupport(query, state.footLock);
+		if (combat) {
+			state.trajectory.UpdateHistoryStrafe({
+				.timeSec = in.timeSec,
+				.capX = x,
+				.capY = y,
+				.headingRad = heading,
+				.camYawRad = in.cameraYaw,
+				.moveX = in.moveX,
+				.moveY = in.moveY,
+				.sprintHeld = sprinting,
+				.walkMode = walking,
+				.isCrouching = in.crouch,
+				.hasNativeSpeed = true,
+				.nativeSpeedMps = in.nativeSpeedMps,
+				.offsetRootYawCw = state.StrafeQueryOffsetCw(heading, false, standing),
+				.hasAuthVel = true,
+				.authVelX = move.velX,
+				.authVelY = move.velY,
+				.simDtSec = dt,
+			}, query, trajectory);
+		} else {
+			state.trajectory.UpdateHistory({
+				.timeSec = in.timeSec,
+				.capX = x,
+				.capY = y,
+				.headingRad = previousVisualHeading,
+				.camYawRad = in.cameraYaw,
+				.moveX = in.moveX,
+				.moveY = in.moveY,
+				.sprintHeld = sprinting,
+				.walkMode = walking,
+				.inReversalHint = move.inReversalPivot,
+				.isCrouching = in.crouch,
+				.committedTurnSign = move.committedTurnSign,
+				.hasAuthVel = true,
+				.authVelX = move.velX,
+				.authVelY = move.velY,
+				.capsuleTurnSign = move.activeTurnSign,
+				.simDtSec = dt,
+				.moverState = &movement,
+				.outgoing = db.FindPlayableClip(state.currentClip),
+			}, query, trajectory);
+			CarryWalkSupport(query, state.footLock);
+		}
 		const bool liveFeet = state.CopyFootPoseFeatures(query);
+		if (!liveFeet && starfieldFeet && m_posed) starfieldFeet->CopyTo(query);
 
 		previousClip = state.currentClip;
 		previousClipTime = state.localTimeSec + dt * state.playRate;
@@ -258,13 +398,13 @@ namespace OSF::Locomotion::Offline
 			.actualSpeedXY = query.actualSpeedXY,
 			.desiredSpeedXY = query.desiredSpeedXY,
 			.hasMoveIntent = query.isMoving,
-			.walkMode = walking,
-			.sprintHeld = sprinting,
+			.walkMode = combat ? query.walkMode : walking,
+			.sprintHeld = combat ? query.sprintHeld : sprinting,
 			.isSneaking = in.crouch,
 			.jumpPressed = in.jump,
-			.inReversal = move.inReversalPivot || query.inReversal,
+			.inReversal = combat ? query.strafeReversal : move.inReversalPivot || query.inReversal,
 			.travel = {
-				.enabled = !in.crouch,
+				.enabled = !in.crouch && state.activeBankMode == BankMode::kHolsteredFullBody,
 				.visualHeading = previousVisualHeading,
 				.velX = state.trajectory.SmoothedVelX(),
 				.velY = state.trajectory.SmoothedVelY(),
@@ -287,12 +427,17 @@ namespace OSF::Locomotion::Offline
 		};
 		std::copy_n(query.lFootLocal, 3, air.liveLFootLocal);
 		std::copy_n(query.rFootLocal, 3, air.liveRFootLocal);
-		airStep = m_airborne.Update(db, air, previousClip, previousClipTime, {}, &m_handoff);
-		return SelectAndSampleClips(state, SelectionInput(), query, sampled) != nullptr;
+		airStep = bank.airborne.Update(db, air, previousClip, previousClipTime, {}, &m_handoff);
+		const auto* clip = SelectAndSampleClips(state, SelectionInput(), query, sampled);
+		m_posed = clip != nullptr;
+		return m_posed;
 	}
 
 	ClipSelectionInput Body::SelectionInput() const noexcept
 	{
+		const auto mode = selection->activeBankMode;
+		const bool combat = IsStrafeBankMode(mode);
+		const bool lowerBody = IsLowerBodyOnlyBankMode(mode);
 		return {
 			.feelCfg = feel,
 			.airStep = airStep,
@@ -309,9 +454,14 @@ namespace OSF::Locomotion::Offline
 			.isSneaking = input.crouch,
 			.effectiveSprint = sprinting,
 			.walkMode = walking,
-			.inReversalPivot = move.inReversalPivot,
-			.entryBlendSec = 0.0f,
-			.recordJoints = &m_history,
+			.inReversalPivot = !combat && move.inReversalPivot,
+			.combatMode = combat,
+			.lowerBodyOnly = lowerBody,
+			.loweredWeapon = input.loweredWeapon,
+			.armsHeld = input.armsHeld,
+			.combatSnapAlign = input.snapAlign,
+			.entryBlendSec = m_posed ? std::nullopt : std::optional(0.0f),
+			.recordJoints = lowerBody ? &lowerJoints : &allJoints,
 		};
 	}
 }

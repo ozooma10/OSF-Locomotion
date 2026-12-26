@@ -1,0 +1,134 @@
+#pragma once
+
+// A player as the game shows them on open, flat ground: the simulated body, everything the mod puts on its pose, and
+// with a weapon file the arms that Starfield poses. The driver does the same in LocomotionDriver.cpp and
+// PoseWarpingPass.cpp.
+
+#include "OfflineBody.h"
+#include "StarfieldWeapon.h"
+
+#include "Animation/HipBounce.h"
+#include "Animation/LocomotionPack.h"
+#include "Animation/LowerBodyMask.h"
+
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+namespace OSF::Locomotion::Offline
+{
+	enum InputFlags : std::uint32_t
+	{
+		kSprint = 1,
+		kWalk = 2,
+		kCrouch = 4,
+		kJump = 8,
+		kWeaponOut = 16,
+		kWeaponRaised = 32,  // Keeps the weapon up, as in a fight.
+		kWeaponAimed = 64,   // Blades and fists block.
+	};
+
+	struct Input
+	{
+		float         dt;
+		float         moveX, moveY;
+		float         cameraYaw, cameraPitch;
+		std::uint32_t flags;
+	};
+	static_assert(sizeof(Input) == 24);
+
+	enum FrameFlags : std::uint32_t
+	{
+		kSwitchedClip = 1,
+		kAirborne = 2,
+		kWeaponShown = 4,
+		kStarfieldArms = 8,
+	};
+
+	struct Frame
+	{
+		float         timeSec;
+		float         x, y, z;
+		float         heading, visualHeading;
+		float         speed;
+		float         clipFrame, playRate;
+		float         contactL, contactR;
+		float         lockL, lockR;
+		std::int32_t  clip;    // Those of the combat bank follow the holstered ones.
+		std::uint32_t reason;  // SwitchReason
+		std::uint32_t flags;
+	};
+	static_assert(sizeof(Frame) == 64);
+
+	struct JointPose
+	{
+		float rot[4];
+		float pos[3];
+	};
+	static_assert(sizeof(JointPose) == 28);
+
+	struct PlayerAssets
+	{
+		Animation::LocomotionPack pack;
+		Animation::ResolvedBank   holstered;
+		Animation::ResolvedBank   combat;
+		StarfieldClips            weapon;
+		bool                      hasWeapon = false;
+		bool                      female = false;
+	};
+
+	class PreviewPlayer
+	{
+	public:
+		explicit PreviewPlayer(const PlayerAssets& assets);
+
+		// Advances the player and appends a Frame and the actor-space pose of every joint. The weapon comes last.
+		void Step(const Input& in, std::vector<char>& out);
+
+	private:
+		[[nodiscard]] Animation::BankMode UseWeapon(const Input& in, BodyInput& body);
+		void SwitchBank(Animation::BankMode next);
+		void HandOverArms();
+		[[nodiscard]] GroundedPose Place(const Input& in);
+		void ClampPelvis();
+		void PlaceArms(float dt);
+		void ShowStarfieldArms();
+		[[nodiscard]] Math::PoseJoint WeaponInHand() const;
+		void Append(const GroundedPose& ground, std::vector<char>& out);
+
+		[[nodiscard]] const std::vector<Math::PoseJoint>& StarfieldJoints() const noexcept { return m_weapon->Pose().Joints(); }
+		[[nodiscard]] bool WeaponDrawn() const noexcept { return m_weapon && m_weapon->Drawn(); }
+
+		const PlayerAssets&                         m_assets;
+		const std::unordered_map<std::string, int>  m_joints;
+		const Animation::ArmClearanceChainIndices   m_armChain;
+		Animation::UpperBodyChainIndices            m_upperBody{};
+		Animation::ArmClearanceController::Config   m_arms{};
+		Animation::ArmClearanceController           m_armClearance;
+		Animation::AdditiveLeanAndLookController    m_leans;
+		Body                                        m_body;
+		std::vector<Math::PoseJoint>                m_shown;
+		std::vector<JointPose>                      m_actorPose;
+		double                                      m_timeSec = 0.0;
+		bool                                        m_jumpHeld = false;
+
+		// With a weapon.
+		std::unique_ptr<StarfieldWeapon>               m_weapon;
+		std::vector<std::uint8_t>                      m_isLower;
+		std::vector<std::uint8_t>                      m_isDriven;
+		std::vector<std::uint16_t>                     m_upperJoints;
+		Animation::WaistBridgeIndices                  m_waist{};
+		Animation::FootPoseHistory                     m_starfieldFeet{};
+		Animation::UpperBodyReleaseBlender             m_release;
+		Animation::HipBounce                           m_hipBounce;
+		Movement::LoweredWeapon360Controller           m_lowered360;
+		Movement::DrawCarry                            m_drawCarry;
+		Movement::InteractionYieldGuard                m_yieldGuard;
+		Movement::InteractionYieldGuard::Output        m_yield{};
+		bool                                           m_easeArms = false;
+		bool                                           m_ownArms = true;  // The clips pose the arms on screen.
+		float                                          m_crouchLift = 0.0f;
+	};
+}

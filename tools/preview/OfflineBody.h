@@ -36,6 +36,8 @@ namespace OSF::Locomotion::Offline
 
 	[[nodiscard]] Matching::TrajectoryPredictor::Config TrajectoryFor(const Config::FeelProfile& feel, const Animation::ResolvedBank& bank);
 	[[nodiscard]] Matching::PoseHistoryJoints AllJoints(const Animation::ClipLibrary& clips);
+	// The legs and the waist, which the mod drives under Starfield's arms.
+	[[nodiscard]] std::vector<std::uint16_t> LowerJoints(const Animation::ClipLibrary& clips);
 	[[nodiscard]] Animation::ArmClearanceChainIndices ArmChain(const std::unordered_map<std::string, int>& joints, const Animation::ClipLibrary& clips);
 
 	// Lay a sex-specific or universal add-on over the base clips. Sets `female` if the add-on is for women.
@@ -74,23 +76,44 @@ namespace OSF::Locomotion::Offline
 		bool   crouch = false;
 		bool   jump = false;
 		float  floor = 0.0f;
+
+		// With a weapon out. BankMode decides which clips play.
+		bool  strafing = false;  // Travel at Starfield's speed and face the view.
+		float nativeSpeedMps = 0.0f;
+		bool  drawCarry = false;
+		bool  snapAlign = false;
+		bool  loweredWeapon = false;
+		bool  armsHeld = false;
 	};
 
 	class Body
 	{
 	public:
-		Body(const Animation::ResolvedBank& bank, const Config::FeelProfile& feel, float x = 0.0f, float y = 0.0f, float heading = 0.0f);
+		// The strafe modes need a combat bank.
+		Body(const Animation::ResolvedBank& holstered, const Config::FeelProfile& feel, float x = 0.0f, float y = 0.0f, float heading = 0.0f,
+			const Animation::ResolvedBank* combat = nullptr);
 
-		// Move the capsule and choose and blend the clips. False if that gave no pose.
+		// Move the capsule, then choose and blend the clips. False if that gave no pose.
 		// The caller may adjust the pose before it places it with the functions above.
 		[[nodiscard]] bool Select(const BodyInput& in);
 
+		// The two halves of Select, for a caller that changes the bank mode in between. `starfieldFeet` stand in for the
+		// feet on screen on the first frame of a mode.
+		void               Move(const BodyInput& in);
+		[[nodiscard]] bool Choose(const Animation::FootPoseHistory* starfieldFeet = nullptr);
+
+		[[nodiscard]] Animation::BankMode Mode() const noexcept { return selection->activeBankMode; }
+
 		[[nodiscard]] Animation::ClipSelectionInput SelectionInput() const noexcept;
 		[[nodiscard]] std::vector<Matching::InertialPoseJoint>& Pose() noexcept { return selection->displayedPose; }
-		[[nodiscard]] const Matching::ClipEntry& Clip() const noexcept { return bank.Database().clips[selection->currentClip]; }
+		[[nodiscard]] const Matching::ClipEntry& Clip() const noexcept
+		{
+			return selection->ActiveBank().Motion().Database().clips[selection->currentClip];
+		}
 
-		const Animation::ResolvedBank&                 bank;
 		const Config::FeelProfile                      feel;
+		const Matching::PoseHistoryJoints              allJoints;
+		const Matching::PoseHistoryJoints              lowerJoints;
 		std::unique_ptr<Animation::ClipSelectionState> selection;
 		Animation::BrakeTracker                        brake;
 
@@ -110,13 +133,14 @@ namespace OSF::Locomotion::Offline
 		bool                                   sprinting = false;
 
 	private:
+		void Strafe(float mag);
+
 		Movement::SmoothMover                         m_mover;
 		Movement::DirectionalMath                     m_airTurn;
-		Animation::AirborneController                 m_airborne;
+		Movement::GaitSpeedResolver                   m_drawnGait;
 		Animation::JumpHandoff                        m_handoff{};
-		const Matching::TrajectoryPredictor::Config   m_trajectory;
-		const Matching::PoseHistoryJoints             m_history;
 		std::uint64_t                                 m_inputChangeNs = 0;
 		bool                                          m_started = false;
+		bool                                          m_posed = false;
 	};
 }
