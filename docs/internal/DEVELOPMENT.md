@@ -49,6 +49,7 @@ The root file defines the development and release DLLs. Edit [plugin settings](.
 | --- | --- |
 | `xmake` | Development DLL, symbols, INI and loose assets. Deploys to `OSF Locomotion` when a mod path is configured. |
 | `xmake build "OSF Locomotion Debug"` | Packed DLL with the [movement HUD](MANUAL_TESTING.md#movement-hud) in `build/debug-diag/bin`. Use with the matching release pack. Recording and profiling require the daily build. |
+| `xmake build osf-locomotion-preview` | [Program](../../tools/preview/PreviewMain.cpp) that moves a player without the game. The animation workbench in OSF Animation Tools runs it. It shares the plugin's movement, clip selection and foot placement, and [OfflineBody](../../tools/preview/OfflineBody.h) with the replay tests. |
 | `xmake release --no-zip` | Checks the finished `Locomotion.ozzpack` and female pack and stages the distribution in `build/release/dist`. Leaves any previous ZIP unchanged. |
 | `xmake release` | Also creates `build/release/OSF Locomotion-<version>.zip`. Private symbols stay in `build/release/symbols`. |
 | `xmake release --deploy` | Also replaces the contents of the `OSF Locomotion Release` mod, preserving `meta.ini`. |
