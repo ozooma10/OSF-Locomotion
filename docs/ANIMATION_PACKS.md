@@ -34,7 +34,7 @@ walk.stop.forward.left_foot.glb
 walk.stop.forward.right_foot.glb
 ```
 
-Look for `run.start.` and `run.stop.` in `slots.txt` for the running equivalents. Turns, slopes and sprints have their own slots. Slots starting with `combat.` cover strafe movement. In first person, only backward movement uses them. Every other direction uses `walk.forward`, `run.forward`, `sprint.forward` and `crouch.forward`, as in third person.
+Look for `run.start.` and `run.stop.` in `slots.txt` for the running equivalents. Turns and sprints have their own slots. The `uphill` and `downhill` slots still load but no longer play. Slopes use the same clips as level ground, and the feet follow the ground. Slots starting with `combat.` cover strafe movement. In first person, only backward movement uses them. Every other direction uses `walk.forward`, `run.forward`, `sprint.forward` and `crouch.forward`, as in third person.
 
 </details>
 
