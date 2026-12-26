@@ -37,9 +37,11 @@ namespace OSF::Locomotion::Offline
 		static constexpr float kSlopeM = 8.0f;
 
 		float slopeRad = 0.0f;
+		float stepM = 0.0f;  // The height of a step. Without steps the slopes are smooth.
 
-		[[nodiscard]] float         HeightAt(float y) const noexcept;
-		[[nodiscard]] RigMath::Vec3 NormalAt(float y) const noexcept;
+		// The capsule glides over steps.
+		[[nodiscard]] float                      HeightAt(float y) const noexcept;
+		[[nodiscard]] Animation::TerrainProbeHit Probe(float y) const noexcept;
 	};
 
 	// The ground under a player and what the driver knows about it.

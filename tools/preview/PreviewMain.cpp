@@ -1,12 +1,13 @@
 // Moves a player without the game, for the workbench in OSF Animation Tools.
 //
 //   osf-locomotion-preview --pack Locomotion.ozzpack [--addon changed.ozzpack]...
-//       [--run-side 5.0] [--run-back 4.4] [--hills 20] [--weapon rifle.poses]
+//       [--run-side 5.0] [--run-back 4.4] [--hills 20] [--steps 17] [--weapon rifle.poses]
 //
 // The player can only draw a weapon with a file of Starfield's poses for it, which OSF Animation Tools writes.
 // The two speeds, in m/s, are for running sideways and backward while it is raised. Both start at Starfield's.
 //
 // The number for the hills is how steep they are in degrees. Heading 0 leads straight over them (Hills in OfflineBody.h).
+// The number for the steps makes stairs of the hills. It is the height of a step in centimetres.
 //
 // Writes one line of JSON that names the joints and clips. Then it answers commands from standard input:
 // 'R' puts the player back at the start. 'S', a 32-bit count and as many Input records advance the player and
@@ -95,12 +96,14 @@ namespace
 					ParseNumber(argv[i + 1], 1.5f, 8.0f, "a running speed is a number from 1.5 to 8 m/s");
 			} else if (option == "--hills") {
 				assets.hills.slopeRad = ParseNumber(argv[i + 1], 0.0f, 45.0f, "hills are 0 to 45 degrees steep") * Math::kDegToRad;
+			} else if (option == "--steps") {
+				assets.hills.stepM = ParseNumber(argv[i + 1], 0.0f, 30.0f, "a step is 0 to 30 cm high") * 0.01f;
 			} else if (option == "--weapon") {
 				if (!assets.weapon.Load(argv[i + 1], JointsByName(assets.holstered.Clips()), error)) throw std::runtime_error(error);
 				assets.hasWeapon = true;
 			} else {
 				throw std::runtime_error("usage: osf-locomotion-preview --pack base.ozzpack [--addon changed.ozzpack]... "
-					"[--run-side 5.0] [--run-back 4.4] [--hills 20] [--weapon rifle.poses]");
+					"[--run-side 5.0] [--run-back 4.4] [--hills 20] [--steps 17] [--weapon rifle.poses]");
 			}
 		}
 		if (assets.holstered.Bindings().empty()) throw std::runtime_error("no pack");

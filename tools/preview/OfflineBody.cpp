@@ -95,10 +95,13 @@ namespace OSF::Locomotion::Offline
 		return std::tan(slopeRad) * (std::clamp(along - kLevelM, 0.0f, kSlopeM) - std::clamp(along - 2.0f * kLevelM - kSlopeM, 0.0f, kSlopeM));
 	}
 
-	RigMath::Vec3 Hills::NormalAt(float y) const noexcept
+	TerrainProbeHit Hills::Probe(float y) const noexcept
 	{
+		const float height = HeightAt(y);
+		if (stepM > 0.0f) return { .valid = true, .groundWorldZ = stepM * std::round(height / stepM) };
 		constexpr float kReachM = 1e-3f;
-		return RigMath::Normalize({ 0.0f, HeightAt(y - kReachM) - HeightAt(y + kReachM), 2.0f * kReachM }, { 0.0f, 0.0f, 1.0f });
+		return { .valid = true, .groundWorldZ = height,
+			.normalWorld = RigMath::Normalize({ 0.0f, HeightAt(y - kReachM) - HeightAt(y + kReachM), 2.0f * kReachM }, { 0.0f, 0.0f, 1.0f }) };
 	}
 
 	std::unordered_map<std::string, int> JointsByName(const ClipLibrary& clips)
@@ -229,9 +232,7 @@ namespace OSF::Locomotion::Offline
 				.speedMps = query.actualSpeedXY,
 				.travelSlopeRad = slopeRad,
 				.isGrounded = !in.airStep.isLandingPose,
-			}, [&](const FootRay& ray) {
-				return TerrainProbeHit{ true, footing->hills.HeightAt(ray.from.y), footing->hills.NormalAt(ray.from.y) };
-			});
+			}, [&](const FootRay& ray) { return footing->hills.Probe(ray.from.y); });
 			terrain = found.terrain;
 			footing->normal = found.normalWorld;
 			footing->hasNormal = found.hasNormal;
