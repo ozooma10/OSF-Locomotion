@@ -1,0 +1,122 @@
+#pragma once
+
+// A player on flat ground without the game: the shipped mover, clip selection, blending and foot
+// placement, advanced one input at a time. The movement tests and the preview tool both use it, so
+// the tests measure what the preview shows.
+
+#include "Animation/ArmClearance.h"
+#include "Animation/GroundContact.h"
+#include "Animation/LeanAndLook.h"
+#include "Animation/ResolvedBank.h"
+#include "Movement/DirectionalMath.h"
+
+#include <filesystem>
+#include <memory>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+namespace OSF::Locomotion::Offline
+{
+	// Stands in for Starfield's character during a jump: 1.92 m high and 1.15 s long at 1 g.
+	struct JumpArc
+	{
+		bool  inAir = false;
+		float height = 0.0f;
+		float velocity = 0.0f;
+
+		void Step(bool jump, float floor, float dt) noexcept;
+	};
+
+	// Joints by lower-case name.
+	[[nodiscard]] std::unordered_map<std::string, int> JointsByName(const Animation::ClipLibrary& clips);
+
+	// The shipped clip selection on one bank, ready to take over on its first frame.
+	[[nodiscard]] std::unique_ptr<Animation::ClipSelectionState> StartSelection(const Animation::ResolvedBank& bank);
+
+	[[nodiscard]] Matching::TrajectoryPredictor::Config TrajectoryFor(const Config::FeelProfile& feel, const Animation::ResolvedBank& bank);
+	[[nodiscard]] Matching::PoseHistoryJoints AllJoints(const Animation::ClipLibrary& clips);
+	[[nodiscard]] Animation::ArmClearanceChainIndices ArmChain(const std::unordered_map<std::string, int>& joints, const Animation::ClipLibrary& clips);
+
+	// Lay a sex-specific or universal add-on over the base clips. Sets `female` if the add-on is for women.
+	[[nodiscard]] bool ApplyAddon(const std::filesystem::path& path, Animation::ResolvedBank& bank, bool& female, std::string& error);
+
+	struct GroundedPose
+	{
+		RigMath::Transform                        actorWorld{};
+		Animation::FootLockController::Config     footLock{};
+		Animation::FootLockController::DebugState ik{};
+		float                                     offsetM = 0.0f;
+	};
+
+	// Turn and shift the selected pose with the visible body. Returns the shift in metres.
+	float PlaceRoot(Animation::ClipSelectionState& state, const Animation::ClipSelectionInput& in,
+		const Matching::QueryFeatures& query, const Matching::ClipEntry& clip, const Animation::SampledFrame& sampled, bool suited = false);
+
+	// Put the feet of a placed pose on flat ground, as the driver does.
+	[[nodiscard]] GroundedPose PlaceFeet(Animation::ClipSelectionState& state, Animation::BrakeTracker& brake,
+		const Animation::ClipSelectionInput& in, const Matching::QueryFeatures& query, const Matching::ClipEntry& clip,
+		const Animation::SampledFrame& sampled, bool suited = false);
+
+	[[nodiscard]] GroundedPose PlaceOnGround(Animation::ClipSelectionState& state, Animation::BrakeTracker& brake,
+		const Animation::ClipSelectionInput& in, const Matching::QueryFeatures& query, const Matching::ClipEntry& clip,
+		const Animation::SampledFrame& sampled, bool suited = false);
+
+	struct BodyInput
+	{
+		double timeSec = 0.0;
+		float  dt = 0.0f;
+		float  moveX = 0.0f;
+		float  moveY = 0.0f;
+		float  cameraYaw = 0.0f;
+		bool   sprint = false;
+		bool   walk = false;
+		bool   crouch = false;
+		bool   jump = false;
+		float  floor = 0.0f;
+	};
+
+	class Body
+	{
+	public:
+		Body(const Animation::ResolvedBank& bank, const Config::FeelProfile& feel, float x = 0.0f, float y = 0.0f, float heading = 0.0f);
+
+		// Move the capsule and choose and blend the clips. False if that gave no pose.
+		// The caller may adjust the pose before it places it with the functions above.
+		[[nodiscard]] bool Select(const BodyInput& in);
+
+		[[nodiscard]] Animation::ClipSelectionInput SelectionInput() const noexcept;
+		[[nodiscard]] std::vector<Matching::InertialPoseJoint>& Pose() noexcept { return selection->displayedPose; }
+		[[nodiscard]] const Matching::ClipEntry& Clip() const noexcept { return bank.Database().clips[selection->currentClip]; }
+
+		const Animation::ResolvedBank&                 bank;
+		const Config::FeelProfile                      feel;
+		std::unique_ptr<Animation::ClipSelectionState> selection;
+		Animation::BrakeTracker                        brake;
+
+		// Of the latest frame.
+		BodyInput                              input{};
+		Movement::SmoothMover::StepOutput      move{};
+		Matching::QueryFeatures                query{};
+		Animation::SampledFrame                sampled{};
+		Animation::AirborneStepResult          airStep{};
+		JumpArc                                jump{};
+		float                                  x, y, heading;
+		float                                  previousHeading = 0.0f;
+		float                                  previousVisualHeading = 0.0f;
+		std::int32_t                           previousClip = -1;
+		float                                  previousClipTime = 0.0f;
+		bool                                   walking = false;
+		bool                                   sprinting = false;
+
+	private:
+		Movement::SmoothMover                         m_mover;
+		Movement::DirectionalMath                     m_airTurn;
+		Animation::AirborneController                 m_airborne;
+		Animation::JumpHandoff                        m_handoff{};
+		const Matching::TrajectoryPredictor::Config   m_trajectory;
+		const Matching::PoseHistoryJoints             m_history;
+		std::uint64_t                                 m_inputChangeNs = 0;
+		bool                                          m_started = false;
+	};
+}

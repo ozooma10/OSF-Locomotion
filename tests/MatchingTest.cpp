@@ -21,6 +21,7 @@
 #include "Movement/SmoothMover.h"
 #include "Telemetry/BoneTrace.h"
 #include "Telemetry/RigMath.h"
+#include "tools/preview/OfflineBody.h"
 
 #include "ozz/animation/runtime/blending_job.h"
 #include "ozz/animation/runtime/sampling_job.h"
@@ -47,6 +48,7 @@ namespace
 {
 	using namespace OSF::Locomotion::Animation;
 	using namespace OSF::Locomotion::Matching;
+	using namespace OSF::Locomotion::Offline;
 	using namespace OSF::Locomotion::RigMath;
 
 	int g_failures = 0;
@@ -3981,109 +3983,6 @@ namespace
 		float contact[2];
 	};
 
-	// Stands in for Starfield's character during a jump: 1.92 m high and 1.15 s long at 1 g.
-	struct JumpArc
-	{
-		bool  inAir = false;
-		float height = 0.0f;
-		float velocity = 0.0f;
-
-		void Step(bool jump, float floor, float dt)
-		{
-			if (jump && !inAir) {
-				inAir = true;
-				velocity = 6.1f;
-			}
-			if (!inAir) return;
-			velocity -= (velocity > 0.0f ? 9.7f : 14.0f) * dt;
-			height += velocity * dt;
-			if (velocity < 0.0f && height <= floor) *this = { .height = floor };
-		}
-	};
-
-	// The shipped clip selection on one bank, ready to take over on its first frame.
-	std::unique_ptr<ClipSelectionState> StartSelection(const ResolvedBank& bank)
-	{
-		auto state = std::make_unique<ClipSelectionState>();
-		state->holsteredBank.SelectVariant(&bank);
-		state->holsteredBank.loaded = true;
-		state->activeBankMode = BankMode::kHolsteredFullBody;
-		state->BindSkeleton(bank.Clips());
-		state->idleBreak.Configure(bank.Database());
-		return state;
-	}
-
-	TrajectoryPredictor::Config TrajectoryFor(const OSF::Locomotion::Config::FeelProfile& feel, const ResolvedBank& bank)
-	{
-		auto cfg = feel.trajectory;
-		cfg.walkClipSpeedMps = bank.ClipSpeeds().walk;
-		cfg.jogClipSpeedMps = bank.ClipSpeeds().jog;
-		cfg.sprintClipSpeedMps = bank.ClipSpeeds().sprint;
-		cfg.walkStrideScale *= bank.ClipSpeeds().walkStride;
-		return cfg;
-	}
-
-	PoseHistoryJoints AllJoints(const ClipLibrary& lib)
-	{
-		std::vector<std::uint16_t> joints(static_cast<std::size_t>(lib.NumJoints()));
-		std::iota(joints.begin(), joints.end(), std::uint16_t{ 0 });
-		PoseHistoryJoints history;
-		history.Bind(joints);
-		return history;
-	}
-
-	struct GroundedPose
-	{
-		Transform                      actorWorld{};
-		FootLockController::Config     footLock{};
-		FootLockController::DebugState ik{};
-		float                          offsetM = 0.0f;
-	};
-
-	// Put the selected pose on flat ground, as the driver does.
-	GroundedPose PlaceOnGround(ClipSelectionState& state, BrakeTracker& brake, const ClipSelectionInput& in,
-		const QueryFeatures& q, const ClipEntry& clip, const SampledFrame& sampled, bool suited = false)
-	{
-		const GroundContactInput contact{
-			.feelCfg = in.feelCfg,
-			.airStep = in.airStep,
-			.capsulePos = in.capsulePos,
-			.headingRad = in.headingRad,
-			.deltaTime = in.deltaTime,
-			.isSneaking = in.isSneaking,
-			.wearingSpacesuit = suited,
-		};
-		GroundedPose out;
-		auto& pose = state.displayedPose;
-		state.offsetRoot.ApplyToPose(pose, state.comOzzIndex);
-		out.offsetM = ApplyRootTranslation(state, contact, q, clip, sampled);
-		// row0 is the actor's right and row1 its forward, in Starfield's row-vector convention.
-		const float c = std::cos(in.headingRad), s = std::sin(in.headingRad);
-		out.actorWorld.row0 = { c, -s, 0.0f };
-		out.actorWorld.row1 = { s, c, 0.0f };
-		out.actorWorld.row2 = { 0.0f, 0.0f, 1.0f };
-		out.actorWorld.pos = in.capsulePos;
-		out.footLock = MakeFootLockConfig(state, contact, q, clip, sampled);
-		if (in.airStep.isAirbornePose) {
-			brake.Reset();
-			state.footLock.ApplyAirborneRelease(pose, state.leftLegChain, state.rightLegChain, out.actorWorld, in.deltaTime);
-			return out;
-		}
-		brake.Update(q.actualSpeedXY, in.deltaTime);
-		const auto pelvis = MakePelvisInput(contact, q, clip, sampled, brake.DecelMps2());
-		out.ik = state.footLock.Apply(pose, state.leftLegChain, state.rightLegChain, out.actorWorld, {
-			.contactL = sampled.contactL,
-			.contactR = sampled.contactR,
-			.actualSpeedMps = q.actualSpeedXY,
-			.effectiveClipSpeedMps = sampled.effectiveRootSpeed,
-			.deltaTime = in.deltaTime,
-			.cfg = &out.footLock,
-			.strideDirLocal = StrideDirection(state, in.headingRad, q, sampled.offsetRootCw),
-			.dyn = &pelvis,
-		});
-		return out;
-	}
-
 	// Records the replayed pose like an in-game bone capture, for tools/detect_pose_snaps.py.
 	struct BoneRecorder
 	{
@@ -4103,16 +4002,7 @@ namespace
 				return it == byName.end() ? -1 : it->second;
 			};
 			for (std::size_t i = 0; i < joints.size(); ++i) joints[i] = static_cast<std::int16_t>(find(Trace::kBoneTraceNames[i]));
-			armChain = {
-				.com = find("com"),
-				.spine = { find("c_spine"), find("c_spine1"), find("c_spine2"), find("c_chest") },
-				.lClavicle = find("l_clavicle"), .lBiceps = find("l_biceps"), .lForearm = find("l_forearm"), .lWrist = find("l_wrist"),
-				.rClavicle = find("r_clavicle"), .rBiceps = find("r_biceps"), .rForearm = find("r_forearm"), .rWrist = find("r_wrist"),
-			};
-			Trace::BonePose bind[Trace::kBoneTraceBoneCount]{};
-			std::uint32_t mask = 0;
-			Capture(lib.restPose, lib, bind, mask);
-			std::copy_n(bind[Trace::FindTrackedBoneIndex("c_chest")].rot, 4, armChain.chestBindW);
+			armChain = ArmChain(byName, lib);
 		}
 
 		void Capture(const std::vector<InertialPoseJoint>& pose, const ClipLibrary& lib,
@@ -4154,24 +4044,6 @@ namespace
 		bool verbose, const std::filesystem::path& posePath,
 		const OSF::Locomotion::Config::FeelProfile& feel = OSF::Locomotion::Config::FeelProfile::MakePreset(OSF::Locomotion::Config::FeelPreset::kNatural),
 		BoneRecorder* bones = nullptr);
-
-	// Lay a sex-specific or universal add-on over the base clips.
-	bool ApplyAddon(const std::filesystem::path& path, ResolvedBank& bank, bool& female, std::string& error)
-	{
-		AnimPack addon;
-		if (!addon.Load(path, error)) return false;
-		std::vector<ResolvedBank::Override> items;
-		for (const auto& set : addon.sets) {
-			female |= set.rule.audience == Audience::Female;
-			for (const auto i : set.indices) {
-				if (bank.FindSlot(addon.slots[i])) items.push_back(addon.Item(i));
-			}
-		}
-		ResolvedBank resolved;
-		if (!bank.ApplyOverrides(items, resolved, error)) return false;
-		bank = std::move(resolved);
-		return true;
-	}
 
 	int ReplayCaptureCsv(const std::filesystem::path& csvPath, bool verbose, bool walk,
 		const std::filesystem::path& posePath, const std::filesystem::path& packPath,
@@ -4296,13 +4168,7 @@ namespace
 	{
 		const auto& db = bank.Database();
 		const auto& lib = bank.Clips();
-		std::unordered_map<std::string, int> byName;
-		const auto names = lib.skeleton->joint_names();
-		for (int i = 0; i < lib.NumJoints(); ++i) {
-			std::string lo{ names[i] };
-			for (auto& ch : lo) if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch - 'A' + 'a');
-			byName[lo] = i;
-		}
+		auto byName = JointsByName(lib);
 		if (!byName.contains("l_toe") || !byName.contains("r_toe")) {
 			std::fprintf(stderr, "Replay requires both toe joints to measure foot contact.\n");
 			return 1;
@@ -4333,31 +4199,16 @@ namespace
 		}
 
 		using namespace OSF::Locomotion::Config;
-		OSF::Locomotion::Movement::SmoothMover sm;
-		const auto state = StartSelection(bank);
+		Body player(bank, feel, rows[0].capX, rows[0].capY, rows[0].heading);
+		const auto& state = player.selection;
 		const auto& bs = state->blendStack;
-		auto& orb = state->offsetRoot;
-		auto& footLock = state->footLock;
-		auto& disp = state->displayedPose;
-		const auto trajectoryCfg = TrajectoryFor(feel, bank);
-		const auto allJoints = AllJoints(lib);
-		AirborneController airborne;
-		airborne.Configure(db);
-		JumpHandoff handoff{};
-		JumpArc arc{};
-		OSF::Locomotion::Movement::DirectionalMath airTurn;
-		bool airbornePose = false;
-		SampledFrame sampled{};
-		BrakeTracker brake;
+		const auto& orb = state->offsetRoot;
+		const auto& footLock = state->footLock;
+		auto& disp = player.Pose();
+		const auto& sampled = player.sampled;
+		const auto& q = player.query;
+		const auto& out = player.move;
 		FootSlipTracker slipTracker;
-
-		float capX = rows[0].capX, capY = rows[0].capY, hdg = rows[0].heading;
-		sm.SyncFromActual(capX, capY, 0.0f, 0.0f);
-
-		std::int32_t curC = -1;
-		float curT = 0.0f, playR = 1.0f;
-		float prevMx = 0.0f, prevMy = 0.0f;
-		std::uint64_t inputChangeNs = 0;
 
 		int switches = 0, selfRewinds = 0, wrongDirFrames = 0, startAtHighSpd = 0, runInPlace = 0, shortArcs = 0, arcRun = 0;
 		int highSlipContactFrames = 0;
@@ -4372,133 +4223,30 @@ namespace
 		float winMaxL = 0.0f, winMaxR = 0.0f;
 
 		for (std::size_t i = 0; i < rows.size(); ++i) {
-			const float dt = (i == 0) ? (1.0f / 60.0f) : std::clamp(rows[i].dt, 0.002f, 0.05f);
-			const double now = rows[i].t;
-			const float mx = rows[i].mx, my = rows[i].my, camYaw = rows[i].camYaw;
-			const float mag = std::hypot(mx, my);
-			const bool inChanged = (i > 0) && (std::abs(mx - prevMx) > 0.05f || std::abs(my - prevMy) > 0.05f);
-			prevMx = mx; prevMy = my;
-			if (inChanged) inputChangeNs = static_cast<std::uint64_t>((now + 1.0) * 1e9);
-
-			const bool walking = (walk || rows[i].walk) && mag > 0.08f;
-			const bool sprinting = !walking && rows[i].sprint && mag > 0.08f;
-			OSF::Locomotion::Movement::SmoothMover::StepOutput out{};
-			if (airbornePose) {
-				// Starfield carries the body through the air while the mod only turns it.
-				out.velX = sm.VelX();
-				out.velY = sm.VelY();
-				out.speed = std::hypot(out.velX, out.velY);
-				out.yawVelRadS = airTurn.Step(mx, my, sprinting, camYaw, hdg, out.velX, out.velY, dt).deltaHeadingRad / dt;
-				sm.SyncFromActual(capX + out.velX * dt, capY + out.velY * dt, out.velX, out.velY);
-			} else {
-				airTurn.Reset();
-				out = sm.Step(mx, my, sprinting, walking, camYaw, hdg, dt, feel.mover, rows[i].crouch, sampled.rootMotion);
-			}
-			const float prevHdg = hdg;
-			float commitYaw = out.stopHeading.Active() ? 0.0f : out.yawVelRadS * dt;
-			float localX = 0.0f, localY = 0.0f;
-			out.stopHeading.Commit(hdg, dt, mag, commitYaw, false, localX, localY);
-			hdg = OSF::Locomotion::Movement::Wrap2Pi(hdg + commitYaw);
-			capX += out.velX * dt;
-			capY += out.velY * dt;
-
-			const float preVis = state->mode == DriveMode::kActive ? orb.VisualWorldHeading(hdg) : hdg;
-			const auto movement = sm.CapturePredictionState();
-			QueryFeatures q{};
-			state->trajectory.UpdateHistory({
-				.timeSec = now,
-				.capX = capX,
-				.capY = capY,
-				.headingRad = preVis,
-				.camYawRad = camYaw,
-				.moveX = mx,
-				.moveY = my,
-				.sprintHeld = sprinting,
-				.walkMode = walking,
-				.inReversalHint = out.inReversalPivot,
-				.isCrouching = rows[i].crouch,
-				.committedTurnSign = out.committedTurnSign,
-				.hasAuthVel = true,
-				.authVelX = out.velX,
-				.authVelY = out.velY,
-				.capsuleTurnSign = out.activeTurnSign,
-				.simDtSec = dt,
-				.moverState = &movement,
-				.outgoing = db.FindPlayableClip(curC),
-			}, q, trajectoryCfg);
-			CarryWalkSupport(q, footLock);
-			const bool liveFeet = state->CopyFootPoseFeatures(q);
-
-			const std::int32_t prevC = curC;
-			const float prevT = curT + dt * playR;
-			arc.Step(rows[i].jump, rows[i].floor, dt);
-			AirborneInput air{
-				.nowSec = now,
-				.dt = dt,
-				.capsuleZ = arc.height,
-				.actualSpeedXY = q.actualSpeedXY,
-				.desiredSpeedXY = q.desiredSpeedXY,
-				.hasMoveIntent = q.isMoving,
-				.walkMode = walking,
-				.sprintHeld = sprinting,
-				.isSneaking = rows[i].crouch,
-				.jumpPressed = rows[i].jump,
-				.inReversal = out.inReversalPivot || q.inReversal,
-				.travel = {
-					.enabled = !rows[i].crouch,
-					.visualHeading = preVis,
-					.velX = state->trajectory.SmoothedVelX(),
-					.velY = state->trajectory.SmoothedVelY(),
-					.cameraYaw = camYaw,
+			const auto& row = rows[i];
+			const float dt = (i == 0) ? (1.0f / 60.0f) : std::clamp(row.dt, 0.002f, 0.05f);
+			const double now = row.t;
+			const float mx = row.mx, my = row.my, camYaw = row.camYaw;
+			if (!player.Select({
+					.timeSec = now,
+					.dt = dt,
 					.moveX = mx,
 					.moveY = my,
-				},
-				.inJumpState = arc.inAir,
-				.hasSyncJumpState = true,
-				.syncJumpState = !arc.inAir ? 0 : arc.velocity > 0.0f ? 1 : 2,
-				.hasIsTouchingGround = true,
-				.isTouchingGround = !arc.inAir,
-				.isInAir = arc.inAir,
-				.hasGravityScale = true,
-				.hasGroundDistance = true,
-				.groundDistanceM = arc.height - rows[i].floor,
-				.liveLFootY = q.lFootLocal[1],
-				.liveRFootY = q.rFootLocal[1],
-				.hasLiveFeet3D = liveFeet,
-			};
-			std::copy_n(q.lFootLocal, 3, air.liveLFootLocal);
-			std::copy_n(q.rFootLocal, 3, air.liveRFootLocal);
-			const auto airStep = airborne.Update(db, air, prevC, prevT, {}, &handoff);
-			airbornePose = airStep.isAirbornePose;
-			const ClipSelectionInput input{
-				.feelCfg = feel,
-				.airStep = airStep,
-				.nowSec = now,
-				.deltaTime = dt,
-				.capsulePos = { capX, capY, 0.0f },
-				.headingRad = hdg,
-				.preVisualHeading = preVis,
-				.cameraYawRad = camYaw,
-				.moveX = mx,
-				.moveY = my,
-				.moveMag = mag,
-				.lastInputChangeNs = inputChangeNs,
-				.isSneaking = rows[i].crouch,
-				.effectiveSprint = sprinting,
-				.walkMode = walking,
-				.inReversalPivot = out.inReversalPivot,
-				.entryBlendSec = 0.0f,
-				.recordJoints = &allJoints,
-			};
-			const auto* selected = SelectAndSampleClips(*state, input, q, sampled);
-			if (!selected) {
+					.cameraYaw = camYaw,
+					.sprint = row.sprint,
+					.walk = walk || row.walk,
+					.crouch = row.crouch,
+					.jump = row.jump,
+					.floor = row.floor,
+				})) {
 				std::fprintf(stderr, "Clip selection produced no pose at frame %zu\n", i);
 				return 1;
 			}
-			const auto& actClip = *selected;
-			curC = state->currentClip;
-			curT = state->localTimeSec;
-			playR = state->playRate;
+			const auto& actClip = player.Clip();
+			const bool walking = player.walking;
+			const float capX = player.x, capY = player.y, hdg = player.heading, prevHdg = player.previousHeading;
+			const std::int32_t prevC = player.previousClip, curC = state->currentClip;
+			const float prevT = player.previousClipTime, curT = state->localTimeSec, playR = state->playRate;
 			const auto cf = std::clamp<std::int32_t>(static_cast<std::int32_t>(std::lround(curT * actClip.fps)),
 				0, static_cast<std::int32_t>(actClip.frameCount) - 1);
 			if (sampled.SwitchedClip() && prevC >= 0) {
@@ -4529,7 +4277,7 @@ namespace
 					bones->female ? ArmClearanceController::Config::Female() : ArmClearanceController::Config{}, q.actualSpeedXY);
 				bones->Capture(disp, lib, OSF::Locomotion::Telemetry::BoneTraceStage::kPostWarp);
 			}
-			const auto placed = PlaceOnGround(*state, brake, input, q, actClip, sampled);
+			const auto placed = PlaceOnGround(*state, player.brake, player.SelectionInput(), q, actClip, sampled);
 			const auto& aw = placed.actorWorld;
 			const auto& ikCfg = placed.footLock;
 			const auto& ikDbg = placed.ik;
@@ -4604,7 +4352,7 @@ namespace
 					{ WorldToe(aw, postL, disp[left.toe]), WorldToe(aw, postR, disp[right.toe]) },
 					{ curWL, curWR }, kneeWidth, thighGap,
 					pelvisYaw, shoulderYaw, out.velY,
-					curC, airStep.isLandingPose, { cL, cR } });
+					curC, player.airStep.isLandingPose, { cL, cR } });
 			}
 			if (pose.is_open()) {
 				const auto* primary = bs.PrimarySlot();
@@ -6479,13 +6227,7 @@ namespace
 		TestWalkLooks(bank);
 		TestPivotTiming(bank);
 		TestPivotRelease(bank);
-		std::unordered_map<std::string, int> byName;
-		const auto names = lib.skeleton->joint_names();
-		for (int i = 0; i < lib.NumJoints(); ++i) {
-			std::string lo{ names[i] };
-			for (auto& ch : lo) if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch - 'A' + 'a');
-			byName[lo] = i;
-		}
+		auto byName = JointsByName(lib);
 		if (!byName.contains("l_toe") || !byName.contains("r_toe")) {
 			Check(false, "FullBodyStopFluidity: missing toe joints");
 			return;
