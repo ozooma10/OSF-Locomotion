@@ -18,9 +18,18 @@
 
 namespace OSF::Locomotion::Offline
 {
+	// Launch in m/s, pull on the way up and down in m/s^2.
+	struct JumpPhysics
+	{
+		float launch = 6.1f;
+		float rise = 9.7f;
+		float fall = 14.0f;
+	};
+
 	// Stands in for Starfield's character during a jump: 1.92 m high and 1.15 s long at 1 g.
 	struct JumpArc
 	{
+		JumpPhysics physics{};
 		bool  inAir = false;
 		float height = 0.0f;
 		float velocity = 0.0f;
@@ -124,6 +133,7 @@ namespace OSF::Locomotion::Offline
 		Animation::SampledFrame                sampled{};
 		Animation::AirborneStepResult          airStep{};
 		JumpArc                                jump{};
+		float                                  gravityG = 1.0f;  // As Starfield reports it. The arc has its own pull.
 		float                                  x, y, heading;
 		float                                  previousHeading = 0.0f;
 		float                                  previousVisualHeading = 0.0f;

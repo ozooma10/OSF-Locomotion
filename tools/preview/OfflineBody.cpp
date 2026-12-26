@@ -78,12 +78,12 @@ namespace OSF::Locomotion::Offline
 	{
 		if (jump && !inAir) {
 			inAir = true;
-			velocity = 6.1f;
+			velocity = physics.launch;
 		}
 		if (!inAir) return;
-		velocity -= (velocity > 0.0f ? 9.7f : 14.0f) * dt;
+		velocity -= (velocity > 0.0f ? physics.rise : physics.fall) * dt;
 		height += velocity * dt;
-		if (velocity < 0.0f && height <= floor) *this = { .height = floor };
+		if (velocity < 0.0f && height <= floor) *this = { .physics = physics, .height = floor };
 	}
 
 	std::unordered_map<std::string, int> JointsByName(const ClipLibrary& clips)
@@ -419,6 +419,7 @@ namespace OSF::Locomotion::Offline
 			.isTouchingGround = !jump.inAir,
 			.isInAir = jump.inAir,
 			.hasGravityScale = true,
+			.nativeGravityScale = gravityG,
 			.hasGroundDistance = true,
 			.groundDistanceM = jump.height - in.floor,
 			.liveLFootY = query.lFootLocal[1],

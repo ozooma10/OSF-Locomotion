@@ -77,6 +77,8 @@ namespace OSF::Locomotion::Offline
 		Animation::ResolvedBank   combat;
 		StarfieldClips            weapon;
 		ArmedRun                  armedRun;
+		JumpPhysics               jump;
+		float                     gravityG = 1.0f;
 		bool                      hasWeapon = false;
 		bool                      female = false;
 	};

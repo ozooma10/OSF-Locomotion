@@ -48,6 +48,8 @@ namespace OSF::Locomotion::Offline
 		, m_armChain(ArmChain(m_joints, assets.holstered.Clips()))
 		, m_body(assets.holstered, Settings(), 0.0f, 0.0f, 0.0f, assets.hasWeapon ? &assets.combat : nullptr)
 	{
+		m_body.jump.physics = assets.jump;
+		m_body.gravityG = assets.gravityG;
 		if (assets.female) m_arms = ArmClearanceController::Config::Female();
 		const auto find = [&](const char* name) { return m_joints.at(name); };
 		m_upperBody = {

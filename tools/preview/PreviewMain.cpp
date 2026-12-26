@@ -1,10 +1,13 @@
 // Moves a player without the game, for the workbench in OSF Animation Tools.
 //
 //   osf-locomotion-preview --pack Locomotion.ozzpack [--addon changed.ozzpack]...
-//       [--run-side 5.0] [--run-back 4.4] [--weapon rifle.poses]
+//       [--run-side 5.0] [--run-back 4.4] [--gravity 1.0] [--jump 6.1,9.7,14.0] [--weapon rifle.poses]
 //
 // The player can only draw a weapon with a file of Starfield's poses for it, which OSF Animation Tools writes.
 // The two speeds, in m/s, are for running sideways and backward while it is raised. Both start at Starfield's.
+//
+// --gravity is the planet's in g, as Starfield reports it to the mod. The jump itself follows --jump: the launch in m/s and
+// the pull on the way up and down in m/s^2. The two are separate because Starfield's falls do not match the reported gravity.
 //
 // Writes one line of JSON that names the joints and clips. Then it answers commands from standard input:
 // 'R' puts the player back at the start. 'S', a 32-bit count and as many Input records advance the player and
@@ -12,6 +15,7 @@
 
 #include "PreviewPlayer.h"
 
+#include <algorithm>
 #include <charconv>
 #include <cstdio>
 #include <optional>
@@ -65,14 +69,25 @@ namespace
 		return text + "]}\n";
 	}
 
-	[[nodiscard]] float ParseSpeed(std::string_view text)
+	[[nodiscard]] float ParseNumber(std::string_view text, float low, float high, const char* rule)
 	{
-		float speed = 0.0f;
-		const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), speed);
-		if (error != std::errc{} || end != text.data() + text.size() || !(speed >= 1.5f && speed <= 8.0f)) {
-			throw std::runtime_error("a running speed is a number from 1.5 to 8 m/s");
+		float value = 0.0f;
+		const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value);
+		if (error != std::errc{} || end != text.data() + text.size() || !(value >= low && value <= high)) throw std::runtime_error(rule);
+		return value;
+	}
+
+	[[nodiscard]] JumpPhysics ParseJump(std::string_view text)
+	{
+		constexpr auto rule = "a jump is three numbers from 1 to 30: launch, pull going up, pull coming down";
+		JumpPhysics jump;
+		for (float* value : { &jump.launch, &jump.rise, &jump.fall }) {
+			const auto comma = value == &jump.fall ? text.size() : text.find(',');
+			if (comma == std::string_view::npos) throw std::runtime_error(rule);
+			*value = ParseNumber(text.substr(0, comma), 1.0f, 30.0f, rule);
+			text.remove_prefix(std::min(comma + 1, text.size()));
 		}
-		return speed;
+		return jump;
 	}
 
 	[[nodiscard]] PlayerAssets Load(int argc, char** argv)
@@ -91,13 +106,18 @@ namespace
 					if (!ApplyAddon(argv[i + 1], *bank, assets.female, error)) throw std::runtime_error(error);
 				}
 			} else if (option == "--run-side" || option == "--run-back") {
-				(option == "--run-side" ? assets.armedRun.side : assets.armedRun.back) = ParseSpeed(argv[i + 1]);
+				(option == "--run-side" ? assets.armedRun.side : assets.armedRun.back) =
+					ParseNumber(argv[i + 1], 1.5f, 8.0f, "a running speed is a number from 1.5 to 8 m/s");
+			} else if (option == "--gravity") {
+				assets.gravityG = ParseNumber(argv[i + 1], 0.05f, 3.0f, "gravity is a number from 0.05 to 3 g");
+			} else if (option == "--jump") {
+				assets.jump = ParseJump(argv[i + 1]);
 			} else if (option == "--weapon") {
 				if (!assets.weapon.Load(argv[i + 1], JointsByName(assets.holstered.Clips()), error)) throw std::runtime_error(error);
 				assets.hasWeapon = true;
 			} else {
 				throw std::runtime_error("usage: osf-locomotion-preview --pack base.ozzpack [--addon changed.ozzpack]... "
-					"[--run-side 5.0] [--run-back 4.4] [--weapon rifle.poses]");
+					"[--run-side 5.0] [--run-back 4.4] [--gravity 1.0] [--jump 6.1,9.7,14.0] [--weapon rifle.poses]");
 			}
 		}
 		if (assets.holstered.Bindings().empty()) throw std::runtime_error("no pack");
