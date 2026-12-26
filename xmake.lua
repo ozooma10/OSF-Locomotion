@@ -42,4 +42,4 @@ target("OSF Locomotion Debug")
 target_end()
 
 includes("tools/pack", "packaging")
-includes("tools/profiling", "tools/workbench", "tests", "bench")
+includes("tools/preview", "tools/profiling", "tools/workbench", "tests", "bench")
