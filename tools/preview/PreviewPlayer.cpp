@@ -282,12 +282,8 @@ namespace OSF::Locomotion::Offline
 		const bool airborne = m_body.airStep.isAirbornePose;
 		const bool carries = selection.lowerBodyOnly || m_yield.armsHeld;
 		if (m_weapon && !airborne) {
-			const float lift = carries && selection.isSneaking ? 1.0f : 0.0f;
-			m_crouchLift += (lift - m_crouchLift) * (sampled.entering ? 1.0f : Math::ExpAlpha(in.dt, 0.045f));
-			if (m_crouchLift > 1e-3f && selection.isSneaking) {
-				(void)ApplyCombatCrouchComHeightLift(pose, state.leftLegChain, state.rightLegChain,
-					StarfieldJoints()[m_upperBody.com].pos[2], m_crouchLift);
-			}
+			(void)ApplyCombatCrouchComHeightLift(pose, state.leftLegChain, state.rightLegChain,
+				StarfieldJoints()[m_upperBody.com].pos[2], m_crouchLift.Update(carries && selection.isSneaking, sampled.entering, in.dt));
 		}
 		const auto ground = PlaceFeet(state, m_body.brake, selection, m_body.query, clip, sampled);
 		if (m_weapon) {

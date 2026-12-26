@@ -569,19 +569,10 @@ namespace OSF::Locomotion::Animation
 			ikCfg.travelSlopeRad = self.slopeEstimator.SmoothedSlopeRad();
 
 			// Match Starfield's live crouched COM height in lower-body combat crouch to avoid vertical bob.
-			const float wantCombatCrouchLift = (CarriesArmedUpperBody(self, pass) && ctx.isSneaking) ? 1.0f : 0.0f;
-			if (sampled.entering) {
-				self.combatCrouchLiftAlpha = wantCombatCrouchLift;
-			} else if (wantCombatCrouchLift != self.combatCrouchLiftAlpha) {
-				self.combatCrouchLiftAlpha += (wantCombatCrouchLift - self.combatCrouchLiftAlpha) * Math::ExpAlpha(pass.deltaTime, 0.045f);
-				if (std::abs(wantCombatCrouchLift - self.combatCrouchLiftAlpha) < 1e-3f) {
-					self.combatCrouchLiftAlpha = wantCombatCrouchLift;
-				}
-			}
-			if (self.combatCrouchLiftAlpha > 1e-3f && ctx.isSneaking) {
-				(void)ApplyCombatCrouchComHeightLift(
-					self.displayedPose, self.leftLegChain, self.rightLegChain, LiveComHeight(self, pass), self.combatCrouchLiftAlpha);
-			}
+			const float crouchLift = self.crouchLift.Update(
+				CarriesArmedUpperBody(self, pass) && ctx.isSneaking, sampled.entering, pass.deltaTime);
+			(void)ApplyCombatCrouchComHeightLift(
+				self.displayedPose, self.leftLegChain, self.rightLegChain, LiveComHeight(self, pass), crouchLift);
 
 			const auto [preL, preR] = ComputeLegPairFk(self.displayedPose, self.leftLegChain, self.rightLegChain);
 

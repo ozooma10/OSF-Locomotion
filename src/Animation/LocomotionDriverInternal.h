@@ -10,6 +10,7 @@
 #include "Animation/AnimPacks.h"
 #include "Animation/BodyDynamics.h"
 #include "Animation/ClipSelection.h"
+#include "Animation/CrouchLift.h"
 #include "Animation/GroundContact.h"
 #include "Animation/HandbackFootIK.h"
 #include "Animation/HipBounce.h"
@@ -268,7 +269,7 @@ namespace OSF::Locomotion::Animation
 		DiagLogState  diag{};
 #endif
 		BrakeTracker  brake;
-		float         combatCrouchLiftAlpha = 0.0f;
+		CrouchLift    crouchLift;
 		HipBounce     hipBounce;
 		RigMath::Vec3 lastGroundNormalWorld{ 0.0f, 0.0f, 1.0f };
 		bool          hasLastGroundNormal = false;

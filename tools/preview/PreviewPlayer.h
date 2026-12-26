@@ -7,6 +7,7 @@
 #include "OfflineBody.h"
 #include "StarfieldWeapon.h"
 
+#include "Animation/CrouchLift.h"
 #include "Animation/HipBounce.h"
 #include "Animation/LocomotionPack.h"
 #include "Animation/LowerBodyMask.h"
@@ -122,6 +123,7 @@ namespace OSF::Locomotion::Offline
 		Animation::WaistBridgeIndices                  m_waist{};
 		Animation::FootPoseHistory                     m_starfieldFeet{};
 		Animation::UpperBodyReleaseBlender             m_release;
+		Animation::CrouchLift                          m_crouchLift;
 		Animation::HipBounce                           m_hipBounce;
 		Movement::LoweredWeapon360Controller           m_lowered360;
 		Movement::DrawCarry                            m_drawCarry;
@@ -129,6 +131,5 @@ namespace OSF::Locomotion::Offline
 		Movement::InteractionYieldGuard::Output        m_yield{};
 		bool                                           m_easeArms = false;
 		bool                                           m_ownArms = true;  // The clips pose the arms on screen.
-		float                                          m_crouchLift = 0.0f;
 	};
 }

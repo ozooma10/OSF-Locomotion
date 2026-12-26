@@ -332,7 +332,7 @@ namespace OSF::Locomotion::Animation
 		m_impl->armClearance.Reset();
 		m_impl->footLock.Reset();
 		m_impl->brake.Reset();
-		m_impl->combatCrouchLiftAlpha = 0.0f;
+		m_impl->crouchLift.Reset();
 		m_impl->footstepCtrl.Reset();
 		m_impl->turnPhase.Reset();
 #if OSF_LOCOMOTION_DEV_TELEMETRY

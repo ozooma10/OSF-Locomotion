@@ -234,7 +234,7 @@ namespace OSF::Locomotion::Animation
 		} else {
 			footLock.Reset();
 			brake.Reset();
-			combatCrouchLiftAlpha = 0.0f;
+			crouchLift.Reset();
 		}
 		currentClip = -1;
 	}
