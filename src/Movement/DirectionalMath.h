@@ -614,7 +614,34 @@ namespace OSF::Locomotion::Movement
 		double m_untilSec = 0.0;
 	};
 
-	// Strafing with a drawn weapon follows Starfield's speed.
+	// How fast the player runs in each direction with a drawn weapon.
+	struct DrawnRun
+	{
+		float ahead;
+		float side;
+		float back;
+
+		[[nodiscard]] float Toward(float moveX, float moveY) const noexcept
+		{
+			return std::hypot(moveX * side, moveY * (moveY < 0.0f ? back : ahead)) / std::hypot(moveX, moveY);
+		}
+	};
+	inline constexpr DrawnRun kStarfieldDrawnRun{ kVanillaJogSpeedMps, kVanillaJogSpeedMps, 4.4f };
+	// Our combat clips cover less ground sideways and backward. At Starfield's speeds the boots slide.
+	inline constexpr DrawnRun kDrawnRun{ kVanillaJogSpeedMps, 4.6f, 4.1f };
+
+	// Slows Starfield's run in proportion, so a speed boost still counts.
+	[[nodiscard]] inline float DrawnRunSpeed(
+		const DrawnRun& run, float nativeSpeedMps, float moveX, float moveY, bool sprinting) noexcept
+	{
+		constexpr float kUnhurriedMps = 3.0f;  // Walking, sneaking and aiming are slower than this.
+		if (sprinting || !(nativeSpeedMps > kUnhurriedMps) || !HasActiveMoveInput(std::hypot(moveX, moveY))) return nativeSpeedMps;
+		const float starfield = kStarfieldDrawnRun.Toward(moveX, moveY);
+		const float hurry = std::min(1.0f, (nativeSpeedMps - kUnhurriedMps) / (starfield - kUnhurriedMps));
+		return nativeSpeedMps * std::lerp(1.0f, run.Toward(moveX, moveY) / starfield, hurry);
+	}
+
+	// Strafing with a drawn weapon follows Starfield's speed or our run. While the weapon comes out, our own pace is the limit.
 	[[nodiscard]] inline float DrawnStrafeSpeed(float nativeSpeedMps, float gaitSpeedMps, bool drawCarry) noexcept
 	{
 		return drawCarry && gaitSpeedMps > 0.0f ? std::min(nativeSpeedMps, gaitSpeedMps) : nativeSpeedMps;

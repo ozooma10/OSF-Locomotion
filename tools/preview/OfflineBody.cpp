@@ -281,6 +281,11 @@ namespace OSF::Locomotion::Offline
 		y += move.velY * dt;
 	}
 
+	float Body::DrawnRunSpeed() const noexcept
+	{
+		return Movement::DrawnRunSpeed(feel.drawnRun, input.nativeSpeedMps, input.moveX, input.moveY, input.sprint);
+	}
+
 	void Body::Strafe(float mag)
 	{
 		const auto& in = input;
@@ -309,7 +314,7 @@ namespace OSF::Locomotion::Offline
 			// The stops that turn the body belong to 360 travel.
 			auto drive = sampled.rootMotion;
 			if (drive.mode == Movement::RootMotionMode::kStopFacing || drive.mode == Movement::RootMotionMode::kCrouchStopFacing) drive = {};
-			move = m_mover.StepStrafe(in.moveX, in.moveY, in.drawCarry ? std::min(in.nativeSpeedMps, gait.targetSpeedMps) : in.nativeSpeedMps,
+			move = m_mover.StepStrafe(in.moveX, in.moveY, Movement::DrawnStrafeSpeed(DrawnRunSpeed(), gait.targetSpeedMps, in.drawCarry),
 				in.cameraYaw, dt, feel.mover, in.crouch, drive);
 		}
 		// Starfield turns a moving player with the view and leaves a standing one behind.
@@ -354,7 +359,7 @@ namespace OSF::Locomotion::Offline
 				.walkMode = walking,
 				.isCrouching = in.crouch,
 				.hasNativeSpeed = true,
-				.nativeSpeedMps = in.nativeSpeedMps,
+				.nativeSpeedMps = DrawnRunSpeed(),
 				.offsetRootYawCw = state.StrafeQueryOffsetCw(heading, false, standing),
 				.hasAuthVel = true,
 				.authVelX = move.velX,

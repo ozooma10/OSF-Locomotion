@@ -78,7 +78,7 @@ namespace OSF::Locomotion::Offline
 		float  floor = 0.0f;
 
 		// With a weapon out. BankMode decides which clips play.
-		bool  strafing = false;  // Travel at Starfield's speed and face the view.
+		bool  strafing = false;  // Travel at a drawn weapon's speed and face the view.
 		float nativeSpeedMps = 0.0f;
 		bool  drawCarry = false;
 		bool  snapAlign = false;
@@ -133,7 +133,8 @@ namespace OSF::Locomotion::Offline
 		bool                                   sprinting = false;
 
 	private:
-		void Strafe(float mag);
+		[[nodiscard]] float DrawnRunSpeed() const noexcept;
+		void                Strafe(float mag);
 
 		Movement::SmoothMover                         m_mover;
 		Movement::DirectionalMath                     m_airTurn;

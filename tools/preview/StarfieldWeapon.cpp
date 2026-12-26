@@ -1,6 +1,7 @@
 #include "StarfieldWeapon.h"
 
 #include "Animation/LocomotionGate.h"
+#include "Movement/DirectionalMath.h"
 
 #include <algorithm>
 #include <cmath>
@@ -68,7 +69,6 @@ namespace OSF::Locomotion::Offline
 		if (m_aimed) return full * (m_grip == WeaponGrip::kMelee || m_grip == WeaponGrip::kFists ? kBlock : kAim);
 		if (walk) return full * kWalk;
 		if (sprint && MaySprint(moveX, moveY)) return full * kSprint;
-		const auto run = m_lowered ? ArmedRun{} : m_raisedRun;
-		return full * std::hypot(moveX * run.side, moveY * (moveY < 0.0f ? run.back : run.ahead)) / mag;
+		return full * Movement::kStarfieldDrawnRun.Toward(moveX, moveY);
 	}
 }

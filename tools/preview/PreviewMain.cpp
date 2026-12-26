@@ -1,10 +1,10 @@
 // Moves a player without the game, for the workbench in OSF Animation Tools.
 //
 //   osf-locomotion-preview --pack Locomotion.ozzpack [--addon changed.ozzpack]...
-//       [--run-side 5.0] [--run-back 4.4] [--weapon rifle.poses]
+//       [--run-side 4.6] [--run-back 4.1] [--weapon rifle.poses]
 //
 // The player can only draw a weapon with a file of Starfield's poses for it, which OSF Animation Tools writes.
-// The two speeds, in m/s, are for running sideways and backward while it is raised. Both start at Starfield's.
+// The two speeds, in m/s, replace the mod's for running sideways and backward with a drawn weapon.
 //
 // Writes one line of JSON that names the joints and clips. Then it answers commands from standard input:
 // 'R' puts the player back at the start. 'S', a 32-bit count and as many Input records advance the player and
@@ -91,13 +91,13 @@ namespace
 					if (!ApplyAddon(argv[i + 1], *bank, assets.female, error)) throw std::runtime_error(error);
 				}
 			} else if (option == "--run-side" || option == "--run-back") {
-				(option == "--run-side" ? assets.armedRun.side : assets.armedRun.back) = ParseSpeed(argv[i + 1]);
+				(option == "--run-side" ? assets.drawnRun.side : assets.drawnRun.back) = ParseSpeed(argv[i + 1]);
 			} else if (option == "--weapon") {
 				if (!assets.weapon.Load(argv[i + 1], JointsByName(assets.holstered.Clips()), error)) throw std::runtime_error(error);
 				assets.hasWeapon = true;
 			} else {
 				throw std::runtime_error("usage: osf-locomotion-preview --pack base.ozzpack [--addon changed.ozzpack]... "
-					"[--run-side 5.0] [--run-back 4.4] [--weapon rifle.poses]");
+					"[--run-side 4.6] [--run-back 4.1] [--weapon rifle.poses]");
 			}
 		}
 		if (assets.holstered.Bindings().empty()) throw std::runtime_error("no pack");

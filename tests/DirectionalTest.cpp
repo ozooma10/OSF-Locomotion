@@ -17,6 +17,7 @@
 #include <bit>
 #include <cmath>
 #include <limits>
+#include <numbers>
 #include <cstdint>
 #include <cstdio>
 
@@ -3450,6 +3451,42 @@ namespace
 		}
 	}
 
+	void TestDrawnRun()
+	{
+		constexpr float kDiagonal = std::numbers::sqrt2_v<float> / 2.0f;
+		const auto runs = [](float moveX, float moveY, float speedMult = 1.0f) {
+			return DrawnRunSpeed(kDrawnRun, speedMult * kStarfieldDrawnRun.Toward(moveX, moveY), moveX, moveY, false);
+		};
+		Check(Near(runs(0.0f, 1.0f), 5.0f, 0.001f), "A drawn run ahead keeps Starfield's speed");
+		Check(Near(runs(1.0f, 0.0f), 4.6f, 0.001f) && Near(runs(-1.0f, 0.0f), 4.6f, 0.001f), "A drawn run sideways is slower");
+		Check(Near(runs(0.0f, -1.0f), 4.1f, 0.001f), "A drawn run backward is slower");
+		Check(Near(runs(kDiagonal, kDiagonal), 4.80f, 0.01f) && Near(runs(kDiagonal, -kDiagonal), 4.36f, 0.01f), "Diagonals lie between");
+		Check(Near(runs(1.0f, 0.0f, 1.3f), 1.3f * 4.6f, 0.001f), "A speed boost still counts in a drawn run");
+
+		for (const float speed : { 0.0f, 0.81f, 1.09f, 1.74f, 2.5f }) {
+			Check(DrawnRunSpeed(kDrawnRun, speed, 1.0f, 0.0f, false) == speed, "Walking, sneaking and aiming keep Starfield's speed");
+		}
+		Check(DrawnRunSpeed(kDrawnRun, kVanillaSprintSpeedMps, kDiagonal, kDiagonal, true) == kVanillaSprintSpeedMps,
+			"A sprint keeps Starfield's speed");
+		Check(DrawnRunSpeed(kDrawnRun, 5.0f, 0.0f, 0.0f, false) == 5.0f, "Without input there is no direction to slow");
+
+		for (const auto& [moveX, moveY] : { std::pair{ 1.0f, 0.0f }, std::pair{ 0.0f, -1.0f }, std::pair{ kDiagonal, -kDiagonal } }) {
+			float slower = 0.0f;
+			for (float stick = 0.1f; stick <= 1.0f; stick += 0.01f) {
+				const float speed = DrawnRunSpeed(kDrawnRun, stick * kStarfieldDrawnRun.Toward(moveX, moveY), moveX * stick, moveY * stick, false);
+				Check(speed > slower && speed < slower + 0.6f, "Pushing the stick further is always faster, without a jump");
+				slower = speed;
+			}
+		}
+
+		using namespace OSF::Locomotion::Config;
+		const auto drawnRun = [](SpeedProfile speeds) { return FeelProfile::MakePreset(FeelPreset::kNatural, speeds).drawnRun; };
+		Check(drawnRun(SpeedProfile::kFastSprint).side == kDrawnRun.side && drawnRun(SpeedProfile::kCustom).back == kDrawnRun.back,
+			"Our drawn run goes with every speed profile of ours");
+		Check(DrawnRunSpeed(drawnRun(SpeedProfile::kVanilla), 5.0f, 1.0f, 0.0f, false) == 5.0f &&
+			DrawnRunSpeed(drawnRun(SpeedProfile::kVanilla), 4.4f, 0.0f, -1.0f, false) == 4.4f, "Vanilla speeds keep Starfield's drawn run");
+	}
+
 	// Drawing on the move, with the timing of recorded draws. Starfield asks for 5 m/s throughout.
 	void TestDrawKeepsPace()
 	{
@@ -3884,6 +3921,7 @@ int main()
 	TestPairedAnimationHandoff();
 	TestBlockedRunWatch();
 	TestLocomotionGate();
+	TestDrawnRun();
 	TestDrawKeepsPace();
 	TestHudNotices();
 	for (unsigned mask = 0; mask < 8; ++mask) {

@@ -76,7 +76,7 @@ namespace OSF::Locomotion::Offline
 		Animation::ResolvedBank   holstered;
 		Animation::ResolvedBank   combat;
 		StarfieldClips            weapon;
-		ArmedRun                  armedRun;
+		Movement::DrawnRun        drawnRun = Movement::kDrawnRun;
 		bool                      hasWeapon = false;
 		bool                      female = false;
 	};

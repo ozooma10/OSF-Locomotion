@@ -14,10 +14,11 @@ namespace OSF::Locomotion::Offline
 
 	namespace
 	{
-		[[nodiscard]] Config::FeelProfile Settings()
+		[[nodiscard]] Config::FeelProfile Settings(const Movement::DrawnRun& drawnRun)
 		{
-			Config::Preferences defaults{};
-			return defaults.Resolve();
+			auto feel = Config::Preferences{}.Resolve();
+			feel.drawnRun = drawnRun;
+			return feel;
 		}
 
 		[[nodiscard]] PoseJoint Compose(const PoseJoint& parent, const PoseJoint& local) noexcept
@@ -46,7 +47,7 @@ namespace OSF::Locomotion::Offline
 		: m_assets(assets)
 		, m_joints(JointsByName(assets.holstered.Clips()))
 		, m_armChain(ArmChain(m_joints, assets.holstered.Clips()))
-		, m_body(assets.holstered, Settings(), 0.0f, 0.0f, 0.0f, assets.hasWeapon ? &assets.combat : nullptr)
+		, m_body(assets.holstered, Settings(assets.drawnRun), 0.0f, 0.0f, 0.0f, assets.hasWeapon ? &assets.combat : nullptr)
 	{
 		if (assets.female) m_arms = ArmClearanceController::Config::Female();
 		const auto find = [&](const char* name) { return m_joints.at(name); };
@@ -72,7 +73,7 @@ namespace OSF::Locomotion::Offline
 			.spine0 = find("c_spine"), .spine1 = find("c_spine1"), .spine2 = find("c_spine2"), .chest = find("c_chest"),
 		};
 		m_release.BindSkeleton(m_joints.size());
-		m_weapon = std::make_unique<StarfieldWeapon>(assets.weapon, lower, assets.armedRun);
+		m_weapon = std::make_unique<StarfieldWeapon>(assets.weapon, lower);
 	}
 
 	void PreviewPlayer::Step(const Input& in, std::vector<char>& out)

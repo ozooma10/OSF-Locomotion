@@ -881,6 +881,9 @@ namespace OSF::Locomotion::Animation
 			{
 				OSF_PERF_SCOPE(Telemetry::PerfStage::kDriverTrajectoryHistory);
 				if (combatMode) {
+					// Starfield moves the player in first person.
+					const float strafeSpeed = firstPersonPose || !authMotion.hasVelocity ? ctx.nativeSpeed :
+						Movement::DrawnRunSpeed(feelCfg.drawnRun, ctx.nativeSpeed, ctx.input.moveX, ctx.input.moveY, ctx.isSprinting);
 					m_impl->trajectory.UpdateHistoryStrafe(
 						Matching::TrajectoryPredictor::StrafeHistoryInput{
 							.timeSec = ctx.nowSec,
@@ -894,7 +897,7 @@ namespace OSF::Locomotion::Animation
 							.walkMode = walkMode,
 							.isCrouching = ctx.isSneaking,
 							.hasNativeSpeed = ctx.hasNativeSpeed,
-							.nativeSpeedMps = ctx.nativeSpeed,
+							.nativeSpeedMps = strafeSpeed,
 							.offsetRootYawCw = m_impl->StrafeQueryOffsetCw(ctx.headingRad, firstPersonPose, likelyStationaryCombat),
 							.hasAuthVel = authMotion.hasVelocity,
 							.authVelX = authMotion.velX,

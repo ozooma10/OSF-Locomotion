@@ -10,12 +10,6 @@
 
 namespace OSF::Locomotion::Offline
 {
-	// How fast the player runs with a raised weapon. The defaults are Starfield's.
-	struct ArmedRun
-	{
-		float ahead = 5.0f, side = 5.0f, back = 4.4f;
-	};
-
 	class StarfieldWeapon
 	{
 	public:
@@ -31,9 +25,8 @@ namespace OSF::Locomotion::Offline
 			bool   airborne = false;
 		};
 
-		StarfieldWeapon(const StarfieldClips& clips, std::vector<std::uint16_t> bodyJoints, const ArmedRun& raisedRun)
+		StarfieldWeapon(const StarfieldClips& clips, std::vector<std::uint16_t> bodyJoints)
 			: m_grip(clips.Grip())
-			, m_raisedRun(raisedRun)
 			, m_pose(clips, std::move(bodyJoints))
 		{}
 
@@ -51,7 +44,7 @@ namespace OSF::Locomotion::Offline
 		{
 			return !m_aimed && (m_lowered || (moveY > 0.10f && moveY >= std::abs(moveX)));
 		}
-		// How fast the player moves for this input.
+		// How fast Starfield moves the player for this input.
 		[[nodiscard]] float SpeedMps(float moveX, float moveY, bool walk, bool sprint, bool crouch) const noexcept;
 
 		[[nodiscard]] WeaponGrip Grip() const noexcept { return m_grip; }
@@ -63,7 +56,6 @@ namespace OSF::Locomotion::Offline
 
 	private:
 		const WeaponGrip m_grip;
-		const ArmedRun   m_raisedRun;
 		StarfieldPose    m_pose;
 		std::uint8_t     m_state = 0;
 		bool             m_lowered = false;

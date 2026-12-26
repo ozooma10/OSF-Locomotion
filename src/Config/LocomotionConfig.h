@@ -62,6 +62,7 @@ namespace OSF::Locomotion::Config
 		};
 
 		float                                            walkSpeedMps = Movement::kWalkSpeedMps;
+		Movement::DrawnRun                               drawnRun = Movement::kDrawnRun;
 		float                                            stopDebounceSec = 0.045f;
 		Movement::SmoothMover::Config                    mover{};
 		Matching::TrajectoryPredictor::Config            trajectory{};

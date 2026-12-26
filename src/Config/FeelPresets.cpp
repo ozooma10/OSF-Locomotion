@@ -105,6 +105,7 @@ namespace OSF::Locomotion::Config
 		mover.walkSpeedMps = walkSpeedMps;
 		mover.jogSpeedMps = custom ? customSpeeds.jog : SpeedProfileJogMps(speedProfile);
 		mover.sprintSpeedMps = custom ? customSpeeds.sprint : SpeedProfileSprintMps(speedProfile);
+		drawnRun = speedProfile == SpeedProfile::kVanilla ? Movement::kStarfieldDrawnRun : Movement::kDrawnRun;
 		const float jog = Movement::JogSpeedFraction(mover.jogSpeedMps);
 		if (speedScaling.scaleShortStopDecel) {
 			// Keep the short planting step at the same duration on slower jogs.
