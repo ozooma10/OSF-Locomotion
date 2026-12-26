@@ -189,31 +189,8 @@ namespace OSF::Locomotion::Animation
 				leanCfg.maxLookPitchDownRad = 0.0f;
 				leanCfg.lookPitchGain = 0.0f;
 			}
-			if (ctx.isSneaking) {
-				constexpr float kCrouchLeanScale = 0.25f;
-				leanCfg.maxBankRollRad *= kCrouchLeanScale;
-				leanCfg.maxAccelPitchRad *= kCrouchLeanScale;
-				leanCfg.maxBrakePitchRad *= kCrouchLeanScale;
-				leanCfg.mocapLatBaseGain *= kCrouchLeanScale;
-				leanCfg.mocapLatSpeedGain *= kCrouchLeanScale;
-				leanCfg.mocapLonAccelGain *= kCrouchLeanScale;
-			}
-			float leanWeight = std::clamp(1.0f - sampled.disableAdditiveLeans, 0.0f, 1.0f);
-			leanWeight *= 1.0f - self.wall.Brace();
-			if (pass.airStep.isAirbornePose) {
-				leanWeight = 0.0f;
-			} else if (pass.airStep.isLandingPose) {
-				leanWeight *= 0.35f;
-			} else if (activeClip.isStop || activeClip.isMicroStep ||
-			           (!sampled.hasMoveInput && query.desiredSpeedXY < 0.15f)) {
-				leanWeight = 0.0f;
-			} else if (activeClip.isArcLoop && activeClip.gait != Matching::ClipGait::kWalk) {
-				leanWeight *= 0.40f;  // Running curves carry most of the lean. Walking ones are built level.
-			} else if (activeClip.isTurn) {
-				const float turnFloor = activeClip.isTurn180 ? 0.15f : 0.25f;
-				const float turnCap = turnFloor + (1.0f - turnFloor) * std::clamp(sampled.enableWarping, 0.0f, 1.0f);
-				leanWeight = std::min(leanWeight, turnCap);
-			}
+			if (ctx.isSneaking) leanCfg = leanCfg.Crouched();
+			const float leanWeight = LeanWeight(pass.airStep, query, activeClip, sampled, self.wall.Brace());
 			const float postDesiredWorldYaw = sampled.hasMoveInput ? sampled.desiredWorldYaw : postVisualHeading;
 			const float aoWeight = leaseYieldHeadNeck
 				? 0.0f

@@ -98,6 +98,26 @@ namespace OSF::Locomotion::Animation
 		return offsetM;
 	}
 
+	float LeanWeight(
+		const AirborneStepResult&      airStep,
+		const Matching::QueryFeatures& query,
+		const Matching::ClipEntry&     activeClip,
+		const SampledFrame&            sampled,
+		float                          wallBrace) noexcept
+	{
+		if (airStep.isAirbornePose) return 0.0f;
+		const float weight = std::clamp(1.0f - sampled.disableAdditiveLeans, 0.0f, 1.0f) * (1.0f - wallBrace);
+		if (airStep.isLandingPose) return weight * 0.35f;
+		if (activeClip.isStop || activeClip.isMicroStep || (!sampled.hasMoveInput && query.desiredSpeedXY < 0.15f)) return 0.0f;
+		// Running curves carry most of the lean. Walking ones are built level.
+		if (activeClip.isArcLoop && activeClip.gait != Matching::ClipGait::kWalk) return weight * 0.40f;
+		if (activeClip.isTurn) {
+			const float floor = activeClip.isTurn180 ? 0.15f : 0.25f;
+			return std::min(weight, floor + (1.0f - floor) * std::clamp(sampled.enableWarping, 0.0f, 1.0f));
+		}
+		return weight;
+	}
+
 	FootLockController::Config MakeFootLockConfig(
 		const ClipSelectionState&      state,
 		const GroundContactInput&      in,

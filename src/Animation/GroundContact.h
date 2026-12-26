@@ -1,8 +1,8 @@
 #pragma once
 
 // Engine-free rules for putting the selected pose on the ground: how far the body may trail the
-// capsule, and how firmly each foot holds. PoseWarpingPass.cpp adds the terrain. The movement
-// tests call the same functions, so they measure what the game shows.
+// capsule, how much it leans, and how firmly each foot holds. PoseWarpingPass.cpp adds the terrain.
+// The movement tests call the same functions, so they measure what the game shows.
 
 #include "Animation/ClipSelection.h"
 #include "Animation/FootLockIK.h"
@@ -45,6 +45,14 @@ namespace OSF::Locomotion::Animation
 		const Matching::QueryFeatures& query,
 		const Matching::ClipEntry&     activeClip,
 		const SampledFrame&            sampled) noexcept;
+
+	// Share of the additive leans that suits the pose. Clips that lean by themselves take less.
+	[[nodiscard]] float LeanWeight(
+		const AirborneStepResult&      airStep,
+		const Matching::QueryFeatures& query,
+		const Matching::ClipEntry&     activeClip,
+		const SampledFrame&            sampled,
+		float                          wallBrace = 0.0f) noexcept;
 
 	// Foot lock settings for a pose on the ground. The caller adds slopes and terrain.
 	[[nodiscard]] FootLockController::Config MakeFootLockConfig(

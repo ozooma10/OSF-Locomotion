@@ -60,6 +60,20 @@ namespace OSF::Locomotion::Animation
 			float anticipatoryBankGain = 2.2f;        // desired-error -> anticipatory angular rate (1/s)
 			float anticipatoryBankWeight = 0.35f;     // blend weight of anticipatory lead vs realized angular velocity
 			float maxAnticipatoryAngVelRadS = 2.5f;   // clamp anticipatory lead rate (rad/s)
+
+			// A crouched body barely leans. It looks around as usual.
+			[[nodiscard]] Config Crouched() const noexcept
+			{
+				constexpr float kLeanScale = 0.25f;
+				Config cfg = *this;
+				cfg.maxBankRollRad *= kLeanScale;
+				cfg.maxAccelPitchRad *= kLeanScale;
+				cfg.maxBrakePitchRad *= kLeanScale;
+				cfg.mocapLatBaseGain *= kLeanScale;
+				cfg.mocapLatSpeedGain *= kLeanScale;
+				cfg.mocapLonAccelGain *= kLeanScale;
+				return cfg;
+			}
 		};
 
 		void Reset() noexcept
