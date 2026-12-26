@@ -32,13 +32,18 @@ namespace OSF::Locomotion::Animation
 		{
 			m_base.BindBase(kind, std::move(db), std::move(clips));
 			m_variant = nullptr;
-			airborne.Configure(m_base.Database());
 			BindGroundSelectors();
+			BindRoles(m_base.Database());
+		}
+
+		// The clips for jumps and for changing stance.
+		void BindRoles(const Matching::MotionDatabase& db)
+		{
+			airborne.Configure(db);
 			standToCrouchClip = crouchToStandClip = -1;
-			const auto& bound = m_base.Database().clips;
-			for (std::size_t i = 0; i < bound.size(); ++i) {
-				if (!bound[i].isStanceTransition) continue;
-				(bound[i].isCrouch ? standToCrouchClip : crouchToStandClip) = static_cast<std::int32_t>(i);
+			for (std::size_t i = 0; i < db.clips.size(); ++i) {
+				if (!db.clips[i].isStanceTransition) continue;
+				(db.clips[i].isCrouch ? standToCrouchClip : crouchToStandClip) = static_cast<std::int32_t>(i);
 			}
 		}
 

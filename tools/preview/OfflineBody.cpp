@@ -15,6 +15,13 @@ namespace OSF::Locomotion::Offline
 
 	namespace
 	{
+		void UseBank(LocomotionBank& into, const ResolvedBank& bank)
+		{
+			into.SelectVariant(&bank);
+			into.BindRoles(bank.Database());
+			into.loaded = true;
+		}
+
 		[[nodiscard]] GroundContactInput ContactFor(const ClipSelectionInput& in, bool suited) noexcept
 		{
 			return {
@@ -52,8 +59,7 @@ namespace OSF::Locomotion::Offline
 	std::unique_ptr<ClipSelectionState> StartSelection(const ResolvedBank& bank)
 	{
 		auto state = std::make_unique<ClipSelectionState>();
-		state->holsteredBank.SelectVariant(&bank);
-		state->holsteredBank.loaded = true;
+		UseBank(state->holsteredBank, bank);
 		state->activeBankMode = BankMode::kHolsteredFullBody;
 		state->BindSkeleton(bank.Clips());
 		state->idleBreak.Configure(bank.Database());
