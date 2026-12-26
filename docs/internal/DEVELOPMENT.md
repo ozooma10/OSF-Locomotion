@@ -6,71 +6,27 @@ For changes to Locomotion itself, [build the plugin](#choose-a-build), run the [
 
 ## Build from a fresh checkout
 
-Use Windows x64, MSVC with C++23 support, xmake 3.0+, Python 3 and PowerShell 7.2+. Run commands from the repository root.
+Use Windows x64, MSVC with C++23 support, xmake 3.0+, Python 3.11+ and PowerShell 7.2+. Run commands from the repository root.
 
 ```powershell
 git submodule update --init --recursive
 xmake f -m releasedbg
 ```
 
-### Generate the motion libraries
+### Get the finished animations
 
-Git excludes the GLB clips and binary `.mmdb` files. The recipes in [tools/retarget_gasp](../../tools/retarget_gasp) list what goes into each library. Reading Epic's and Starfield's files, retargeting and every change to the motion live in the separate, private OSF Animation Tools repository as the Python package `osf_anim`, which other OSF mods share. Clone it next to this repository, install it with `pip install -e`, or point `OSF_ANIMATION_TOOLS` at its folder. It needs NumPy. Building the DLLs, checking the libraries and packing them work without it.
+The clips and packs are made in the separate, private OSF Animation Tools repository. Nothing here can generate them. Git excludes them, so a fresh checkout needs them before the daily build, the pack tests or a release:
 
-To rebuild the clips, supply Epic's Game Animation Sample 5.8 and a Starfield human skeleton. The paths below are examples. The mannequin directory must contain `Animations` and `Meshes/SK_UEFN_Mannequin.uasset`.
+- `assets/gasp_holstered` and `assets/gasp_combat` hold the loose clips and motion databases for the daily build and the offline tests.
+- `assets/packs` holds the two release packs, `Locomotion.ozzpack` and `OSF_Locomotion_Female.ozzpack`.
 
-```powershell
-$vault = 'D:/GameAnimationSample/Content/Characters/UEFN_Mannequin'
-$rig = 'D:/Rigs/skeleton_female.rig'
-python tools/retarget_gasp/build_holstered_set.py --vault $vault --rig $rig
-python tools/retarget_gasp/build_combat_set.py --vault $vault --rig $rig
-```
+Run `python recipes/locomotion/build.py` in OSF Animation Tools to make them and put them here, or copy the three folders from a PC that has them. Its `docs/LOCOMOTION_PACKS.md` explains how the clips are made.
 
-The builders take their default paths from `osf_anim.paths`. Set `OSF_GASP_VAULT` and `OSF_STARFIELD_RIG` to use other locations for both. Explicit `--vault` and `--rig` arguments take precedence. If no extracted skeleton is found, they read it from the installed game. Set `OSF_STARFIELD_DATA` if the game's `Data` folder is outside the default Steam library.
+[animations.json](../../assets/animations.json) records the SHA-256 of the approved files. [finished.py](../../tools/pack/finished.py) compares the loose clips with it before every development install, and the packs before every release. A missing or different file stops the build. To approve new animations, commit the record that OSF Animation Tools wrote, with any changed manifest or additive pose. The release also opens both packs with the plugin's own reader and compares the standard one with the slot list, so rebuild them after changing the slots or the pack format.
 
-Motion feature extraction (`osf_anim.core.features`) takes sampled tracks independently of the source format. Supply actor-local feet and hips, world root travel and yaw, the rest ankle height, sample rate and loop flag. Use metres, radians, +Z up and +Y forward. Preserve root travel before stripping it from playback. The baker estimates missing foot contacts from ankle height and accepts authored contacts, airborne flags and warp and lean masks. Source importers still handle rig conversion, calibration and entry windows.
-
-The builders check the required sources, generate each library in a temporary directory and publish it to `assets/gasp_holstered` or `assets/gasp_combat` only after generation succeeds. If a source is missing or an additive pose fails, fix the error and rerun the builder. The previous output stays in place. Keep custom clips elsewhere because the combat builder removes stale GLBs.
-
-Both builders (`osf_anim.modifiers.posture`) stand Epic's clips up straighter. His relaxed idle leans the chest about 8° further forward than Starfield's and carries lower shoulders and hands. Every standing and moving clip gets the same lift of the chest, head, collarbones and upper arms, so clips still meet. Stops also lose 60% of the pitch beyond the lean they end in. Without that, a sprint stop bends the chest 60° forward and snaps upright after the body has halted. A walk ahead also gets calmer arms. Epic's actor swings the left hand 48 cm and the right 27 on nearly straight elbows, so both now swing about 30 cm on bent ones, with less than half the wrist wag. Runs, landings and strafes keep his arms. Hips, legs and root motion stay Epic's, so footfalls and matching data do not change. Crouched poses keep his posture, and the clips between the two ease over. The female pack starts from Epic's own posture and sets its own.
-
-Both builders (`osf_anim.modifiers.hands`) also close the hands. Epic's actor walks with flat hands and keeps opening and closing them as he runs. A walk now carries loose fists, and a jog or sprint tight ones that hold still. The fist bends the rig's own finger hinges and lays the thumb across the fingers. Hands stay closed while a turn reverses. A jump keeps the hands of the gait it leaves, and a landing those of the gait it runs into. Sneaking, falling and the drawn-weapon idle keep his fingers, and so does the female pack.
-
-The standard idle (`osf_anim.modifiers.stance`) stands at ease, close to Starfield's own men. Epic's actor waits square to the front and sways from side to side, which looks blank. Here the body turns about 20° to the right with the left foot ahead, a little more weight on the right leg, level shoulders, the chin up and loose hands. The feet stand 24 cm apart. Epic's 32 cm looked too wide in game, although Starfield's player stands wider still. Most of the change is in the right foot, because the left one pivots during a standing half turn and its footstep sounds if the ankle swings much further. He sways about half as far. The fidgets keep most of Epic's looks around, while the trunk, arms and weight barely follow, as in Starfield's. An earlier version cocked the hip, splayed the feet, folded the arms and shifted the weight, which looked awkward in game. The female pack's transfer carries the stance into the clips that start, end or pass through the idle. Once he walks, all of it is gone. Three limits keep the runtime working:
-
-- The first step is back on Epic's path within a third of its swing. Matching compares the displayed feet, so a later change picks another way into turns.
-- A braking foot lands within 3 cm of Epic's footprint, and only the step after it settles him into the stance. The game holds that foot in place and finds it by how far ahead it is.
-- A landing keeps Epic's pose until the body has straightened up. His arms swing wide while he is folded, and the stance would put a hand through the thigh.
-
-The drawn-weapon idle keeps Epic's stance. [ArmClearance](../../src/Animation/ArmClearance.h) leaves up to 6° of sideways chest tilt out of its measurements at rest, or the hand below the lower shoulder would be tucked into the hip.
-
-Walking curves and turns (`osf_anim.modifiers.level`) lose the lean Epic's actor put into them, in both the standard and female sets. His walking curves tip the chest up to 18° sideways and his turns bend it up to 24° forward, which **Turn lean** cannot take out because it only adds to a clip. The curves now stand as level as the straight walk and get the full slider lean at runtime. Turns keep half of the push-off. The ankles stay within 0.6 cm of Epic's and matching data does not change. Running curves keep their lean, so the slider adds only 40% there.
-
-The development installer runs [dev_banks.py](../../tools/retarget_gasp/dev_banks.py) before copying files. It compares both binary databases with the tracked manifests and slot lists, checks frame ranges and file sizes, and requires every listed GLB. It installs only listed clips and creates the development INI only when it is missing.
-
-Run `python -B tools/retarget_gasp/dev_banks.py --repair` to rebuild missing or stale generated files. Only an actual rebuild needs OSF Animation Tools, and changes there also count as stale. The workspace command `../Deploy-OSFMods.ps1 -Mods Locomotion` runs this check with repair enabled. Use `--force` with the Python tool to regenerate both banks after changing the source assets. Repair validates staged output against the checked-in manifests before replacing generated files. Use the individual builders above for intentional changes to the manifests or additive poses.
+The development installer copies only listed clips and creates the development INI only when it is missing.
 
 The [loose loader and release packer](../../src/Animation/BaseCatalog.h) check clip count, order, names, paths and loop flags against the same catalog. Skeletons sharing joint indices must match in joint count, names and parents.
-
-[The female builder](../../tools/retarget_gasp/build_female_pack.py) writes the female pack to `build/female_pack`. The gait transfer (`osf_anim.modifiers.gait_transfer`) compares Epic's idle, walk, run and sprint loops with the game's own female ones, then gives every clip the difference at its own stride phase. Root motion, contacts and timing stay as authored. Knees bend about the rig's own hinge and legs ease into full reach, because her straighter legs would otherwise pop where Epic's bent ones do not. The pack contains poses derived from Starfield's animations, so keep it out of commits. `--styled` builds the set from 1.1.0 (`osf_anim.modifiers.female_style`).
-
-Every clip of that pack needs its female version. The two sets hold the body 7 to 12 cm apart in idle, crouch and most moves, so a clip left at the standard pose would jump by that much wherever it meets a female one.
-
-`--carriage` builds the pack that releases ship, from Epic's own loops with a steadier upper body (`osf_anim.modifiers.carriage`). The hips keep their sway, drop and turn while the shoulders, head and bounce calm down. The same transfer carries that into the other clips. No Starfield pose goes into it. It covers the 252 holstered slots and leaves crouched poses as they are, since the game's sexes sneak and fight alike. The walk rises over each leg, so the knees straighten nearly as far as the plugin's foot placement allows. Epic's actor swings the left hand much further than the right, so forward walks hold both to about 30 cm. The jog also stands up straighter, with the elbows folded and the arms swinging from the shoulder. The sprint folds them too, and turns the hips and chest further against each other than Epic's. In a jump she comes out of Epic's forward hunch, bends the elbows and brings the hands and knees closer, part of the way to the game's women. That starts at push-off and is gone 0.6 s after touchdown, so jumps still meet the ground clips. Strafes and backpedals take only the arms, because Epic already runs those upright. Its idle rests on the right leg with the left hip dropped, which puts it 11 cm from the combat idle on average, against 9 cm for the standard one. The standing fidgets shift her weight onto the left leg where Epic's actor bends or twists his trunk, with steadier shoulders and calmer hands. They still start and end in that idle.
-
-[The low-gravity builder](../../tools/retarget_gasp/build_low_gravity_pack.py) is a prototype and not part of releases. It makes a lunar walk and jog out of the finished standard and female clips and writes one add-on with both to `build/low_gravity_pack`. The gait (`osf_anim.modifiers.low_gravity`) keeps the standard speeds, 1.69 and 3.83 m/s, and hangs the body between steps for as long as the Moon's gravity allows. A walk there is Epic's jog played slowly with half of his walk's posture, a step every 0.70 s with 0.34 s in the air. The jog is a lope, a step every 0.90 s with 0.66 s in the air. The pack covers 22 slots per sex: the forward loops with their curves and slopes, and the straight starts. The matcher holds a straight start for over two seconds, so without those a short trip would never reach the loop.
-
-- The `lowGravity` condition is one cutoff at 0.8 G, so the lunar gait also plays on Mars or a 0.7 G planet. Fitting the hang to the planet needs a change in the plugin.
-- Stops, turns, turning starts and changes between walk and jog keep Epic's clips, because [their entry and exit frames](../../src/Matching/MotionMatcherRules.cpp) are fixed. In replays, letting go of a lunar walk slides the landing foot a median of 13 cm instead of 7.
-- The lope follows [NASA's test in simulated lunar gravity](https://ntrs.nasa.gov/api/citations/19660019917/downloads/19660019917.pdf) (TN D-3363, figures 6, 8 and 10): about one step per second, the legs held apart in the air and swung past each other while a foot is down, and quiet arms bent in front. A first version only stretched Epic's jog and looked like slow motion. The trunk leans 22°, about half of what NASA measured, because the subjects hung in cables. The feet land 8 cm further back than in Epic's jog, or the hips would have to come down 10 cm to reach them.
-- Jog curves touch the ground for 0.14 s instead of 0.24. The game rarely turns at the clip's exact rate, and a longer contact drags the toe at push-off.
-
-```powershell
-python tools/retarget_gasp/build_low_gravity_pack.py --female build/female_pack/work/female_gasp.mmdb
-python tools/workbench/low_gravity/preview.py build/low_gravity_preview --bank "$env:XSE_SF_MODS_PATH/OSF Locomotion/SFSE/Plugins/OSF/Locomotion/Locomotion.ozzpack"
-```
-
-The second command replays both gaits through the matcher and writes `comparison.html`, which shows them side by side. Its output folder must not exist yet.
 
 | Library | Clips | Frames | Files besides the GLBs and JSON manifests |
 | --- | ---: | ---: | --- |
@@ -81,7 +37,7 @@ The holstered bank appends 28 directional stops after the original 170 clips so 
 
 The holstered bank adds 30 directional jumps and landings at 198–227, two angled sprint loops and four diagonal crossovers at 228–233, then 18 foot transfers at 234–251. They only play while strafing to the side, and only until the hips turn right, because the clips start with them turned left. The two forward ones, 234 and 235, never play because the body walks sideways in them. The combat bank includes the same transfers at 296–313, and the first-person slide at 314–315. This gives 568 slots across the two banks. The dedicated selectors use the destination slot's role when an add-on replaces a clip. Replacements still need compatible timing and motion for the selector to accept them.
 
-Both DLLs embed the four wall reach poses from [wall_reach.json](../../assets/gasp_holstered/wall_reach.json). Each approach has nine samples of 48 arm and hand joints in local XYZW order, scaled by 32767. The [build step](../../tools/retarget_gasp/wall_poses.py) checks the rotations and emits `WallPoses.inc`. The hands adjust to the wall plane at runtime. The support foot correction requires a flat floor. No extra animation pack or separate build target is needed.
+Both DLLs embed the four wall reach poses from [wall_reach.json](../../assets/gasp_holstered/wall_reach.json). Each approach has nine samples of 48 arm and hand joints in local XYZW order, scaled by 32767. The [build step](../../tools/pack/wall_poses.py) checks the rotations and emits `WallPoses.inc`. The hands adjust to the wall plane at runtime. The support foot correction requires a flat floor. No extra animation pack or separate build target is needed.
 
 ### Choose a build
 
@@ -93,7 +49,7 @@ The root file defines the development and release DLLs. Edit [plugin settings](.
 | --- | --- |
 | `xmake` | Development DLL, symbols, INI and loose assets. Deploys to `OSF Locomotion` when a mod path is configured. |
 | `xmake build "OSF Locomotion Debug"` | Packed DLL with the [movement HUD](MANUAL_TESTING.md#movement-hud) in `build/debug-diag/bin`. Use with the matching release pack. Recording and profiling require the daily build. |
-| `xmake release --no-zip` | Compiles and verifies `Locomotion.ozzpack` and the female pack from the GASP source and stages the distribution in `build/release/dist`. Leaves any previous ZIP unchanged. |
+| `xmake release --no-zip` | Checks the finished `Locomotion.ozzpack` and female pack and stages the distribution in `build/release/dist`. Leaves any previous ZIP unchanged. |
 | `xmake release` | Also creates `build/release/OSF Locomotion-<version>.zip`. Private symbols stay in `build/release/symbols`. |
 | `xmake release --deploy` | Also replaces the contents of the `OSF Locomotion Release` mod, preserving `meta.ini`. |
 
@@ -109,9 +65,9 @@ For a zero-G or swimming yield, compare `iState` (7 or 8), `iSyncGravity`, `fGra
 
 ## Animation slots
 
-See [animation packs](../ANIMATION_PACKS.md) for slot names, manifest examples and selection rules. Run `xmake pack-tool` to create `build/OSF Locomotion Pack Tool-<version>.zip`. Staging needs the generated holstered clips for the skeleton.
+See [animation packs](../ANIMATION_PACKS.md) for slot names, manifest examples and selection rules. Run `xmake pack-tool` to create `build/OSF Locomotion Pack Tool-<version>.zip`. Staging needs the finished holstered clips for the skeleton.
 
-[Base slots](../../tools/retarget_gasp/base_slots.py) pair a stable key with each source and loop flag. Both builders consume that order. [Catalog generation](../../tools/retarget_gasp/pack_catalog.py) checks uniqueness and emits the same table for the driver and packer. Preserve the keys when renaming sources. Append new clips to preserve indices for telemetry and the OSF Locomotion API. The MMDB and pack formats are unchanged.
+[Base slots](../../tools/pack/base_slots.py) pair a stable key with each source and loop flag. OSF Animation Tools reads that order. [Catalog generation](../../tools/pack/pack_catalog.py) checks uniqueness and emits the same table for the driver and packer. Preserve the keys when renaming sources. Append new clips to preserve indices for telemetry and the OSF Locomotion API. The MMDB and pack formats are unchanged.
 
 [FolderBuilder](../../tools/pack/FolderBuilder.cpp) checks each GLB against the player skeleton, reads travel from `Root` and bakes the same features as `osf_anim.core.features` at 30 fps. Keep the two in step. It estimates contacts from ankle height, enables warping while the clip travels and leaves entry windows unset. Subfolders become manifest shortcuts, so the rest of the build uses the manifest compiler.
 

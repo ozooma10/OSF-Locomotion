@@ -6,7 +6,8 @@ __pycache__/
 compile_commands.json
 *.user
 
-# Generated GASP retarget binaries (rebuilt locally via tools/retarget_gasp/build_*_set.py)
+# Finished animations from OSF Animation Tools. assets/animations.json records the approved files.
+assets/packs/
 assets/gasp_holstered/clips/*.glb
 assets/gasp_holstered/*.mmdb
 assets/gasp_combat/clips/*.glb

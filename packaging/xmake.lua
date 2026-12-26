@@ -47,17 +47,12 @@ task("release")
             return p:gsub("\\", "/"):lower()
         end
 
-        -- Rebuild from the ordered MMDB inputs and verify the finished pack
-        -- with the runtime reader before touching either distribution tree.
-        local packfile = path.join(relroot, "Locomotion.ozzpack")
-        os.mkdir(relroot)
-        local packtool = path.absolute(project.target("osf-locomotion-pack"):targetfile())
-        os.vrunv(packtool, {"assets", packfile})
-
-        -- The female clips are retargeted from the GASP source, never from a leftover build.
-        local femaledir = path.absolute(path.join(relroot, "female"))
-        os.vrunv("python", {"tools/retarget_gasp/build_female_pack.py", "--carriage", "--out", femaledir, "--pack-exe", packtool})
-        local femalepack = path.join(femaledir, "OSF_Locomotion_Female.ozzpack")
+        -- OSF Animation Tools makes the packs. Take only the recorded ones, and only if
+        -- this version's runtime reader and slot list accept them.
+        local packfile = "assets/packs/Locomotion.ozzpack"
+        local femalepack = "assets/packs/OSF_Locomotion_Female.ozzpack"
+        os.vrunv("python", {"-B", "tools/pack/finished.py", "packs"})
+        os.vrunv(project.target("osf-locomotion-pack"):targetfile(), {"--check", packfile, femalepack})
 
         local manifest = {
             { reltarget:targetfile(), "SFSE/Plugins/OSF Locomotion.dll" },

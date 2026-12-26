@@ -12,14 +12,14 @@ python -m unittest discover -s tools/workbench -v
 python -m unittest discover -s tools/workbench/feel -v
 python -m unittest discover -s tools -p "test_*.py" -v
 python -m unittest discover -s tools/profiling -v
-python -m unittest discover -s tools/retarget_gasp -p "test_*.py" -v
+python -m unittest discover -s tools/pack -p "test_*.py" -v
 ```
 
-The C++ tests exercise movement, poses, matching, integration and pack loading. Run `--body-stops` from the repository root for the [full weight transfer sweep](archive/SETTINGS_BASELINE.md#phase-3-body-controls). It applies the normal stop limits at every slider step, with and without a spacesuit. The Python suites test movement analysis, profiling reports and asset generation. The asset generation suite here covers the recipes, slot lists and published libraries. The motion itself is tested in OSF Animation Tools with `pytest`.
+The C++ tests exercise movement, poses, matching, integration and pack loading. Run `--body-stops` from the repository root for the [full weight transfer sweep](archive/SETTINGS_BASELINE.md#phase-3-body-controls). It applies the normal stop limits at every slider step, with and without a spacesuit. The Python suites test movement analysis, profiling reports, the slot list and the check of the finished animations. OSF Animation Tools tests how those are made.
 
 Run `--menu-stops` for 25,656 walk and jog stops at 30, 60, 120 and 144 Hz. This includes the [original cases](archive/SETTINGS_BASELINE.md#complete-menu), 27 mixed profiles across the [wider Custom ranges](../../README.md#custom-speeds), every added walk and jog step at all six stopping distances, and the full Snappy jog range with and without a spacesuit. The standard matching test checks every slider step against the forward walk, jog and sprint loops. Verify sprint stops and the appearance of the new extremes separately in game.
 
-The directional, character bus and handoff tests cover cast timing, movement handoffs, drive selection and displacement, first-person replay, equipment read failures and surface braking. The [loose bank tests](../../tools/retarget_gasp/test_dev_banks.py) simulate stale binary data, missing clips and failed regeneration in temporary directories. Use the [manual handoff checks](MANUAL_TESTING.md#movement-and-pose-handoffs) to verify hook order and engine behavior in game.
+The directional, character bus and handoff tests cover cast timing, movement handoffs, drive selection and displacement, first-person replay, equipment read failures and surface braking. The [finished file tests](../../tools/pack/test_finished.py) simulate changed and missing clips and packs in temporary directories. Use the [manual handoff checks](MANUAL_TESTING.md#movement-and-pose-handoffs) to verify hook order and engine behavior in game.
 
 For [animation slots](DEVELOPMENT.md#animation-slots), the Python tests check historical order against both tracked manifests and bake synthetic motion without external assets. The C++ pack test needs both generated libraries. It compares five sampled poses per clip, checks all 568 base bindings, rejects mismatched joint hierarchies and exercises rejection and recovery with an in-memory replacement set. The two replacement loops have different lengths from their targets and arrive in reverse slot order. The test checks the pose, feature indices, untouched slots and forward run selection.
 
@@ -79,8 +79,6 @@ Add `--walk-stride 80` to replay at another walking stride setting, in percent.
 Add `--addon "$pack"` to lay an `.ozzpack` add-on over the built-in clips, with the arm clearance of a female player if the add-on is a female one. Add `--bones "$output"` to write the replayed poses as a bone trace for `tools/detect_pose_snaps.py`. To judge how smooth a set is, replay the same captures with and without it and compare the change in each bone's motion per frame, stage by stage.
 
 For several overlapping add-ons, use `--pack "$basePack" --female-packs "$folder"` or `--pack "$basePack" --male-packs "$folder"` instead of `--addon`. The replay loads both base banks and resolves the directory through the game's pack selector for the chosen sex, holstered, no visible suit, gravity and equipment unknown. Use `--verbose` to see each holstered slot's provider. Empty directories and loader warnings fail the run.
-
-The [MotionBricks sprint stop experiment](../../tools/workbench/sprint_stops/README.md) uses this replay to compare two offline-generated overrides against the standard bank. It includes a local side-by-side viewer and the first 36 paired results.
 
 The replay starts from idle with Natural steering. For keyboard captures it uses both the sprint key and the game's sprint flag, subject to the native walk cap. Older recordings without gait information default to jogging. During unobstructed movement, committed local distance divided by commanded speed estimates the simulation step. The replay falls back to the recorded wall time at rest or when that estimate is unavailable. Check the clip switches against the recording, especially if it begins mid-stride or includes collisions.
 
