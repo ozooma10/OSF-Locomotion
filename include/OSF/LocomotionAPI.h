@@ -1,8 +1,9 @@
 #pragma once
 
 // OSF Locomotion API v1 for Starfield 1.16.244.0.
-// Resolve OSF_RequestLocomotionAPI from OSF Locomotion.dll after SFSE startup.
-// Check OSF_IsLocomotionAPIv1 before using the table. Set structSize on every sized input.
+// Call OSF_FindLocomotionAPIv1 after SFSE startup. Without CommonLib, resolve OSF_RequestLocomotionAPI from
+// OSF Locomotion.dll and check OSF_IsLocomotionAPIv1 before using the table.
+// Set structSize on every sized input.
 // See docs/LOCOMOTION_BUS_SPEC.md for a working example.
 //
 // World positions use meters. Heading increases clockwise from +Y, with +Z up.
@@ -10,6 +11,11 @@
 
 #include <stddef.h>
 #include <stdint.h>
+
+#if defined(__cplusplus) && __has_include("REX/W32/KERNEL32.h")
+#include "REX/W32/KERNEL32.h"
+#define OSF_LOCOMOTION_API_HAS_REX_W32 1
+#endif
 
 #ifdef __cplusplus
 extern "C" {
@@ -756,4 +762,15 @@ typedef const OSFLocomotionAPIv1* (__cdecl* OSF_RequestLocomotionAPI_t)(uint32_t
 
 #ifdef __cplusplus
 }  // extern "C"
+#endif
+
+#ifdef OSF_LOCOMOTION_API_HAS_REX_W32
+// Returns nullptr if OSF Locomotion is missing or does not serve version 1. The table stays valid until the game exits.
+[[nodiscard]] inline const OSFLocomotionAPIv1* OSF_FindLocomotionAPIv1() noexcept
+{
+	const auto module = REX::W32::GetModuleHandleW(L"OSF Locomotion.dll");
+	const auto request = module ? reinterpret_cast<OSF_RequestLocomotionAPI_t>(REX::W32::GetProcAddress(module, "OSF_RequestLocomotionAPI")) : nullptr;
+	const auto* api = request ? request(OSF_LOCOMOTION_API_VERSION_1) : nullptr;
+	return OSF_IsLocomotionAPIv1(api) ? api : nullptr;
+}
 #endif

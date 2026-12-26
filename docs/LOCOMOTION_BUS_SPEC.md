@@ -30,23 +30,15 @@ The [advanced API guide](LOCOMOTION_API_ADVANCED.md) explains how plugins share 
 Request the `OSFLocomotionAPIv1` table once after SFSE startup and cache it. The table contains every API function. If the DLL or export is missing or the table fails validation, the API is unavailable.
 
 ```cpp
-#include <Windows.h>
 #include "OSF/LocomotionAPI.h"
 
-const OSFLocomotionAPIv1* FindLocomotion()
-{
-    auto mod = GetModuleHandleW(L"OSF Locomotion.dll");
-    if (!mod) return nullptr;
-    auto request = reinterpret_cast<OSF_RequestLocomotionAPI_t>(
-        GetProcAddress(mod, "OSF_RequestLocomotionAPI"));
-    if (!request) return nullptr;
-
-    auto api = request(OSF_LOCOMOTION_API_VERSION_1);
-    return OSF_IsLocomotionAPIv1(api) ? api : nullptr;
-}
+const auto* api = OSF_FindLocomotionAPIv1();
+if (!api) return; // OSF Locomotion is missing or does not serve version 1.
 ```
 
-If `auto api = FindLocomotion()` succeeds, pass `*api` to the C++20 examples below. Zero-initialize each structure and set `structSize` where [LocomotionAPI.h](../include/OSF/LocomotionAPI.h) requires it.
+`OSF_FindLocomotionAPIv1` needs the CommonLib headers. Without them, get `OSF_RequestLocomotionAPI` from `OSF Locomotion.dll` with `GetProcAddress`, call it with `OSF_LOCOMOTION_API_VERSION_1`, and check the result with `OSF_IsLocomotionAPIv1`.
+
+Pass `*api` to the C++20 examples below. Zero-initialize each structure and set `structSize` where [LocomotionAPI.h](../include/OSF/LocomotionAPI.h) requires it.
 
 ## Read player state
 

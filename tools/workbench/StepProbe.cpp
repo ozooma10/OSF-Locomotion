@@ -279,11 +279,8 @@ namespace
 	{
 		try {
 			if (msg->type != SFSE::MessagingInterface::kPostPostDataLoad || g_trace) return;
-			const auto module = GetModuleHandleW(L"OSF Locomotion.dll");
-			const auto request = module ? reinterpret_cast<OSF_RequestLocomotionAPI_t>(
-				GetProcAddress(module, "OSF_RequestLocomotionAPI")) : nullptr;
-			g_bus = request ? request(OSF_LOCOMOTION_API_VERSION_1) : nullptr;
-			if (!OSF_IsLocomotionAPIv1(g_bus)) {
+			g_bus = OSF_FindLocomotionAPIv1();
+			if (!g_bus) {
 				REX::ERROR("[StepProbe] Cannot acquire Locomotion API v1");
 				return;
 			}

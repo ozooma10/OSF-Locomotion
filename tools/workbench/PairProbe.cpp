@@ -180,13 +180,12 @@ namespace
 		auto animation = GetModuleHandleW(L"OSF Animation.dll");
 		auto locomotion = GetModuleHandleW(L"OSF Locomotion.dll");
 		if (!animation || !locomotion) return Finish("modules");
-		auto request = reinterpret_cast<OSF_RequestLocomotionAPI_t>(GetProcAddress(locomotion, "OSF_RequestLocomotionAPI"));
-		bus = request ? request(OSF_LOCOMOTION_API_VERSION_1) : nullptr;
+		bus = OSF_FindLocomotionAPIv1();
 		flags = reinterpret_cast<GetActorPlaybackFlagsV1_t>(GetProcAddress(animation, kGetActorPlaybackFlagsV1));
 		engine = RequestEngineAPI();
 		scenes = RequestSceneAPI();
 		deadline = Clock::now() + std::chrono::seconds(32);
-		if (!OSF_IsLocomotionAPIv1(bus) || !bus->GetPlayerBlackboard || !flags || !scenes || !engine || !engine->Post(Frame, nullptr)) Finish("api");
+		if (!bus || !bus->GetPlayerBlackboard || !flags || !scenes || !engine || !engine->Post(Frame, nullptr)) Finish("api");
 	}
 }
 
