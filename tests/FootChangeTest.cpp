@@ -65,10 +65,8 @@ namespace
 		q.strafeMode = true;
 		q.actualSpeedXY = pose.rootSpeedXY;
 		SetFeet(q, pose);
-		const float side = c.name.contains("_LR_") ? -1.0f : c.name.contains("_RR_") ? 1.0f : 0.0f;
-		const float forward = side == 0 ? 1.0f : 0.0f;
-		FootChangeInput in{ .enabled = true, .dt = 1.0f / hz, .velX = side * q.actualSpeedXY,
-			.velY = forward * q.actualSpeedXY, .moveX = side, .moveY = forward };
+		const float side = c.name.contains("_LR_") ? -1.0f : 1.0f;
+		FootChangeInput in{ .enabled = true, .dt = 1.0f / hz, .velX = side * q.actualSpeedXY, .moveX = side };
 
 		FootChange selector;
 		selector.Configure(db);
@@ -109,8 +107,6 @@ namespace
 			{ "M_Relaxed_Run_Switch_LR_LL_Rfoot", 51 },
 			{ "M_Relaxed_Run_Switch_RR_RL_Lfoot", 47 },
 			{ "M_Relaxed_Run_Switch_RR_RL_Rfoot", 27 },
-			{ "M_Neutral_Walk_Shuffle_F_RFF_to_LFF_Lfoot", 57 },
-			{ "M_Neutral_Walk_Shuffle_F_RFF_to_LFF_Rfoot", 44 },
 			{ "M_Neutral_Walk_Shuffle_LR_to_LL_Lfoot", 38 },
 			{ "M_Neutral_Walk_Shuffle_LR_to_LL_Rfoot", 45 },
 			{ "M_Neutral_Walk_Shuffle_RR_to_RL_Lfoot", 58 },
@@ -138,20 +134,18 @@ namespace
 		for (const auto& gait : { std::string("Walk"), std::string("Run") }) {
 			const bool walk = gait == "Walk";
 			const float speed = walk ? 1.8f : 3.6f;
-			for (auto target : { 'L', 'R', 'F' }) {
-				if (target == 'F' && !walk) continue;
+			for (auto target : { 'L', 'R' }) {
 				int successes = 0;
 				for (const auto& c : db.clips) {
 					const std::string prefix = "M_Neutral_" + gait + "_Loop_";
 					if (!c.name.starts_with(prefix)) continue;
 					const auto source = c.name.substr(prefix.size());
 					if (source != "FL" && source != "FR" && source != "BL" && source != "BR") continue;
-					if (target != 'F' && target != source.back()) continue;
+					if (target != source.back()) continue;
 					const auto index = static_cast<int>(&c - db.clips.data());
-					const float side = target == 'L' ? -1.0f : target == 'R' ? 1.0f : 0.0f;
-					const float forward = target == 'F' ? 1.0f : 0.0f;
+					const float side = target == 'L' ? -1.0f : 1.0f;
 					FootChangeInput in{ .enabled = true, .dt = 1.0f / 60, .velX = side * speed,
-						.velY = forward * speed, .moveX = side, .moveY = forward, .currentClip = index };
+						.moveX = side, .currentClip = index };
 					QueryFeatures q;
 					q.walkMode = walk;
 					q.strafeMode = true;
@@ -230,6 +224,23 @@ namespace
 		lowered.strafeMode = false;
 		for (int i = 0; i < 8; ++i)
 			Check(!selector.Update(db, lowered, in), "No new side change while a lowered weapon turns back to travel");
+		selector.Reset();
+		auto turned = in;
+		turned.hipsCw = 0.2f;
+		for (int i = 0; i < 60; ++i)
+			Check(!selector.Update(db, q, turned), "Hips that already face the new lead do not turn back");
+		// The feet cross as in the forward clip, but its body is turned sideways.
+		const auto& crossed = db.frames[db.clips[2].startFrameIndex + 36];
+		auto walk = q;
+		walk.walkMode = true;
+		walk.actualSpeedXY = crossed.rootSpeedXY;
+		SetFeet(walk, crossed);
+		const FootChangeInput ahead{ .enabled = true, .dt = 1.0f / 60, .velY = crossed.rootSpeedXY, .moveY = 1.0f };
+		for (const bool strafing : { false, true }) {
+			walk.strafeMode = strafing;
+			for (int i = 0; i < 60; ++i)
+				Check(!selector.Update(db, walk, ahead), "No foot change while walking forward");
+		}
 		auto settled = q;
 		settled.rFootLocal[1] = -0.26f;
 		for (int i = 0; i < 60; ++i)
@@ -248,7 +259,7 @@ namespace
 int main(int argc, char** argv)
 {
 	const auto db = Fixture();
-	for (int i = 0; i < 3; ++i)
+	for (int i = 0; i < 2; ++i)
 		for (int hz : { 30, 60, 120, 144 })
 			CheckTransfer(db, i, 40, hz);
 	CheckExclusions(db);

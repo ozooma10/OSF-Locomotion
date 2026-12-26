@@ -122,6 +122,7 @@ namespace OSF::Locomotion::Animation
 		RigMath::Vec3 lFoot{};
 		RigMath::Vec3 rFoot{};
 		RigMath::Vec3 hips{};
+		RigMath::Vec3 hipAxis{};
 		RigMath::Vec3 lFootVel{};
 		RigMath::Vec3 rFootVel{};
 		RigMath::Vec3 hipsVel{};
@@ -157,6 +158,7 @@ namespace OSF::Locomotion::Animation
 			lFoot = positions.left;
 			rFoot = positions.right;
 			hips = positions.hips;
+			hipAxis = positions.hipAxis;
 			valid = true;
 		}
 

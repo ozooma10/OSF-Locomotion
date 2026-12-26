@@ -6200,6 +6200,39 @@ namespace
 		Check(turns.size() == 4 && late == 1, "Walking reversals cover both feet and sides, one of which turns after its plant");
 	}
 
+	void TestWalkLooks(const ResolvedBank& bank)
+	{
+		using namespace OSF::Locomotion::Math;
+		// A quick look while walking turns the hips and shoulders to the new direction and not beyond it.
+		float hips = 0.0f, shoulders = 0.0f;
+		for (int hz : { 30, 60, 120 }) {
+			for (float angle : { -90.0f, -45.0f, 45.0f, 90.0f }) {
+				for (int approach = 90; approach < 154; approach += 4) {
+					const int look = (30 + approach) * hz / 60;
+					const float side = std::copysign(1.0f, angle), target = angle * kDegToRad;
+					std::vector<ReplayRow> rows;
+					for (int i = 0; i < look + 2 * hz; ++i) {
+						const float pan = Smoothstep(0.0f, 0.15f, (i - look) / float(hz));
+						rows.push_back({ 1.0f / hz, 0, i * 60 < 30 * hz ? 0.0f : 1.0f, Wrap2Pi(target * pan),
+							0, 0, 0, (i + 1) / double(hz) });
+					}
+					std::vector<ReplayFacing> frames;
+					if (ReplayMovement(bank, rows, true, &frames, {}, false, {}) || frames.size() != rows.size()) {
+						Check(false, "Walking look returned an incomplete pose trace");
+						continue;
+					}
+					for (const auto& now : std::span(frames).subspan(look)) {
+						hips = std::max(hips, side * WrapPi(now.pelvis - target) * kRadToDeg);
+						shoulders = std::max(shoulders, side * WrapPi(now.shoulders - target) * kRadToDeg);
+					}
+				}
+			}
+		}
+		// The straight walk alone swings the hips 14 degrees and the shoulders 11 degrees to each side.
+		std::printf("  Walking looks: hips %.0f deg and shoulders %.0f deg past the new direction\n", hips, shoulders);
+		Check(hips < 25.0f && shoulders < 20.0f, "A look while walking does not swing the body past the new direction");
+	}
+
 	void TestPivotTiming(const ResolvedBank& bank)
 	{
 		using namespace OSF::Locomotion::Math;
@@ -6443,6 +6476,7 @@ namespace
 		TestReversalMomentum(bank);
 		TestMoverHalfTurns(bank);
 		TestWalkHalfTurns(bank);
+		TestWalkLooks(bank);
 		TestPivotTiming(bank);
 		TestPivotRelease(bank);
 		std::unordered_map<std::string, int> byName;

@@ -1414,7 +1414,8 @@ namespace OSF::Locomotion::Animation
 			right, forward, pass.moveX, pass.moveY, query.headingYawRateCw,
 			pass.deltaTime, grounded && !pass.combatMode }, self.currentClip, curLocalFrame);
 		const auto transfer = bank.footChange.Update(db, query, {
-			grounded && !sig.trackedSprint, pass.deltaTime, right, forward, moveX, moveY, self.currentClip, self.localTimeSec });
+			grounded && !sig.trackedSprint, pass.deltaTime, right, forward, moveX, moveY, self.currentClip, self.localTimeSec,
+			std::atan2(-self.poseHistory.hipAxis.y, self.poseHistory.hipAxis.x) });
 		const int preferred = transfer ? transfer->clipIndex : curve.clip;
 		const bool leavingDirected = sig.curClipPtr && sig.curClipPtr->RequiresGroundSelector() && preferred < 0;
 

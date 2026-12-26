@@ -64,6 +64,7 @@ namespace OSF::Locomotion::Animation
 		RigMath::Vec3 hips;
 		RigMath::Vec3 left;
 		RigMath::Vec3 right;
+		RigMath::Vec3 hipAxis;  // From the left thigh to the right one.
 	};
 
 	[[nodiscard]] FootPositions ComputeFootPositions(

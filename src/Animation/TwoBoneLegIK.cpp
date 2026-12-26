@@ -95,7 +95,8 @@ namespace OSF::Locomotion::Animation
 		};
 		const auto hips = Hips(pose, left);
 		const auto other = SharedHips(left, right) ? hips : Hips(pose, right);
-		return { Xyz(hips.pos), ankle(hips, left), ankle(other, right) };
+		return { Xyz(hips.pos), ankle(hips, left), ankle(other, right),
+			Xyz(other.Position(pose[right.thigh])) - Xyz(hips.Position(pose[left.thigh])) };
 	}
 
 	bool ApplyToeBendActorSpace(

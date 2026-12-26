@@ -312,7 +312,7 @@ namespace
 		// Starfield moves the player in first person.
 		[[nodiscard]] float StrafeSpeed(const Frame& in) const
 		{
-			if (!m_firstPerson) return 3.75f;
+			if (!m_firstPerson) return in.walk ? 1.8f : 3.75f;
 			return in.crouch ? 2.0f : in.walk ? Movement::kWalkSpeedMps :
 				in.sprint && in.moveY > 0.0f ? Movement::kSprintSpeedMps : Movement::kJogSpeedMps;
 		}
@@ -698,6 +698,82 @@ namespace
 		}
 	}
 
+	// How far the line between the thighs is turned from the capsule, in degrees.
+	[[nodiscard]] float HipTurn(const Player& player)
+	{
+		const auto& skeleton = *player.state.ActiveBank().Motion().Clips().skeleton;
+		const auto position = [&](std::string_view name) {
+			int joint = 0;
+			while (Math::ToLower(skeleton.joint_names()[joint]) != name) ++joint;
+			RigMath::Vec3 point{};
+			for (; joint >= 0; joint = skeleton.joint_parents()[joint]) {
+				const auto& bone = player.state.displayedPose[joint];
+				point = RigMath::QuatRotate(bone.rot, point) + RigMath::Vec3{ bone.pos[0], bone.pos[1], bone.pos[2] };
+			}
+			return point;
+		};
+		const auto hips = position("r_thigh") - position("l_thigh");
+		return Math::WrapPi(player.sampled.offsetRootCw + std::atan2(-hips.y, hips.x)) * 180.0f / kPi;
+	}
+
+	// Straightening out of a diagonal walk with a raised weapon used to throw the hips 120 degrees sideways.
+	void TestStrafesStraightenOut(const Banks& banks)
+	{
+		for (const float side : { -1.0f, 1.0f }) {
+			float most = 0.0f;
+			for (int phase = 0; phase < 24; ++phase) {
+				Player player(banks, FeelPreset::kNatural, true);
+				const int change = 120 + 3 * phase;
+				for (int i = 0; i < change + 60; ++i) {
+					Frame in{ .walk = true };
+					if (i >= 24) in.moveY = i < change ? 0.707f : 1.0f;
+					if (i >= 24 && i < change) in.moveX = 0.707f * side;
+					if (!player.Step(in)) return Fail("diagonal walk: no clip on frame " + std::to_string(i));
+					if (i >= change) most = std::max(most, std::abs(HipTurn(player)));
+				}
+			}
+			if (!(most < 50.0f)) {
+				Fail(std::string(side < 0.0f ? "left" : "right") + " diagonal to forward walk turned the hips " +
+					std::to_string(static_cast<int>(most)) + " degrees");
+			}
+		}
+	}
+
+	// Side foot changes start with the hips turned left. They keep the legs apart while the hips
+	// still are, but used to swing them back by up to 60 degrees once they had turned right.
+	void TestSideStepsKeepTheHipsTurning(const Banks& banks)
+	{
+		struct Step { const char* name; float x, y; bool walk, helps; };
+		constexpr Step steps[] = {
+			{ "walk forward right to right", 1, 1, true, false }, { "jog forward right to right", 1, 1, false, false },
+			{ "walk back left to left", -1, -1, true, false }, { "jog back left to left", -1, -1, false, false },
+			{ "walk forward left to left", -1, 1, true, true }, { "jog back right to right", 1, -1, false, true },
+		};
+		for (const auto& step : steps) {
+			float back = 0.0f;
+			bool played = false;
+			for (int phase = 0; phase < 24; ++phase) {
+				Player player(banks, FeelPreset::kNatural, true);
+				const int change = 120 + 3 * phase;
+				float strides = 180.0f, during = 180.0f;
+				for (int i = 0; i < change + 75; ++i) {
+					Frame in{ .walk = step.walk };
+					if (i >= 24) in.moveX = i < change ? 0.707f * step.x : step.x;
+					if (i >= 24 && i < change) in.moveY = 0.707f * step.y;
+					const auto* clip = player.Step(in);
+					if (!clip) return Fail(std::string(step.name) + ": no clip on frame " + std::to_string(i));
+					if (i < change - 40) continue;
+					auto& low = i < change || i >= change + 50 ? strides : during;
+					low = std::min(low, HipTurn(player));
+					played |= i >= change && clip->footChange == Matching::FootChangeKind::kSide;
+				}
+				back = std::max(back, strides - during);
+			}
+			if (step.helps && !played) Fail(std::string(step.name) + " never changed feet");
+			if (!(back < 20.0f)) Fail(std::string(step.name) + " turned the hips back " + std::to_string(static_cast<int>(back)) + " degrees");
+		}
+	}
+
 	[[nodiscard]] bool SameLine(const std::string& expected, const std::string& actual)
 	{
 		// Columns: frame, clip, clip time, then the rest.
@@ -781,6 +857,8 @@ int main(int argc, char** argv)
 
 	TestTurnTravelStaysOffCameraTurns(banks);
 	TestCameraCutsTurnTheRightWay(banks);
+	TestStrafesStraightenOut(banks);
+	TestSideStepsKeepTheHipsTurning(banks);
 	TestFirstPersonDirections(banks);
 
 	if (dump) {
