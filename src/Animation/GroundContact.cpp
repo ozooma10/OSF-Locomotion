@@ -118,6 +118,24 @@ namespace OSF::Locomotion::Animation
 		return weight;
 	}
 
+	SlopeClipWeights ComputeSlopeClipWeights(const ClipSelectionState& state, const Matching::ClipEntry& activeClip) noexcept
+	{
+		SlopeClipWeights out;
+		const auto add = [&](const Matching::ClipEntry& clip, float weight) {
+			if (clip.slopeDir != 0) (clip.slopeDir > 0 ? out.up : out.down) += weight;
+		};
+		if (state.blendStack.Empty()) {
+			add(activeClip, 1.0f);
+			return out;
+		}
+		const auto& clips = state.ActiveBank().Motion().Database().clips;
+		for (const auto& slot : state.blendStack.Slots()) {
+			if (!slot.active || slot.weight <= 1e-4f || slot.clipIndex < 0 || static_cast<std::size_t>(slot.clipIndex) >= clips.size()) continue;
+			add(clips[static_cast<std::size_t>(slot.clipIndex)], slot.weight);
+		}
+		return { .up = std::clamp(out.up, 0.0f, 1.0f), .down = std::clamp(out.down, 0.0f, 1.0f) };
+	}
+
 	FootLockController::Config MakeFootLockConfig(
 		const ClipSelectionState&      state,
 		const GroundContactInput&      in,
@@ -148,6 +166,11 @@ namespace OSF::Locomotion::Animation
 				break;
 			}
 		}
+		const auto slope = ComputeSlopeClipWeights(state, activeClip);
+		cfg.uphillSlopeClipWeight = slope.up;
+		cfg.downhillSlopeClipWeight = slope.down;
+		cfg.slopeClipWeight = std::min(slope.up + slope.down, 1.0f);
+		cfg.travelSlopeRad = in.travelSlopeRad;
 		cfg.isCrouching = in.isSneaking;
 		cfg.rapidDescentBlend = Math::Smoothstep(1.6f, 3.6f, -airStep.verticalVelMps);
 		cfg.clampAnkleFloor = airStep.isLandingPose;

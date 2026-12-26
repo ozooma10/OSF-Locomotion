@@ -1,6 +1,6 @@
 #pragma once
 
-// A player as the game shows them on open, flat ground: the simulated body, everything the mod puts on its pose, and
+// A player as the game shows them on open ground: the simulated body, everything the mod puts on its pose, and
 // with a weapon file the arms that Starfield poses. The driver does the same in LocomotionDriver.cpp and
 // PoseWarpingPass.cpp.
 
@@ -79,6 +79,7 @@ namespace OSF::Locomotion::Offline
 		ArmedRun                  armedRun;
 		bool                      hasWeapon = false;
 		bool                      female = false;
+		Hills                     hills{};
 	};
 
 	class PreviewPlayer
@@ -95,6 +96,7 @@ namespace OSF::Locomotion::Offline
 		void HandOverArms();
 		[[nodiscard]] GroundedPose Place(const Input& in);
 		void ClampPelvis();
+		void LeanWithSlope(float dt);
 		void PlaceArms(float dt);
 		void ShowStarfieldArms();
 		[[nodiscard]] Math::PoseJoint WeaponInHand() const;
@@ -110,6 +112,7 @@ namespace OSF::Locomotion::Offline
 		Animation::ArmClearanceController::Config   m_arms{};
 		Animation::ArmClearanceController           m_armClearance;
 		Animation::AdditiveLeanAndLookController    m_leans;
+		Animation::GroundedBodyDynamicsController   m_slopeLean;
 		Body                                        m_body;
 		std::vector<Math::PoseJoint>                m_shown;
 		std::vector<JointPose>                      m_actorPose;

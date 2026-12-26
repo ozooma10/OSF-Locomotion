@@ -1,6 +1,7 @@
 #include "OfflineBody.h"
 
 #include "Animation/AnimPacks.h"
+#include "Animation/FootGround.h"
 #include "Animation/LowerBodyMask.h"
 #include "Animation/StopFootLock.h"
 #include "Math/LocomotionMath.h"
@@ -58,7 +59,7 @@ namespace OSF::Locomotion::Offline
 			return history;
 		}
 
-		[[nodiscard]] GroundContactInput ContactFor(const ClipSelectionInput& in, bool suited) noexcept
+		[[nodiscard]] GroundContactInput ContactFor(const ClipSelectionInput& in, bool suited, float travelSlopeRad = 0.0f) noexcept
 		{
 			return {
 				.feelCfg = in.feelCfg,
@@ -66,6 +67,7 @@ namespace OSF::Locomotion::Offline
 				.capsulePos = in.capsulePos,
 				.headingRad = in.headingRad,
 				.deltaTime = in.deltaTime,
+				.travelSlopeRad = travelSlopeRad,
 				.isSneaking = in.isSneaking,
 				.combatMode = in.combatMode,
 				.lowerBodyOnly = in.lowerBodyOnly,
@@ -84,6 +86,19 @@ namespace OSF::Locomotion::Offline
 		velocity -= (velocity > 0.0f ? 9.7f : 14.0f) * dt;
 		height += velocity * dt;
 		if (velocity < 0.0f && height <= floor) *this = { .height = floor };
+	}
+
+	float Hills::HeightAt(float y) const noexcept
+	{
+		constexpr float kPeriod = 2.0f * (kLevelM + kSlopeM);
+		const float along = y - kPeriod * std::floor(y / kPeriod);
+		return std::tan(slopeRad) * (std::clamp(along - kLevelM, 0.0f, kSlopeM) - std::clamp(along - 2.0f * kLevelM - kSlopeM, 0.0f, kSlopeM));
+	}
+
+	RigMath::Vec3 Hills::NormalAt(float y) const noexcept
+	{
+		constexpr float kReachM = 1e-3f;
+		return RigMath::Normalize({ 0.0f, HeightAt(y - kReachM) - HeightAt(y + kReachM), 2.0f * kReachM }, { 0.0f, 0.0f, 1.0f });
 	}
 
 	std::unordered_map<std::string, int> JointsByName(const ClipLibrary& clips)
@@ -182,9 +197,10 @@ namespace OSF::Locomotion::Offline
 	}
 
 	GroundedPose PlaceFeet(ClipSelectionState& state, BrakeTracker& brake, const ClipSelectionInput& in,
-		const QueryFeatures& query, const ClipEntry& clip, const SampledFrame& sampled, bool suited)
+		const QueryFeatures& query, const ClipEntry& clip, const SampledFrame& sampled, bool suited, Footing* footing)
 	{
-		const auto contact = ContactFor(in, suited);
+		const float slopeRad = footing ? footing->estimator.SmoothedSlopeRad() : 0.0f;
+		const auto contact = ContactFor(in, suited, slopeRad);
 		auto& pose = state.displayedPose;
 		GroundedPose out;
 		// row0 is the actor's right and row1 its forward, in Starfield's row-vector convention.
@@ -199,6 +215,27 @@ namespace OSF::Locomotion::Offline
 			state.footLock.ApplyAirborneRelease(pose, state.leftLegChain, state.rightLegChain, out.actorWorld, in.deltaTime);
 			return out;
 		}
+		const auto stride = StrideDirection(state, in.headingRad, query, sampled.offsetRootCw);
+		TerrainInput terrain{};
+		if (footing) {
+			const auto [left, right] = ComputeLegPairFk(pose, state.leftLegChain, state.rightLegChain);
+			const auto found = FindFootGround(state.footLock, {
+				.actorWorld = out.actorWorld,
+				.left = left,
+				.right = right,
+				.strideDirLocal = stride,
+				.contactL = sampled.contactL,
+				.contactR = sampled.contactR,
+				.speedMps = query.actualSpeedXY,
+				.travelSlopeRad = slopeRad,
+				.isGrounded = !in.airStep.isLandingPose,
+			}, [&](const FootRay& ray) {
+				return TerrainProbeHit{ true, footing->hills.HeightAt(ray.from.y), footing->hills.NormalAt(ray.from.y) };
+			});
+			terrain = found.terrain;
+			footing->normal = found.normalWorld;
+			footing->hasNormal = found.hasNormal;
+		}
 		brake.Update(query.actualSpeedXY, in.deltaTime);
 		const auto pelvis = MakePelvisInput(contact, query, clip, sampled, brake.DecelMps2());
 		out.ik = state.footLock.Apply(pose, state.leftLegChain, state.rightLegChain, out.actorWorld, {
@@ -208,7 +245,8 @@ namespace OSF::Locomotion::Offline
 			.effectiveClipSpeedMps = sampled.effectiveRootSpeed,
 			.deltaTime = in.deltaTime,
 			.cfg = &out.footLock,
-			.strideDirLocal = StrideDirection(state, in.headingRad, query, sampled.offsetRootCw),
+			.strideDirLocal = stride,
+			.terrain = footing ? &terrain : nullptr,
 			.dyn = &pelvis,
 		});
 		return out;
@@ -390,7 +428,10 @@ namespace OSF::Locomotion::Offline
 
 		previousClip = state.currentClip;
 		previousClipTime = state.localTimeSec + dt * state.playRate;
-		jump.Step(in.jump, in.floor, dt);
+		const bool  hilly = footing.hills.slopeRad != 0.0f;
+		const float floor = in.floor + footing.hills.HeightAt(y);
+		if (hilly && !jump.inAir) jump.height = floor;
+		jump.Step(in.jump, floor, dt);
 		AirborneInput air{
 			.nowSec = in.timeSec,
 			.dt = dt,
@@ -420,7 +461,7 @@ namespace OSF::Locomotion::Offline
 			.isInAir = jump.inAir,
 			.hasGravityScale = true,
 			.hasGroundDistance = true,
-			.groundDistanceM = jump.height - in.floor,
+			.groundDistanceM = jump.height - floor,
 			.liveLFootY = query.lFootLocal[1],
 			.liveRFootY = query.rFootLocal[1],
 			.hasLiveFeet3D = liveFeet,
@@ -428,6 +469,12 @@ namespace OSF::Locomotion::Offline
 		std::copy_n(query.lFootLocal, 3, air.liveLFootLocal);
 		std::copy_n(query.rFootLocal, 3, air.liveRFootLocal);
 		airStep = bank.airborne.Update(db, air, previousClip, previousClipTime, {}, &m_handoff);
+		if (hilly) {
+			footing.estimator.PushSample(in.timeSec, jump.height);
+			const auto grade = footing.estimator.Update(in.timeSec, jump.height, state.trajectory.SmoothedVelX(), state.trajectory.SmoothedVelY(),
+				footing.hasNormal, footing.normal, dt, airStep.isAirbornePose || airStep.isLandingPose);
+			if (!combat) query.slopeState = grade;
+		}
 		const auto* clip = SelectAndSampleClips(state, SelectionInput(), query, sampled);
 		m_posed = clip != nullptr;
 		return m_posed;
@@ -443,7 +490,7 @@ namespace OSF::Locomotion::Offline
 			.airStep = airStep,
 			.nowSec = input.timeSec,
 			.deltaTime = input.dt,
-			.capsulePos = { x, y, 0.0f },
+			.capsulePos = { x, y, footing.hills.HeightAt(y) },
 			.headingRad = heading,
 			.preVisualHeading = previousVisualHeading,
 			.cameraYawRad = input.cameraYaw,

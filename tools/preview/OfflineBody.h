@@ -1,13 +1,15 @@
 #pragma once
 
-// A player on flat ground without the game: the shipped mover, clip selection, blending and foot
+// A player on flat ground or a hill without the game: the shipped mover, clip selection, blending and foot
 // placement, advanced one input at a time. The movement tests and the preview tool both use it, so
 // the tests measure what the preview shows.
 
 #include "Animation/ArmClearance.h"
+#include "Animation/BodyDynamics.h"
 #include "Animation/GroundContact.h"
 #include "Animation/LeanAndLook.h"
 #include "Animation/ResolvedBank.h"
+#include "Animation/SlopeEstimator.h"
 #include "Movement/DirectionalMath.h"
 
 #include <filesystem>
@@ -26,6 +28,27 @@ namespace OSF::Locomotion::Offline
 		float velocity = 0.0f;
 
 		void Step(bool jump, float floor, float dt) noexcept;
+	};
+
+	// Even slopes along the y axis with level ground between them: 4 m level, 8 m up, 4 m level, 8 m down, and again.
+	struct Hills
+	{
+		static constexpr float kLevelM = 4.0f;
+		static constexpr float kSlopeM = 8.0f;
+
+		float slopeRad = 0.0f;
+
+		[[nodiscard]] float         HeightAt(float y) const noexcept;
+		[[nodiscard]] RigMath::Vec3 NormalAt(float y) const noexcept;
+	};
+
+	// The ground under a player and what the driver knows about it.
+	struct Footing
+	{
+		Hills                     hills{};
+		Animation::SlopeEstimator estimator{};
+		bool                      hasNormal = false;
+		RigMath::Vec3             normal{ 0.0f, 0.0f, 1.0f };
 	};
 
 	// Joints by lower-case name.
@@ -55,10 +78,10 @@ namespace OSF::Locomotion::Offline
 	float PlaceRoot(Animation::ClipSelectionState& state, const Animation::ClipSelectionInput& in,
 		const Matching::QueryFeatures& query, const Matching::ClipEntry& clip, const Animation::SampledFrame& sampled, bool suited = false);
 
-	// Put the feet of a placed pose on flat ground, as the driver does.
+	// Put the feet of a placed pose on the ground, as the driver does. It is flat without a footing.
 	[[nodiscard]] GroundedPose PlaceFeet(Animation::ClipSelectionState& state, Animation::BrakeTracker& brake,
 		const Animation::ClipSelectionInput& in, const Matching::QueryFeatures& query, const Matching::ClipEntry& clip,
-		const Animation::SampledFrame& sampled, bool suited = false);
+		const Animation::SampledFrame& sampled, bool suited = false, Footing* footing = nullptr);
 
 	[[nodiscard]] GroundedPose PlaceOnGround(Animation::ClipSelectionState& state, Animation::BrakeTracker& brake,
 		const Animation::ClipSelectionInput& in, const Matching::QueryFeatures& query, const Matching::ClipEntry& clip,
@@ -116,6 +139,7 @@ namespace OSF::Locomotion::Offline
 		const Matching::PoseHistoryJoints              lowerJoints;
 		std::unique_ptr<Animation::ClipSelectionState> selection;
 		Animation::BrakeTracker                        brake;
+		Footing                                        footing{};
 
 		// Of the latest frame.
 		BodyInput                              input{};

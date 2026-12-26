@@ -48,6 +48,7 @@ namespace OSF::Locomotion::Offline
 		, m_armChain(ArmChain(m_joints, assets.holstered.Clips()))
 		, m_body(assets.holstered, Settings(), 0.0f, 0.0f, 0.0f, assets.hasWeapon ? &assets.combat : nullptr)
 	{
+		m_body.footing.hills = assets.hills;
 		if (assets.female) m_arms = ArmClearanceController::Config::Female();
 		const auto find = [&](const char* name) { return m_joints.at(name); };
 		m_upperBody = {
@@ -275,6 +276,7 @@ namespace OSF::Locomotion::Offline
 					LeanWeight(m_body.airStep, m_body.query, clip, sampled), &m_assets.pack.aimOffset, crouched,
 					m_body.airStep.isAirbornePose ? 0.45f : 1.0f, false, 0.0f, 0.0f, 0.0f, sampled.offsetRootCw);
 			}
+			if (m_assets.hills.slopeRad != 0.0f) LeanWithSlope(in.dt);
 			m_armClearance.UpdateAndApply(pose, m_armChain, false, in.dt, m_arms, m_body.query.actualSpeedXY);
 		}
 
@@ -285,7 +287,8 @@ namespace OSF::Locomotion::Offline
 			(void)ApplyCombatCrouchComHeightLift(pose, state.leftLegChain, state.rightLegChain,
 				StarfieldJoints()[m_upperBody.com].pos[2], m_crouchLift.Update(carries && selection.isSneaking, sampled.entering, in.dt));
 		}
-		const auto ground = PlaceFeet(state, m_body.brake, selection, m_body.query, clip, sampled);
+		const auto ground = PlaceFeet(state, m_body.brake, selection, m_body.query, clip, sampled, false,
+			m_assets.hills.slopeRad != 0.0f ? &m_body.footing : nullptr);
 		if (m_weapon) {
 			if (sampled.entering) m_hipBounce.Reset();
 			const float offset = m_hipBounce.Update(pose[m_upperBody.com].pos[2], StarfieldJoints()[m_upperBody.com].pos[2],
@@ -296,6 +299,35 @@ namespace OSF::Locomotion::Offline
 		m_shown = pose;
 		if (WeaponDrawn()) ShowStarfieldArms();
 		return ground;
+	}
+
+	void PreviewPlayer::LeanWithSlope(float dt)
+	{
+		auto& state = *m_body.selection;
+		const auto& clip = m_body.Clip();
+		const auto& normal = m_body.footing.normal;
+		const auto& cfg = m_body.feel.bodyDynamics;
+		const auto lean = m_slopeLean.Update({
+			.dt = dt,
+			.groundedActive = !m_body.airStep.isAirbornePose,
+			.airbornePose = m_body.airStep.isAirbornePose,
+			.isLandingPose = m_body.airStep.isLandingPose,
+			.speedXY = m_body.query.actualSpeedXY,
+			.velX = state.trajectory.SmoothedVelX(),
+			.velY = state.trajectory.SmoothedVelY(),
+			.visualWorldHeadingRad = state.offsetRoot.VisualWorldHeading(m_body.heading),
+			.offsetRootYawCw = m_body.sampled.offsetRootCw,
+			.isSprinting = m_body.query.sprintHeld,
+			.isSneaking = m_body.input.crouch,
+			.isTurn180 = clip.isTurn && clip.isTurn180,
+			.isSlopeClip = clip.slopeDir != 0,
+			.uphillSlopeClipWeight = ComputeSlopeClipWeights(state, clip).up,
+			.travelSlopeRad = m_body.footing.estimator.SmoothedSlopeRad(),
+			.hasGroundNormal = m_body.footing.hasNormal,
+			.groundNormalWorld = { normal.x, normal.y, normal.z },
+		}, cfg);
+		GroundedBodyDynamicsController::ApplyToPose(state.displayedPose,
+			{ .com = m_upperBody.com, .spine = m_upperBody.spine, .head = m_upperBody.head }, lean, false, cfg);
 	}
 
 	// Legs that stand turned from the view must not wring the waist.
