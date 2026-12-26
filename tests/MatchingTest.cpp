@@ -402,7 +402,8 @@ namespace
 				const float target = clip->gait == ClipGait::kSprint ? 241.0f : 186.0f;
 				Check(std::abs(spm / target - 1.0f) < 0.025f && altStride > 1.10f && altStride <= limits.maxStrideScale,
 					"Boosted jog and sprint split excess speed between cadence and stride");
-				Check(MotionMatcher::GetGroundedLimits(*clip, q, true).maxStrideScale == ik.maxStrideScale,
+				const auto armed = MotionMatcher::GetGroundedLimits(*clip, q, true);
+				Check(armed.maxStrideScale == (clip->gait == ClipGait::kRunLoop ? 1.16f : ik.maxStrideScale) && armed.maxRate == 1.31f,
 					"Combat retains its own stride limits");
 				q.turnAngleRad = 1.57f;
 				const auto cut = MotionMatcher::GetGroundedLimits(*clip, q, false);

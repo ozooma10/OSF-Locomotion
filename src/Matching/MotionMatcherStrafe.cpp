@@ -134,13 +134,14 @@ namespace OSF::Locomotion::Matching
 		{
 			if (!isCurrentClip) {
 				const bool slowGait = q.isCrouching || ctx.wantsWalk;
-				const float maxStartSpd = slowGait ? 1.10f : (ctx.wantsSprint ? 2.50f : 2.00f);
+				// Below Starfield's armed walk of 1.09 m/s, or changing direction would step off from a stand.
+				const float maxStartSpd = slowGait ? 0.90f : (ctx.wantsSprint ? 2.50f : 2.00f);
 				const bool yieldToPivot = q.strafeReversal && ctx.hasPivotForGait;
 				const bool yieldToBoxCut = q.strafeCut90 && ctx.hasBoxCutForGait;
 				return !(yieldToPivot || yieldToBoxCut || q.actualSpeedXY >= maxStartSpd);
 			}
 			const std::uint32_t startExit = (q.isCrouching || ctx.wantsWalk) ? 18u : 22u;
-			const float cruiseSpd = (q.isCrouching || ctx.wantsWalk) ? 1.15f : (ctx.wantsSprint ? 4.20f : 2.35f);
+			const float cruiseSpd = (q.isCrouching || ctx.wantsWalk) ? 1.00f : (ctx.wantsSprint ? 4.20f : 2.35f);
 			return !(curFrame >= startExit && q.actualSpeedXY >= cruiseSpd);
 		}
 

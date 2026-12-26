@@ -1571,6 +1571,36 @@ namespace
 			db.clips.size(), db.frames.size());
 	}
 
+	// Starfield walks at 1.09 m/s with a raised weapon and runs back at 4.4 m/s, faster than the clip.
+	void TestArmedStarfieldSpeeds()
+	{
+		MotionDatabase db;
+		std::string err;
+		if (!db.LoadFromFile("assets/gasp_combat/combat.mmdb", err)) return Check(false, "Load the combat clips for Starfield's speeds");
+		const auto startsAt = [&](float speed) {
+			QueryFeatures q{};
+			q.isMoving = q.walkMode = q.strafeMode = true;
+			q.actualSpeedXY = speed;
+			q.desiredSpeedXY = 1.09f;
+			q.moveLocalY = 1.0f;
+			return std::ranges::count_if(db.clips, [&](const ClipEntry& c) {
+				return c.isStart && MotionMatcher::IsClipAllowedForStrafe(c, q, false, 0u, &db);
+			});
+		};
+		Check(startsAt(0.2f) > 0, "A standing armed body steps off with a start clip");
+		Check(startsAt(1.09f) == 0, "Changing direction at Starfield's armed walk never steps off from a stand");
+
+		int backward = 0;
+		for (const auto& c : db.clips) {
+			if (!c.isLoop || c.gait != ClipGait::kRunLoop || !Contains(c.name, "_Loop_B")) continue;
+			++backward;
+			const auto limits = MotionMatcher::GetGroundedLimits(c, {}, true);
+			const float root = db.frames[c.startFrameIndex].rootSpeedXY;
+			Check(root * limits.maxRate * limits.maxStrideScale >= 4.4f, "Armed legs keep up with Starfield's backward run");
+		}
+		Check(backward > 0, "Find a backward run");
+	}
+
 	void TestCombatStrafeSmoothMover()
 	{
 		using Movement::RootMotionDrive;
@@ -1870,6 +1900,7 @@ int main()
 	std::printf("Running OSF Locomotion Combat Strafe & Lower-Body Mask tests...\n");
 	TestLowerBodyAimPreservation();
 	TestCombatDatabaseAndMatcher();
+	TestArmedStarfieldSpeeds();
 	TestCombatStrafeSmoothMover();
 	if (g_failures > 0) {
 		std::fprintf(stderr, "CombatStrafeTest FAILED (%d failure(s))\n", g_failures);

@@ -545,11 +545,16 @@ namespace OSF::Locomotion::Matching
 		if (walk && (clip.isLoop || (clip.isStart && clip.turnDir == 0))) {
 			limits.strideScale = std::min(query.walkStrideScale, GroundedLimits::kMaxWalkStride);
 		}
-		if (combatMode) return limits;
+		if (combatMode && query.loopsOnly) return limits;
 
 		const bool run = clip.gait == ClipGait::kRunLoop || clip.gait == ClipGait::kRunStart;
 		const bool sprint = clip.gait == ClipGait::kSprint;
-		if ((run || sprint) && (clip.isLoop || clip.isStart)) limits.maxRate = 1.31f;
+		if ((run || sprint) && (clip.isLoop || clip.isStart)) {
+			limits.maxRate = 1.31f;
+			// Armed, Starfield runs sideways and backwards about 1.4 times as fast as those clips travel.
+			if (combatMode && run) limits.maxStrideScale = 1.16f;
+		}
+		if (combatMode) return limits;
 
 		const bool straight = clip.isLoop && !clip.isArcLoop &&
 			query.turnAngleRad < 0.20f && query.intentVolatility < 0.10f;
