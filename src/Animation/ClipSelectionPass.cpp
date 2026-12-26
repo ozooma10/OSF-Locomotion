@@ -108,6 +108,7 @@ namespace OSF::Locomotion::Animation
 			.combatSnapAlign = pass.combatSnapAlign,
 			.wallBlocked = wall.Blocked(),
 			.wallPlanted = wall.Planted() && wall.CanReach(),
+			.firstPersonPose = lastStampedFirstPerson,
 			.entryPose = useExternalHandback ? &handback.pose : &livePose,
 			.entryBlendSec = entryBlendSec,
 			.recordJoints = IsLowerBodyOnlyBankMode(activeBankMode)

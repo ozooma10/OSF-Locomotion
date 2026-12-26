@@ -336,6 +336,7 @@ namespace
 			capY += m_move.velY * kDt;
 			m_mover.ObserveCapsulePosition(capX, capY, kDt, false);
 			m_offsetCw = active ? state.offsetRoot.VisualYawOffsetCw() : 0.0f;
+			if (m_firstPerson) state.travelFacing.Update(in.moveX, in.moveY, state.ActiveBank().airborne.Phase());
 			if (!active) return heading;
 			return m_combat ? Math::Wrap2Pi(heading + m_offsetCw) : state.offsetRoot.VisualWorldHeading(heading);
 		}
@@ -349,6 +350,7 @@ namespace
 			cfg.sprintClipSpeedMps = speeds.sprint;
 			cfg.forwardClips = state.ActiveBank().Motion().ForwardClips();
 			if (m_combat) {
+				const bool standing = !Movement::HasActiveMoveInput(std::hypot(in.moveX, in.moveY)) && state.trajectory.SmoothedSpeedXY() < 0.30f;
 				state.trajectory.UpdateHistoryStrafe(TrajectoryPredictor::StrafeHistoryInput{
 					.timeSec = m_nowSec,
 					.capX = capX,
@@ -362,7 +364,7 @@ namespace
 					.isCrouching = in.crouch,
 					.hasNativeSpeed = true,
 					.nativeSpeedMps = StrafeSpeed(in),
-					.offsetRootYawCw = m_offsetCw,
+					.offsetRootYawCw = m_firstPerson ? state.StrafeQueryOffsetCw(heading, true, standing) : m_offsetCw,
 					.hasAuthVel = true,
 					.authVelX = m_move.velX,
 					.authVelY = m_move.velY,
@@ -472,6 +474,7 @@ namespace
 				.cameraFreeOrbiting = in.freeOrbit,
 				.wallBlocked = in.wallBlocked,
 				.wallPlanted = in.handsOnWall,
+				.firstPersonPose = m_firstPerson,
 				.entryPose = &m_vanillaPose,
 				.recordJoints = &m_recordJoints,
 			};
@@ -629,8 +632,9 @@ namespace
 		}
 	}
 
-	// The body faces the view in first person. It goes straight ahead with the clips of third person and strafes in
-	// every other direction, at the pace of the player and without ever playing a start, stop or cut.
+	// In first person the body turns into its travel and goes ahead with the clips of third person. Only backing away
+	// keeps it facing the view, with the strafe clips. It keeps the pace of the player without ever playing a start,
+	// stop or cut, and no sidestep shows on the way.
 	void TestFirstPersonDirections(const Banks& banks)
 	{
 		struct Gait
@@ -661,6 +665,8 @@ namespace
 				// Ahead, to the side and ahead again, so that both ways between the two kinds of clip are played.
 				Player player(banks, FeelPreset::kNatural, true, true);
 				const std::string label = std::string("first person ") + gait.name + ' ' + direction.name;
+				const bool backing = direction.y < 0;
+				const float turnCw = backing ? 0.0f : std::atan2(direction.x, direction.y);
 				for (int i = 0; i < 360; ++i) {
 					const float t = static_cast<float>(i) * kDt;
 					const bool aside = t >= 2.4f && t < 4.2f;
@@ -670,13 +676,16 @@ namespace
 						in.moveY = aside ? direction.y : 1.0f;
 					}
 					const auto* clip = player.Step(in);
-					if (!clip || !clip->isLoop) {
-						Fail(label + " left the loops for " + (clip ? clip->name : "nothing"));
+					if (!clip || !clip->isLoop || (!backing && clip->name.starts_with(gait.strafe))) {
+						Fail(label + " left the loops ahead for " + (clip ? clip->name : "nothing"));
 						break;
 					}
 					if (t < 1.4f || (t >= 2.4f && t < 3.2f) || (t >= 4.2f && t < 5.4f)) continue;
-					const bool ahead = !aside || direction.y == 1;
-					const auto expected = ahead ? std::string(gait.ahead) : std::string(gait.strafe) + direction.name;
+					const auto expected = aside && backing ? std::string(gait.strafe) + direction.name : std::string(gait.ahead);
+					if (const float turned = player.sampled.offsetRootCw; std::abs(turned - (aside ? turnCw : 0.0f)) > 0.03f) {
+						Fail(label + " after " + std::to_string(t) + " s: turned " + std::to_string(turned * 180.0f / kPi) + " degrees");
+						break;
+					}
 					// The mover slows the player down off the straight line, so measure the pace straight ahead only.
 					const float pace = player.state.playRate * player.sampled.clipRootSpeed;
 					if (clip->name != expected || (!aside && std::abs(pace / gait.speed - 1.0f) > 0.06f)) {
@@ -695,6 +704,42 @@ namespace
 				Fail("first person, random play " + std::to_string(seed) + ": " + (clip ? clip->name : "no clip"));
 				break;
 			}
+		}
+	}
+
+	// The body swings from one side to the other past the view, holds its turn in the air, and faces the view again once it
+	// stands. It does all of that without a jump, and without stepping around as it does when the view turns.
+	void TestFirstPersonTurns(const Banks& banks)
+	{
+		constexpr float kSide = kPi / 2.0f;
+		Player player(banks, FeelPreset::kNatural, true, true);
+		float before = 0.0f;
+		for (int i = 0; i < 480; ++i) {
+			const float t = static_cast<float>(i) * kDt;
+			Frame in{ .airborne = t >= 3.4f && t < 4.1f };
+			if (t > 0.4f && t < 5.4f) in.moveX = t < 2.0f || t >= 4.1f ? 1.0f : -1.0f;
+			if (t >= 3.5f && t < 4.1f) in.moveX = 1.0f;
+			const auto* clip = player.Step(in);
+			const float turned = player.sampled.offsetRootCw;
+			const std::string label = "first person, side to side after " + std::to_string(t) + " s: ";
+			if (!clip) return Fail(label + "no clip");
+			if (clip->isStandTurn) return Fail(label + "stepped around with " + clip->name);
+			if (std::abs(turned) > kSide + 0.01f || std::abs(turned - before) > 0.35f) {
+				return Fail(label + "went from " + std::to_string(before) + " to " + std::to_string(turned));
+			}
+			before = turned;
+			const bool settled = (t > 1.2f && t < 2.0f) || (t > 2.9f && t < 4.0f) || (t > 5.1f && t < 5.4f) || t > 6.2f;
+			const float expected = t > 5.4f ? 0.0f : t < 2.0f || t > 4.1f ? kSide : -kSide;
+			if (settled && std::abs(turned - expected) > 0.05f) return Fail(label + "turned " + std::to_string(turned));
+		}
+		// A stick on its way back from the side, and from backing away.
+		TravelFacing stick;
+		const auto turn = [&](float degrees) {
+			stick.Update(std::sin(degrees * kPi / 180.0f), std::cos(degrees * kPi / 180.0f), AirbornePhase::kGrounded);
+			return stick.OffsetCw() * 180.0f / kPi;
+		};
+		if (std::abs(turn(105.0f) - 105.0f) > 0.1f || turn(120.0f) != 0.0f || turn(105.0f) != 0.0f || std::abs(turn(95.0f) - 95.0f) > 0.1f) {
+			Fail("a stick between sideways and backward makes the body swing around");
 		}
 	}
 
@@ -858,6 +903,7 @@ int main(int argc, char** argv)
 	TestTurnTravelStaysOffCameraTurns(banks);
 	TestCameraCutsTurnTheRightWay(banks);
 	TestStrafesStraightenOut(banks);
+	TestFirstPersonTurns(banks);
 	TestSideStepsKeepTheHipsTurning(banks);
 	TestFirstPersonDirections(banks);
 

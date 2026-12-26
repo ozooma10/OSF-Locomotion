@@ -182,7 +182,8 @@ namespace OSF::Locomotion::Animation
 
 		const bool forceTargetStrafe = in.isPowerTargetAim && in.powerCastHeld;
 		if (in.firstPersonPose) {
-			// The body always faces the view. The engine's upper body is frozen here, so drive all of it.
+			// The strafe legs back away and hold the view. TravelFacing turns the body for the rest. The engine's upper body
+			// is frozen here, so drive all of it.
 			if (out.baseCommon && in.combatBankLoaded) {
 				out.movementMode = BankMode::kHolsteredStrafeFullBody;
 			}

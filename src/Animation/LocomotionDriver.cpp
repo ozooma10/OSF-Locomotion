@@ -852,6 +852,11 @@ namespace OSF::Locomotion::Animation
 			const bool likelyStationaryCombat = combatMode && (m_impl->mode == DriveMode::kActive) &&
 			                                    !rawHasMoveInput &&
 			                                    (m_impl->trajectory.SmoothedSpeedXY() < 0.30f);
+			if (firstPersonPose) {
+				m_impl->travelFacing.Update(ctx.input.moveX, ctx.input.moveY, activeBank.airborne.Phase());
+			} else {
+				m_impl->travelFacing = {};
+			}
 			const float combatPreOffsetCw = (combatMode && m_impl->mode == DriveMode::kActive)
 				? (likelyStationaryCombat
 					? m_impl->offsetRoot.AbsorbedYawOffsetCw(ctx.headingRad)
@@ -890,7 +895,7 @@ namespace OSF::Locomotion::Animation
 							.isCrouching = ctx.isSneaking,
 							.hasNativeSpeed = ctx.hasNativeSpeed,
 							.nativeSpeedMps = ctx.nativeSpeed,
-							.offsetRootYawCw = combatPreOffsetCw,
+							.offsetRootYawCw = m_impl->StrafeQueryOffsetCw(ctx.headingRad, firstPersonPose, likelyStationaryCombat),
 							.hasAuthVel = authMotion.hasVelocity,
 							.authVelX = authMotion.velX,
 							.authVelY = authMotion.velY,

@@ -1118,7 +1118,9 @@ namespace OSF::Locomotion::Animation
 			} else if (pass.combatMode) {
 				const bool stationaryGrounded = !pass.combatSnapAlign && !out.hasMoveInput && (query.actualSpeedXY < 0.30f) &&
 				                                !pass.airStep.ownsPose && !activeClip.isStop && !activeClip.isMicroStep;
-				if (stationaryGrounded) {
+				if (pass.firstPersonPose && (!stationaryGrounded || self.offsetRoot.TurnedByTravel())) {
+					out.offsetRootCw = self.offsetRoot.UpdateTravel(pass.headingRad, self.travelFacing.OffsetCw(), pass.deltaTime);
+				} else if (stationaryGrounded) {
 					out.offsetRootCw = self.offsetRoot.UpdateCombatStationary(
 						pass.headingRad,
 						pass.cameraYawRad,

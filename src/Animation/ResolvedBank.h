@@ -117,9 +117,9 @@ namespace OSF::Locomotion::Animation
 			return Assemble(winners, false, out, error, frameLimit);
 		}
 
-		// This strafe bank for first person. The body always faces the view there, so it sidesteps and backs up with
-		// the strafe clips, but goes straight ahead with the holstered ones, as in third person. Clips that first person
-		// never plays keep their index but no frames, which leaves a fifth of the bank.
+		// This strafe bank for first person. The body turns into its travel there and goes ahead with the holstered clips,
+		// as in third person, but backs away with the strafe clips. Clips that first person never plays keep their index
+		// but no frames, which leaves a fifth of the bank.
 		[[nodiscard]] bool BuildFirstPerson(const ResolvedBank& holstered, ResolvedBank& out, std::string& error,
 			std::size_t frameLimit = 1'000'000) const
 		{

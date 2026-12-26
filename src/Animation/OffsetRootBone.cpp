@@ -89,6 +89,7 @@ namespace OSF::Locomotion::Animation
 		bool allowWideLimit, float deltaTime, const Config& cfg, bool isIdleOrStopping, float curveLagFraction,
 		bool limitYawAcceleration, bool cameraBrake) noexcept
 	{
+		m_turnedByTravel = false;
 		const float curHeading = Math::Wrap2Pi(capsuleHeadingRad);
 		const float dt = std::clamp(deltaTime, 0.0f, 0.1f);
 		if (!m_hasPrevHeading) {
@@ -181,6 +182,7 @@ namespace OSF::Locomotion::Animation
 		bool  freeOrbit,
 		bool  useHeadingTwistRef) noexcept
 	{
+		m_turnedByTravel = false;
 		const float curHeading = Math::Wrap2Pi(capsuleHeadingRad);
 		const float dt = std::clamp(deltaTime, 0.0f, 0.1f);
 		if (!m_hasPrevHeading) {
@@ -242,6 +244,17 @@ namespace OSF::Locomotion::Animation
 			m_visualYawOffsetCw = Math::WrapPi(m_visualYawOffsetCw + excess);
 		}
 		m_visualYawOffsetCw = std::clamp(m_visualYawOffsetCw, -kMaxCombatComFromCapRad, kMaxCombatComFromCapRad);
+		return m_visualYawOffsetCw;
+	}
+
+	float OffsetRootBoneController::UpdateTravel(float capsuleHeadingRad, float targetCw, float deltaTime) noexcept
+	{
+		constexpr float kHalfLifeSec = 0.10f;  // Turns 90 degrees in about 0.3 s.
+		constexpr float kFacingViewRad = 0.02f;
+		SyncCapsuleHeading(capsuleHeadingRad);
+		// Going from one side to the other leads past the view, never around the back.
+		Math::ApproachCriticallyDamped(m_visualYawOffsetCw, m_visualYawVelCw, targetCw, kHalfLifeSec, std::clamp(deltaTime, 0.0f, 0.1f));
+		m_turnedByTravel = std::abs(m_visualYawOffsetCw) > kFacingViewRad;
 		return m_visualYawOffsetCw;
 	}
 

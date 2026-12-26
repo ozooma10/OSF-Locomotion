@@ -13,6 +13,7 @@
 #include "Animation/LocomotionBank.h"
 #include "Animation/LocomotionGate.h"
 #include "Animation/PoseWarping.h"
+#include "Animation/TravelFacing.h"
 #include "Config/LocomotionConfig.h"
 #include "Matching/IdleBreakScheduler.h"
 #include "Matching/Inertializer.h"
@@ -198,6 +199,7 @@ namespace OSF::Locomotion::Animation
 		bool                       combatSnapAlign = false;
 		bool                       wallBlocked = false;
 		bool                       wallPlanted = false;  // Hands are planted on a wall within reach.
+		bool                       firstPersonPose = false;  // The body turns with ClipSelectionState::travelFacing.
 		// Read only when entering from vanilla (DriveMode::kInactive).
 		const std::vector<Matching::InertialPoseJoint>* entryPose = nullptr;
 		std::optional<float>           entryBlendSec;
@@ -279,6 +281,7 @@ namespace OSF::Locomotion::Animation
 		Matching::Inertializer        inertializer;       // post-warp vanilla <-> GASP entry/release Dead-Blending
 		Matching::Inertializer        stackInertializer;  // pre-warp BlendStack slot-eviction Dead-Blending
 		OffsetRootBoneController      offsetRoot;
+		TravelFacing                  travelFacing;
 		FootLockController            footLock;
 		FootPoseHistory               poseHistory{};
 
@@ -309,6 +312,15 @@ namespace OSF::Locomotion::Animation
 
 		// Size the pose buffers and find the joints used here. Both banks share one skeleton.
 		void BindSkeleton(const ClipLibrary& clips);
+
+		// How far the body is turned from the capsule, clockwise, as the query for a strafe bank sees it. The first-person
+		// body counts as turned from the start, so that no sidestep flickers in on the way.
+		[[nodiscard]] float StrafeQueryOffsetCw(float headingRad, bool firstPersonPose, bool standing) const noexcept
+		{
+			if (firstPersonPose && (!standing || offsetRoot.TurnedByTravel())) return travelFacing.OffsetCw();
+			if (mode != DriveMode::kActive) return 0.0f;
+			return standing ? offsetRoot.AbsorbedYawOffsetCw(headingRad) : offsetRoot.VisualYawOffsetCw();
+		}
 
 		// Copy foot and hip features from the pose already being driven. False when no such
 		// pose exists, so the caller must supply them from the live rig or a handback.

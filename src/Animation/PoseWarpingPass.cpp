@@ -135,7 +135,7 @@ namespace OSF::Locomotion::Animation
 			// Clamp world pelvis yaw including authored hip lag so 135/180 turns cannot over-twist the spine.
 			outOffsetRootCw = sampled.offsetRootCw;
 			if (pass.combatMode && !pass.combatSnapAlign && !sampled.entering && !sampled.combatFreeOrbit &&
-			    !airStep.ownsPose && !sampled.hasMoveInput && query.actualSpeedXY < 0.30f &&
+			    !self.offsetRoot.TurnedByTravel() && !airStep.ownsPose && !sampled.hasMoveInput && query.actualSpeedXY < 0.30f &&
 			    !activeClip.isStop && !activeClip.isMicroStep && self.ActiveBank().hasIdleHipsRef &&
 			    self.waistBridge.com >= 0 && self.waistBridge.hips >= 0 &&
 			    static_cast<std::size_t>(self.waistBridge.com) < self.displayedPose.size() &&
@@ -339,8 +339,9 @@ namespace OSF::Locomotion::Animation
 				AerialDynamicsInput airDynIn{};
 				airDynIn.mode = airStep.isAirbornePose && airStep.phase != AirbornePhase::kSlide ? AerialDynamicsMode::kFreefall : AerialDynamicsMode::kOff;
 				airDynIn.dt = pass.deltaTime;
-				airDynIn.headingRad = pass.combatMode ? ctx.headingRad : postVisualHeading;
-				airDynIn.offsetRootYawCw = pass.combatMode ? 0.0f : offsetRootCw;
+				const bool facesView = pass.combatMode && !self.lastStampedFirstPerson;
+				airDynIn.headingRad = facesView ? ctx.headingRad : postVisualHeading;
+				airDynIn.offsetRootYawCw = facesView ? 0.0f : offsetRootCw;
 				airDynIn.cameraYawRad = ctx.cameraYawRad;
 				airDynIn.cameraPitchRad = ctx.cameraPitchRad;
 				airDynIn.velX = self.trajectory.SmoothedVelX();

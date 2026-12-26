@@ -141,6 +141,12 @@ namespace OSF::Locomotion::Animation
 			bool  freeOrbit = false,
 			bool  useHeadingTwistRef = false) noexcept;
 
+		// First person: turns the body to targetCw from the view. It keeps up with a turning view, so only its travel shows.
+		float UpdateTravel(float capsuleHeadingRad, float targetCw, float deltaTime) noexcept;
+
+		// Whether UpdateTravel still has the body turned off the view. Standing takes over once it is back.
+		[[nodiscard]] bool TurnedByTravel() const noexcept { return m_turnedByTravel; }
+
 		// Pelvis-aware waist-twist clamp (call AFTER sampling displayedPose and BEFORE ApplyToPose).
 		float ClampCombatPelvisTwist(
 			float capsuleHeadingRad,
@@ -203,6 +209,7 @@ namespace OSF::Locomotion::Animation
 		float m_activeYawLimitRad = 0.0f;
 		float m_prevCapsuleHeading = 0.0f;
 		bool  m_hasPrevHeading = false;
+		bool  m_turnedByTravel = false;
 		float m_worldPosOffX = 0.0f;
 		float m_worldPosOffY = 0.0f;
 		float m_worldPosVelX = 0.0f;
