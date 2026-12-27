@@ -1,7 +1,7 @@
 // Moves a player without the game, for the workbench in OSF Animation Tools.
 //
 //   osf-locomotion-preview --pack Locomotion.ozzpack [--addon changed.ozzpack]...
-//       [--run-side 5.0] [--run-back 4.4] [--gravity 1.0] [--jump 6.1,9.7,14.0] [--weapon rifle.poses]
+//       [--run-side 5.0] [--run-back 4.4] [--gravity 1.0] [--jump 6.1,9.7,14.0] [--saber genesis.slashes] [--weapon rifle.poses]
 //
 // The player can only draw a weapon with a file of Starfield's poses for it, which OSF Animation Tools writes.
 // The two speeds, in m/s, are for running sideways and backward while it is raised. Both start at Starfield's.
@@ -9,9 +9,13 @@
 // --gravity is the planet's in g, as Starfield reports it to the mod. The jump itself follows --jump: the launch in m/s and
 // the pull on the way up and down in m/s^2. The two are separate because Starfield's falls do not match the reported gravity.
 //
+// --saber puts the player among dummies, with the slashes of Star Wars Genesis and Starfield's speeds. It needs the poses of a
+// blade as well.
+//
 // Writes one line of JSON that names the joints and clips. Then it answers commands from standard input:
 // 'R' puts the player back at the start. 'S', a 32-bit count and as many Input records advance the player and
-// return one Frame and the actor-space pose of every joint (JointPose) for each. All numbers are little-endian.
+// return one Frame and the actor-space pose of every joint (JointPose) for each, in the saber arena with an ArenaFrame
+// behind them. All numbers are little-endian.
 
 #include "PreviewPlayer.h"
 
@@ -66,6 +70,13 @@ namespace
 		text += "],\"reasons\":[";
 		for (auto reason = SwitchReason::kNone; reason <= SwitchReason::kEntry; reason = static_cast<SwitchReason>(static_cast<int>(reason) + 1))
 			text += (reason == SwitchReason::kNone ? "\"" : ",\"") + std::string(ToString(reason)) + "\"";
+		if (assets.saber.Loaded()) {
+			text += "],\"dummies\":" + std::to_string(SaberFight::kDummies) + ",\"strikes\":[";
+			for (const auto& strike : assets.saber.Strikes()) {
+				text += (text.ends_with('[') ? "{\"name\":\"" : ",{\"name\":\"") + strike.name + "\",\"hit\":" + std::to_string(strike.hitSec) +
+					",\"seconds\":" + std::to_string(strike.DurationSec()) + "}";
+			}
+		}
 		return text + "]}\n";
 	}
 
@@ -112,15 +123,18 @@ namespace
 				assets.gravityG = ParseNumber(argv[i + 1], 0.05f, 3.0f, "gravity is a number from 0.05 to 3 g");
 			} else if (option == "--jump") {
 				assets.jump = ParseJump(argv[i + 1]);
+			} else if (option == "--saber") {
+				assets.saber.Load(argv[i + 1], JointsByName(assets.holstered.Clips()));
 			} else if (option == "--weapon") {
 				if (!assets.weapon.Load(argv[i + 1], JointsByName(assets.holstered.Clips()), error)) throw std::runtime_error(error);
 				assets.hasWeapon = true;
 			} else {
 				throw std::runtime_error("usage: osf-locomotion-preview --pack base.ozzpack [--addon changed.ozzpack]... "
-					"[--run-side 5.0] [--run-back 4.4] [--gravity 1.0] [--jump 6.1,9.7,14.0] [--weapon rifle.poses]");
+					"[--run-side 5.0] [--run-back 4.4] [--gravity 1.0] [--jump 6.1,9.7,14.0] [--saber genesis.slashes] [--weapon rifle.poses]");
 			}
 		}
 		if (assets.holstered.Bindings().empty()) throw std::runtime_error("no pack");
+		if (assets.saber.Loaded() && !(assets.hasWeapon && assets.weapon.Grip() == WeaponGrip::kMelee)) throw std::runtime_error("a saber needs the poses of a blade");
 		return assets;
 	}
 

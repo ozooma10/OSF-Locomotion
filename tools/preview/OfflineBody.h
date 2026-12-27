@@ -10,8 +10,10 @@
 #include "Animation/ResolvedBank.h"
 #include "Movement/DirectionalMath.h"
 
+#include <array>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -39,6 +41,9 @@ namespace OSF::Locomotion::Offline
 
 	// Joints by lower-case name.
 	[[nodiscard]] std::unordered_map<std::string, int> JointsByName(const Animation::ClipLibrary& clips);
+
+	// Puts the first frame of the standing clip into the state's target pose.
+	[[nodiscard]] bool SampleIdle(Animation::ClipSelectionState& state, const Animation::LocomotionBank& bank, bool crouch);
 
 	// The shipped clip selection on one bank, ready to take over on its first frame.
 	[[nodiscard]] std::unique_ptr<Animation::ClipSelectionState> StartSelection(const Animation::ResolvedBank& bank);
@@ -93,6 +98,10 @@ namespace OSF::Locomotion::Offline
 		bool  snapAlign = false;
 		bool  loweredWeapon = false;
 		bool  armsHeld = false;
+
+		// The saber arena plans these itself.
+		std::optional<float>                heading;   // Where the body faces after this step.
+		std::optional<std::array<float, 2>> velocity;  // Instead of the stick's. Needs a heading.
 	};
 
 	class Body
@@ -109,6 +118,8 @@ namespace OSF::Locomotion::Offline
 		// The two halves of Select, for a caller that changes the bank mode in between. `starfieldFeet` stand in for the
 		// feet on screen on the first frame of a mode.
 		void               Move(const BodyInput& in);
+		// Something solid pushed the moved body to here, and it loses the speed into that.
+		void               PushTo(float toX, float toY);
 		[[nodiscard]] bool Choose(const Animation::FootPoseHistory* starfieldFeet = nullptr);
 
 		[[nodiscard]] Animation::BankMode Mode() const noexcept { return selection->activeBankMode; }

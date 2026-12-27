@@ -14,9 +14,10 @@ namespace OSF::Locomotion::Offline
 
 	namespace
 	{
-		[[nodiscard]] Config::FeelProfile Settings()
+		[[nodiscard]] Config::FeelProfile Settings(bool starfieldSpeeds)
 		{
 			Config::Preferences defaults{};
+			if (starfieldSpeeds) defaults.options.speedProfile = Config::SpeedProfile::kVanilla;
 			return defaults.Resolve();
 		}
 
@@ -46,7 +47,7 @@ namespace OSF::Locomotion::Offline
 		: m_assets(assets)
 		, m_joints(JointsByName(assets.holstered.Clips()))
 		, m_armChain(ArmChain(m_joints, assets.holstered.Clips()))
-		, m_body(assets.holstered, Settings(), 0.0f, 0.0f, 0.0f, assets.hasWeapon ? &assets.combat : nullptr)
+		, m_body(assets.holstered, Settings(assets.saber.Loaded()), 0.0f, 0.0f, 0.0f, assets.hasWeapon ? &assets.combat : nullptr)
 	{
 		m_body.jump.physics = assets.jump;
 		m_body.gravityG = assets.gravityG;
@@ -75,6 +76,15 @@ namespace OSF::Locomotion::Offline
 		};
 		m_release.BindSkeleton(m_joints.size());
 		m_weapon = std::make_unique<StarfieldWeapon>(assets.weapon, lower, assets.armedRun);
+		if (!assets.saber.Loaded()) return;
+
+		std::vector<std::uint8_t> isLeg(m_joints.size());
+		for (const auto& [name, joint] : m_joints) isLeg[joint] = name == "root" || IsLowerBodyBoneName(name);
+		auto& state = *m_body.selection;
+		if (!SampleIdle(state, state.combatBank, false)) throw std::runtime_error("the pack has no stance for a weapon");
+		m_saber = std::make_unique<Saber>(assets, std::move(isLeg), m_body.feel.mover,
+			SaberLegs(assets.holstered.Clips(), state.leftLegChain, state.rightLegChain, m_armChain, state.targetPose));
+		m_saber->intoFlight.Resize(m_joints.size());
 	}
 
 	void PreviewPlayer::Step(const Input& in, std::vector<char>& out)
@@ -93,20 +103,34 @@ namespace OSF::Locomotion::Offline
 			.jump = jump && !m_jumpHeld,
 		};
 		m_jumpHeld = jump;
+		if (m_saber) {
+			m_saber->steered = (in.flags & kSteered) != 0;
+			if (const auto* strike = m_saber->steered ? m_saber->fight.Current() : nullptr) {
+				body.crouch = false;
+				if (strike->wholeBody) body.jump = m_jumpHeld = false;  // Its flight comes first. A held button jumps after it.
+			}
+		}
 		const auto mode = m_weapon ? UseWeapon(in, body) : m_body.Mode();
 		m_body.Move(body);
+		if (m_saber) {
+			const auto apart = m_saber->fight.KeepApart({ m_body.x, m_body.y });
+			m_body.PushTo(apart.x, apart.y);
+			if (m_saber->steered) m_saber->step.Choose({ { m_body.x, m_body.y }, { m_body.move.velX, m_body.move.velY }, m_body.heading }, m_saber->hands);
+		}
 		if (m_weapon) {
 			const float target = m_body.move.targetSpeed;
 			// The mod slows the swing of lowered arms to its own pace, except with a pistol.
 			const bool matched = !body.strafing && m_weapon->Grip() != WeaponGrip::kPistol && target > 0.0f;
-			const float facing = body.strafing ? Math::WrapPi(in.cameraYaw + std::atan2(in.moveX, in.moveY) - m_body.heading) : 0.0f;
+			const float facing = body.strafing ? Math::WrapPi(body.cameraYaw + std::atan2(body.moveX, body.moveY) - m_body.heading) : 0.0f;
 			m_weapon->SetTravel(matched ? std::min(body.nativeSpeedMps, target) : body.nativeSpeedMps, facing, m_body.sprinting);
 			const bool active = m_body.selection->mode == DriveMode::kActive;
 			if (mode != m_body.Mode()) SwitchBank(mode);
+			if (m_saber) ChooseLegs();
 			if (active) HandOverArms();
 		}
 		if (!m_body.Choose(m_weapon ? &m_starfieldFeet : nullptr)) throw std::runtime_error("clip selection gave no pose");
-		Append(Place(in), out);
+		Append(in, Place(in), out);
+		if (m_saber) PlanLegs(in.dt);
 	}
 
 	// Decides like the driver which clips play and who poses the arms.
@@ -125,7 +149,23 @@ namespace OSF::Locomotion::Offline
 			.crouching = body.crouch,
 			.airborne = m_body.jump.inAir,
 		});
-		m_starfieldFeet.Update(StarfieldJoints(), state.leftLegChain, state.rightLegChain, in.dt);
+		if (m_saber) {
+			m_saber->fight.Update({
+				.nowSec = m_timeSec,
+				.dt = in.dt,
+				.light = (in.flags & kLightStrike) != 0,
+				.heavy = (in.flags & kHeavyStrike) != 0,
+				.mayStrike = m_weapon->State() == kWeaponDrawn && !body.crouch && !body.jump && !m_body.jump.inAir,
+				.velocity = { m_body.move.velX, m_body.move.velY },
+				.heading = m_body.heading,
+				.sprinting = m_body.sprinting,
+				.dummiesMove = (in.flags & kDummiesMove) != 0,
+				.dummiesGiveWay = (in.flags & kDummiesGiveWay) != 0,
+			});
+			m_saber->pose.Update(m_weapon->Pose().Joints(), m_weapon->Pose().Weapon(), m_saber->fight.Layers());
+		}
+		const bool ownLegs = m_saber && (m_saber->legs.Active() || m_saber->flies);
+		m_starfieldFeet.Update(ownLegs ? m_body.Pose() : StarfieldJoints(), state.leftLegChain, state.rightLegChain, in.dt);
 
 		const auto weaponState = m_weapon->State();
 		const auto lowered = m_lowered360.Update({
@@ -144,7 +184,8 @@ namespace OSF::Locomotion::Offline
 		}
 		body.drawCarry = m_drawCarry.Update(m_timeSec, weaponState, m_weapon->Lowered(), m_weapon->Aimed());
 		body.loweredWeapon = m_weapon->Drawn() && m_weapon->Lowered();
-		body.nativeSpeedMps = m_weapon->SpeedMps(in.moveX, in.moveY, body.walk, body.sprint, body.crouch);
+		if (m_saber && m_saber->steered) Steer(body, weaponState == kWeaponDrawn && !m_weapon->Lowered() && !m_weapon->Aimed());
+		body.nativeSpeedMps = m_weapon->SpeedMps(body.moveX, body.moveY, body.walk, body.sprint, body.crouch);
 
 		const auto grip = m_weapon->Grip();
 		const bool freeArms = m_weapon->Drawn() && (grip == WeaponGrip::kFists || (grip == WeaponGrip::kMelee && lowered.active));
@@ -176,8 +217,112 @@ namespace OSF::Locomotion::Offline
 			.isSneaking = body.crouch,
 		});
 		body.strafing = IsStrafeBankMode(gate.movementMode);
-		if (body.strafing) body.sprint = body.sprint && m_weapon->MaySprint(in.moveX, in.moveY);
+		if (body.strafing) body.sprint = body.sprint && m_weapon->MaySprint(body.moveX, body.moveY);
 		return gate.targetBankMode;
+	}
+
+	// Moves the body through a slash. Without one it can turn into its travel, so that the legs of a fight run ahead
+	// whichever way the stick points.
+	void PreviewPlayer::Steer(BodyInput& body, bool facesTravel)
+	{
+		auto& step = m_saber->step;
+		const float size = std::hypot(body.moveX, body.moveY);
+		m_saber->hands = {
+			.dt = body.dt,
+			.stick = Turned(Vec2{ body.moveX, body.moveY }, body.cameraYaw),
+			.cameraYaw = body.cameraYaw,
+			.runMps = m_weapon->SpeedMps(0.0f, size, body.walk, body.sprint, body.crouch),
+			.inAir = body.jump || m_body.jump.inAir,
+		};
+		const auto drive = step.Move(m_saber->hands);
+		if (drive) body.velocity = { drive->velocity.x, drive->velocity.y };
+		else if (!facesTravel) return;
+
+		const Vec2 stick = step.Stick();
+		if (drive && drive->heading) {
+			body.heading = drive->heading;
+		} else if (!Movement::HasActiveMoveInput(size)) {
+			body.heading = m_body.heading;
+		} else {
+			constexpr float kHalfLifeSec = 0.08f, kFastestRadS = 8.0f;
+			const float toward = facesTravel ? stick.Heading() : body.cameraYaw;
+			const float turn = Math::WrapPi(toward - m_body.heading) * Math::ExpAlpha(body.dt, kHalfLifeSec);
+			body.heading = Math::Wrap2Pi(m_body.heading + std::clamp(turn, -kFastestRadS * body.dt, kFastestRadS * body.dt));
+			if (facesTravel) {
+				body.cameraYaw = Math::Wrap2Pi(stick.Heading());
+				body.moveX = 0.0f;
+				body.moveY = size;
+				return;
+			}
+		}
+		body.cameraYaw = *body.heading;
+		const Vec2 local = Turned(stick, -*body.heading);
+		body.moveX = local.x;
+		body.moveY = local.y;
+	}
+
+	// A slash that is struck from the ground gets its own steps and a heavy move the legs of its clip. The mod's legs go on
+	// unseen and take over from the pose on screen.
+	void PreviewPlayer::ChooseLegs()
+	{
+		auto& saber = *m_saber;
+		const bool onGround = !m_body.jump.inAir && !m_body.input.jump && IsLowerBodyOnlyBankMode(m_body.Mode());
+		const auto* strike = saber.steered && onGround ? saber.fight.Current() : nullptr;
+		const float sec = saber.fight.Sec();
+		if (strike && saber.fight.Started() && strike->wholeBody) {
+			saber.legs.Release();
+			saber.flies = true;
+			saber.intoFlight.TriggerTransition(m_body.Pose(), strike->blendSec);
+		}
+		const bool goesOn = onGround && (saber.flies ? strike != nullptr : !saber.legs.Done());
+		if ((saber.flies || saber.legs.Active()) && !goesOn) {
+			saber.flies = false;
+			saber.legs.Release();
+			SwitchBank(m_body.Mode());
+		} else if (saber.legs.Active() && !saber.legs.Leaves() && strike && !saber.fight.Started() && !saber.step.Finds() && sec <= strike->hitSec) {
+			saber.legs.Follow(saber.step.WayAhead().to, saber.step.FacingAtHit());
+		} else if (saber.legs.Leaves()) {
+			const auto on = saber.step.Onward(saber.legs.LeftSec());
+			saber.legs.Follow(on.to, on.velocity.Length() > 0.1f ? on.velocity.Heading() : m_body.heading);
+		}
+	}
+
+	void PreviewPlayer::PoseLegs(float dt)
+	{
+		auto& saber = *m_saber;
+		auto& pose = m_body.Pose();
+		if (saber.legs.Active()) {
+			saber.legs.Apply(pose, StarfieldJoints(), { m_body.x, m_body.y }, m_body.heading, dt);
+		} else if (saber.flies) {
+			saber.intoFlight.Update(StarfieldJoints(), dt, saber.flight, false);
+			for (std::size_t i = 0; i < pose.size(); ++i) {
+				if (m_isLower[i]) pose[i] = saber.flight[i];
+			}
+			saber.legs.KeepOnFloor(pose);
+		}
+	}
+
+	void PreviewPlayer::PlanLegs(float dt)
+	{
+		constexpr float kShortestSec = 0.10f, kMovesMps = 0.5f, kStepOutSec = 0.28f;
+		auto& saber = *m_saber;
+		auto& legs = saber.legs;
+		saber.intoFlight.RecordFinalDisplayedPose(m_body.Pose(), dt);
+		legs.Watch(m_body.Pose(), { m_body.x, m_body.y }, m_body.heading, dt);
+		if (!saber.steered || m_body.jump.inAir || !IsLowerBodyOnlyBankMode(m_body.Mode())) return;
+
+		const auto* strike = saber.fight.Current();
+		const float sec = saber.fight.Sec(), left = strike ? strike->hitSec - sec : -1.0f;
+		const bool  owned = legs.Active() && !legs.Leaves(), moves = m_body.move.speed > kMovesMps;
+		if (left >= 0.0f && !strike->wholeBody && saber.step.Plants()) {
+			const bool begins = saber.fight.Started() || saber.step.Finds();
+			if (!begins && (owned || left < kShortestSec)) return;
+			saber.flies = false;
+			legs.Start(saber.step.WayAhead(), saber.step.FacingAtHit(), left, strike->nextSec - sec, strike->DurationSec() - sec);
+		} else if (saber.flies ? !strike || !strike->wholeBody || (moves && sec >= strike->freeSec) : owned && ((moves && !saber.step.Plants()) || left >= 0.0f)) {
+			saber.flies = false;
+			legs.Leave(saber.step.Onward(kStepOutSec));
+		}
 	}
 
 	// As HandleBankModeTransition in the driver.
@@ -186,7 +331,9 @@ namespace OSF::Locomotion::Offline
 		auto& state = *m_body.selection;
 		const bool wasFull = IsFullBodyBankMode(state.activeBankMode);
 		if (state.mode == DriveMode::kActive) {
-			if (wasFull && IsLowerBodyOnlyBankMode(next)) {
+			if (next == state.activeBankMode) {
+				state.footLock.Reset();  // Its feet were not the ones on screen.
+			} else if (wasFull && IsLowerBodyOnlyBankMode(next)) {
 				if (m_ownArms) m_release.Start(state.displayedPose, 0.12f);
 				else m_release.Reset();
 			} else {
@@ -293,6 +440,7 @@ namespace OSF::Locomotion::Offline
 			const float offset = m_hipBounce.Update(pose[m_upperBody.com].pos[2], StarfieldJoints()[m_upperBody.com].pos[2],
 				carries && !selection.isSneaking && !airborne && !m_body.airStep.isLandingPose, in.dt);
 			if (offset < -1e-4f) MoveHipsOverFeet(pose, state.leftLegChain, state.rightLegChain, offset);
+			if (m_saber) PoseLegs(in.dt);
 			PlaceArms(in.dt);
 		}
 		m_shown = pose;
@@ -352,7 +500,7 @@ namespace OSF::Locomotion::Offline
 	// Starfield hangs the weapon from the chest and animates the hand to meet it. A blade follows the hand that swings.
 	PoseJoint PreviewPlayer::WeaponInHand() const
 	{
-		const auto& weapon = m_weapon->Pose().Weapon();
+		const auto& weapon = m_saber ? m_saber->pose.Saber() : m_weapon->Pose().Weapon();
 		if (!WeaponDrawn() || !m_ownArms || m_weapon->Grip() != WeaponGrip::kMelee) return weapon;
 		PoseJoint starfieldHand, shownHand;
 		for (const int joint : { m_armChain.rClavicle, m_armChain.rBiceps, m_armChain.rForearm, m_armChain.rWrist }) {
@@ -362,11 +510,17 @@ namespace OSF::Locomotion::Offline
 		return Compose(shownHand, Relative(starfieldHand, weapon));
 	}
 
-	void PreviewPlayer::Append(const GroundedPose& ground, std::vector<char>& out)
+	void PreviewPlayer::Append(const Input& in, const GroundedPose& ground, std::vector<char>& out)
 	{
 		const auto& state = *m_body.selection;
 		const auto& sampled = m_body.sampled;
 		const bool combat = IsStrafeBankMode(m_body.Mode());
+		std::array contact{ sampled.contactL, sampled.contactR }, lock{ ground.ik.lockWeightL, ground.ik.lockWeightR };
+		if (m_saber && m_saber->flies) {
+			contact = lock = {};
+		} else if (m_saber && m_saber->legs.Active()) {
+			for (std::size_t foot = 0; foot < contact.size(); ++foot) contact[foot] = lock[foot] = m_saber->legs.Stands(foot) ? 1.0f : 0.0f;
+		}
 		const Frame frame{
 			.timeSec = static_cast<float>(m_timeSec),
 			.x = m_body.x,
@@ -377,10 +531,10 @@ namespace OSF::Locomotion::Offline
 			.speed = m_body.move.speed,
 			.clipFrame = state.localTimeSec * m_body.Clip().fps,
 			.playRate = state.playRate,
-			.contactL = sampled.contactL,
-			.contactR = sampled.contactR,
-			.lockL = ground.ik.lockWeightL,
-			.lockR = ground.ik.lockWeightR,
+			.contactL = contact[0],
+			.contactR = contact[1],
+			.lockL = lock[0],
+			.lockR = lock[1],
 			.clip = state.currentClip + (combat ? static_cast<std::int32_t>(m_assets.holstered.Bindings().size()) : 0),
 			.reason = static_cast<std::uint32_t>(sampled.switchReason),
 			.flags = (sampled.SwitchedClip() ? kSwitchedClip : 0u) | (m_body.airStep.isAirbornePose ? kAirborne : 0u) |
@@ -403,5 +557,36 @@ namespace OSF::Locomotion::Offline
 		};
 		append(&frame, sizeof(frame));
 		append(m_actorPose.data(), m_actorPose.size() * sizeof(JointPose));
+		if (m_saber) {
+			const auto arena = Fight(in, actor.back());
+			append(&arena, sizeof(arena));
+		}
+	}
+
+	ArenaFrame PreviewPlayer::Fight(const Input& in, const PoseJoint& saber)
+	{
+		auto& fight = m_saber->fight;
+		PoseJoint body{ .pos = { m_body.x, m_body.y, m_body.jump.height } };
+		Math::QuatYawZ(-m_body.heading, body.rot);
+		fight.Land(Compose(body, saber), { m_body.x, m_body.y }, m_body.heading);
+
+		const auto strikes = m_assets.saber.Strikes();
+		const auto& step = m_saber->step;
+		const bool aims = m_saber->steered && fight.Current() && step.Target() >= 0;
+		ArenaFrame out{
+			.strike = fight.Current() ? static_cast<std::int32_t>(fight.Current() - strikes.data()) : -1,
+			.strikeSec = fight.Sec(),
+			.touched = fight.Touched(),
+			.counted = fight.Counted(),
+			.cameraYaw = in.cameraYaw,
+			.cameraPitch = in.cameraPitch,
+			.target = aims ? step.Target() : -1,
+			.goalX = aims ? step.WayAhead().to.x : m_body.x,
+			.goalY = aims ? step.WayAhead().to.y : m_body.y,
+		};
+		std::ranges::transform(fight.Dummies(), out.dummies, [](const Dummy& dummy) {
+			return std::remove_reference_t<decltype(out.dummies[0])>{ dummy.at.x, dummy.at.y, dummy.sinceHitSec, dummy.blowHeading };
+		});
+		return out;
 	}
 }

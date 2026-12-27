@@ -5,6 +5,9 @@
 // PoseWarpingPass.cpp.
 
 #include "OfflineBody.h"
+#include "SaberLegs.h"
+#include "SaberPose.h"
+#include "SaberStep.h"
 #include "StarfieldWeapon.h"
 
 #include "Animation/CrouchLift.h"
@@ -29,6 +32,13 @@ namespace OSF::Locomotion::Offline
 		kWeaponOut = 16,
 		kWeaponRaised = 32,  // Keeps the weapon up, as in a fight.
 		kWeaponAimed = 64,   // Blades and fists block.
+
+		// In the saber arena.
+		kLightStrike = 128,
+		kHeavyStrike = 256,
+		kDummiesMove = 512,
+		kDummiesGiveWay = 1024,
+		kSteered = 2048,     // Not as today: runs in every direction with the saber up, and steps into its slashes.
 	};
 
 	struct Input
@@ -70,12 +80,32 @@ namespace OSF::Locomotion::Offline
 	};
 	static_assert(sizeof(JointPose) == 28);
 
+	// Follows the joints in the saber arena.
+	struct ArenaFrame
+	{
+		std::int32_t  strike;   // Of SaberMoves::Strikes, or -1.
+		float         strikeSec;
+		std::uint32_t touched;  // SaberFight::Touched and Counted.
+		std::uint32_t counted;
+		float         cameraYaw, cameraPitch;
+		std::int32_t  target;   // The dummy that the slash is steered at, or -1.
+		float         goalX, goalY;
+		struct
+		{
+			float x, y;
+			float sinceHitSec;
+			float blowHeading;
+		} dummies[SaberFight::kDummies];
+	};
+	static_assert(sizeof(ArenaFrame) == 36 + 16 * SaberFight::kDummies);
+
 	struct PlayerAssets
 	{
 		Animation::LocomotionPack pack;
 		Animation::ResolvedBank   holstered;
 		Animation::ResolvedBank   combat;
 		StarfieldClips            weapon;
+		SaberMoves                saber;
 		ArmedRun                  armedRun;
 		JumpPhysics               jump;
 		float                     gravityG = 1.0f;
@@ -93,6 +123,7 @@ namespace OSF::Locomotion::Offline
 
 	private:
 		[[nodiscard]] Animation::BankMode UseWeapon(const Input& in, BodyInput& body);
+		void Steer(BodyInput& body, bool facesTravel);
 		void SwitchBank(Animation::BankMode next);
 		void HandOverArms();
 		[[nodiscard]] GroundedPose Place(const Input& in);
@@ -100,9 +131,17 @@ namespace OSF::Locomotion::Offline
 		void PlaceArms(float dt);
 		void ShowStarfieldArms();
 		[[nodiscard]] Math::PoseJoint WeaponInHand() const;
-		void Append(const GroundedPose& ground, std::vector<char>& out);
+		// Who poses the legs of a steered slash.
+		void ChooseLegs();
+		void PoseLegs(float dt);
+		void PlanLegs(float dt);
+		void Append(const Input& in, const GroundedPose& ground, std::vector<char>& out);
+		[[nodiscard]] ArenaFrame Fight(const Input& in, const Math::PoseJoint& saber);
 
-		[[nodiscard]] const std::vector<Math::PoseJoint>& StarfieldJoints() const noexcept { return m_weapon->Pose().Joints(); }
+		[[nodiscard]] const std::vector<Math::PoseJoint>& StarfieldJoints() const noexcept
+		{
+			return m_saber ? m_saber->pose.Joints() : m_weapon->Pose().Joints();
+		}
 		[[nodiscard]] bool WeaponDrawn() const noexcept { return m_weapon && m_weapon->Drawn(); }
 
 		const PlayerAssets&                         m_assets;
@@ -134,5 +173,26 @@ namespace OSF::Locomotion::Offline
 		Movement::InteractionYieldGuard::Output        m_yield{};
 		bool                                           m_easeArms = false;
 		bool                                           m_ownArms = true;  // The clips pose the arms on screen.
+
+		struct Saber
+		{
+			Saber(const PlayerAssets& assets, std::vector<std::uint8_t> isLeg, const Movement::SmoothMover::Config& mover, SaberLegs legs)
+				: fight(assets.saber)
+				, pose(assets.saber, std::move(isLeg))
+				, step(fight, mover)
+				, legs(std::move(legs))
+			{}
+
+			SaberFight             fight;
+			SaberPose              pose;
+			SaberStep              step;
+			SaberStep::Hands       hands{};
+			SaberLegs              legs;          // Under a slash that is struck from the ground.
+			bool                   steered = false;
+			bool                   flies = false; // A heavy move brings its own.
+			Matching::Inertializer intoFlight;
+			std::vector<Math::PoseJoint> flight;
+		};
+		std::unique_ptr<Saber> m_saber;
 	};
 }

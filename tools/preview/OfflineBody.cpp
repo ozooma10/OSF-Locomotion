@@ -29,20 +29,9 @@ namespace OSF::Locomotion::Offline
 		void FindIdleHips(ClipSelectionState& state)
 		{
 			auto& bank = state.combatBank;
-			const auto& clips = bank.Motion().Clips();
-			const auto joints = JointsByName(clips);
+			const auto joints = JointsByName(bank.Motion().Clips());
 			const auto find = [&](bool crouch, float (&into)[4]) {
-				const auto& entries = bank.Motion().Database().clips;
-				const auto idle = std::ranges::find_if(entries, [crouch](const auto& clip) {
-					return clip.gait == ClipGait::kIdle && clip.isLoop && clip.isCrouch == crouch;
-				});
-				if (idle == entries.end()) return false;
-				ozz::animation::SamplingJob job;
-				job.animation = clips.animations[static_cast<std::size_t>(idle - entries.begin())].get();
-				job.context = &state.samplingCtxs[0];
-				job.output = ozz::make_span(state.slotSoa[0]);
-				if (!job.Run()) return false;
-				UnpackSoaToAoS(state.slotSoa[0], clips.NumJoints(), state.targetPose);
+				if (!SampleIdle(state, bank, crouch)) return false;
 				Math::QuatMul(state.targetPose[joints.at("com")].rot, state.targetPose[joints.at("c_hips")].rot, into);
 				Math::QuatNormalize(into);
 				return true;
@@ -92,6 +81,23 @@ namespace OSF::Locomotion::Offline
 		const auto names = clips.skeleton->joint_names();
 		for (int i = 0; i < clips.NumJoints(); ++i) joints[Math::ToLower(names[i])] = i;
 		return joints;
+	}
+
+	bool SampleIdle(ClipSelectionState& state, const LocomotionBank& bank, bool crouch)
+	{
+		const auto& clips = bank.Motion().Clips();
+		const auto& entries = bank.Motion().Database().clips;
+		const auto idle = std::ranges::find_if(entries, [crouch](const auto& clip) {
+			return clip.gait == ClipGait::kIdle && clip.isLoop && clip.isCrouch == crouch;
+		});
+		if (idle == entries.end()) return false;
+		ozz::animation::SamplingJob job;
+		job.animation = clips.animations[static_cast<std::size_t>(idle - entries.begin())].get();
+		job.context = &state.samplingCtxs[0];
+		job.output = ozz::make_span(state.slotSoa[0]);
+		if (!job.Run()) return false;
+		UnpackSoaToAoS(state.slotSoa[0], clips.NumJoints(), state.targetPose);
+		return true;
 	}
 
 	std::unique_ptr<ClipSelectionState> StartSelection(const ResolvedBank& bank)
@@ -257,6 +263,18 @@ namespace OSF::Locomotion::Offline
 		walking = in.walk && mag > 0.08f;
 		sprinting = !walking && !in.crouch && in.sprint && mag > 0.08f;
 		move = {};
+		if (in.velocity) {
+			move.velX = (*in.velocity)[0];
+			move.velY = (*in.velocity)[1];
+			move.speed = std::hypot(move.velX, move.velY);
+			move.yawVelRadS = Math::WrapPi(*in.heading - heading) / dt;
+			previousHeading = heading;
+			heading = Movement::Wrap2Pi(*in.heading);
+			x += move.velX * dt;
+			y += move.velY * dt;
+			m_mover.SyncFromActual(x, y, move.velX, move.velY);
+			return;
+		}
 		if (in.strafing) {
 			Strafe(mag);
 			return;
@@ -279,6 +297,19 @@ namespace OSF::Locomotion::Offline
 		heading = Movement::Wrap2Pi(heading + commitYaw);
 		x += move.velX * dt;
 		y += move.velY * dt;
+	}
+
+	void Body::PushTo(float toX, float toY)
+	{
+		const float awayX = toX - x, awayY = toY - y, away = std::hypot(awayX, awayY);
+		if (away < 1e-5f) return;
+		const float into = std::min(0.0f, (move.velX * awayX + move.velY * awayY) / away);
+		move.velX -= into * awayX / away;
+		move.velY -= into * awayY / away;
+		move.speed = std::hypot(move.velX, move.velY);
+		x = toX;
+		y = toY;
+		m_mover.SyncFromActual(x, y, move.velX, move.velY);
 	}
 
 	void Body::Strafe(float mag)
@@ -316,8 +347,9 @@ namespace OSF::Locomotion::Offline
 		const bool follows = mag > 0.08f || move.speed >= 1.25f;
 		const float behind = Math::WrapPi(in.cameraYaw - heading);
 		const float vanilla = follows ? std::clamp(behind / dt, -kStarfieldTurnRadS, kStarfieldTurnRadS) : 0.0f;
-		move.yawVelRadS = Movement::ComputeCombatStationaryAimAngVel(in.cameraYaw, heading, vanilla, dt, true, false, mag, move.speed,
-			in.snapAlign, in.snapAlign ? 12.0f : 8.0f);
+		move.yawVelRadS = in.heading ? Math::WrapPi(*in.heading - heading) / dt :
+			Movement::ComputeCombatStationaryAimAngVel(in.cameraYaw, heading, vanilla, dt, true, false, mag, move.speed,
+				in.snapAlign, in.snapAlign ? 12.0f : 8.0f);
 		previousHeading = heading;
 		heading = Movement::Wrap2Pi(heading + move.yawVelRadS * dt);
 		x += move.velX * dt;
