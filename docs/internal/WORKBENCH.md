@@ -194,6 +194,29 @@ The provider submits a vertical drive for the duration of a player move. Observe
 
 Each run saves `handoffs.bin`, `handoffs.json` and the scorer with the ordinary harness result. To rescore without launching Starfield, run `python -B tools/workbench/handoffs.py <run>/handoffs.bin <run>/rescore.json`. Keep the harness result for cleanup status.
 
+### Genesis swing onset
+
+Run `pwsh -File tools/Test-SaberTiming.ps1` to inspect the eight third-person moves in the installed Genesis moveset. The reported lead times assume 30 frames per second. They describe the authored clips. Playback speed, blending and graph delivery can change what a plugin observes.
+
+Compare older third-person saber taps and power attempts without launching the game. These six runs include retries. Later runs with the same suffix used ordinary weapons.
+
+```powershell
+$runs = (Get-ChildItem '../OSF Blades/artifacts/blade-hits' -Directory -Filter '20261225-*-BladeHitsGenesis' | Sort-Object Name).FullName
+python tools/workbench/saber_timing.py --archive $runs --out artifacts/saber-timing/archive.json
+```
+
+The archive has no graph stream. Measure from the trial marker immediately before the command to the first player hit frame that allows a hit. Contact and damage can occur separately. The exploratory wrist signal needs two successive samples more than 10 cm from the pre-command position relative to the hips, within 200 ms. Gaps over 50 ms count as missing evidence. The same check 250 ms before the command estimates unrelated movement.
+
+With permission to run Starfield, use the local watcher. The disposable Blades profile uses All Trilogy Lightsabers, the Genesis animation layers, the installed Locomotion release and a private observer. It sends native combat commands without desktop input. This isolates the moveset from the rest of the Genesis load order.
+
+```powershell
+xmake build OSFSwingProbe
+$payload = 'build/swing-probe/OSFSwingProbe.dll', 'tools/workbench/saber_timing.py', '../OSF Blades/tools/SaberGame.ps1'
+& '../OSF Test Harness/Submit-GameRun.ps1' -Script 'OSF Locomotion\tools\Test-SaberTiming.ps1' -ScriptArgs '-Live' -Payload $payload -Purpose 'Measure Genesis swing onset before the player hit frame' -Wait
+```
+
+Keep the harness result for cleanup status. Inspect `clips.json`, `swings.bin` and `timing.json` in the printed OSF Blades artifact directory. Replay with `pwsh -File tools/Test-SaberTiming.ps1 -Rescore $runDirectory`. A successful capture checks coverage only. Compare requests, outgoing events and changes of the numeric `bTailAttack` code. Each hit frame takes the latest preceding signal of each kind within one second and after the previous hit frame. Review misses, extra signals, draw, idle and gun controls, and the shortest lead before choosing a trigger. The standing scenario does not exercise running or sprint attacks.
+
 ### Starborn powers
 
 Use the standalone packed release, the pinned third-person test save in cell `2876329`, default keyboard bindings (Z for powers) and explicit permission for foreground input on the selected machine. These tests grant powers and change ranks, position and gravity only in disposable sessions. The incoming tests also move Sarah, increase player health and use a temporary Papyrus script. Never run the course on a personal save.
