@@ -194,6 +194,33 @@ The provider submits a vertical drive for the duration of a player move. Observe
 
 Each run saves `handoffs.bin`, `handoffs.json` and the scorer with the ordinary harness result. To rescore without launching Starfield, run `python -B tools/workbench/handoffs.py <run>/handoffs.bin <run>/rescore.json`. Keep the harness result for cleanup status.
 
+### Saber arena
+
+From this worktree, run `pwsh -File tools/Start-SaberArena.ps1` and open [the arena](http://127.0.0.1:18761/). Stop the foreground server with Ctrl+C. The script builds only the offline player and installs aiohttp and Three.js under `build/arena` on first use. Use `-SkipBuild` to reuse the executable or `-Port` to choose another loopback port. Each tab runs a separate player. Refresh after rebuilding.
+
+Use Python with NumPy, npm, a WebGL 2 desktop browser, the local Starfield data and a sibling OSF Animation Tools checkout (or set `OSF_ANIMATION_TOOLS`). The base pack must match `assets/animations.json` in this worktree. The launcher can read it from the main OSF Locomotion checkout. The local exporter reads the installed rig, melee poses and flight suit. No assets are published and no MO2 files are written.
+
+The upper left identifies the source. The launcher checks `C:\Star Wars Genesis\Game\mods\Star Wars Genesis - Lightsaber Moveset\Meshes` for the five light and three power moves. Pass `-Meshes <folder>` for another installation or `-Slashes <file>` for an existing export from the original workbench. Without the default folder the arena uses three local Starfield melee slashes and three power moves. An explicitly selected missing or broken source fails startup. The local export uses authored hit markers and estimates reach, takeoff and missing transition timings. The fallback compares controls and cannot establish how the Genesis attacks feel in game.
+
+| Style | Light attacks |
+| --- | --- |
+| 1 · Freeform | Movement controls the legs and direction through the entire slash. No opponent selection. |
+| 2 · Adaptive | Same travel as Freeform. When standing, the legs brace in place. The upper body turns up to 22 degrees toward a nearby opponent and carries momentum through the cut, limited to 38 degrees of twist. Moving away drops the target. |
+| 3 · Assisted | The original arena picks a reachable target, turns and adjusts the last step. Running past a dummy can keep the run going. |
+
+All three use the original committed standing, running and sprint power moves. Change styles in place by clicking a tab or pressing 1, 2 or 3. During an attack the change waits for the next swing or idle. Tap **T** then **J** in each style without moving to compare the same angled approach. Try reversing as the slash lands, then sprinting past a target and chaining attacks. **Contacts** counts distinct dummy touches per swing from the simulated blade sweep. It does not indicate game damage.
+
+| Action | Keyboard and mouse | Standard gamepad |
+| --- | --- | --- |
+| Move, look | WASD, click the arena to capture the mouse, Esc to release, Q/E to turn, wheel to zoom | Left and right sticks |
+| Light, power | J / L or left / right mouse while captured | X / Y |
+| Sprint, jump, guard pose | Shift, Space, F | Left stick press, A, LT |
+| Change style | 1 / 2 / 3 | LB / RB |
+| Reset, close start, pause | R, T, P | View, D-pad up, Menu |
+| Moving dummies, knockback | M, K | Use the on-screen buttons |
+
+For offline regression checks, run `python -B tools/arena/test_modes.py -v` after the build. This drives the native preview with local assets, including reversals at four frame rates, switching within a combo, power commitment, contact and resets. With the server running, install the browser test dependency using `npm.cmd install --prefix build/arena --ignore-scripts playwright@1.57.0` and run `node tools/arena/test_browser.cjs` with Edge installed. It saves screenshots in `build/arena` and exercises keyboard, pointer lock and simulated gamepad input.
+
 ### Genesis swing onset
 
 Run `pwsh -File tools/Test-SaberTiming.ps1` to inspect the eight third-person moves in the installed Genesis moveset. The reported lead times assume 30 frames per second. They describe the authored clips. Playback speed, blending and graph delivery can change what a plugin observes.

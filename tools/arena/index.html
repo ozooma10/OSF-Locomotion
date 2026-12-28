@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Saber Arena · OSF Locomotion</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="arena.css">
+</head>
+<body>
+<canvas id="stage" aria-label="Third-person saber training arena"></canvas>
+<header>
+  <div class="brand">
+    <svg width="34" height="40" viewBox="0 0 34 40" fill="none" aria-hidden="true">
+      <path d="M4 27V12L17 5l13 7v15l-13 8z" stroke="currentColor" stroke-width="1.5"/>
+      <path d="M11 27L23 10M9 20l9 7M9 30l4-6" stroke="#fff" stroke-width="2.6"/>
+    </svg>
+    <div><h1>Saber Arena</h1><small id="source">OSF Locomotion</small></div>
+  </div>
+  <div class="modes" role="group" aria-label="Light attack style">
+    <button aria-pressed="true" data-mode="0"><kbd>1</kbd>Freeform</button>
+    <button aria-pressed="false" data-mode="1"><kbd>2</kbd>Adaptive</button>
+    <button aria-pressed="false" data-mode="2"><kbd>3</kbd>Assisted</button>
+  </div>
+  <div class="actions">
+    <button id="reset"><kbd>R</kbd>Reset</button>
+    <button id="pause"><kbd>P</kbd><span>Pause</span></button>
+  </div>
+</header>
+<div id="description" aria-live="polite">Light attacks follow your movement.</div>
+<div id="status" role="status">Preparing the arena…</div>
+<aside>
+  <div><small>Movement</small><strong id="speed">0.0 <em>m/s</em></strong></div>
+  <div><small>Contacts</small><strong id="hits">0</strong></div>
+  <div class="strike"><small>Attack</small><strong id="swing">Ready</strong><div id="phase"></div></div>
+</aside>
+<div class="options">
+  <button id="close"><kbd>T</kbd>Close start</button>
+  <button id="motion" aria-pressed="false"><kbd>M</kbd>Moving targets</button>
+  <button id="recoil" aria-pressed="true"><kbd>K</kbd>Knockback</button>
+</div>
+<footer>
+  <div id="keyboard">
+    <span><kbd>WASD</kbd> Move</span><span><kbd>Shift</kbd> Sprint</span><span><kbd>Space</kbd> Jump</span>
+    <span><kbd>LMB / J</kbd> Light</span><span><kbd>RMB / L</kbd> Power</span>
+    <span><kbd>F</kbd> Guard</span><span><kbd>Q / E</kbd> Turn</span>
+    <span><kbd id="lock">Click arena</kbd> Mouse look</span>
+  </div>
+  <div id="pad" hidden>
+    <span><kbd>LS / RS</kbd> Move / look</span><span><kbd>LS press</kbd> Sprint</span>
+    <span><kbd>A</kbd> Jump</span><span><kbd>X</kbd> Light</span><span><kbd>Y</kbd> Power</span>
+    <span><kbd>LT</kbd> Guard</span><span><kbd>LB / RB</kbd> Mode</span><span><kbd>View</kbd> Reset</span>
+  </div>
+</footer>
+<script type="module" src="arena.js"></script>
+</body>
+</html>
