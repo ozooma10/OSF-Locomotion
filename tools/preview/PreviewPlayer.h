@@ -38,7 +38,10 @@ namespace OSF::Locomotion::Offline
 		kHeavyStrike = 256,
 		kDummiesMove = 512,
 		kDummiesGiveWay = 1024,
-		kSteered = 2048,     // Not as today: runs in every direction with the saber up, and steps into its slashes.
+		// Mutually exclusive. No flag retains the original camera-facing comparison.
+		kSteered = 2048,  // Assisted
+		kFreeform = 4096,
+		kAdaptive = 8192,
 	};
 
 	struct Input
@@ -69,7 +72,7 @@ namespace OSF::Locomotion::Offline
 		float         lockL, lockR;
 		std::int32_t  clip;    // Those of the combat bank follow the holstered ones.
 		std::uint32_t reason;  // SwitchReason
-		std::uint32_t flags;
+		std::uint32_t flags;  // Also echoes the active saber mode, latched for the current strike.
 	};
 	static_assert(sizeof(Frame) == 64);
 
@@ -187,7 +190,7 @@ namespace OSF::Locomotion::Offline
 			SaberStep              step;
 			SaberStep::Hands       hands{};
 			SaberLegs              legs;          // Under a slash that is struck from the ground.
-			bool                   steered = false;
+			std::uint32_t          mode = 0;
 			bool                   flies = false; // A heavy move brings its own.
 			Matching::Inertializer intoFlight;
 			std::vector<Math::PoseJoint> flight;

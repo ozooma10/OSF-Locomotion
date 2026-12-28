@@ -71,7 +71,9 @@ namespace
 		for (auto reason = SwitchReason::kNone; reason <= SwitchReason::kEntry; reason = static_cast<SwitchReason>(static_cast<int>(reason) + 1))
 			text += (reason == SwitchReason::kNone ? "\"" : ",\"") + std::string(ToString(reason)) + "\"";
 		if (assets.saber.Loaded()) {
-			text += "],\"dummies\":" + std::to_string(SaberFight::kDummies) + ",\"strikes\":[";
+			text += "],\"dummies\":" + std::to_string(SaberFight::kDummies) +
+				",\"blade\":" + std::to_string(SaberFight::kBladeM) + ",\"combo\":" + std::to_string(assets.saber.ComboLength()) +
+				",\"modes\":[" + std::to_string(kFreeform) + "," + std::to_string(kAdaptive) + "," + std::to_string(kSteered) + "],\"strikes\":[";
 			for (const auto& strike : assets.saber.Strikes()) {
 				text += (text.ends_with('[') ? "{\"hit\":" : ",{\"hit\":") + std::to_string(strike.hitSec) + "}";
 			}

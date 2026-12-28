@@ -47,6 +47,8 @@ namespace OSF::Locomotion::Offline
 			float cameraYaw = 0.0f;
 			float runMps = 0.0f;      // Of a stick this far out.
 			bool  inAir = false;
+			bool  assisted = false;
+			bool  adaptive = false;
 		};
 
 		struct Drive
@@ -78,6 +80,7 @@ namespace OSF::Locomotion::Offline
 		[[nodiscard]] Path Onward(float sec) const;
 		// Where the player faces when the slash lands.
 		[[nodiscard]] float FacingAtHit() const noexcept { return m_facing; }
+		[[nodiscard]] float TorsoYaw() const noexcept { return m_twist; }
 
 	private:
 		enum class Reach
@@ -104,6 +107,7 @@ namespace OSF::Locomotion::Offline
 		static constexpr float kPushed = 0.25f;
 		[[nodiscard]] bool Pushed() const noexcept { return m_stick.Length() > kPushed; }
 		void TrackStick(const Hands& hands);
+		void Adapt(const Strike& strike, const Hands& hands, float turn);
 		[[nodiscard]] Vec2 Around(Vec2 stick) const;
 		[[nodiscard]] Vec2 Run(Movement::SmoothMover& mover, Vec2 stick, float dt) const;
 		[[nodiscard]] Way  WayOfStick(Ghost ghost, float left) const;
@@ -132,6 +136,7 @@ namespace OSF::Locomotion::Offline
 		Path::State           m_body{};          // As it left the latest frame.
 		bool                  m_drives = false;  // Moved it there.
 		float                 m_heading = 0.0f;
+		float                 m_twist = 0.0f;  // Clockwise upper-body turn relative to the moving legs.
 		Movement::SmoothMover m_run;
 		std::optional<Ghost>  m_ghost;           // The body as the stick alone would have moved it since the slash began,
 		Vec2                  m_began{};         // from here.
