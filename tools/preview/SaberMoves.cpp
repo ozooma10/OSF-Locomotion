@@ -55,7 +55,6 @@ namespace OSF::Locomotion::Offline
 		std::size_t poses = 0;
 		for (const auto& item : about.at("strikes")) {
 			auto& strike = m_strikes.emplace_back(Strike{
-				.name = item.at("clip"),
 				.wholeBody = m_strikes.size() >= m_combo,
 				.frames = item.at("frames"),
 				.blendSec = item.at("blend"),

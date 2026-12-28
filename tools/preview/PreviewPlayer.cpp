@@ -571,8 +571,6 @@ namespace OSF::Locomotion::Offline
 		fight.Land(Compose(body, saber), { m_body.x, m_body.y }, m_body.heading);
 
 		const auto strikes = m_assets.saber.Strikes();
-		const auto& step = m_saber->step;
-		const bool aims = m_saber->steered && fight.Current() && step.Target() >= 0;
 		ArenaFrame out{
 			.strike = fight.Current() ? static_cast<std::int32_t>(fight.Current() - strikes.data()) : -1,
 			.strikeSec = fight.Sec(),
@@ -580,9 +578,7 @@ namespace OSF::Locomotion::Offline
 			.counted = fight.Counted(),
 			.cameraYaw = in.cameraYaw,
 			.cameraPitch = in.cameraPitch,
-			.target = aims ? step.Target() : -1,
-			.goalX = aims ? step.WayAhead().to.x : m_body.x,
-			.goalY = aims ? step.WayAhead().to.y : m_body.y,
+			.target = m_saber->steered && fight.Current() ? m_saber->step.Target() : -1,
 		};
 		std::ranges::transform(fight.Dummies(), out.dummies, [](const Dummy& dummy) {
 			return std::remove_reference_t<decltype(out.dummies[0])>{ dummy.at.x, dummy.at.y, dummy.sinceHitSec, dummy.blowHeading };

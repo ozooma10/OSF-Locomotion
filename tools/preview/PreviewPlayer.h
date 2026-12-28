@@ -89,7 +89,6 @@ namespace OSF::Locomotion::Offline
 		std::uint32_t counted;
 		float         cameraYaw, cameraPitch;
 		std::int32_t  target;   // The dummy that the slash is steered at, or -1.
-		float         goalX, goalY;
 		struct
 		{
 			float x, y;
@@ -97,7 +96,7 @@ namespace OSF::Locomotion::Offline
 			float blowHeading;
 		} dummies[SaberFight::kDummies];
 	};
-	static_assert(sizeof(ArenaFrame) == 36 + 16 * SaberFight::kDummies);
+	static_assert(sizeof(ArenaFrame) == 28 + 16 * SaberFight::kDummies);
 
 	struct PlayerAssets
 	{

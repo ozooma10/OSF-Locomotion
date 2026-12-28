@@ -18,7 +18,6 @@ namespace OSF::Locomotion::Offline
 {
 	struct Strike
 	{
-		std::string       name;
 		bool              wholeBody = false;  // Else the legs go on below it.
 		std::uint32_t     frames = 0;
 		float             blendSec = 0.0f;
