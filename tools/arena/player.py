@@ -41,6 +41,14 @@ LIGHT, POWER, MOVING, RECOIL = 128, 256, 512, 1024
 STEP = 1 / 120
 
 
+def start(mode, close=False):
+    """Finish the draw. Optionally approach the front dummy off-axis, then stop."""
+    flags = DRAWN | mode
+    idle = INPUT.pack(STEP, 0, 0, 0, 0, flags)
+    approach = INPUT.pack(STEP, .23, math.sqrt(1 - .23**2), 0, 0, flags)
+    return idle * 156 + (approach * 74 + idle * 110 if close else b"")
+
+
 def base_pack():
     expected = json.loads((ROOT / "assets/animations.json").read_text())["packs/Locomotion.ozzpack"]
     for repo in (ROOT, ROOT.parent / "OSF Locomotion"):

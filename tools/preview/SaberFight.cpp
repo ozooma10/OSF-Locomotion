@@ -199,6 +199,9 @@ namespace OSF::Locomotion::Offline
 			if (distance >= kApartM) continue;
 			at = distance > 1e-4f ? dummy.at + away * (kApartM / distance) : dummy.at + Vec2{ 0.0f, -kApartM };
 		}
-		return at;
+		// The amber ring on the deck leaves room for the camera outside it.
+		constexpr Vec2 kCenter{ 0.0f, 3.0f };
+		constexpr float kRadiusM = 12.0f;
+		return kCenter + (at - kCenter).Limited(kRadiusM);
 	}
 }

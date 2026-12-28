@@ -3,7 +3,7 @@ import unittest
 
 import numpy as np
 
-from player import Assets, Player, INPUT, DRAWN, LIGHT, POWER, MOVING, RECOIL, STEP
+from player import Assets, Player, INPUT, DRAWN, LIGHT, POWER, MOVING, RECOIL, STEP, start
 
 
 class ArenaTests(unittest.TestCase):
@@ -80,12 +80,33 @@ class ArenaTests(unittest.TestCase):
             for path in paths[1:]:
                 np.testing.assert_allclose(path, paths[0], atol=.002)
 
+    def test_arena_edge_and_return(self):
+        frames, _ = self.play((self.free, 1.3, 0, 0, 0), (self.free, 3., 0, -1, 1),
+                              (self.free, 1., 0, 1, 0))
+        self.assertAlmostEqual(frames[:, 2].min(), -9., places=3)
+        self.assertGreater(frames[-1, 2], -7.)
+
     def test_deterministic_reset(self):
         mode = self.adaptive
         run = [(mode, 1.3, 0, 0, 0), (mode, .6, 0, 1, MOVING), (mode, .8, 0, 0, LIGHT | MOVING | RECOIL)]
         first, _ = self.play(*run)
         second, _ = self.play(*run)
         self.assertEqual(first.tobytes(), second.tobytes())
+
+    def test_close_start(self):
+        roots, contacts = [], []
+        for mode in self.player.modes:
+            data = start(mode, close=True) + INPUT.pack(STEP, 0, 0, 0, 0, DRAWN | mode | LIGHT) * 120
+            rows = np.frombuffer(self.player.step(data, reset=True), "<f4").reshape(-1, self.player.size // 4)
+            roots.append(rows[-121, 1:3])
+            touches = rows.view("<i4")[-120:, self.player.tail // 4 + 2]
+            contacts.append(int(np.count_nonzero(touches & 1)))
+            if mode != self.assisted:
+                np.testing.assert_allclose(rows[-1, 1:3], roots[-1], atol=.001)
+        np.testing.assert_allclose(roots[0], roots[1], atol=.001)
+        np.testing.assert_allclose(roots[1], roots[2], atol=.001)
+        if self.player.about["source"] == "Starfield fallback":
+            self.assertEqual(contacts, [0, 1, 1])
 
 
 if __name__ == "__main__":

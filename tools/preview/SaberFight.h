@@ -1,6 +1,6 @@
 #pragma once
 
-// What both players of the saber arena share: Genesis's combo, the dummies, and when one of them is hit.
+// All arena styles share combo timing, the dummies and blade contact.
 
 #include "SaberMoves.h"
 
@@ -75,7 +75,7 @@ namespace OSF::Locomotion::Offline
 		[[nodiscard]] std::uint32_t Touched() const noexcept { return m_touchedNow; }
 		[[nodiscard]] std::uint32_t Counted() const noexcept { return m_countedNow; }
 
-		// Where a body ends up that may not walk through the dummies.
+		// Keep the player inside the training ring and clear of the dummies.
 		[[nodiscard]] Vec2 KeepApart(Vec2 at) const noexcept;
 
 	private:
