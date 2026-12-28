@@ -119,8 +119,9 @@ class Assets:
         if slashes:
             self.source = slashes.name
         else:
-            if meshes is None and GENESIS.is_dir():
-                meshes = GENESIS
+            if meshes is None:
+                sources = (GENESIS, BUILD / "genesis/Meshes")
+                meshes = next((path for path in sources if path.is_dir()), None)
             self.source = "Genesis" if meshes else "Starfield fallback"
             slashes = BUILD / ("genesis.slashes" if meshes else "starfield.slashes")
             export(slashes, self.joints, meshes)
