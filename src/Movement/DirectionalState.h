@@ -211,7 +211,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 
 	// Hook collection & installation entrypoints implemented by the three hook units.
 	void CollectCameraSteeringHooks(std::vector<REL::IHook*>& out);
-	void InstallScreenSpaceEntryHook();
+	[[nodiscard]] bool InstallCameraEntries();
 	void CollectMovementFilterHooks(std::vector<REL::IHook*>& out);
 	void CollectHavokTraversalHooks(std::vector<REL::IHook*>& out);
 }

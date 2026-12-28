@@ -57,7 +57,14 @@ namespace
 			!call.GetEnabled() && !jump.GetEnabled() && before == g_site, "rollback restores both earlier branches");
 
 		REL::THookVFT vft{ table, 0, Modified };
-		Check(InstallMovementHooks(std::array<REL::IHook*, 3>{ &call, &jump, &vft }), "retry after rollback");
+		const std::array<REL::IHook*, 3> hooks{ &call, &jump, &vft };
+		Check(!InstallMovementHooks(hooks, [] {
+			Check(REL::ASM::CALL5::TARGET(kAddress) != reinterpret_cast<std::uintptr_t>(Previous),
+				"install the camera entry after the reversible hooks");
+			return false;
+		}) && !call.GetEnabled() && !jump.GetEnabled() && !vft.GetEnabled() && before == g_site,
+			"failed camera entry restores the preceding calls, jumps and virtual slots");
+		Check(InstallMovementHooks(hooks, [] { return true; }), "retry after rollback");
 		Check(call(7) == 8 && jump(8) == 18 && vft(9) == 10, "each site forwards to its own predecessor");
 		(void)call.Disable();
 		(void)jump.Disable();

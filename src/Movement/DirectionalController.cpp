@@ -35,8 +35,7 @@ namespace OSF::Locomotion::Movement
 		CollectCameraSteeringHooks(hooks);
 		CollectMovementFilterHooks(hooks);
 
-		if (!State::InstallMovementHooks(hooks)) return false;
-		InstallScreenSpaceEntryHook();
+		if (!State::InstallMovementHooks(hooks, InstallCameraEntries)) return false;
 		REX::INFO("[Directional] Hooks INSTALLED");
 		return true;
 	}

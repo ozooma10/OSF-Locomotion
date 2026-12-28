@@ -8,7 +8,7 @@ namespace OSF::Locomotion::State
 {
 	// Movement installs as a unit at plugin load. Each hook captures the
 	// predecessor at its own site, including earlier plugins' detours.
-	[[nodiscard]] inline bool InstallMovementHooks(std::span<REL::IHook* const> hooks)
+	[[nodiscard]] inline bool InstallMovementHooks(std::span<REL::IHook* const> hooks, bool (*installEntries)() = nullptr)
 	{
 		std::size_t required = 0;
 		for (const auto* hook : hooks) {
@@ -41,6 +41,8 @@ namespace OSF::Locomotion::State
 				return false;
 			}
 		}
+		// Entry hooks have no Disable. Commit them last, while the other sites can still roll back.
+		if (installEntries && !installEntries()) return false;
 		rollback.release();
 		return true;
 	}

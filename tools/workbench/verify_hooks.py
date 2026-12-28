@@ -31,7 +31,6 @@ VIRTUALS = {
     ("UI", 0x10, 1): 0x2541B10,
     ("PlayerCharacter", 0, 382): 0x1A338B0,
     ("ThirdPersonState", 0, 11): 0x1E951B0,
-    ("ThirdPersonState", 0, 12): 0x1E954A0,
     ("PlayerCharacter", 0x38, 1): 0x12B0170,
     ("MovementPostUpdateArbiter", 0x20, 1): 0x270E380,
     ("bhkCharProxyController", 0x20, 73): 0x23B9800,
@@ -44,6 +43,7 @@ VIRTUALS = {
 ENTRIES = {
     "kNotifyAnimationGraph": (73218, 5),          # mov [rsp+10h], rbx
     "kIsUsingScreenSpaceMovement": (100943, 6),  # push rbx / sub rsp, 20h
+    "kThirdPersonUpdate": (113492, 7),           # mov rax, rsp / mov [rax+10h], rbx
 }
 
 
@@ -125,6 +125,11 @@ def verify(exe, library):
             displaced = bytes(int(value, 0) for value in values.split(",") if value.strip())
             require(pe.get_data(rva(ids[alias]), int(size)) == displaced, f"{alias} entry changed")
         require(not (calls or virtuals or prefixes), f"Unchecked hooks: {list(calls)} {list(virtuals)} {list(prefixes)}")
+
+        # Tactical Cover checks the pointer in slot 12. Locomotion must hook its implementation.
+        camera = rva(tables["kThirdPersonStateVtbl"][1])
+        require(ptr(camera + 12 * 8) == rva(ids["kThirdPersonUpdate"]) == 0x1E954A0,
+                "Camera entry is not the clean ThirdPersonState::Update target")
 
         # Two virtuals discriminate callers by their return address.
         for caller, after, slot in (("kApplyMovementId", "kApplyMoveShouldTurnReturn", 382),

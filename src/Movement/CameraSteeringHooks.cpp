@@ -488,23 +488,18 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 			});
 		}
 
+		// Tactical Cover disables shoulder swaps if we replace slot 12.
+		// Intercept the implementation it calls through that slot.
 		struct ThirdPersonUpdate
 		{
-			static auto& Original()
-			{
-				static REL::THookVFT hook{ "[Directional] ThirdPersonState::Update",
-					kThirdPersonStateVtbl, 12, Modified };
-				return hook;
-			}
-
 			static void Modified(void* self, void* cameraNode)
 			{
-				if (!State::InterOp::GameplayReady()) return Original()(self, cameraNode);
+				if (!State::InterOp::GameplayReady()) return Original(self, cameraNode);
 				Telemetry::DiagLog::Count(Telemetry::DiagLog::kCameraUpdate);
+				// HorseCameraState shares the implementation.
 				if (!State::IsThirdPersonState(self)) {
 					Telemetry::DiagLog::Count(Telemetry::DiagLog::kCameraRejected);
-					Original()(self, cameraNode);
-					return;
+					return Original(self, cameraNode);
 				}
 #if OSF_LOCOMOTION_PROFILING
 				Telemetry::RuntimeProfiler::ScopedTimer tpPreScope(Telemetry::PerfStage::kHookDirThirdPersonUpdate);
@@ -518,18 +513,19 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 #if OSF_LOCOMOTION_PROFILING
 				tpPreScope.FinishNow();
 #endif
-				Original()(self, cameraNode);
+				Original(self, cameraNode);
 
 				OSF_PERF_SCOPE(Telemetry::PerfStage::kHookDirThirdPersonUpdate);
 				FinalizeThirdPersonUpdate(self, third, bytes, player, cam, pre);
 			}
+
+			inline static REL::TEntryHook Original{ Entry::kThirdPersonUpdate, Modified };
 		};
 	}
 
 	void CollectCameraSteeringHooks(std::vector<REL::IHook*>& out)
 	{
 		out.push_back(&ThirdPersonEnd::Original());
-		out.push_back(&ThirdPersonUpdate::Original());
 		out.push_back(&TurnWithCamera::Original());
 		out.push_back(&TurnWithCameraCalls::OriginalFilter());
 		out.push_back(&TurnWithCameraCalls::OriginalSmooth());
@@ -540,8 +536,14 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 		out.push_back(&SetLookHeading::Original());
 	}
 
-	void InstallScreenSpaceEntryHook()
+	bool InstallCameraEntries()
 	{
+		const auto result = REL::InstallEntryHooks(ThirdPersonUpdate::Original);
+		if (!result) {
+			REX::ERROR("[Directional] ThirdPersonState::Update installation failed ({})", result.error().reason);
+			return false;
+		}
 		ScreenSpaceMovement::Install();
+		return true;
 	}
 }
