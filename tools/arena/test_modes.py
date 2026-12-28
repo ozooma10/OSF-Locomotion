@@ -1,0 +1,92 @@
+"""Drive the real preview through its binary interface, including its pose and contact passes."""
+import unittest
+
+import numpy as np
+
+from player import Assets, Player, INPUT, DRAWN, LIGHT, POWER, MOVING, RECOIL, STEP
+
+
+class ArenaTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.player = Player(Assets())
+        cls.addClassCleanup(cls.player.close)
+        cls.free, cls.adaptive, cls.assisted = cls.player.modes
+
+    def play(self, *stages, dt=STEP):
+        data = bytearray()
+        for mode, seconds, x, y, buttons in stages:
+            data.extend(INPUT.pack(dt, x, y, 0, 0, DRAWN | mode | buttons) * round(seconds / dt))
+        frames = self.player.step(data, reset=True)
+        rows = np.frombuffer(frames, "<f4").reshape(-1, self.player.size // 4)
+        tail = self.player.tail // 4
+        self.assertTrue(np.isfinite(rows[:, 16:tail]).all(), "non-finite skeleton")
+        return rows, rows.view("<i4")[:, tail:]
+
+    def test_position_and_target(self):
+        for mode in self.player.modes:
+            frames, arena = self.play((mode, 1.3, 0, 0, 0), (mode, .525, 0, 1, 0), (mode, .65, 0, 0, 0),
+                                      (mode, 1., 0, 0, LIGHT))
+            start = np.flatnonzero(arena[:, 0] == 0)[0]
+            distance = np.linalg.norm(frames[-1, 1:3] - frames[start, 1:3])
+            if mode == self.assisted:
+                self.assertGreater(distance, .25)
+                self.assertTrue(np.any(arena[:, 2] & 1), "no contact on the front dummy")
+            else:
+                self.assertLess(distance, .001)
+                self.assertEqual(arena[start, 6], -1 if mode == self.free else 0)
+
+    def test_reversal(self):
+        # A light must leave the free run intact, including when the stick reverses at contact.
+        for dt in (1/30, 1/60, STEP, 1/144):
+            def reverse(mode, buttons):
+                return self.play((mode, 1.3, 0, 0, 0), (mode, .15, 1, 0, 0), (mode, .35, 1, 0, buttons),
+                                 (mode, .62, -1, 0, 0), dt=dt)[0]
+            control = reverse(self.free, 0)
+            free = reverse(self.free, LIGHT)
+            adaptive = reverse(self.adaptive, LIGHT)
+            for frames in (free, adaptive):
+                np.testing.assert_allclose(frames[:, 1:3], control[:, 1:3], atol=.001)
+                self.assertLess(frames[-1, 1], frames[:, 1].max() - .5)
+            # Final weapon joint. The torso carries the slash as the legs reverse.
+            blade = slice(self.player.tail // 4 - 7, self.player.tail // 4)
+            self.assertGreater(np.max(abs(free[:, blade] - adaptive[:, blade])), .03)
+
+    def test_combo_switch(self):
+        for i, mode in enumerate(self.player.modes):
+            other = self.player.modes[(i + 1) % 3]
+            frames, arena = self.play((mode, 1.3, 0, 0, 0), (mode, .08, 0, 0, LIGHT),
+                                      (other, .12, 0, 0, 0), *((other, .1, 0, 0, j % 2 * LIGHT) for j in range(16)),
+                                      (other, 3., 0, 0, 0))
+            active = frames.view("<i4")[:, 15] & sum(self.player.modes)
+            self.assertTrue(np.any(arena[:, 0] == 0))
+            self.assertTrue(np.any(arena[:, 0] == 1))
+            self.assertTrue(np.all(active[arena[:, 0] == 0] == mode))
+            self.assertTrue(np.all(active[arena[:, 0] == 1] == other))
+            self.assertEqual((active[-1], arena[-1, 0], arena[-1, 6]), (other, -1, -1))
+
+    def test_committed_power(self):
+        for speed, flags, offset in ((0, 0, 0), (1, 0, 1), (1, 1, 2)):
+            paths = []
+            for mode in self.player.modes:
+                frames, arena = self.play((mode, 1.3, 0, 0, 0), (mode, .37, 0, speed, flags),
+                                          (mode, .04, 0, speed, POWER | flags), (mode, .32, 0, -1, 0),
+                                          (mode, 2.5, 0, 0, 0))
+                indices = np.flatnonzero(arena[:, 0] == self.player.about["combo"] + offset)
+                self.assertGreater(len(indices), 30)
+                paths.append(frames[indices[:30], 1:3])
+                self.assertGreater(paths[-1][-1, 1], paths[-1][0, 1] + .025)
+                self.assertEqual(arena[-1, 0], -1)
+            for path in paths[1:]:
+                np.testing.assert_allclose(path, paths[0], atol=.002)
+
+    def test_deterministic_reset(self):
+        mode = self.adaptive
+        run = [(mode, 1.3, 0, 0, 0), (mode, .6, 0, 1, MOVING), (mode, .8, 0, 0, LIGHT | MOVING | RECOIL)]
+        first, _ = self.play(*run)
+        second, _ = self.play(*run)
+        self.assertEqual(first.tobytes(), second.tobytes())
+
+
+if __name__ == "__main__":
+    unittest.main()
