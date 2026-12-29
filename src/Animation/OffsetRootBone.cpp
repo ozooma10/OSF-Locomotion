@@ -150,7 +150,7 @@ namespace OSF::Locomotion::Animation
 			}
 		}
 		const float preClampAbs = std::abs(m_visualYawOffsetCw);
-		const float knee = m_activeYawLimitRad * 0.75f;
+		const float knee = m_activeYawLimitRad * kYawLimitKnee;
 		const float clamped = Math::SoftClampKnee(m_visualYawOffsetCw, knee, m_activeYawLimitRad);
 		if (preClampAbs > knee && preClampAbs > 1e-5f) {
 			const float span = std::max(1e-4f, m_activeYawLimitRad - knee);
@@ -257,6 +257,9 @@ namespace OSF::Locomotion::Animation
 		const float fromCapsule = Math::WrapPi(m_visualYawOffsetCw + m_waist.clipHipsYawCw);
 		m_visualYawOffsetCw = Math::WrapPi(m_visualYawOffsetCw - (fromCapsule - std::clamp(fromCapsule, -maxFromCapsuleRad, maxFromCapsuleRad)));
 		reached = std::abs(excessCw()) < 1e-4f;
+
+		// UpdateBlended closes its own limit from here when the player moves off.
+		m_activeYawLimitRad = std::abs(m_visualYawOffsetCw) / kYawLimitKnee;
 	}
 
 	float OffsetRootBoneController::UpdateTravel(float capsuleHeadingRad, float targetCw, float deltaTime) noexcept

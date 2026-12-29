@@ -1933,6 +1933,34 @@ namespace
 			}
 		}
 	}
+
+	// A turn clip can have the body far ahead of the capsule. Running off in the middle of it must not cut the hips back.
+	void TestRunningOffDuringTurn()
+	{
+		constexpr float kFastestRadS = 12.0f;
+		for (const int hz : { 30, 60, 120, 144 }) {
+			const float dt = 1.0f / hz;
+			for (const float side : { -1.0f, 1.0f }) {
+				OffsetRootBoneController body;
+				body.SyncCapsuleHeading(0.0f);
+				const float camera = side * 2.4f;
+				for (int i = 0; i < hz / 2; ++i) {
+					body.UpdateCombatStationary(0.0f, camera, -side * 4.0f, true, 0.0f, dt);
+					body.ClampCombatPelvisTwist(0.0f, camera, -side * 1.0f, 0.84f);
+				}
+				float before = body.VisualYawOffsetCw(), fastest = 0.0f;
+				Check(std::abs(before) > 1.6f, "The turn has the body far ahead of the capsule");
+				for (int i = 0; i < hz; ++i) {
+					body.Update(0.0f, 0.0f, 1.0f, OffsetRootMode::kInterpolate, false, dt, {}, true);
+					fastest = std::max(fastest, std::abs(body.VisualYawOffsetCw() - before) / dt);
+					before = body.VisualYawOffsetCw();
+				}
+				if (fastest > kFastestRadS) std::printf("  %d fps: runs off at %.0f rad/s\n", hz, fastest);
+				Check(fastest < kFastestRadS, "Running off during a turn does not cut the hips back to the capsule");
+				Check(std::abs(before) < 0.02f, "The body faces the way of the capsule again");
+			}
+		}
+	}
 }
 
 int main()
@@ -1943,6 +1971,7 @@ int main()
 	TestArmedStarfieldSpeeds();
 	TestCombatStrafeSmoothMover();
 	TestReachingTwistLimit();
+	TestRunningOffDuringTurn();
 	if (g_failures > 0) {
 		std::fprintf(stderr, "CombatStrafeTest FAILED (%d failure(s))\n", g_failures);
 		return 1;

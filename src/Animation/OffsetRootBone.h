@@ -203,6 +203,8 @@ namespace OSF::Locomotion::Animation
 		}
 
 	private:
+		static constexpr float kYawLimitKnee = 0.75f;  // Share of the moving limit up to which it leaves the offset alone.
+
 		// A body can start to stand with its waist far past the limits, such as after a stop that the camera spun through.
 		// It turns back as fast as Movement::ComputeCombatStationaryAimAngVel turns the capsule, and gains on a faster camera.
 		static constexpr float kCatchUpRadS = 8.0f;
