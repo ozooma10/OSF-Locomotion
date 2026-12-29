@@ -262,6 +262,7 @@ namespace OSF::Locomotion::Animation
 		bool                                    rigIncompatible = false;
 		bool                                    warnedIncompatibleRig = false;
 		Movement::InteractionYieldGuard         interactionGuard;
+		MeleeAttackWindow                      meleeAttack;
 		Movement::InteractionYieldGuard::Output curInteractYield{};
 		bool                                    wasActiveLastFrame = false;
 

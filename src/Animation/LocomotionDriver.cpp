@@ -614,6 +614,7 @@ namespace OSF::Locomotion::Animation
 		m_impl->failedRig = {};
 		m_impl->rigIncompatible = false;
 		m_impl->interactionGuard.Reset();
+		m_impl->meleeAttack = {};
 		m_impl->curInteractYield = {};
 		m_impl->primaryWeapon = {};
 #if OSF_LOCOMOTION_DEV_TELEMETRY
@@ -790,8 +791,15 @@ namespace OSF::Locomotion::Animation
 			const auto& packs = m_impl->packs;
 #endif
 			const auto selected = status.enabled && feelCfg.enableMotionMatching ? packs.Select(packState) : AnimPacks::Selection{};
-			const bool nativeAttack = feelCfg.enableCombatLocomotion && ctx.weaponState == kWeaponDrawn &&
-				selected.YieldsToAttack(packState, thirdPerson, ctx.isAttacking);
+			const bool nativeMelee = feelCfg.enableCombatLocomotion && ctx.weaponState == kWeaponDrawn &&
+				selected.UsesNativeMelee(packState, thirdPerson);
+			std::int32_t blockLock = 0;
+			if (nativeMelee && ctx.player && !ctx.isAttacking) {
+				static const RE::BSFixedString lockName{ "bDontAllowBlock" };
+				if (!ctx.player->GetGraphVariableImplInt(lockName, blockLock)) blockLock = 0;
+			}
+			const bool nativeAttack = m_impl->meleeAttack.Update(
+				nativeMelee ? packState.weapon : 0u, ctx.nowSec, ctx.isAttacking, blockLock);
 
 			const LocomotionGateInput gateIn{
 				.driverEnabled = status.enabled,
@@ -1107,7 +1115,8 @@ namespace OSF::Locomotion::Animation
 			feedback.powerTargetAimActive = gate.allowPowerTargetAim;
 			feedback.loweredWeapon360Blocked = gate.blockLowered360Special;
 			feedback.loweredArmsRun = m_impl->primaryWeapon.category.type == WeaponType::Pistol;
-			feedback.oneHandedMelee = m_impl->primaryWeapon.category.type == WeaponType::Melee && m_impl->primaryWeapon.category.swings;
+			// The assist steers the five stock Genesis cuts using their own timing and stride.
+			feedback.oneHandedMelee = !nativeMelee && packState.weaponType == WeaponType::Melee && m_impl->primaryWeapon.category.swings;
 			feedback.facingBlockers = gate.facingBlockers;
 			if (!gate.allowDirectionalStops) {
 				query.stopFacing = {};

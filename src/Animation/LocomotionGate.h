@@ -42,6 +42,26 @@ namespace OSF::Locomotion::Animation
 	// Starfield's weapon state once the draw has finished. 1 and 2 are drawing, 4 and 5 sheathing.
 	inline constexpr std::uint8_t kWeaponDrawn = 3;
 
+	// Genesis can leave iAttackState0 at zero for the entire swing. Its clips
+	// lock blocking from the start through contact. Keep the feet with the
+	// attack across the short unlocked intervals between cuts (up to 117 ms).
+	class MeleeAttackWindow
+	{
+	public:
+		[[nodiscard]] bool Update(std::uint32_t weapon, double nowSec, bool attacking, std::int32_t blockLock) noexcept
+		{
+			if (weapon != m_weapon || nowSec < m_lastAttack) m_lastAttack = -1.0;
+			m_weapon = weapon;
+			if (!weapon) return false;
+			if (attacking || blockLock > 0) m_lastAttack = nowSec;
+			return m_lastAttack >= 0.0 && nowSec - m_lastAttack < 0.20;
+		}
+
+	private:
+		std::uint32_t m_weapon = 0;
+		double        m_lastAttack = -1.0;
+	};
+
 	// The same travel with the clips posing the arms as well.
 	[[nodiscard]] inline BankMode FullBodyBankMode(BankMode mode) noexcept
 	{

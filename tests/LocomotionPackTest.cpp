@@ -410,8 +410,12 @@ namespace
 			.driverEnabled = true, .enableMotionMatching = true, .enableCombatLocomotion = true,
 			.holsteredBankLoaded = true, .combatBankLoaded = true, .isThirdPerson = true, .weaponState = kWeaponDrawn
 		};
-		auto step = [&](bool attacking) {
-			in.fullBodyActionHeld = packs.Select(state).YieldsToAttack(state, in.isThirdPerson, attacking);
+		MeleeAttackWindow window;
+		double now = 0.0;
+		auto step = [&](bool attacking, int blockLock = 0, double dt = 0.25) {
+			now += dt;
+			const auto weapon = packs.Select(state).UsesNativeMelee(state, in.isThirdPerson) ? state.weapon : 0u;
+			in.fullBodyActionHeld = window.Update(weapon, now, attacking, blockLock);
 			const auto bank = EvaluateBankGate(in);
 			const auto gate = EvaluateLocomotionGate(in, bank, {}, false, true);
 			Require(gate.wantsActive == (bank.targetBankMode != BankMode::kNone) &&
@@ -427,6 +431,14 @@ namespace
 		Require(step(false) == BankMode::kCombatLowerBody && step(true) == BankMode::kNone &&
 			step(true) == BankMode::kNone && step(false) == BankMode::kCombatLowerBody,
 			"lost native attack ownership through a chain or failed to resume footwork");
+		Require(step(false, 2) == BankMode::kNone && step(false, 1) == BankMode::kNone &&
+			step(false, 0, 0.117) == BankMode::kNone && step(false, 1) == BankMode::kNone &&
+			step(false) == BankMode::kCombatLowerBody, "clip locks did not bridge the Genesis combo");
+		Require(step(false, 1) == BankMode::kNone, "missed the start of the next swing");
+		state.weapon = 1234;
+		Require(step(false, 1, 0.01) == BankMode::kCombatLowerBody, "block lock leaked to an unmarked weapon");
+		state.weapon = 0x47001234u;
+		Require(step(false, 0, 0.01) == BankMode::kCombatLowerBody, "old swing survived reequipping");
 		in.loweredWeapon360Active = true;
 		Require(step(true) == BankMode::kNone && step(false) == BankMode::kWeaponLowered360LowerBody,
 			"travel bank hid the combat idle or failed to recover");

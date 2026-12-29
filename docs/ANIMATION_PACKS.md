@@ -98,4 +98,4 @@ A `rifle/` set can play with a rifle holstered. For a rifle strafe set, use slot
 
 ### Full-body melee attacks
 
-For third-person attacks that turn the hips with the swing, place an empty file named `MyPack.fullbody` beside `MyPack.ozzpack` and restart the game. This applies only when the pack supplies `combat.idle.standing` for the drawn melee weapon. Starfield poses the whole body while `iAttackState0` is active, then Locomotion resumes footwork. Blocking and throwing alone keep their usual behavior.
+For third-person attacks that turn the hips with the swing, place an empty file named `MyPack.fullbody` beside `MyPack.ozzpack` and restart the game. This applies only when the pack supplies `combat.idle.standing` for the drawn melee weapon. Starfield poses the whole body while `iAttackState0` is active or the clip sets the integer `bDontAllowBlock` above zero. The latter covers Genesis attacks that leave the attack state at zero. Locomotion waits 200 ms after the last signal to bridge gaps between cuts. Changing weapon or leaving third person cancels that delay. The steering assist for the five original Genesis cuts stays off for these packs.

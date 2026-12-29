@@ -127,9 +127,9 @@ namespace OSF::Locomotion::Animation
 			bool fullBodyMelee = false;  // The provider of combat.idle.standing requests native attack footwork.
 			bool operator==(const Selection&) const = default;
 
-			[[nodiscard]] bool YieldsToAttack(const PackState& state, bool thirdPerson, bool attacking) const noexcept
+			[[nodiscard]] bool UsesNativeMelee(const PackState& state, bool thirdPerson) const noexcept
 			{
-				return fullBodyMelee && thirdPerson && attacking && state.weaponDrawn && state.weaponType == WeaponType::Melee;
+				return fullBodyMelee && thirdPerson && state.weaponDrawn && state.weaponType == WeaponType::Melee;
 			}
 		};
 
