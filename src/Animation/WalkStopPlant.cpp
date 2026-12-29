@@ -99,7 +99,7 @@ namespace OSF::Locomotion::Animation
 	}
 
 	void WalkPlant::RollToe(const WalkStopConfig& input, const RigMath::Transform& root, RigMath::Vec3 toe,
-		RigMath::Vec3& trail, RigMath::Vec3& lead, bool& solveTrail, bool& solveLead) noexcept
+		RigMath::Vec3& trail, bool& solveTrail) noexcept
 	{
 		const auto anchor = RigMath::InversePoint(root, toeWorld);
 		if (support == toeSide || std::abs(anchor.x) > 0.30f || anchor.y < -0.50f || anchor.y > 0.18f ||
@@ -118,14 +118,15 @@ namespace OSF::Locomotion::Animation
 			trail.y = minY;
 			solveTrail = true;
 		}
-		// The first low heel can recoil during the blend before Track
-		// sees it slow down. Preserve its furthest low point for handoff.
-		if (input.landingSide == 1 - toeSide && previousSide == input.landingSide && lead.z <= 0.145f) {
-			const auto last = RigMath::InversePoint(root, world);
-			if (last.z <= 0.145f && last.y > lead.y && last.y - lead.y < 0.06f && last.y <= 0.42f) {
-				lead.y = last.y;
-				solveLead = true;
-			}
+	}
+
+	void WalkPlant::HoldHeel(int landingSide, const RigMath::Transform& root, RigMath::Vec3& lead, bool& solveLead) const noexcept
+	{
+		if (landingSide < 0 || previousSide != landingSide || lead.z > 0.145f) return;
+		const auto last = RigMath::InversePoint(root, world);
+		if (last.z <= 0.145f && last.y > lead.y && last.y - lead.y < 0.08f && last.y <= 0.42f) {
+			lead.y = last.y;
+			solveLead = true;
 		}
 	}
 

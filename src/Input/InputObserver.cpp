@@ -135,9 +135,12 @@ namespace OSF::Locomotion::Input
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 				if (saveRecent && !blocked) Telemetry::Observer::SaveRecent();
 				if (comparePacks && !blocked) {
-					const auto name = Animation::LocomotionDriver::GetSingleton().SwitchComparePacks();
-					REX::INFO("[Input] Animation packs switched to {}", name);
-					State::InterOp::ShowHudNotice(std::format("OSF Locomotion: Animations {}", name));
+					auto& driver = Animation::LocomotionDriver::GetSingleton();
+					const auto set = driver.NextCompareSet();
+					Config::RuntimeConfig::GetSingleton().Apply({ .vanilla = set == Animation::CompareSet::kVanilla });
+					Telemetry::MovementView::ShowPlaying();
+					const auto packs = driver.PackNames(set);
+					REX::INFO("[Input] Now playing {} ({})", Animation::ToString(set), packs.empty() ? "no packs" : packs);
 				}
 				if (toggleRecord) {
 					Telemetry::Observer::ToggleRecording();
@@ -397,6 +400,8 @@ namespace OSF::Locomotion::Input
 		SyncBindingsFromControlMap();
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 		if (g_hotkeys.recent) Telemetry::Observer::EnableHistory();
+		if (g_hotkeys.comparePacks && !Animation::LocomotionDriver::GetSingleton().PackNames(Animation::CompareSet::kComparePacks).empty())
+			Telemetry::MovementView::ShowPlaying();
 #endif
 	}
 

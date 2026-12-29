@@ -585,11 +585,24 @@ namespace OSF::Locomotion::Animation
 	}
 
 #if OSF_LOCOMOTION_DEV_TELEMETRY
-	std::string_view LocomotionDriver::SwitchComparePacks() noexcept
+	CompareSet LocomotionDriver::NextCompareSet() noexcept
 	{
-		const bool comparing = !m_impl->comparing.load();
-		m_impl->comparing.store(comparing);
-		return comparing ? m_impl->comparePackNames : m_impl->packNames;
+		using enum CompareSet;
+		const auto current = m_impl->compareSet.load();
+		const auto next = current == kPacks ? kComparePacks : current == kComparePacks ? kVanilla : kPacks;
+		m_impl->compareSet.store(next);
+		return next;
+	}
+
+	CompareSet LocomotionDriver::CurrentCompareSet() const noexcept { return m_impl->compareSet.load(); }
+
+	std::string_view LocomotionDriver::PackNames(CompareSet set) const noexcept
+	{
+		switch (set) {
+		case CompareSet::kPacks: return m_impl->packNames;
+		case CompareSet::kComparePacks: return m_impl->comparePackNames;
+		default: return {};
+		}
 	}
 #endif
 

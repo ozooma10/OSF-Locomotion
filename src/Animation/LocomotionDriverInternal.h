@@ -209,7 +209,7 @@ namespace OSF::Locomotion::Animation
 		AnimPacks                          comparePacks;  // Read-only after loading, like packs.
 		std::string                        packNames;
 		std::string                        comparePackNames;
-		std::atomic_bool                   comparing{ false };
+		std::atomic<CompareSet>            compareSet{ CompareSet::kPacks };
 #endif
 		const PackEquipment::TypeKeywords* weaponTypes = nullptr;
 		PackEquipment::Primary             primaryWeapon{};

@@ -11,6 +11,8 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <string>
+#include <string_view>
 
 namespace OSF::Locomotion::Telemetry::MovementView
 {
@@ -100,7 +102,7 @@ namespace OSF::Locomotion::Telemetry::MovementView
 		std::size_t m_count = 0;
 	};
 
-	enum class Mode { kOff, kMovement, kMatching, kOffsetRoot };
+	enum class Mode { kOff, kPlaying, kMovement, kMatching, kOffsetRoot };
 
 	struct RootOffset
 	{
@@ -147,12 +149,24 @@ namespace OSF::Locomotion::Telemetry::MovementView
 		bool hasClip = false;
 		std::uint8_t gait = 0;
 		std::uint8_t air = 0;
-		std::array<char, 64> animation{};
+		std::array<char, 64> animation{};  // The clip, or why there is none.
+		std::array<char, 40> provider{};   // The pack that the clip comes from.
 		std::optional<RootOffset> root;
 		std::optional<Path> prediction;
 		std::optional<Path> clip;
 		std::array<std::optional<Leg>, 2> legs;
 	};
+
+	// Names what moves the body on screen. A frame without any animation was never composed.
+	[[nodiscard]] inline std::string PlayingNow(const Frame& frame, bool vanilla)
+	{
+		const std::string_view animation{ frame.animation.data() };
+		if (frame.hasClip) return std::string(animation);
+		if (vanilla) return "Starfield's own animations";
+		if (animation == "disabled(F6)") return "OSF Locomotion is OFF. Press F6";
+		if (animation.empty()) return "Your body is not on screen";
+		return "Starfield's own: " + std::string(animation);
+	}
 
 	struct Snapshot
 	{

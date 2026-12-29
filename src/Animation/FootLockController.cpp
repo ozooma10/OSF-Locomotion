@@ -425,8 +425,11 @@ namespace OSF::Locomotion::Animation
 		} else if (m_walk.toeSide >= 0) {
 			const bool isLeft = m_walk.toeSide == 0;
 			m_walk.RollToe(cfg.walkStop, actorWorld, isLeft ? toeL : toeR,
-				isLeft ? targetL : targetR, isLeft ? targetR : targetL,
-				isLeft ? shouldSolveL : shouldSolveR, isLeft ? shouldSolveR : shouldSolveL);
+				isLeft ? targetL : targetR, isLeft ? shouldSolveL : shouldSolveR);
+		}
+		if (flat && !m_restart.active) {
+			const bool isLeft = cfg.walkStop.landingSide == 0;
+			m_walk.HoldHeel(cfg.walkStop.landingSide, actorWorld, isLeft ? targetL : targetR, isLeft ? shouldSolveL : shouldSolveR);
 		}
 		if (forwardShift != 0.0f) {
 			ioPose[static_cast<std::size_t>(left.com)].pos[1] += forwardShift;

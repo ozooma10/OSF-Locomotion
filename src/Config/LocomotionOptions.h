@@ -153,6 +153,7 @@ namespace OSF::Locomotion::Config
 		std::optional<SpeedProfile>        speedProfile;
 		std::optional<FirstPersonMode>     firstPersonMode;
 		std::optional<bool>                enabled;
+		std::optional<bool>                vanilla;
 		std::optional<bool>                directional;
 		std::optional<bool>                loweredWeapon360;
 		std::optional<bool>                saberAssist;

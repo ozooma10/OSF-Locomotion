@@ -188,6 +188,7 @@ namespace OSF::Locomotion::Config
 		std::optional<float> liveArm;
 		BodyPercentages      body;
 		MovementPercentages  movement;
+		bool                 vanilla = false;  // Starfield moves and animates the player this session, whatever the options say.
 
 		bool operator==(const Preferences&) const = default;
 
@@ -336,6 +337,7 @@ namespace OSF::Locomotion::Config
 			if (update.speedProfile) options.speedProfile = *update.speedProfile;
 			if (update.firstPersonMode) options.firstPersonMode = *update.firstPersonMode;
 			if (update.enabled) options.enabled = *update.enabled;
+			if (update.vanilla) prefs.vanilla = *update.vanilla;
 			if (update.directional) options.enableDirectional = *update.directional;
 			if (update.loweredWeapon360) options.enableLoweredWeapon360 = *update.loweredWeapon360;
 			if (update.saberAssist) options.enableSaberAssist = *update.saberAssist;

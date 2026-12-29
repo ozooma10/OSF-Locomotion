@@ -680,10 +680,11 @@ namespace OSF::Locomotion::Matching
 			}
 			MotionMatcher::AdvanceShortStopEntryWindow(db, clip, query, g.futureStopDist, /*strafeMode=*/false, outStart, outEnd);
 
-			// Search the heel strike even if a short capsule brake would otherwise jump past it.
+			// Search the last step up to the heel strike even if a short capsule brake would otherwise jump past it.
+			// A foot that is about to land needs the frames before the strike. Later ones would lift it again.
 			if (MotionMatcher::FullForwardStop(clip, query) && clip.gait == ClipGait::kWalk && clip.hasBakedEntryWindow) {
 				outEnd = clip.entryEndFrame;
-				outStart = std::max(clip.entryStartFrame, outEnd - std::min(4u, outEnd));
+				outStart = std::max(clip.entryStartFrame, outEnd - std::min(10u, outEnd));
 			}
 			if (curClipPtr && MotionMatcher::FullForwardStop(*curClipPtr, query) && clip.gait == ClipGait::kIdle &&
 			    !clip.isIdleBreak && clip.frameCount > 7u && !query.isMoving) {
@@ -727,7 +728,9 @@ namespace OSF::Locomotion::Matching
 			const bool idlePoseOnly = (clip.gait == ClipGait::kIdle) && (query.desiredSpeedXY < 0.15f) && (query.actualSpeedXY < 0.25f);
 			const bool startTrajBoost = isStartEntry && (query.desiredSpeedXY > 0.5f);
 
-			const bool shortOrStartStop = isStopEntry && (g.currentIsStart || query.actualSpeedXY < 1.80f);
+			// The feet choose the frame of a full walk stop. Its distance would favor the end of the step.
+			const bool fullWalkStop = isStopEntry && clip.gait == ClipGait::kWalk && MotionMatcher::FullForwardStop(clip, query);
+			const bool shortOrStartStop = isStopEntry && !fullWalkStop && (g.currentIsStart || query.actualSpeedXY < 1.80f);
 			const float tpScale = idlePoseOnly ? 0.0f : (revEntry ? 0.35f : (isStopEntry ? 0.22f : (isMicroStepEntry ? 0.65f : (startTrajBoost ? 1.35f : 1.0f))));
 			const bool  useTrajDir = !revEntry && !idlePoseOnly && !isMicroStepEntry;
 			const float fpScale = revEntry ? 3.5f : (shortOrStartStop ? 5.5f : (isStopEntry ? 4.2f : (isMicroStepEntry ? 2.2f : 1.0f)));
@@ -803,7 +806,7 @@ namespace OSF::Locomotion::Matching
 			sp.wTd[4] = w.trajDir[4] * farScale4;
 			sp.wFd = w.futureDisp * futDispVolScale * tpScale;
 			sp.wRs = w.rootSpeed * rsScale;
-			sp.wStopDist = query.springStops ? 4.0f * w.stopDist : w.stopDist;
+			sp.wStopDist = query.springStops && !fullWalkStop ? 4.0f * w.stopDist : w.stopDist;
 			sp.relativeFeet = turn != nullptr;
 			sp.wFp = w.footPos * (turn ? turn->separation : fpScale);
 			sp.wFv = w.footVel * (turn ? turn->velocity : fvScale);

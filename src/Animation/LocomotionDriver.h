@@ -27,6 +27,16 @@ namespace RE
 
 namespace OSF::Locomotion::Animation
 {
+#if OSF_LOCOMOTION_DEV_TELEMETRY
+	// What F7 steps through: the packs in Packs, those in ComparePacks and Starfield without us.
+	enum class CompareSet : std::uint8_t { kPacks, kComparePacks, kVanilla };
+
+	[[nodiscard]] constexpr std::string_view ToString(CompareSet set) noexcept
+	{
+		return set == CompareSet::kPacks ? "NEW" : set == CompareSet::kComparePacks ? "EARLIER" : "VANILLA";
+	}
+#endif
+
 	struct FrameContext
 	{
 		double            nowSec = 0.0;
@@ -165,9 +175,12 @@ namespace OSF::Locomotion::Animation
 		void CaptureExternalHandbackPose(RE::BGSModelNode* modelNode, double nowSec, float deltaTime) noexcept;
 
 #if OSF_LOCOMOTION_DEV_TELEMETRY
-		// Swaps Packs with ComparePacks for the rest of the session and returns the new set's pack IDs.
-		// Call from the input callback only. The next composed frame blends to the new set.
-		[[nodiscard]] std::string_view SwitchComparePacks() noexcept;
+		// Steps to the next set for the rest of the session. The next composed frame blends to it.
+		// Call from the input callback only.
+		CompareSet NextCompareSet() noexcept;
+		[[nodiscard]] CompareSet CurrentCompareSet() const noexcept;
+		// IDs of the loaded packs. Empty for a set that plays the built-in animations.
+		[[nodiscard]] std::string_view PackNames(CompareSet set) const noexcept;
 #endif
 
 		struct Impl;

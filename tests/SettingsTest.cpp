@@ -491,6 +491,12 @@ namespace
 			"Master Off interrupts an active action");
 		rt.Apply({ .enabled = true });
 		Check(movement.Select(rt.Latest(), false, false), "Re-enable keeps the requested profile");
+		rt.Apply({ .vanilla = true });
+		rt.Apply({ .enabled = true });
+		Check(!rt.Snapshot().enabled && movement.Select(rt.Latest(), false, true) && !movement.CanDrive(true, true),
+			"Vanilla outlasts a settings refresh");
+		rt.Apply({ .vanilla = false });
+		Check(rt.Snapshot().enabled && movement.Select(rt.Latest(), false, false), "Leaving vanilla restores the saved setting");
 		movement.EndCompose(movement.Active(), true);
 		rt.Apply({ .speedProfile = SpeedProfile::kMatched });
 		movement.Reset();

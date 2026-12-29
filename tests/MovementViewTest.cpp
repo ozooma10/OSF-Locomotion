@@ -1,10 +1,12 @@
 #include "Config/LocomotionConfig.h"
 #include "Telemetry/MovementView.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <limits>
+#include <string_view>
 #include <vector>
 
 using namespace OSF::Locomotion;
@@ -95,6 +97,16 @@ int main()
 	Check(settling && settling->limitM < offset->limitM && settling->limitM > limits.maxPosOffsetIdleM,
 		"the dial shows the contracting limit during release");
 	Check(!ReadRootOffset(root, std::numeric_limits<float>::quiet_NaN()), "invalid heading hides the root view");
+
+	const auto playing = [](std::string_view animation, bool clip, bool vanilla) {
+		Frame frame{ .hasClip = clip };
+		std::ranges::copy(animation, frame.animation.begin());
+		return PlayingNow(frame, vanilla);
+	};
+	Check(playing("M_Relaxed_Walk_Loop_F", true, false) == "M_Relaxed_Walk_Loop_F", "a clip is named");
+	Check(playing("disabled(F6)", false, true) == "Starfield's own animations", "vanilla is not reported as switched off");
+	Check(playing("disabled(F6)", false, false).contains("OFF"), "a set that F6 turned off says so");
+	Check(playing("sitting", false, false).contains("sitting") && !playing("", false, false).empty(), "a pause has a reason");
 
 	Snapshot display{};
 	display.Publish({ .player = { 1.0, { 2 } }, .root = offset, .prediction = sprint });
