@@ -497,6 +497,39 @@ namespace
 		Check(movement.Select(rt.Latest(), false, false), "World or model change drops action holds without losing preferences");
 	}
 
+	void SaberFeel()
+	{
+		auto& rt = RuntimeConfig::GetSingleton();
+		rt.LoadIniText("");
+		Check(rt.Latest(true) == rt.Latest(), "Without SaberAssist a lightsaber changes nothing");
+		rt.Apply({ .saberAssist = true });
+		const auto own = rt.Latest(), saber = rt.Latest(true);
+		Check(own->profile.preset == FeelPreset::kNatural && own->profile.mover.jogSpeedMps == 3.83f, "The chosen style stays for everything else");
+		Check(saber->profile.preset == FeelPreset::kSnappy && saber->profile.mover.jogSpeedMps == 4.31f &&
+			saber->profile.trajectory.mover.jogSpeedMps == 4.31f && saber->profile.enableSaberAssist, "A lightsaber runs and starts as fast as in Genesis");
+		Check(saber->profile.mover.walkSpeedMps == own->profile.mover.walkSpeedMps &&
+			saber->profile.mover.sprintSpeedMps == own->profile.mover.sprintSpeedMps, "Walking and sprinting keep the chosen speeds");
+		Check(rt.Current(saber, true) && !rt.Current(saber, false) && rt.Current(own, false) && !rt.Current(own, true),
+			"Drawing the saber and putting it away both change the settings");
+		// In a recorded fight Genesis took 0.3 to 0.5 s from rest to 3.6 m/s.
+		const auto secondsTo = [](const FeelProfile& feel, float fromMps) {
+			OSF::Locomotion::Movement::SmoothMover mover;
+			mover.SyncFromActual(0.0f, 0.0f, 0.0f, fromMps);
+			float sec = 0.0f, mps = fromMps;
+			for (; mps < 3.6f && sec < 3.0f; sec += 0.01f) {
+				mps = mover.StepStrafe(0.0f, 1.0f, feel.mover.jogSpeedMps, 0.0f, 0.01f, feel.mover).velY;
+			}
+			return sec;
+		};
+		Check(secondsTo(saber->profile, 0.0f) < 0.30f, "A lightsaber fight starts to run as fast as in Genesis");
+		Check(secondsTo(saber->profile, -4.0f) < 0.45f, "It turns around without a long brake");
+		rt.Apply({ .speedProfile = SpeedProfile::kVanilla });
+		Check(rt.Latest(true)->profile.mover.jogSpeedMps == 5.0f, "A faster run stays");
+		Check(!rt.Current(saber, true), "An edit reaches the lightsaber as well");
+		rt.LoadIniText("");
+		Check(rt.Latest(true) == rt.Latest(), "Turning it off leaves one style");
+	}
+
 	void MovementRanges()
 	{
 		using OSF::Locomotion::Movement::SmoothMover;
@@ -714,6 +747,7 @@ int main(int argc, char** argv)
 	MovementRanges();
 	Shortcuts();
 	Revisions();
+	SaberFeel();
 	Edits();
 	PresetPolicies();
 	return g_failures ? 1 : 0;

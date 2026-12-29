@@ -428,8 +428,9 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 	{
 		auto& rt = Runtime();
 		const auto& config = Config::RuntimeConfig::GetSingleton();
-		if (paused || config.Current(rt.movement.Settings())) return;
-		rt.movement.SelectSettings(config.Latest());
+		const bool withSaber = rt.movement.Camera().saberAssist;
+		if (paused || config.Current(rt.movement.Settings(), withSaber)) return;
+		rt.movement.SelectSettings(config.Latest(withSaber));
 	}
 
 	void ClearPlayerCharCtrl3DVelFlag(RE::PlayerCharacter* player) noexcept

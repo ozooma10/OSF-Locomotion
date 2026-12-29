@@ -321,4 +321,16 @@ namespace OSF::Locomotion::Config
 		profile.SyncTrajectoryFromMover();
 		return profile;
 	}
+
+	FeelProfile Preferences::ResolveForSaber() const noexcept
+	{
+		// Star Wars Genesis lets a drawn saber run this fast, and it starts and turns at once.
+		constexpr float kGenesisRunMps = 4.31f;
+		const auto own = Resolve().mover;
+		auto saber = *this;
+		saber.options.preset = FeelPreset::kSnappy;
+		saber.options.speedProfile = SpeedProfile::kCustom;
+		saber.options.customSpeeds = { own.walkSpeedMps, std::max(own.jogSpeedMps, kGenesisRunMps), own.sprintSpeedMps };
+		return saber.Resolve();
+	}
 }

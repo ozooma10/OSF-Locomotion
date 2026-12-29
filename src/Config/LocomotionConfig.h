@@ -192,6 +192,9 @@ namespace OSF::Locomotion::Config
 		bool operator==(const Preferences&) const = default;
 
 		[[nodiscard]] FeelProfile Resolve() const noexcept;
+
+		// With a lightsaber in hand, for SaberAssist.
+		[[nodiscard]] FeelProfile ResolveForSaber() const noexcept;
 	};
 
 	Preferences ParsePreferences(const std::string& text, IniIssues& issues);
@@ -203,6 +206,7 @@ namespace OSF::Locomotion::Config
 	{
 		std::uint32_t version;
 		FeelProfile   profile;
+		bool          forSaber = false;
 	};
 	using SettingsSnapshot = std::shared_ptr<const SettingsRevision>;
 
@@ -288,15 +292,15 @@ namespace OSF::Locomotion::Config
 			return m_snapshot->profile;
 		}
 
-		[[nodiscard]] SettingsSnapshot Latest() const
+		[[nodiscard]] SettingsSnapshot Latest(bool withSaber = false) const
 		{
 			std::scoped_lock lock{ m_lock };
-			return m_snapshot;
+			return withSaber && m_saberSnapshot ? m_saberSnapshot : m_snapshot;
 		}
 
-		[[nodiscard]] bool Current(const SettingsSnapshot& snapshot) const noexcept
+		[[nodiscard]] bool Current(const SettingsSnapshot& snapshot, bool withSaber = false) const noexcept
 		{
-			return snapshot && snapshot->version == m_version.load(std::memory_order_acquire);
+			return snapshot && snapshot->version == m_version.load(std::memory_order_acquire) && snapshot->forSaber == withSaber;
 		}
 
 		// Steady frames need only the atomic version check.
@@ -358,6 +362,9 @@ namespace OSF::Locomotion::Config
 				std::isfinite(m.sprintSpeedMps))) return false;
 			const auto next = m_version.load(std::memory_order_relaxed) + 1u;
 			m_snapshot = std::make_shared<const SettingsRevision>(next, profile);
+			m_saberSnapshot = profile.enableSaberAssist
+				? std::make_shared<const SettingsRevision>(next, prefs.ResolveForSaber(), true)
+				: nullptr;
 			m_preferences = prefs;
 			m_version.store(next, std::memory_order_release);
 			return true;
@@ -368,5 +375,6 @@ namespace OSF::Locomotion::Config
 		std::atomic<std::uint32_t> m_version{ 1u };
 		Preferences                m_preferences{};
 		SettingsSnapshot           m_snapshot = std::make_shared<const SettingsRevision>(1u, m_preferences.Resolve());
+		SettingsSnapshot           m_saberSnapshot;  // None without SaberAssist.
 	};
 }
