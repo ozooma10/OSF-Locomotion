@@ -147,6 +147,24 @@ namespace OSF::Locomotion::Telemetry
 			if (s.isWeaponLowered)                                   bb.extFlags2 |= kOSFBBExt2_WeaponLowered;
 		}
 
+		// A steered cut turns the body to an enemy and steps any way from there. The strafe legs do the same for a body that
+		// faces the camera, so they get its own heading as the camera and its velocity as the stick.
+		void FaceSteeredCut(Animation::FrameContext& ctx) noexcept
+		{
+			constexpr float kWalksBelowMps = 2.4f;
+			auto& [settings, motion, steering, camera] = ctx.movement;
+			if (!motion.steeredCut || !motion.hasVelocity) return;
+			camera.loweredWeapon360 = false;
+			ctx.cameraYawRad = ctx.headingRad;
+			ctx.isWeaponLowered = ctx.isSprinting = ctx.hasNativeSpeed = false;
+			ctx.input.moveX = ctx.input.moveY = 0.0f;
+			const float speed = Math::FastHypot(motion.velX, motion.velY);
+			steering.walkMode = speed < kWalksBelowMps;
+			if (motion.cutWalks && speed > 0.0f) {
+				Math::WorldDeltaToActorLocal(motion.velX / speed, motion.velY / speed, ctx.headingRad, ctx.input.moveX, ctx.input.moveY);
+			}
+		}
+
 		Animation::FrameContext BuildDriverFrameContext(
 			RE::PlayerCharacter*                     player,
 			const RE::BSFadeNode&                    rootNode,
@@ -211,6 +229,7 @@ namespace OSF::Locomotion::Telemetry
 			    s.movement.motion.releasedKey == s.input.held.buttons.ReleaseId()) {
 				ctx.input.moveX = ctx.input.moveY = 0.0f;
 			}
+			FaceSteeredCut(ctx);
 			return ctx;
 		}
 

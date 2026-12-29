@@ -31,7 +31,7 @@ namespace
 		"LateralFriction=8.8\nAccelRate=6.4\nBlendDurationScale=.95\nLeanHalfLifeSec=.110\n"
 		"[General]\nArmCarriageDeg=-2\nPresetToggleKey=0x79\n"
 		"LocomotionToggleKey=0x76\nTelemetryRecordKey=121\nTelemetryMarkerKey=0x77\n"
-		"DirectionalMovement=off\nCombatLocomotion=off\nLoweredWeapon360=off\nMotionMatching=off\n";
+		"DirectionalMovement=off\nCombatLocomotion=off\nLoweredWeapon360=off\nSaberAssist=on\nMotionMatching=off\n";
 
 	// Compare effective values, never object bytes or padding. Keep the projection
 	// usable with the pre-resolver header for a direct before/after comparison.
@@ -50,7 +50,7 @@ namespace
 		};
 		Check(motion(p.mover) == motion(p.trajectory.mover), "Predictor tracks the resolved mover");
 		return Json::array({ p.preset, p.speedProfile, p.firstPersonMode, p.walkSpeedMps,
-			p.enableDirectional, p.enableCombatLocomotion, p.enableLoweredWeapon360, p.enableMotionMatching,
+			p.enableDirectional, p.enableCombatLocomotion, p.enableLoweredWeapon360, p.enableSaberAssist, p.enableMotionMatching,
 			p.locomotionToggleVk, p.presetToggleVk, p.recordToggleVk, p.markerVk, p.armCarriageDeg,
 			p.stopDebounceSec, p.trajectory.startTapDebounceSec, p.mover.stopMinDecelMps2,
 			p.blendScale, p.turn180SpeedScale, p.leanAndLook.leanHalfLifeSec, p.leanAndLook.lookHalfLifeSec,
@@ -123,6 +123,9 @@ namespace
 		checkRow("locomotion.firstPersonMovement", "General", enabled, directional);
 		checkRow("locomotion.directional", "General", enabled);
 		checkRow("locomotion.loweredWeapon360", "General", enabled, directional);
+		checkRow("locomotion.saberAssist", "General", enabled, Json{
+			{ "locomotion.directional", true }, { "locomotion.loweredWeapon360", true },
+			{ "locomotion.motionMatching", true }, { "locomotion.combatLocomotion", true } });
 		checkRow("locomotion.motionMatching", "General", enabled);
 		checkRow("locomotion.combatLocomotion", "Animations");
 		checkRow("locomotion.jumpAnimations", "Animations");
@@ -159,7 +162,7 @@ namespace
 		Check(values.at("locomotion.enabled") == true, "Master defaults on");
 		const auto defaults = values;
 		const auto& arm = entries.at("locomotion.armCarriageDeg");
-		Check(entries.size() == 27 && arm.at("min") == -6 && arm.at("max") == 6 && arm.at("step") == .5,
+		Check(entries.size() == 28 && arm.at("min") == -6 && arm.at("max") == 6 && arm.at("step") == .5,
 			"Only the qualified controls, menu toggle and arm range are published");
 
 		auto& rt = RuntimeConfig::GetSingleton();
@@ -189,6 +192,7 @@ namespace
 		ParseIniText(kTuned, expected);
 		expected.enableDirectional = shipped.enableDirectional;
 		expected.enableLoweredWeapon360 = shipped.enableLoweredWeapon360;
+		expected.enableSaberAssist = shipped.enableSaberAssist;
 		expected.enableMotionMatching = shipped.enableMotionMatching;
 		expected.enableCombatLocomotion = shipped.enableCombatLocomotion;
 		expected.armCarriageDeg = shipped.armCarriageDeg;
@@ -202,6 +206,12 @@ namespace
 
 		Check(!shipped.detailedLogging && values.at("locomotion.detailedLogging") == false && !rt.Snapshot().detailedLogging,
 			"Detailed logging ships off in the menu and the INI");
+		Check(!shipped.enableSaberAssist && !rt.Snapshot().enableSaberAssist, "Lightsaber assist ships off");
+		values["locomotion.saberAssist"] = true;
+		refresh("locomotion.saberAssist");
+		Check(reads == 1 && !rejected && rt.Snapshot().enableSaberAssist, "The menu turns on lightsaber assist");
+		values["locomotion.saberAssist"] = false;
+		refresh("locomotion.saberAssist");
 		values["locomotion.detailedLogging"] = true;
 		refresh("locomotion.detailedLogging");
 		FeelProfile logging{};

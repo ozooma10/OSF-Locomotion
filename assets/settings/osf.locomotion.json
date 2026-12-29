@@ -146,6 +146,23 @@
         "disabledHint": "Requires 360 movement."
       },
       {
+        "key": "locomotion.saberAssist",
+        "type": "bool",
+        "label": "Lightsaber assist (experimental)",
+        "hint": "For Star Wars Genesis. Keeps 360 movement with a raised lightsaber. Light cuts turn to an enemy in reach and step into range.",
+        "default": false,
+        "visibleWhen": {
+          "locomotion.enabled": true
+        },
+        "enabledWhen": {
+          "locomotion.directional": true,
+          "locomotion.loweredWeapon360": true,
+          "locomotion.motionMatching": true,
+          "locomotion.combatLocomotion": true
+        },
+        "disabledHint": "Requires 360 movement, 360 with lowered weapon, motion matching and combat footwork."
+      },
+      {
         "key": "locomotion.motionMatching",
         "type": "bool",
         "label": "Motion matching",

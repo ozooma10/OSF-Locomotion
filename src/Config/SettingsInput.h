@@ -55,6 +55,7 @@ namespace OSF::Locomotion::Config
 		flag("locomotion.motionMatching", update.motionMatching);
 		flag("locomotion.directional", update.directional);
 		flag("locomotion.loweredWeapon360", update.loweredWeapon360);
+		flag("locomotion.saberAssist", update.saberAssist);
 		flag("locomotion.combatLocomotion", update.combatLocomotion);
 
 		constexpr auto kArm = "locomotion.armCarriageDeg";

@@ -62,6 +62,7 @@ namespace OSF::Locomotion::Config
 		bool                    enabled = true;
 		bool                    enableDirectional = true; // OSF 360° directional + SmoothMover (pose remains independent)
 		bool                    enableLoweredWeapon360 = true; // Free 360° exploration while carrying a relaxed/lowered weapon
+		bool                    enableSaberAssist = false; // Steers the light lightsaber cuts of Star Wars Genesis
 		bool                    enableMotionMatching = true;
 		bool                    enableCombatLocomotion = true;
 		bool                    jumpAnimations = true;
@@ -154,6 +155,7 @@ namespace OSF::Locomotion::Config
 		std::optional<bool>                enabled;
 		std::optional<bool>                directional;
 		std::optional<bool>                loweredWeapon360;
+		std::optional<bool>                saberAssist;
 		std::optional<bool>                motionMatching;
 		std::optional<bool>                combatLocomotion;
 		std::optional<double>              armCarriageDeg;

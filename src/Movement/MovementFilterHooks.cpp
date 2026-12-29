@@ -542,6 +542,32 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 				rt.movement.PublishYieldedTick(deltaTime);
 			}
 
+			// Called with stateLock held on every tick that can steer, so that the assist knows the stick before a cut begins.
+			[[nodiscard]] std::optional<SaberAssist::Drive> SteerSaberCut(
+				const SmoothMover::Config& mover, float runMps, float camWorldYaw)
+			{
+				constexpr std::uint64_t kLatestNs = 200'000'000;
+				if (const auto swing = std::exchange(rt.saberSwing, std::nullopt); swing && nowNs < swing->beganNs + kLatestNs) {
+					rt.saberAssist.Start(*swing->cut, static_cast<float>(nowNs - swing->beganNs) * 1e-9f);
+				}
+				return rt.saberAssist.Step({
+					.dt = deltaTime,
+					.at = { player.data.location.x, player.data.location.y },
+					.velocity = { rt.smoothMover.VelX(), rt.smoothMover.VelY() },
+					.heading = actorHeading,
+					.stick = Math::Turned({ input.moveX, input.moveY }, camWorldYaw),
+					.cameraYaw = camWorldYaw,
+					.runMps = runMps,
+					.enemies = rt.saberEnemies.At(nowNs),
+				}, mover);
+			}
+
+			void EndSaberCut() noexcept
+			{
+				rt.saberSwing.reset();
+				if (rt.saberAssist.Active()) rt.saberAssist.Stop();
+			}
+
 			// Called with stateLock held so movement readers get the command and its matching settings together.
 			void PublishThirdPerson(const SmoothMover::StepOutput& smoothOut, const GaitSpeedResolver::Output& gaitOut,
 				const MotionSample& sample, bool holsteredActive, bool smoothAllowed)
@@ -649,7 +675,23 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 						     gaitOut.movementLocked || teleportCarry.active || pendingExitVel.hasVelocity)) {
 							rmDrive = {};
 						}
-						if (holsteredActive && powerTargetAim) {
+						// The stick can be a tick or two ahead of the native speed. A scripted freeze lasts.
+						constexpr float kStickLeadsSec = 0.05f;
+						rt.saberLockedSec = gaitOut.movementLocked ? rt.saberLockedSec + deltaTime : 0.0f;
+						const bool steersSaber = holsteredActive && driving && camera.saberAssist && !powerTargetAim && !sneaking &&
+							!teleportCarry.active && rt.saberLockedSec <= kStickLeadsSec;
+						const auto cut = steersSaber ? SteerSaberCut(moverCfg, gaitOut.targetSpeedMps, camWorldYaw) : std::nullopt;
+						if (!steersSaber) EndSaberCut();
+						if (cut) {
+							smoothOut.velX = cut->velocity.x;
+							smoothOut.velY = cut->velocity.y;
+							smoothOut.speed = cut->velocity.Length();
+							smoothOut.yawVelRadS = WrapPi(cut->heading - actorHeading) / deltaTime;
+							rt.smoothMover.SyncFromActual(capX, capY, smoothOut.velX, smoothOut.velY);
+							gaitOut.movementLocked = false;
+							sample.steeredCut = true;
+							sample.cutWalks = cut->walks;
+						} else if (holsteredActive && powerTargetAim) {
 							smoothOut = rt.smoothMover.StepStrafe(
 								input.moveX, input.moveY,
 								gaitOut.movementLocked ? 0.0f : gaitOut.targetSpeedMps,
@@ -671,6 +713,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 						}
 						rt.wasSmoothDriving = true;
 					} else {
+						EndSaberCut();
 						rt.smoothMover.SyncFromActual(capX, capY, measuredVx, measuredVy);
 						rt.wasSmoothDriving = false;
 
@@ -699,7 +742,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 						sample.velY = smoothOut.velY;
 						sample.stopHeading = smoothOut.stopHeading;
 						sample.releasedKey = earlyRelease ? key : 0;
-						if (holsteredActive && !powerTargetAim) {
+						if (holsteredActive && !powerTargetAim && !sample.steeredCut) {
 							sample.moverState = rt.smoothMover.CapturePredictionState();
 							sample.hasMoverState = sample.moverState.valid;
 						}

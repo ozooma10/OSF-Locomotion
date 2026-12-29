@@ -680,7 +680,7 @@ namespace OSF::Locomotion::Animation
 #endif
 			const bool loweredWeapon360 = ctx.weaponState != 0u && camera.loweredWeapon360;
 			const bool freeArms = ctx.weaponState != 0u && !firstPersonPose && !ctx.isScannerOpen &&
-				m_impl->primaryWeapon.CanSwingArms(loweredWeapon360, m_impl->binding.CanHoldWeapon());
+				m_impl->primaryWeapon.CanSwingArms(loweredWeapon360 && (ctx.isWeaponLowered || !camera.saberAssist), m_impl->binding.CanHoldWeapon());
 			const bool armsBusy = ctx.weaponState != kWeaponDrawn || ctx.isAttackingOrBlocking ||
 				ctx.isPowerCasting || ctx.animObjActive ||
 				ctx.input.IsHeld(Input::Action::kPrimaryAttack) || ctx.input.IsHeld(Input::Action::kSecondaryAttack) ||
@@ -1029,6 +1029,7 @@ namespace OSF::Locomotion::Animation
 			feedback.powerTargetAimActive = gate.allowPowerTargetAim;
 			feedback.loweredWeapon360Blocked = gate.blockLowered360Special;
 			feedback.loweredArmsRun = m_impl->primaryWeapon.category.type == WeaponType::Pistol;
+			feedback.oneHandedMelee = m_impl->primaryWeapon.category.type == WeaponType::Melee && m_impl->primaryWeapon.category.swings;
 			feedback.facingBlockers = gate.facingBlockers;
 			if (!gate.allowDirectionalStops) {
 				query.stopFacing = {};

@@ -334,6 +334,7 @@ namespace OSF::Locomotion::Config
 			if (update.enabled) options.enabled = *update.enabled;
 			if (update.directional) options.enableDirectional = *update.directional;
 			if (update.loweredWeapon360) options.enableLoweredWeapon360 = *update.loweredWeapon360;
+			if (update.saberAssist) options.enableSaberAssist = *update.saberAssist;
 			if (update.motionMatching) options.enableMotionMatching = *update.motionMatching;
 			if (update.combatLocomotion) options.enableCombatLocomotion = *update.combatLocomotion;
 			if (update.armCarriageDeg) prefs.liveArm = static_cast<float>(*update.armCarriageDeg);

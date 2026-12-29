@@ -74,6 +74,8 @@ namespace OSF::Locomotion::Audio
 			RE::BSFixedString throwStart{ "ThrowStart" };
 			RE::BSFixedString gunReady{ "GunReady" };
 			RE::BSFixedString gunAlert{ "GunAlert" };
+			RE::BSFixedString meleeAttackStart{ "MeleeAttackStart" };
+			RE::BSFixedString attackEnd{ "AttackEnd" };
 			RE::BSFixedString empty{ "" };
 
 			[[nodiscard]] bool IsCombatRaiseTag(const RE::BSFixedString& tag) const noexcept
@@ -156,6 +158,8 @@ namespace OSF::Locomotion::Audio
 		std::atomic<Power::State> g_castState{ Power::State::kIdle };
 		std::atomic_bool           g_externalGlideActive{ false };
 		std::atomic<std::uint64_t> g_combatRaiseEventUntilNs{ 0 };
+		std::mutex                 g_saberLock;
+		Movement::SaberSwingWatch  g_saberSwing;
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 		std::atomic<std::uint32_t> g_suppressedLogCount{ 0 };
 		std::atomic<std::uint32_t> g_emittedLogCount{ 0 };
@@ -192,6 +196,12 @@ namespace OSF::Locomotion::Audio
 				g_externalGlideActive.store(false, std::memory_order_release);
 			} else if (g_cachedTags->IsCombatRaiseTag(tag)) {
 				g_combatRaiseEventUntilNs.store(Math::NowSteadyNs() + 450'000'000ull, std::memory_order_relaxed);
+			} else if (tag == g_cachedTags->meleeAttackStart) {
+				std::scoped_lock lock{ g_saberLock };
+				g_saberSwing.Press(Math::NowSteadyNs());
+			} else if (tag == g_cachedTags->attackEnd) {
+				std::scoped_lock lock{ g_saberLock };
+				g_saberSwing.ClipEnds(Math::NowSteadyNs());
 			} else {
 				return false;
 			}
@@ -457,6 +467,12 @@ namespace OSF::Locomotion::Audio
 		return until != 0ull && Math::NowSteadyNs() < until;
 	}
 
+	std::optional<Movement::SaberSwingWatch::Swing> Footsteps::UpdateSaberSwing(std::uint64_t nowNs, std::int32_t cut) noexcept
+	{
+		std::scoped_lock lock{ g_saberLock };
+		return g_saberSwing.Update(nowNs, cut);
+	}
+
 	void Footsteps::OnWorldReset() noexcept
 	{
 		g_locomotionActive.store(false, std::memory_order_relaxed);
@@ -465,6 +481,10 @@ namespace OSF::Locomotion::Audio
 			std::scoped_lock lock{ g_slideCoverLock };
 			g_slideCover.Reset();
 			g_slideEvent = SlideEvent::kNone;
+		}
+		{
+			std::scoped_lock lock{ g_saberLock };
+			g_saberSwing.Reset();
 		}
 		ObservePower(Power::Event::kEnd);
 		g_externalGlideActive.store(false, std::memory_order_release);

@@ -112,6 +112,8 @@ namespace OSF::Locomotion::Config
 					if (!ReadBool(value, options.enableDirectional)) issues.general = true;
 				} else if (key == "loweredweapon360") {
 					if (!ReadBool(value, options.enableLoweredWeapon360)) issues.general = true;
+				} else if (key == "saberassist") {
+					if (!ReadBool(value, options.enableSaberAssist)) issues.general = true;
 				} else if (key == "combatlocomotion") {
 					if (!ReadBool(value, options.enableCombatLocomotion)) issues.general = true;
 				} else if (key == "armcarriagedeg") {

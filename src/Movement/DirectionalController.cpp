@@ -276,6 +276,7 @@ namespace OSF::Locomotion::Movement
 				.paused = paused,
 				.weaponState = weaponState,
 				.isWeaponLowered = weaponPosture.isWeaponLowered,
+				.freeWhileRaised = SteersSaber(feel, animation, weaponPosture, rt.sneaking.load(std::memory_order_relaxed)),
 				.isAimingNative = preIsAiming,
 				.aimHeld = input.IsHeld(Input::Action::kSecondaryAttack),
 				.attackHeld = input.IsHeld(Input::Action::kPrimaryAttack),
@@ -318,7 +319,7 @@ namespace OSF::Locomotion::Movement
 			rt.combatAimCatchUpActive.store(aimCatchUpNow, std::memory_order_relaxed);
 			rt.movement.Update([&](SteeringState& steering, CameraState& camera) {
 				steering.EndTurn();
-				camera.loweredWeapon360 = false;
+				camera.loweredWeapon360 = camera.saberAssist = false;
 				camera.freeOrbiting = vanityBlending;
 				camera.combatSnapAlign = aimCatchUpNow && out.combatSnapAlignActive;
 				if (snappedCamWorldYaw) {
@@ -388,6 +389,9 @@ namespace OSF::Locomotion::Movement
 		rt.groundPosition.Reset();
 		rt.lowered360Ctrl.Reset();
 		rt.drawCarry.Reset();
+		rt.saberAssist.Reset();
+		rt.saberSwing.reset();
+		rt.saberEnemies = {};
 		rt.was360ActiveIn3P = false;
 		rt.wasSmoothDriving = false;
 		rt.fpControl.Reset();

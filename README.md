@@ -70,6 +70,7 @@ During a stop, pivot or landing, speed and style changes take effect once the an
 | First-person movement | `FirstPersonMovement` | `Adaptive` |
 | 360 movement | `DirectionalMovement` | `true` |
 | 360 with lowered weapon | `LoweredWeapon360` | `true` |
+| Lightsaber assist (experimental) | `SaberAssist` | `false` |
 | Motion matching | `MotionMatching` | `true` |
 | Combat footwork | `CombatLocomotion` | `true` |
 | Jumps and landings | `JumpAnimations` | `true` |
@@ -81,6 +82,7 @@ During a stop, pivot or landing, speed and style changes take effect once the an
 - While you **carry an object** or drag a body in third person, you face the camera and strafe, so it stays in front of you. 360 movement resumes when you let go.
 - With your **fists** up or a **one-handed melee weapon** lowered, your arms swing with your stride. Starfield poses them while you stand, sneak, aim, attack, block, throw or use a power, and always while you hold a gun.
 - With **360 with lowered weapon** on, drawing a weapon keeps your pace until it is lowered. Aim, attack or keep it raised and you move at Starfield's own combat speed.
+- **Lightsaber assist** is for the lightsabers of Star Wars Genesis. 360 movement stays on while the saber is raised, and Genesis still picks each cut. A light cut turns you to the enemy your stick or the camera points at, up to 4 m away, and steps into blade range before it hits. Blocking, throwing, sneaking and heavy attacks work as without it. It needs 360 movement, 360 with lowered weapon, motion matching and combat footwork.
 - Turn off **Motion matching** for vanilla animations. 360° movement keeps your speeds, style and first-person movement. Combat footwork, jumps, wall bracing and body tuning turn off with the animations, and their settings are hidden but preserved. Starfield animates at its own pace, so feet can slide at other speeds. Choose the **Vanilla** movement speed for the closest fit.
 - With **Wall bracing** enabled, you raise both hands when you run into a wall with your weapon holstered.
 

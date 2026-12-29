@@ -272,6 +272,10 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 			const auto facing = ReadFacingHandoff(isSittingOrSleeping, animation, osfDecision);
 			out.facingBlocked = facing.Blocked();
 			std::uint32_t reportBlockers = 0u;
+			const auto saberSwing = weaponPosture.saberCut
+				? Audio::Footsteps::UpdateSaberSwing(nowNs, *weaponPosture.saberCut)
+				: std::nullopt;
+			bool saberAssistNow = false;
 			bool lowered360ActiveNow = false;
 			bool drawCarryNow = false;
 			bool combatSmoothGateNow = false;
@@ -289,6 +293,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 					out.enabledNow &&
 					feel.enableLoweredWeapon360 &&
 					rt.screenSpaceHookInstalled.load();
+				const bool steersSaber = SteersSaber(feel, animation, weaponPosture, rt.sneaking.load(std::memory_order_relaxed));
 				out.lowered360Out = rt.lowered360Ctrl.Update({
 					.nowSec = nowSec,
 					.featureEnabled = loweredFeatureEnabled,
@@ -296,6 +301,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 					.paused = out.paused,
 					.weaponState = out.weaponState,
 					.isWeaponLowered = weaponPosture.isWeaponLowered,
+					.freeWhileRaised = steersSaber,
 					.isAimingNative = preIsAiming,
 					.aimHeld = input.IsHeld(Input::Action::kSecondaryAttack),
 					.attackHeld = input.IsHeld(Input::Action::kPrimaryAttack),
@@ -336,6 +342,8 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 					if (rt.blockedRun.Update(nowNs, out.activeNow, running, known)) reportBlockers = known;
 				}
 				lowered360ActiveNow = out.activeNow && !holstered && out.lowered360Out.active;
+				saberAssistNow = lowered360ActiveNow && steersSaber;
+				if (saberSwing && saberAssistNow) rt.saberSwing = saberSwing;
 
 				if (!osfDecision.locksMovement && !osfScene) {
 					rt.osfMovementLocked.store(false, std::memory_order_relaxed);
@@ -415,6 +423,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 			rt.movement.Update([&](SteeringState& steering, CameraState& camera) {
 				camera.directionalEnabled = out.enabledNow;
 				camera.loweredWeapon360 = lowered360ActiveNow;
+				camera.saberAssist = saberAssistNow;
 				camera.drawCarry = drawCarryNow;
 				camera.scannerOpen = scannerOpen;
 				if (out.inThirdPersonNow && !camera.worldYaw) {
@@ -428,6 +437,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 					steering.walkMode = steering.sprinting = false;
 				}
 			});
+			if (saberAssistNow) WatchSaberEnemies();
 			rt.thirdPersonStateDirty.store(out.inThirdPersonNow, std::memory_order_release);
 			if (!steersPlayer) {
 				rt.animation.ClearRootMotion();

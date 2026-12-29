@@ -8,6 +8,7 @@
 
 #include "Audio/FootstepController.h"
 #include "Movement/PowerCast.h"
+#include "Movement/SaberSwing.h"
 #include "Movement/SlideCoverGuard.h"
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 #	include "Telemetry/MovementTrace.h"
@@ -71,6 +72,9 @@ namespace OSF::Locomotion::Audio::Footsteps
 	// True for a brief window (~450ms) after an observed weapon-raise / fire / ADS / reload /
 	// bash / throw graph event so Weapon-Lowered Free-360 snaps straight into 8-way combat strafe.
 	[[nodiscard]] bool IsCombatRaiseEventActive() noexcept;
+
+	// Once per frame with the number that Star Wars Genesis gives the cut in progress.
+	[[nodiscard]] std::optional<Movement::SaberSwingWatch::Swing> UpdateSaberSwing(std::uint64_t nowNs, std::int32_t cut) noexcept;
 
 	void OnWorldReset() noexcept;
 }

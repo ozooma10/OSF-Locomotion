@@ -922,10 +922,11 @@ namespace
 		// 6. DirectionalMovement & LoweredWeapon360 INI parsing & preservation across preset toggles.
 		FeelProfile dirCustom{};
 		Check(ParseIniText(
-			"[General]\nPreset = Weighted\nDirectionalMovement = false\nLoweredWeapon360 = false\nUnknownKey = false\n",
+			"[General]\nPreset = Weighted\nDirectionalMovement = false\nLoweredWeapon360 = false\nSaberAssist = true\nUnknownKey = false\n",
 			dirCustom), "ParseIniText accepts DirectionalMovement and LoweredWeapon360 and ignores unknown keys");
 		Check(!dirCustom.enableDirectional,
 			"INI DirectionalMovement=false parses cleanly");
+		Check(dirCustom.enableSaberAssist, "INI SaberAssist=true parses cleanly");
 		Check(!dirCustom.enableLoweredWeapon360,
 			"INI LoweredWeapon360=false parses cleanly");
 
@@ -2746,6 +2747,25 @@ namespace
 				"Raised weapon or LoweredWeapon360=false selects 8-way kCombatStrafeLowerBody");
 			Check(ResolveWeaponDrawnMotionPolicy(false, true, false, true, true) == WeaponDrawnMotionPolicy::kYield,
 				"CombatLocomotion=false yields drawn legs to vanilla even while lowered360 is active");
+		}
+
+		// A raised lightsaber with SaberAssist keeps 360 movement through its cuts. Blocking and throwing face the camera.
+		{
+			LoweredWeapon360Controller ctrl;
+			const auto update = [&](double t, bool free, bool attacks, bool blocks = false, bool throws = false, bool blocked = false) {
+				return ctrl.Update({
+					.nowSec = t, .featureEnabled = true, .inThirdPerson = true, .weaponState = 3u, .isWeaponLowered = false,
+					.freeWhileRaised = free, .aimHeld = blocks, .attackHeld = attacks, .altAttackHeld = throws,
+					.recentCombatInput = attacks, .combatEventActive = attacks, .blockedBySpecialState = blocked,
+				});
+			};
+			Check(update(1.00, true, false).active && update(1.02, true, true).active, "A raised lightsaber keeps 360 movement through a cut");
+			Check(!update(1.50, true, false, true).active && !update(1.55, true, false).active && update(1.70, true, false).active,
+				"Blocking faces the camera and lets go at once");
+			Check(!update(2.00, true, false, false, true).active, "A throw faces the camera");
+			Check(update(2.50, true, false).active && !update(2.51, true, true, false, false, true).active, "Special states still end it");
+			Check(update(3.00, true, false).active && !update(3.02, false, true).active, "A heavy attack hands back to the camera");
+			Check(!update(4.00, false, false).active, "Other raised weapons still face the camera");
 		}
 
 		// 3. LoweredWeapon360Controller full lifecycle:

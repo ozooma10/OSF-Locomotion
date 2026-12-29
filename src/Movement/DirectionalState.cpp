@@ -30,6 +30,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 			RE::BSFixedString isEquipping{ "bIsEquipping" };
 			RE::BSFixedString attackState{ "iAttackState" };
 			RE::BSFixedString isBlindFiring{ "iIsBlindFiring" };
+			RE::BSFixedString saberCut{ "bTailAttack" };
 		};
 
 		const LoweredPostureVars& PostureVarNames()
@@ -50,6 +51,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 			kPostureIsGunDown,
 			kPostureSyncGunDown,
 			kPostureSyncRelaxedReadyAlert,
+			kPostureSaberCut,
 			kPostureSlotCount
 		};
 
@@ -214,6 +216,9 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 			}
 			out.isWeaponLowered = Animation::IsWeaponLoweredPosture(posture);
 		}
+		if (g_postureVarCache.ReadInt(kPostureSaberCut, *holder, vars.saberCut, iv, frame, weaponChanged, kAbsentSlowReprobePeriod)) {
+			out.saberCut = iv;
+		}
 		{
 			std::scoped_lock l{ g_postureCache.lock };
 			g_postureCache.player = player;
@@ -270,6 +275,16 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 			std::scoped_lock l{ g_ladderClimb.lock };
 			g_ladderClimb.climb.Reset();
 		}
+	}
+
+	bool SteersSaber(
+		const Config::FeelProfile& feel,
+		const AnimationFeedback&   animation,
+		const WeaponPostureProbe&  posture,
+		bool                       sneaking) noexcept
+	{
+		return feel.enableSaberAssist && feel.enableMotionMatching && feel.enableCombatLocomotion &&
+			animation.oneHandedMelee && !sneaking && posture.saberCut && !IsHeavySaberAttack(*posture.saberCut);
 	}
 
 	bool WantsToFight(const Input::Snapshot& input, bool nativeAiming, bool recentCombatInput) noexcept
@@ -455,6 +470,8 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 		rt.gaitResolver.Reset();
 		rt.lowered360Ctrl.Reset();
 		rt.drawCarry.Reset();
+		rt.saberAssist.Reset();
+		rt.saberSwing.reset();
 
 		const bool hadOurOwnership = rt.wasScreenSpaceApplied || rt.was360ActiveIn3P;
 		if (rt.wasScreenSpaceApplied) {

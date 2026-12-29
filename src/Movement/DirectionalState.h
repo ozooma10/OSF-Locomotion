@@ -13,12 +13,16 @@
 #include "Movement/GroundPosition.h"
 #include "Movement/MovementHandoff.h"
 #include "Movement/PlayerMove.h"
+#include "Movement/SaberAssist.h"
+#include "Movement/SaberSwing.h"
 #include "Movement/SmoothMover.h"
 
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <mutex>
+#include <optional>
+#include <span>
 #include <vector>
 
 namespace RE
@@ -106,6 +110,21 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 	{
 		bool isWeaponLowered = false;
 		bool combatGraphBusy = false;
+		std::optional<std::int32_t> saberCut;  // See SaberSwing.h. Empty without Star Wars Genesis.
+	};
+
+	// The game's main thread fills this for the movement tick while SaberAssist is on.
+	struct SaberEnemies
+	{
+		std::array<SaberAssist::Enemy, SaberAssist::kMostEnemies> all{};
+		std::size_t                                               count = 0;
+		std::uint64_t                                             sampledNs = 0;
+
+		[[nodiscard]] std::span<const SaberAssist::Enemy> At(std::uint64_t nowNs) const noexcept
+		{
+			constexpr std::uint64_t kLifetimeNs = 100'000'000;
+			return { all.data(), sampledNs + kLifetimeNs > nowNs ? count : 0 };
+		}
 	};
 
 	// Shared directional movement runtime state.
@@ -161,6 +180,10 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 		ViewVelocityCarry            viewCarry{};
 		LoweredWeapon360Controller   lowered360Ctrl{};
 		DrawCarry                    drawCarry{};
+		SaberAssist                  saberAssist{};
+		std::optional<SaberSwingWatch::Swing> saberSwing;  // Waits for the next movement tick.
+		SaberEnemies                 saberEnemies{};
+		float                        saberLockedSec = 0.0f;  // How long the game has held the player still.
 		BlockedRunWatch              blockedRun{};
 		bool                         wasScreenSpaceApplied = false;
 		bool                         was360ActiveIn3P = false;
@@ -185,6 +208,14 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 	[[nodiscard]] bool IsInThirdPersonCameraNow() noexcept;
 	[[nodiscard]] bool IsInFirstPersonCameraNow() noexcept;
 	[[nodiscard]] bool IsPlayerOnGround(const RE::PlayerCharacter* player) noexcept;
+	// The player holds a lightsaber whose light cuts SaberAssist steers.
+	[[nodiscard]] bool SteersSaber(
+		const Config::FeelProfile& feel,
+		const AnimationFeedback&   animation,
+		const WeaponPostureProbe&  posture,
+		bool                       sneaking) noexcept;
+	// Looks for enemies within reach on the thread that owns the game's task queue.
+	void WatchSaberEnemies() noexcept;
 	// The player aims, attacks, bashes or throws, or did a moment ago.
 	[[nodiscard]] bool WantsToFight(const Input::Snapshot& input, bool nativeAiming, bool recentCombatInput) noexcept;
 	[[nodiscard]] bool ProbeHandScannerOpenMainThread(std::uint64_t nowNs = 0) noexcept;

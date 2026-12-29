@@ -642,6 +642,7 @@ namespace OSF::Locomotion::Movement
 			bool         paused = false;
 			std::uint8_t weaponState = 0u;             // 0=holstered, 1/2=drawing, 3=drawn, 4/5=sheathing
 			bool         isWeaponLowered = false;      // Relaxed (iSyncRelaxedReadyAlert==0) or GunDown (>0), and !iIsSighted
+			bool         freeWhileRaised = false;      // A lightsaber with SaberAssist. Only blocking and throwing face the camera.
 			bool         isAimingNative = false;       // middleHigh+0x518 != 0 or ThirdPersonState+0x290 != 0
 			bool         aimHeld = false;              // SecondaryAttack (RMB / LT)
 			bool         attackHeld = false;           // PrimaryAttack (LMB / RT)
@@ -694,18 +695,17 @@ namespace OSF::Locomotion::Movement
 			m_hasLastNow = true;
 			m_lastNowSec = in.nowSec;
 
-			const double confirmSec = std::clamp(in.enterConfirmSec, 0.0, 0.50);
-			const double raiseHoldSec = std::clamp(in.combatRaiseHoldSec, 0.0, 1.50);
+			// Blocking ends with the button, and the next cut may follow at once.
+			constexpr double kBlockHoldSec = 0.10;
+			const double confirmSec = in.freeWhileRaised ? 0.0 : std::clamp(in.enterConfirmSec, 0.0, 0.50);
+			const double raiseHoldSec = in.freeWhileRaised ? kBlockHoldSec : std::clamp(in.combatRaiseHoldSec, 0.0, 1.50);
 			const double snapAlignSec = std::clamp(in.snapAlignWindowSec, 0.0, 1.50);
 
 			const bool combatTriggerNow =
 				in.isAimingNative ||
 				in.aimHeld ||
-				in.attackHeld ||
-				in.meleeHeld ||
 				in.altAttackHeld ||
-				in.recentCombatInput ||
-				in.combatEventActive;
+				(!in.freeWhileRaised && (in.attackHeld || in.meleeHeld || in.recentCombatInput || in.combatEventActive));
 
 			if (combatTriggerNow) {
 				m_hasRaiseHold = true;
@@ -749,7 +749,7 @@ namespace OSF::Locomotion::Movement
 			const bool isSheathing = (in.weaponState == 4u || in.weaponState == 5u);
 			const bool canStayWhileSheathing = m_active && isSheathing;
 			const bool loweredEligible =
-				((in.weaponState == 3u && in.isWeaponLowered) || canStayWhileSheathing) &&
+				((in.weaponState == 3u && (in.isWeaponLowered || in.freeWhileRaised)) || canStayWhileSheathing) &&
 				!combatRaiseHeld &&
 				!in.blockedBySpecialState &&
 				!in.powerTargetAim;

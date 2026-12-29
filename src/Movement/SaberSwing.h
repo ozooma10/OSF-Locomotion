@@ -31,6 +31,12 @@ namespace OSF::Locomotion::Movement
 		SaberCut{ 15, 10 / SaberCut::kFps, 14 / SaberCut::kFps, 1.268f, 0.1203f },
 	};
 
+	// From rest, a sprint and a run: 16, 17 and 22 until they hit, then 6. The clip moves the whole body.
+	[[nodiscard]] constexpr bool IsHeavySaberAttack(std::int32_t code) noexcept
+	{
+		return code == 16 || code == 17 || code == 22 || code == 6;
+	}
+
 	class SaberSwingWatch
 	{
 	public:

@@ -32,6 +32,8 @@ namespace OSF::Locomotion::Movement
 		std::uint16_t                releasedKey = 0;  // Single key or diagonal ahead of the UI queue for this tick.
 		bool                         hasMoverState = false;
 		SmoothMover::PredictionState moverState{};
+		bool                         steeredCut = false;  // SaberAssist turns and moves the body. The camera has no say.
+		bool                         cutWalks = false;    // The feet follow the velocity then. Else they come to a stand.
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 		Telemetry::MovementTrace     trace{};
 #endif
@@ -62,6 +64,7 @@ namespace OSF::Locomotion::Movement
 	{
 		bool                 directionalEnabled = false;
 		bool                 loweredWeapon360 = false;
+		bool                 saberAssist = false;  // Keeps 360 movement with a raised lightsaber.
 		bool                 drawCarry = false;  // A fresh draw keeps the pace the player had.
 		bool                 combatSnapAlign = false;
 		bool                 freeOrbiting = false;  // Free orbit or vanity camera, detached from actor facing.
