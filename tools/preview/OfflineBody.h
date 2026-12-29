@@ -157,13 +157,16 @@ namespace OSF::Locomotion::Offline
 		float                                  previousClipTime = 0.0f;
 		bool                                   walking = false;
 		bool                                   sprinting = false;
+		float                                  paceMps = 0.0f;  // The speed that the player asks for.
 
 	private:
-		void Strafe(float mag);
+		// How fast the keys or the stick ask the player to go, as MovementFilterHooks.cpp does.
+		Movement::GaitSpeedResolver::Output ChoosePace(float mag, bool holstered, float nativeSpeedMps);
+		void                                Strafe(float mag);
 
 		Movement::SmoothMover                         m_mover;
 		Movement::DirectionalMath                     m_airTurn;
-		Movement::GaitSpeedResolver                   m_drawnGait;
+		Movement::GaitSpeedResolver                   m_pace;
 		Animation::JumpHandoff                        m_handoff{};
 		std::uint64_t                                 m_inputChangeNs = 0;
 		bool                                          m_started = false;

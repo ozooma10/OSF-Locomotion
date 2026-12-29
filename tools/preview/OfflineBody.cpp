@@ -293,13 +293,12 @@ namespace OSF::Locomotion::Offline
 		input = in;
 		const float dt = in.dt;
 
-		walking = in.walk && mag > 0.08f;
-		sprinting = !walking && !in.crouch && in.sprint && mag > 0.08f;
 		move = {};
 		if (in.strafing) {
 			Strafe(mag);
 			return;
 		}
+		const auto pace = ChoosePace(mag, true, (in.walk ? Movement::kVanillaWalkSpeedMps : Movement::kVanillaJogSpeedMps) * mag);
 		if (airStep.isAirbornePose) {
 			// Starfield carries the body through the air while the mod only turns it.
 			move.velX = m_mover.VelX();
@@ -309,7 +308,8 @@ namespace OSF::Locomotion::Offline
 			m_mover.SyncFromActual(x + move.velX * dt, y + move.velY * dt, move.velX, move.velY);
 		} else {
 			m_airTurn.Reset();
-			move = m_mover.Step(in.moveX, in.moveY, sprinting, walking, in.cameraYaw, heading, dt, feel.mover, in.crouch, sampled.rootMotion);
+			move = m_mover.Step(in.moveX, in.moveY, sprinting, walking, in.cameraYaw, heading, dt, feel.mover, in.crouch, sampled.rootMotion,
+				pace.effectiveSpeedScale, pace.SpeedOverride());
 		}
 		previousHeading = heading;
 		float commitYaw = move.stopHeading.Active() ? 0.0f : move.yawVelRadS * dt;
@@ -320,25 +320,32 @@ namespace OSF::Locomotion::Offline
 		y += move.velY * dt;
 	}
 
-	void Body::Strafe(float mag)
+	Movement::GaitSpeedResolver::Output Body::ChoosePace(float mag, bool holstered, float nativeSpeedMps)
 	{
-		const auto& in = input;
-		const float dt = in.dt;
-		const auto gait = m_drawnGait.Resolve({
+		const auto pace = m_pace.Resolve({
 			.inputMag = mag,
-			.usingGamepadStick = mag < 0.99f,
-			.sprinting = sprinting,
-			.sneaking = in.crouch,
-			.holstered = false,
-			.vanillaOutSpeed = in.nativeSpeedMps,
+			.usingGamepadStick = mag < 0.99f,  // Keys always ask for the full speed.
+			.sprinting = input.sprint,
+			.sneaking = input.crouch,
+			.holstered = holstered,
+			.vanillaOutSpeed = nativeSpeedMps,
 			.walkSpeedMps = feel.mover.walkSpeedMps,
 			.crouchSpeedMps = feel.mover.crouchSpeedMps,
 			.crouchWalkSpeedMps = feel.mover.crouchWalkSpeedMps,
 			.jogSpeedMps = feel.mover.jogSpeedMps,
 			.sprintSpeedMps = feel.mover.sprintSpeedMps,
 		});
-		walking = gait.walkMode;
-		sprinting = gait.sprinting;
+		walking = pace.walkMode;
+		sprinting = pace.sprinting;
+		paceMps = pace.targetSpeedMps;
+		return pace;
+	}
+
+	void Body::Strafe(float mag)
+	{
+		const auto& in = input;
+		const float dt = in.dt;
+		(void)ChoosePace(mag, false, in.nativeSpeedMps);
 		if (airStep.isAirbornePose) {
 			move.velX = m_mover.VelX();
 			move.velY = m_mover.VelY();
@@ -348,7 +355,7 @@ namespace OSF::Locomotion::Offline
 			// The stops that turn the body belong to 360 travel.
 			auto drive = sampled.rootMotion;
 			if (drive.mode == Movement::RootMotionMode::kStopFacing || drive.mode == Movement::RootMotionMode::kCrouchStopFacing) drive = {};
-			move = m_mover.StepStrafe(in.moveX, in.moveY, in.drawCarry ? std::min(in.nativeSpeedMps, gait.targetSpeedMps) : in.nativeSpeedMps,
+			move = m_mover.StepStrafe(in.moveX, in.moveY, in.drawCarry ? std::min(in.nativeSpeedMps, paceMps) : in.nativeSpeedMps,
 				in.cameraYaw, dt, feel.mover, in.crouch, drive);
 		}
 		// Starfield turns a moving player with the view and leaves a standing one behind.
@@ -417,6 +424,7 @@ namespace OSF::Locomotion::Offline
 				.hasAuthVel = true,
 				.authVelX = move.velX,
 				.authVelY = move.velY,
+				.desiredPhysSpeedMps = paceMps,
 				.capsuleTurnSign = move.activeTurnSign,
 				.simDtSec = dt,
 				.moverState = &movement,
