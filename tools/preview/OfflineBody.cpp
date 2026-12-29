@@ -472,6 +472,12 @@ namespace OSF::Locomotion::Offline
 		const auto mode = selection->activeBankMode;
 		const bool combat = IsStrafeBankMode(mode);
 		const bool lowerBody = IsLowerBodyOnlyBankMode(mode);
+		float view = input.cameraYaw;
+		if (input.turnsHipsItself && !query.isMoving) {
+			constexpr float kMostRad = 1.25f;  // UpdateCombatStationary allows 1.31.
+			const float hips = heading + selection->offsetRoot.AbsorbedYawOffsetCw(heading);
+			view = Math::Wrap2Pi(hips + std::clamp(Math::WrapPi(view - hips), -kMostRad, kMostRad));
+		}
 		return {
 			.feelCfg = feel,
 			.airStep = airStep,
@@ -480,7 +486,7 @@ namespace OSF::Locomotion::Offline
 			.capsulePos = { x, y, 0.0f },
 			.headingRad = heading,
 			.preVisualHeading = previousVisualHeading,
-			.cameraYawRad = input.cameraYaw,
+			.cameraYawRad = view,
 			.moveX = input.moveX,
 			.moveY = input.moveY,
 			.moveMag = std::hypot(input.moveX, input.moveY),

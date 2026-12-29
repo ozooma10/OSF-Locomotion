@@ -5,6 +5,8 @@ import numpy as np
 
 from player import Assets, Player, INPUT, DRAWN, LIGHT, POWER, MOVING, RECOIL, STEP, start
 
+GUARD = 64
+
 
 class ArenaTests(unittest.TestCase):
     @classmethod
@@ -70,6 +72,16 @@ class ArenaTests(unittest.TestCase):
                         frames, _ = self.play((mode, 1.3, 0, 0, 0), (mode, .4, x, y, 0), (mode, .8, 0, 0, 0),
                                               (mode, .4, -x, -y, 0), dt=dt)
                         self.assertLess(self.hip_turns(frames)[round(1.2 / dt):].max(), np.deg2rad(9))
+
+    def test_guard_does_not_throw_hips(self):
+        # A run ends with the back to the camera and the guard goes up. The body comes round without a jump.
+        for mode in self.player.modes:
+            for x, y in ((1, 0), (-1, 0), (0, -1), (.1, -1), (-.7, -.7)):
+                for seconds in (.2, .35, .6):
+                    with self.subTest(mode=mode, stick=(x, y), run=seconds):
+                        frames, _ = self.play((mode, 1.3, 0, 0, 0), (mode, seconds, x, y, 0), (mode, .9, 0, 0, GUARD))
+                        self.assertLess(self.hip_turns(frames)[round(1.2 / STEP):].max(), np.deg2rad(9))
+                        self.assertLess(self.off_camera(frames)[-round(.3 / STEP):].max(), np.deg2rad(10))
 
     def test_dynamic_release(self):
         # Start a short step toward the front dummy, then interrupt it before its distance runs out.

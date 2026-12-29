@@ -14,6 +14,8 @@ namespace OSF::Locomotion::Offline
 
 	namespace
 	{
+		constexpr float kTurnMostRadS = 8.0f;  // Of the body in the saber arena, outside of a slash.
+
 		[[nodiscard]] Config::FeelProfile Settings(bool starfieldSpeeds)
 		{
 			Config::Preferences defaults{};
@@ -243,6 +245,7 @@ namespace OSF::Locomotion::Offline
 	// whichever way the stick points.
 	void PreviewPlayer::Steer(BodyInput& body, bool facesTravel)
 	{
+		body.turnsHipsItself = true;
 		auto& step = m_saber->step;
 		const auto* strike = m_saber->fight.Current();
 		const bool power = strike && strike->wholeBody;
@@ -275,10 +278,10 @@ namespace OSF::Locomotion::Offline
 		} else if (!Movement::HasActiveMoveInput(size)) {
 			body.heading = m_body.heading;
 		} else {
-			constexpr float kHalfLifeSec = 0.08f, kFastestRadS = 8.0f;
+			constexpr float kHalfLifeSec = 0.08f;
 			const float toward = facesTravel ? stick.Heading() : body.cameraYaw;
 			const float turn = Math::WrapPi(toward - m_body.heading) * Math::ExpAlpha(body.dt, kHalfLifeSec);
-			body.heading = Math::Wrap2Pi(m_body.heading + std::clamp(turn, -kFastestRadS * body.dt, kFastestRadS * body.dt));
+			body.heading = Math::Wrap2Pi(m_body.heading + std::clamp(turn, -kTurnMostRadS * body.dt, kTurnMostRadS * body.dt));
 		}
 		if (facesTravel && !aims && Movement::HasActiveMoveInput(size) && !(drive.heading && drive.velocity)) {
 			body.cameraYaw = Math::Wrap2Pi(stick.Heading());
@@ -516,10 +519,19 @@ namespace OSF::Locomotion::Offline
 			m_body.airStep.ownsPose || m_body.query.actualSpeedXY >= 0.30f || clip.isStop || clip.isMicroStep || !bank.hasIdleHipsRef) {
 			return;
 		}
+		constexpr float kMostRad = 0.84f;
 		const float hipsCw = ComputeClipHipsYawDeltaCw(state.displayedPose[m_waist.com].rot, state.displayedPose[m_waist.hips].rot,
 			m_body.input.crouch ? bank.crouchIdleHipsActorRef : bank.standIdleHipsActorRef);
-		(void)state.offsetRoot.ClampCombatPelvisTwist(m_body.heading,
-			m_body.input.loweredWeapon ? m_body.heading : m_body.input.cameraYaw, hipsCw, 0.84f);
+		auto limited = state.offsetRoot;
+		(void)limited.ClampCombatPelvisTwist(m_body.heading, m_body.input.loweredWeapon ? m_body.heading : m_body.input.cameraYaw, hipsCw, kMostRad);
+		if (m_body.input.turnsHipsItself) {
+			// The hips come round no faster than the body turns. Asks the limit for exactly that much.
+			const float before = state.offsetRoot.VisualYawOffsetCw(), most = kTurnMostRadS * m_body.input.dt;
+			const float pull = std::clamp(Math::WrapPi(limited.VisualYawOffsetCw() - before), -most, most);
+			limited = state.offsetRoot;
+			(void)limited.ClampCombatPelvisTwist(m_body.heading, m_body.heading + before + pull + std::copysign(kMostRad, pull), 0.0f, kMostRad);
+		}
+		state.offsetRoot = limited;
 	}
 
 	void PreviewPlayer::PlaceArms(float dt)

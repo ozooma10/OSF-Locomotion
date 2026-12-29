@@ -105,6 +105,9 @@ namespace OSF::Locomotion::Offline
 		// The view has jumped to where the stick points. The body must count as moving at once, because the mod pulls the
 		// hips of a standing one after its view.
 		bool viewFollowsStick = false;
+		// The body may come to rest facing far from the view. PreviewPlayer::ClampPelvis turns the hips then. The limit in the
+		// clip selection would throw them round within one frame.
+		bool turnsHipsItself = false;
 	};
 
 	class Body
