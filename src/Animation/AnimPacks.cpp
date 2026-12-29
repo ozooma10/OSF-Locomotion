@@ -301,6 +301,7 @@ namespace OSF::Locomotion::Animation
 		std::size_t bytes = 0;
 		std::vector<AnimPack> packs;
 		std::map<std::string, unsigned> counts;
+		std::set<std::string> fullBodyMelee;
 		for (const auto& path : paths) {
 			try {
 				std::string error;
@@ -314,6 +315,9 @@ namespace OSF::Locomotion::Animation
 						if (!base.Accepts(pack.Item(i), error)) break;
 					}
 					if (error.empty()) {
+						auto marker = path;
+						marker.replace_extension(".fullbody");
+						if (std::filesystem::is_regular_file(marker, ec)) fullBodyMelee.insert(pack.id);
 						bytes += size;
 						++counts[pack.id];
 						packs.push_back(std::move(pack));
@@ -375,6 +379,7 @@ namespace OSF::Locomotion::Animation
 		});
 
 		VariantBuilder builder{ m_variants, report, {} };
+		const auto standing = combat.FindSlot("combat.idle.standing");
 		auto build = [&](const PackState& state, bool unconditional) {
 			const auto fallback = m_defaults[static_cast<unsigned>(state.player)];
 			Selection selection{
@@ -383,6 +388,9 @@ namespace OSF::Locomotion::Animation
 			};
 			selection.firstPerson = builder.ResolveFirstPerson(selection.holstered ? *selection.holstered : holstered,
 				selection.combat ? *selection.combat : combat, fallback.firstPerson);
+			if (standing && selection.combat) {
+				selection.fullBodyMelee = fullBodyMelee.contains(selection.combat->Bindings()[*standing].provider);
+			}
 			return selection;
 		};
 		for (unsigned i = 0; i < m_defaults.size(); ++i) {

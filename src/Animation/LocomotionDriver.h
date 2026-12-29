@@ -27,6 +27,9 @@ namespace RE
 
 namespace OSF::Locomotion::Animation
 {
+	struct PackState;
+	class ResolvedBank;
+
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 	// What F7 steps through: the packs in Packs, those in ComparePacks and Starfield without us.
 	enum class CompareSet : std::uint8_t { kPacks, kComparePacks, kVanilla };
@@ -77,6 +80,7 @@ namespace OSF::Locomotion::Animation
 		bool              isPairedAnim = false;    // Either participant in a native paired animation
 		bool              isBleedingOut = false;   // bIsBleedingOut || iState == 6
 		bool              isStaggered = false;     // bIsStaggered
+		bool              isAttacking = false;     // iAttackState0 != 0
 		bool              isAttackingOrBlocking = false; // iAttackState0 or iAttackState2 != 0, or bIsBlocking
 		bool              animObjActive = false;   // AnimObjActive != 0 || bHasAnimObjectVisible != 0 (aid/food/helmet/prop PlayIdles)
 		bool              isPowerCasting = false;  // Starborn Power cast active (bLeftHandCasting / CastSelfStart / CastTargetStart -> CastEnd)
@@ -194,7 +198,7 @@ namespace OSF::Locomotion::Animation
 		bool InstallCombat(const std::filesystem::path& source, LocomotionPack& assets);
 
 		void RefreshCombatIdle();
-		bool SelectPlayerPacks(const FrameContext& ctx, bool combat, bool firstPerson, std::string_view surface);
+		bool ActivatePlayerBank(const ResolvedBank* next, const PackState& state, bool combat, bool firstPerson);
 
 		std::unique_ptr<Impl> m_impl;
 	};

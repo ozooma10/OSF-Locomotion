@@ -1,6 +1,7 @@
 #include "API/CharacterBusCore.h"
 #include "Animation/LocomotionPack.h"
 #include "Animation/LocomotionBank.h"
+#include "Animation/LocomotionGate.h"
 #include "Animation/BinaryFile.h"
 #include "Animation/AnimPacks.h"
 #include "Animation/PackEquipment.h"
@@ -383,6 +384,74 @@ namespace
 			}
 		}
 		std::cout << "First person: straight ahead and strafing clips matched in every state\n";
+	}
+
+	void CheckFullBodyMelee(const ResolvedBank& base, const ResolvedBank& combat, const fs::path& dir)
+	{
+		Require(fs::create_directory(dir), "melee pack folder unavailable");
+		const auto manifest = dir / "manifest.json";
+		auto build = [&](const char* filename, const char* rules) {
+			std::ofstream(manifest) << rules;
+			std::string error;
+			Require(BuildAddon(manifest, "assets/gasp_holstered/holstered.mmdb", dir / filename, error), error);
+		};
+		build("style.ozzpack", R"({"id":"swings","sets":[{"when":{"weaponDrawn":true,"equippedWeapon":"Test.esm:1234"},
+			"overrides":{"combat.idle.standing":"M_Relaxed_Stand_Idle_Loop","combat.walk.forward":"M_Relaxed_Walk_Loop_F"}}]})");
+		build("other.ozzpack", R"({"id":"other","priority":20,"spacesuit":{"combat.idle.standing":"M_Relaxed_Stand_Idle_Loop"}})");
+		AnimPacks packs;
+		auto reload = [&] {
+			const auto report = packs.Load(dir, base, combat, [](std::string_view file, std::uint32_t local) {
+				return file == "test.esm" && local == 0x1234 ? 0x47001234u : 0u;
+			});
+			Require(report.loaded.size() == 2 && report.warnings.empty(), "melee packs did not load");
+		};
+		PackState state{ Audience::Male, false, true, false, 0x47001234u, WeaponType::Melee };
+		LocomotionGateInput in{
+			.driverEnabled = true, .enableMotionMatching = true, .enableCombatLocomotion = true,
+			.holsteredBankLoaded = true, .combatBankLoaded = true, .isThirdPerson = true, .weaponState = kWeaponDrawn
+		};
+		auto step = [&](bool attacking) {
+			in.fullBodyActionHeld = packs.Select(state).YieldsToAttack(state, in.isThirdPerson, attacking);
+			const auto bank = EvaluateBankGate(in);
+			const auto gate = EvaluateLocomotionGate(in, bank, {}, false, true);
+			Require(gate.wantsActive == (bank.targetBankMode != BankMode::kNone) &&
+				gate.realNativeOverride == in.fullBodyActionHeld, "grounded pose ownership disagrees with the bank");
+			return bank.targetBankMode;
+		};
+		reload();
+		Require(step(true) == BankMode::kCombatLowerBody, "unmarked pack changed attacks");
+		const auto marker = dir / "style.fullbody";
+		std::ofstream(marker).close();
+		Require(step(true) == BankMode::kCombatLowerBody, "marker took effect before pack reload");
+		reload();
+		Require(step(false) == BankMode::kCombatLowerBody && step(true) == BankMode::kNone &&
+			step(true) == BankMode::kNone && step(false) == BankMode::kCombatLowerBody,
+			"lost native attack ownership through a chain or failed to resume footwork");
+		in.loweredWeapon360Active = true;
+		Require(step(true) == BankMode::kNone && step(false) == BankMode::kWeaponLowered360LowerBody,
+			"travel bank hid the combat idle or failed to recover");
+		in.loweredWeapon360Active = false;
+		state.spacesuit = true;
+		Require(step(true) == BankMode::kCombatLowerBody, "winning walk overruled another pack's combat idle");
+		state.spacesuit = false;
+		state.weapon = 1234;
+		Require(step(true) == BankMode::kCombatLowerBody, "old weapon kept control");
+		state.weapon = 0x47001234u;
+		state.weaponType = WeaponType::Rifle;
+		Require(step(true) == BankMode::kCombatLowerBody, "shot treated as a swing");
+		state.weaponType = WeaponType::Melee;
+		in.isThirdPerson = false;
+		in.isFirstPerson = in.firstPersonPose = true;
+		Require(step(true) == BankMode::kHolsteredStrafeFullBody, "melee pack took the first-person pose");
+		in.isThirdPerson = true;
+		in.isFirstPerson = in.firstPersonPose = false;
+		Require(step(true) == BankMode::kNone, "native attack lost after camera change");
+		in.driverEnabled = false;
+		Require(step(false) == BankMode::kNone, "attack recovery reactivated a disabled driver");
+		in.driverEnabled = true;
+		fs::remove(marker);
+		reload();
+		Require(step(true) == BankMode::kCombatLowerBody, "removed marker survived reload");
 	}
 
 	void CheckMultipleSets(const ResolvedBank& base, const ResolvedBank& combat, const fs::path& dir)
@@ -821,6 +890,7 @@ namespace
 		} cleanup{ dir };
 		CheckFirstPerson(base, combat, dir / "first-person");
 		CheckConditions(base, combat, dir / "conditional");
+		CheckFullBodyMelee(base, combat, dir / "melee");
 		CheckMultipleSets(base, combat, dir / "multi");
 		CheckShortcuts(base, combat, dir / "shortcuts");
 		CheckFolder(base, combat, dir / "folder");

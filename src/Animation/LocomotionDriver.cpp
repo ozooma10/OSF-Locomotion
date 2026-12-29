@@ -695,8 +695,8 @@ namespace OSF::Locomotion::Animation
 			status.loaded = m_impl->loaded.load(std::memory_order_relaxed);
 			status.enabled = status.loaded && State::InterOp::GameplayReady() && ctx.movement.settings && ctx.movement.settings->profile.enabled;
 			status.visualHeadingRad = ctx.headingRad;
-			const bool allowRigWarn = !ctx.isFirstPerson && (ctx.cameraState == RE::CameraState::kThirdPerson);
-			if (!status.loaded || !ctx.movement.settings || !modelNode || !m_impl->EnsureBound(modelNode, allowRigWarn)) {
+			const bool thirdPerson = !ctx.isFirstPerson && (ctx.cameraState == RE::CameraState::kThirdPerson);
+			if (!status.loaded || !ctx.movement.settings || !modelNode || !m_impl->EnsureBound(modelNode, thirdPerson)) {
 				Telemetry::DiagLog::Count(Telemetry::DiagLog::kPoseWithoutRig);
 				Movement::Directional::ResetSettingsPose();
 				m_impl->wall.Reset();
@@ -767,6 +767,32 @@ namespace OSF::Locomotion::Animation
 			});
 			m_impl->curInteractYield = interactYield;
 
+			if (ctx.player) {
+				const auto base = ctx.player->GetBaseObject();
+				const auto* npc = base ? base->As<RE::TESNPC>() : nullptr;
+				if (npc) {
+					const auto sex = npc->GetSex();
+					if (sex == RE::SEX::kFemale) m_impl->playerAudience = Audience::Female;
+					else if (sex == RE::SEX::kMale) m_impl->playerAudience = Audience::Male;
+					else m_impl->playerAudience = Audience::Universal;
+					m_impl->playerBodyBulk = ArmClearanceController::BodyBulk(npc->morphWeight.muscular, npc->morphWeight.fat);
+				}
+			}
+
+			// Decide ownership from this frame's winning combat idle, even if we used the travel bank last frame.
+			const auto surface = API::CharacterBus::GetSingleton().QuerySurfaceModifier();
+			const PackState packState{ m_impl->playerAudience, ctx.isWearingSpacesuit, ctx.weaponState != 0,
+				PackState::LowGravity(ctx.hasGravityScale, ctx.nativeGravityScale, ctx.isZeroG),
+				m_impl->primaryWeapon.id, m_impl->primaryWeapon.category.type, surface.context.View() };
+#if OSF_LOCOMOTION_DEV_TELEMETRY
+			const auto& packs = m_impl->compareSet.load() == CompareSet::kComparePacks ? m_impl->comparePacks : m_impl->packs;
+#else
+			const auto& packs = m_impl->packs;
+#endif
+			const auto selected = status.enabled && feelCfg.enableMotionMatching ? packs.Select(packState) : AnimPacks::Selection{};
+			const bool nativeAttack = feelCfg.enableCombatLocomotion && ctx.weaponState == kWeaponDrawn &&
+				selected.YieldsToAttack(packState, thirdPerson, ctx.isAttacking);
+
 			const LocomotionGateInput gateIn{
 				.driverEnabled = status.enabled,
 				.enableMotionMatching = feelCfg.enableMotionMatching,
@@ -792,7 +818,7 @@ namespace OSF::Locomotion::Animation
 				.isBleedingOut = ctx.isBleedingOut,
 				.isStaggered = ctx.isStaggered,
 				.isParalyzed = paralyzed,
-				.fullBodyActionHeld = interactYield.fullBodyActionHeld,
+				.fullBodyActionHeld = interactYield.fullBodyActionHeld || nativeAttack,
 				.animObjHeld = interactYield.animObjHeld,
 				.powerCastHeld = interactYield.powerCastHeld,
 				.isPowerTargetAim = ctx.isPowerTargetAim,
@@ -842,25 +868,13 @@ namespace OSF::Locomotion::Animation
 			const DriveMode prevMode = m_impl->mode;
 			const bool prevStampedUpper = m_impl->lastStampedUpperBody;
 
-			if (ctx.player) {
-				const auto base = ctx.player->GetBaseObject();
-				const auto* npc = base ? base->As<RE::TESNPC>() : nullptr;
-				if (npc) {
-					const auto sex = npc->GetSex();
-					if (sex == RE::SEX::kFemale) m_impl->playerAudience = Audience::Female;
-					else if (sex == RE::SEX::kMale) m_impl->playerAudience = Audience::Male;
-					else m_impl->playerAudience = Audience::Universal;
-					m_impl->playerBodyBulk = ArmClearanceController::BodyBulk(npc->morphWeight.muscular, npc->morphWeight.fat);
-				}
-			}
-
 			const auto  saberBody = m_impl->SaberBody(ctx, lowerBodyOnly && !firstPersonPose, clampedDt);
 			const auto* cutSteps = authMotion.hasVelocity && authMotion.cutSteps ? &*authMotion.cutSteps : nullptr;
 			const bool  takesLegsBack = targetBankMode != BankMode::kNone && m_impl->TakeLegsBack(saberBody, cutSteps);
 
-			const auto surface = API::CharacterBus::GetSingleton().QuerySurfaceModifier();
+			const auto* nextBank = !combatMode ? selected.holstered : firstPersonPose ? selected.firstPerson : selected.combat;
 			const bool packChanged = targetBankMode != BankMode::kNone &&
-				SelectPlayerPacks(ctx, combatMode, firstPersonPose, surface.context.View());
+				ActivatePlayerBank(nextBank, packState, combatMode, firstPersonPose);
 			if (targetBankMode != BankMode::kNone && (takesLegsBack || packChanged || targetBankMode != m_impl->activeBankMode)) {
 				HandleBankModeTransition(*m_impl, ctx, localBuf, targetBankMode, prevStampedUpper, takesLegsBack);
 			}

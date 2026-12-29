@@ -351,8 +351,8 @@ namespace OSF::Locomotion::Telemetry
 					std::int32_t state = 0;
 					return g_graphVarCache.ReadInt(slot, *holder, name, state, gvFrame, weaponChanged, kAbsentSlowReprobePeriod) && state != 0;
 				};
-				s.isAttackingOrBlocking =
-					isSet(kSlotAttackState, vars.attackState) || isSet(kSlotThrowState, vars.throwState) ||
+				s.isAttacking = isSet(kSlotAttackState, vars.attackState);
+				s.isAttackingOrBlocking = s.isAttacking || isSet(kSlotThrowState, vars.throwState) ||
 					g_graphVarCache.ReadFlag(kSlotIsBlocking, *holder, vars.isBlocking, gvFrame, weaponChanged, kAbsentSlowReprobePeriod);
 			}
 			if (!hasCachedSneaking) {

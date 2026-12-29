@@ -124,7 +124,13 @@ namespace OSF::Locomotion::Animation
 			const ResolvedBank* holstered = nullptr;
 			const ResolvedBank* combat = nullptr;
 			const ResolvedBank* firstPerson = nullptr;  // Also without any pack. Null if the combat bank is missing.
+			bool fullBodyMelee = false;  // The provider of combat.idle.standing requests native attack footwork.
 			bool operator==(const Selection&) const = default;
+
+			[[nodiscard]] bool YieldsToAttack(const PackState& state, bool thirdPerson, bool attacking) const noexcept
+			{
+				return fullBodyMelee && thirdPerson && attacking && state.weaponDrawn && state.weaponType == WeaponType::Melee;
+			}
 		};
 
 		Report Load(const std::filesystem::path& folder, const ResolvedBank& holstered, const ResolvedBank& combat,

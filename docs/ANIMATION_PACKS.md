@@ -95,3 +95,7 @@ Locomotion picks the highest-priority match **for each slot**. At equal priority
 ## Weapon types
 
 A `rifle/` set can play with a rifle holstered. For a rifle strafe set, use slots such as `combat.idle.standing`, `combat.walk.forward` and `combat.run.forward`. To require a drawn rifle, combine `"weaponType": "rifle"` and `"weaponDrawn": true` in [the same condition block](../tools/pack/examples/README.md#conditions). The [drawn pistol example](../tools/pack/examples/pistol-walk.json) uses the same pattern.
+
+### Full-body melee attacks
+
+For third-person attacks that turn the hips with the swing, place an empty file named `MyPack.fullbody` beside `MyPack.ozzpack` and restart the game. This applies only when the pack supplies `combat.idle.standing` for the drawn melee weapon. Starfield poses the whole body while `iAttackState0` is active, then Locomotion resumes footwork. Blocking and throwing alone keep their usual behavior.
