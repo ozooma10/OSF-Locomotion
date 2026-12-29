@@ -54,6 +54,7 @@ namespace OSF::Locomotion::Animation
 		int releaseSide = -1;
 		RigMath::Vec3 world{}, forward{};
 		RigMath::Vec3 trailingWorld{};
+		float trailingBackMps = 0.0f;  // how fast the trailing foot still moves back as the other one lands
 		int toeSide = -1;
 		RigMath::Vec3 toeWorld{};
 		RigMath::Vec3 offset[2]{};

@@ -6951,7 +6951,7 @@ namespace
 					if (g_failures != failuresBefore) restart.Print();
 					Check(walkTrace.drift < 0.01f && walkTrace.toeDown && walkTrace.toeDrift < 0.016f && walkTrace.rise < 0.015f,
 						"Walk holds the braking ankle and toe until lift");
-					Check(walkTrace.gap < walkTrace.separation && walkTrace.retreat < 0.05f,
+					Check(walkTrace.gap < walkTrace.separation && walkTrace.retreat < 0.04f,
 						"Trailing foot steps forward without a backward kick");
 					Check(walkTrace.lifted && walkTrace.landingDrift < 0.025f,
 						"The other foot supports the return step through idle");

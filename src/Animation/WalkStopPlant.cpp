@@ -141,6 +141,9 @@ namespace OSF::Locomotion::Animation
 		world = RigMath::TransformPoint(root, lead);
 		forward = root.row1;
 		const int side = isLeft ? 0 : 1;
+		const auto trail = RigMath::TransformPoint(root, isLeft ? right : left);
+		trailingBackMps = previousSide == side && dt > 0.0f ? std::max(0.0f, RigMath::Dot(trailingWorld - trail, forward) / dt) : 0.0f;
+		trailingWorld = trail;
 		const bool planted = previousSide == side && RigMath::LengthXY(world - last) <= 0.55f * dt;
 		// During a straight stop, catch the first low heel as its forward
 		// swing ends. Waiting for zero XY speed misses a sliding landing.
@@ -156,7 +159,6 @@ namespace OSF::Locomotion::Animation
 		// before leveling the foot can preserve its contact.
 		support = lead.z >= 0.102f && ((planted && lead.z <= 0.135f) || landed) && lead.y >= minLeadY && lead.y <= 0.42f &&
 			lead.y - (isLeft ? right.y : left.y) >= minGap ? side : -1;
-		if (support >= 0) trailingWorld = RigMath::TransformPoint(root, isLeft ? right : left);
 	}
 
 	void WalkPlant::LevelSole(RigMath::Vec3 toe) noexcept
@@ -239,8 +241,12 @@ namespace OSF::Locomotion::Animation
 			RigMath::Vec3{ support == 0 ? 0.13f : -0.13f, pin.y - 0.035f, 0.1154f };
 		// The outgoing loop expects more root travel. Don't let it pull
 		// the trailing ankle behind its last contact during the gather.
-		if (input.directBrake && recovery == 0.0f)
-			swing.y = std::max(swing.y, RigMath::InversePoint(root, trailingWorld).y);
+		// After a slow step it is still moving back. Let it run out instead of halting in one frame.
+		if (recovery == 0.0f) {
+			constexpr float kRunOutSec = 0.02f;
+			const float runOut = input.directBrake ? 0.0f : trailingBackMps * kRunOutSec * (1.0f - std::exp(-elapsed / kRunOutSec));
+			swing.y = std::max(swing.y, RigMath::InversePoint(root, trailingWorld).y - runOut);
+		}
 		swing.x = std::lerp(swing.x, landing.x, gather * pinWeight);
 		swing.y = std::lerp(swing.y, landing.y, gather * pinWeight);
 		swing.z = std::lerp(swing.z, landing.z, Math::Smoothstep(0.80f, 1.0f, gather) * pinWeight);
