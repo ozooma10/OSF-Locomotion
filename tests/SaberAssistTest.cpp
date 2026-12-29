@@ -279,8 +279,14 @@ namespace
 				Check(r.target == 22 && Gap(r) > stopM - 0.20f && Gap(r) < 1.50f, what, Gap(r));
 				return r;
 			};
-			for (const Vec2 stick : { Vec2{}, Vec2{ 0.0f, 1.0f } }) {
-				check({ .cut = cut, .enemies = { At(22, 0.0f, 0.70f) }, .stick = stick }, "Who stands in the enemy steps back");
+			check({ .cut = cut, .enemies = { At(22, 0.0f, 0.70f) } }, "Who stands in the enemy steps back");
+			// The stick says to stay close, so they only give a little.
+			for (const float aside : { 0.0f, 0.1f, -0.1f }) {
+				const Scene scene{ .cut = cut, .enemies = { At(22, 0.0f, 0.70f) }, .stick = { aside, 1.0f } };
+				const auto  r = Play(scene);
+				CheckLimits(r, scene, "Who pushes into the enemy gives a little");
+				if (g_print) std::printf("Who pushes into the enemy, cut %d: %.2f m away at the hit\n", cut + 11, Gap(r));
+				Check(r.target == 22 && Gap(r) > 0.75f && Gap(r) < 0.85f, "Who pushes into the enemy gives a little", Gap(r));
 			}
 			// They walk until they touch.
 			const auto walks = [](Scene& scene, float) {

@@ -28,6 +28,7 @@ namespace OSF::Locomotion::Movement
 		constexpr float kIntoM = 0.15f, kPastM = 0.45f;
 		constexpr float kNearerM = 0.10f;  // No step leads closer to an enemy than this much below the stop of the cut.
 		constexpr float kBacksM = 0.50f;   // Who is closer already steps back this far at most. Bodies touch at about 0.65 m.
+		constexpr float kBacksPushedM = 0.10f;  // With the stick into the enemy. More feels like a shove.
 		constexpr float kReachesM = 1.40f;  // Who runs past may stay this far out. In play, nearly every steered cut still hit there.
 		constexpr float kLookPastHitSec = 0.40f;
 		constexpr float kTurnsAwayM = 0.45f;  // For each rad/s of the stick.
@@ -259,7 +260,8 @@ namespace OSF::Locomotion::Movement
 	{
 		const Vec2  off = (m_ghost ? m_began : m_body.at) - enemy;
 		const float distance = std::max(off.Length(), 1e-3f);
-		const float near = std::min(NearestM(*m_cut), distance + kBacksM), far = std::max(near, stopM);
+		const float backs = Pushed() ? std::lerp(kBacksPushedM, kBacksM, past) : kBacksM;
+		const float near = std::min(NearestM(*m_cut), distance + backs), far = std::max(near, stopM);
 		const Vec2  passes = way.at - enemy;
 		const float from = std::lerp(std::clamp(distance, near, far), std::clamp(passes.Length(), near, std::max(far, kReachesM)), past);
 		const Vec2  out = Turned(off * (1.0f / distance), WrapPi(passes.Heading() - off.Heading()) * past);
