@@ -55,10 +55,11 @@ def arena(assets, port):
             info = player.about
             await ws.send_json(dict(joints=len(info["joints"]), step=STEP, size=player.size,
                                     **{key: info[key] for key in ("modes", "strikes", "dummies", "source", "combo", "blade")}))
+            resets = {f"{key}{i}": (mode, key == "T") for i, mode in enumerate(player.modes) for key in "RT"}
             async for msg in ws:
-                reset = msg.type == WSMsgType.TEXT and msg.data in ("R0", "R1", "R2", "T0", "T1", "T2")
+                reset = msg.type == WSMsgType.TEXT and msg.data in resets
                 if reset:
-                    batch = start(player.modes[int(msg.data[1])], close=msg.data[0] == "T")
+                    batch = start(*resets[msg.data])
                 elif msg.type == WSMsgType.BINARY and inputs(msg.data, player.modes):
                     batch = msg.data
                 else:

@@ -207,19 +207,22 @@ The upper left identifies the source. The launcher checks `C:\Star Wars Genesis\
 | 1 · Freeform | Movement controls the legs and direction through the entire slash. No opponent selection. |
 | 2 · Adaptive | Same travel as Freeform. When standing, the legs brace in place. The upper body turns up to 22 degrees toward a nearby opponent and carries momentum through the cut, limited to 38 degrees of twist. Moving away drops the target. |
 | 3 · Assisted | The original arena picks a reachable target, turns and adjusts the last step. Running past a dummy can keep the run going. |
+| 4 · Dynamic | Keep steering while the hips and shoulders turn into a predicted encounter. The legs brace in place at rest. A light attack can add up to 18 cm while you approach. |
 
-All three use the original committed standing, running and sprint power moves. Change styles in place by clicking a tab or pressing 1, 2 or 3. During an attack the change waits for the next swing or idle. Tap **T** then **J** in each style without moving to compare the same angled approach. Try reversing as the slash lands, then sprinting past a target and chaining attacks. **Contacts** counts distinct dummy touches per swing from the simulated blade sweep. It does not indicate game damage.
+All four use the original committed standing, running and sprint power moves. Change styles in place by clicking a tab or pressing 1–4. During an attack the change waits for the next swing or idle. Tap **T** then **J** in each style without moving to compare the same angled approach. Try reversing as the slash lands, then running past a target and chaining attacks. **Contacts** counts distinct dummy touches per swing from the simulated blade sweep. It does not indicate game damage.
+
+Dynamic chooses one target at the press using the predicted player path, the target's motion and the clip's hit marker. The body can turn up to 76° relative to travel with up to 38° of additional torso twist. Releasing movement, turning the stick more than 12° or passing the target cancels any unused step. Turning more than 35° drops the target for that swing. The blade carries through a late reversal. Normal collision separation still applies, including when dummies move. A late cut can miss.
 
 | Action | Keyboard and mouse | Standard gamepad |
 | --- | --- | --- |
 | Move, look | WASD, click the arena to capture the mouse, Esc to release, Q/E to turn, wheel to zoom | Left and right sticks |
 | Light, power | J / L or left / right mouse while captured | X / Y |
 | Sprint, jump, guard pose | Shift, Space, F | Left stick press, A, LT |
-| Change style | 1 / 2 / 3 | LB / RB |
+| Change style | 1 / 2 / 3 / 4 | LB / RB |
 | Reset, close start, pause | R, T, P | View, D-pad up, Menu |
 | Moving dummies, knockback | M, K | Use the on-screen buttons |
 
-For offline regression checks, run `python -B tools/arena/test_modes.py -v` after the build. This drives the native preview with local assets, including reversals at four frame rates, switching within a combo, power commitment, contact and resets. With the server running, install the browser test dependency using `npm.cmd install --prefix build/arena --ignore-scripts playwright@1.57.0` and run `node tools/arena/test_browser.cjs` with Edge installed. It saves screenshots in `build/arena` and exercises keyboard, pointer lock and simulated gamepad input.
+For offline regression checks, run `python -B tools/arena/test_modes.py -v` after the build. This drives the native preview with local assets, including reversals at four frame rates, passing cuts on both sides, head-on turns, step cancellation, switching within a combo, power commitment, contact and resets. With the server running, install the browser test dependency using `npm.cmd install --prefix build/arena --ignore-scripts playwright@1.57.0` and run `node tools/arena/test_browser.cjs` with Edge installed. It saves screenshots in `build/arena` and exercises keyboard, pointer lock and simulated gamepad input.
 
 ### Genesis swing onset
 

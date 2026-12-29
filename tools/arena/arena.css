@@ -14,7 +14,7 @@ button {background:transparent; color:inherit; border:0; cursor:pointer; font-si
 kbd {display:inline-block; text-align:center; min-width:21px; padding:3px 5px; border-radius:4px; border:1px solid #d7edff4f; background:#b7e3ff0f; color:#f6fafc; font:600 11px "Segoe UI",sans-serif; line-height:1.2}
 button:hover,button:focus-visible {background:#d4faff20}
 .modes {padding:4px; gap:3px; background:var(--panel); border:1px solid #c5dfff38; border-radius:9px; box-shadow:0 8px 24px #03101c42}
-.modes button {font-size:14px; padding:9px 20px}
+.modes button {font-size:14px; padding:9px clamp(9px,1.2vw,20px)}
 .modes button[aria-pressed=true] {color:#092032; background:var(--ice)}
 .modes button[aria-pressed=true] kbd {border-color:#1133445c; color:#092032; background:#ffffff2b}
 .modes button.pending {box-shadow:inset 0 -2px #ffd58d}
@@ -35,7 +35,7 @@ em {font:13px "Segoe UI"; color:#c0d7e2}
 footer {bottom:0; width:100%; padding:17px 2%; border-top:1px solid #aacfe127; background:#04111e88}
 footer div {justify-content:center; gap:clamp(10px,2.1vw,44px); flex-wrap:wrap; color:#c6d9e4; font-size:13px}
 footer kbd {margin-right:5px}
-@media(max-width:1050px) {
+@media(max-width:1120px) {
   header {top:12px; inset-inline:1%}
   .brand svg {display:none}
   .modes button, .actions button {padding:8px}
@@ -43,10 +43,20 @@ footer kbd {margin-right:5px}
   footer {padding:10px}
   footer div {font-size:12px}
 }
-@media(max-width:800px) {
+@media(max-width:915px) {
   .brand {display:none}
   header {grid-template-columns:auto auto}
   .modes {justify-self:start}
   aside {gap:10px}
   aside div:not(:first-child) {padding-left:10px}
+}
+@media(max-width:700px) {
+  header {grid-template-columns:1fr; justify-items:center}
+  .modes, .actions {justify-self:center}
+  .modes button {padding:7px; gap:4px}
+  #description {top:112px; max-width:95vw; width:max-content; white-space:normal}
+}
+@media(max-width:440px) {
+  .modes kbd {display:none}
+  .modes button {padding:8px 5px; font-size:13px}
 }

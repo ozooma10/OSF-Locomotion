@@ -32,7 +32,20 @@ async function run() {
     await page.keyboard.press("j");
     await page.locator("#hits").getByText("1",{exact:true}).waitFor({timeout:10000});
     await shot("contact");
+    await page.keyboard.press("4");
+    await active(3);
+    assert.match(await page.locator("#description").innerText(), /Turn into the cut/);
+    await page.keyboard.press("t");
+    await page.getByText("Ready",{exact:true}).waitFor();
+    await page.locator("#hits").getByText("0",{exact:true}).waitFor();
+    await page.keyboard.press("j");
+    await page.getByText("Light 1",{exact:true}).waitFor();
+    if ((await page.locator("#source").innerText()).startsWith("Genesis")) {
+      await page.locator("#hits").getByText("1",{exact:true}).waitFor({timeout:10000});
+    }
+    await shot("dynamic");
     await page.keyboard.press("r");
+    await page.getByText("Ready",{exact:true}).waitFor();
     await page.keyboard.press("l");
     await page.getByText("Heavy",{exact:true}).waitFor({timeout:10000});
     await page.keyboard.press("p");
@@ -50,13 +63,23 @@ async function run() {
     await page.mouse.click(630,360);
     await page.getByText("Light 1",{exact:true}).waitFor({timeout:5000});
     await page.evaluate(() => {
-      document.exitPointerLock();
-      const pad = {mapping:"standard", axes:[.8,0,0,0], buttons:Array.from({length:17},(_,i)=>({pressed:i===5}))};
+      const pad = {mapping:"standard", axes:[.8,0,0,0], buttons:Array.from({length:17},(_,i)=>({pressed:i===4}))};
       Object.defineProperty(navigator,"getGamepads",{value:()=>[pad]});
     });
     await page.locator("#pad").waitFor({state:"visible"});
-    await active(1);
+    await active(3);
     await page.waitForFunction(()=>parseFloat(document.querySelector("#speed").textContent)>1);
+    // Keep LB held while handing mouse control back to the browser.
+    await page.evaluate(() => document.exitPointerLock());
+    await page.waitForFunction(()=>document.querySelector("#lock").textContent === "Click arena");
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+    assert.match(await page.locator("#description").innerText(), /Turn into the cut/);
+    await page.evaluate(() => {
+      const buttons = navigator.getGamepads()[0].buttons;
+      buttons[4].pressed = false;
+      buttons[5].pressed = true;
+    });
+    await active(0);
     assert.deepEqual(errors,[]);
     console.log("Arena browser checks passed");
   } finally {

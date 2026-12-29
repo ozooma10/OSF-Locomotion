@@ -6,7 +6,8 @@ const buttons = [...document.querySelectorAll("[data-mode]")];
 const descriptions = [
   "Light attacks follow your movement. No targeting or step.",
   "Your feet follow input. Your torso guides the cut.",
-  "The last step and turn line up the strike."
+  "The last step and turn line up the strike.",
+  "Turn into the cut as you pass. A short step helps only as you close in."
 ];
 const keys = new Set(), taps = new Set();
 let requested = 0, active = 0, paused = false, reset = "R", waiting = false;
@@ -20,7 +21,7 @@ function message(text) {
   status.hidden = !text;
 }
 function mode(index) {
-  requested = (index + 3) % 3;
+  requested = (index + buttons.length) % buttons.length;
   buttons.forEach((button, i) => {
     button.setAttribute("aria-pressed", i === active);
     button.classList.toggle("pending", requested !== active && i === requested);
@@ -31,7 +32,7 @@ function mode(index) {
 function clearInput() {
   keys.clear();
   taps.clear();
-  padButtons = [];
+  // Keep the last gamepad sample. Changing mouse capture must not repeat a held bumper.
 }
 function pause(value) {
   paused = value;
@@ -60,13 +61,17 @@ function controls(gamepad) {
   byId("keyboard").hidden = gamepad;
   byId("pad").hidden = !gamepad;
 }
-buttons.forEach((button,i) => button.onclick = () => mode(i));
 byId("reset").onclick = () => restart();
 byId("close").onclick = () => restart("T");
 byId("pause").onclick = () => pause(!paused);
 for (const id of ["motion","recoil"]) byId(id).onclick = () => toggle(id);
 const actions = {KeyM:()=>toggle("motion"), KeyK:()=>toggle("recoil"), KeyR:restart, KeyT:()=>restart("T"),
-  KeyP:()=>pause(!paused), Digit1:()=>mode(0), Digit2:()=>mode(1), Digit3:()=>mode(2)};
+  KeyP:()=>pause(!paused)};
+buttons.forEach((button,i) => {
+  const select = () => mode(i);
+  actions["Digit"+(i+1)] = select;
+  button.onclick = select;
+});
 addEventListener("keydown", event => {
   if (event.ctrlKey || event.metaKey || event.altKey) return;
   if (event.code === "Space") event.preventDefault();
@@ -199,6 +204,10 @@ function receive(bytes) {
 ws.onmessage = async event => {
   if (typeof event.data !== "string") { receive(event.data); return; }
   info=JSON.parse(event.data);
+  if (info.modes.length !== buttons.length) {
+    message("Rebuild the arena preview and restart the server to load all styles.");
+    return;
+  }
   byId("source").textContent=info.source+"  ·  "+info.dummies+" targets";
   try {
     scene=await stage(canvas,info);
