@@ -1,6 +1,6 @@
 #include "PreviewPlayer.h"
 
-#include "Math/LocomotionMath.h"
+#include "JointMath.h"
 
 #include <algorithm>
 #include <cmath>
@@ -19,27 +19,6 @@ namespace OSF::Locomotion::Offline
 			Config::Preferences defaults{};
 			if (starfieldSpeeds) defaults.options.speedProfile = Config::SpeedProfile::kVanilla;
 			return defaults.Resolve();
-		}
-
-		[[nodiscard]] PoseJoint Compose(const PoseJoint& parent, const PoseJoint& local) noexcept
-		{
-			PoseJoint out;
-			Math::QuatRotVec(parent.rot, local.pos, out.pos);
-			for (int axis = 0; axis < 3; ++axis) out.pos[axis] += parent.pos[axis];
-			Math::QuatMul(parent.rot, local.rot, out.rot);
-			Math::QuatNormalize(out.rot);
-			return out;
-		}
-
-		// The local transform for which Compose(parent, local) gives child.
-		[[nodiscard]] PoseJoint Relative(const PoseJoint& parent, const PoseJoint& child) noexcept
-		{
-			const float back[4]{ -parent.rot[0], -parent.rot[1], -parent.rot[2], parent.rot[3] };
-			const float offset[3]{ child.pos[0] - parent.pos[0], child.pos[1] - parent.pos[1], child.pos[2] - parent.pos[2] };
-			PoseJoint out;
-			Math::QuatRotVec(back, offset, out.pos);
-			Math::QuatMul(back, child.rot, out.rot);
-			return out;
 		}
 	}
 
