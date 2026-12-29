@@ -5,6 +5,7 @@
 #include "Audio/FootstepAudioBridge.h"
 #include "Matching/MotionMatcher.h"
 #include "Movement/DirectionalController.h"
+#include "Telemetry/DiagLog.h"
 #include "Telemetry/RuntimeProfiler.h"
 
 #include <algorithm>
@@ -384,6 +385,11 @@ namespace OSF::Locomotion::Animation
 				entry.hit = hit;
 				return hit;
 			};
+			std::array<Math::Vec2, 2> plannedFeet{};
+			const bool planned = self.saberFootwork && self.saberFootwork->Legs().Active();
+			if (planned) {
+				for (std::size_t i = 0; i < plannedFeet.size(); ++i) plannedFeet[i] = self.saberFootwork->Legs().FootAt(i);
+			}
 			const auto ground = FindFootGround(self.footLock, {
 				.actorWorld = ctx.preRoot,
 				.left = preL,
@@ -395,6 +401,7 @@ namespace OSF::Locomotion::Animation
 				.travelSlopeRad = self.slopeEstimator.SmoothedSlopeRad(),
 				.penetrationM = appliedPenCompM,
 				.isGrounded = isGrounded,
+				.ownFeet = planned ? &plannedFeet : nullptr,
 			}, cast);
 			if (ground.hasNormal) {
 				self.lastGroundNormalWorld = ground.normalWorld;
@@ -484,6 +491,29 @@ namespace OSF::Locomotion::Animation
 			const float offset = self.hipBounce.Update(
 				self.displayedPose[self.comOzzIndex].pos[2], LiveComHeight(self, pass), wanted, pass.deltaTime);
 			if (offset < -1e-4f) MoveHipsOverFeet(self.displayedPose, self.leftLegChain, self.rightLegChain, offset);
+		}
+
+		// The planned steps of a cut take the place of the legs that the clips and the foot lock have posed. Those go on unseen.
+		void PoseSaberSteps(Impl& self, const PosePassInput& pass) noexcept
+		{
+			if (!self.saberFootwork) return;
+			auto& legs = self.saberFootwork->Legs();
+			if (pass.airStep.isAirbornePose) legs.Release();
+			legs.StandOn(self.footLock.Terrain(0u), self.footLock.Terrain(1u));
+			if (!legs.Active()) return;
+			self.CaptureWaistLivePose(pass.localBuf);
+			legs.Apply(self.displayedPose, self.livePose, pass.saberBody.at, pass.saberBody.heading, pass.deltaTime);
+		}
+
+		void PlanSaberSteps(Impl& self, const PosePassInput& pass) noexcept
+		{
+			if (!self.saberFootwork) return;
+			if (!pass.lowerBodyOnly || self.lastStampedFirstPerson) {
+				self.ForgetSaberSteps();
+				return;
+			}
+			const auto begins = self.saberFootwork->Plan(self.displayedPose, pass.saberBody, pass.cutSteps);
+			if (begins != SaberFootwork::Begin::kNone) Telemetry::DiagLog::SaberStepsBegin(begins, *pass.cutSteps);
 		}
 
 		void ApplyUpperBodyWaistAndWallBracing(
@@ -635,6 +665,7 @@ namespace OSF::Locomotion::Animation
 			*this, pass, query, activeClip, sampled,
 			offsetRootCw, appliedPenCompM);
 		MatchHipBounce(*this, pass, sampled.entering);
+		PoseSaberSteps(*this, pass);
 
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 		if (!pass.combatMode && !pass.lowerBodyOnly && !diag.loggedIdle && query.actualSpeedXY < 0.15f && !inertializer.IsActive()) {
@@ -671,6 +702,7 @@ namespace OSF::Locomotion::Animation
 		bool externalHeadNeckYield = false;
 		ApplyUpperBodyWaistAndWallBracing(*this, pass, query, activeClip, ikDbg, stampUpperBody, externalHeadNeckYield);
 		HoldWeapon(pass.ctx, pass.localBuf, stampUpperBody);
+		PlanSaberSteps(*this, pass);
 
 		wasActiveLastFrame = true;
 		lastStampedUpperBody = stampUpperBody;

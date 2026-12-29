@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <string>
 
+#include "Animation/SaberFootwork.h"
 #include "Movement/SaberAssist.h"
 
 namespace OSF::Locomotion::Config
@@ -98,6 +99,9 @@ namespace OSF::Locomotion::Telemetry::DiagLog
 	// A light lightsaber cut that SaberAssist noticed, and how it met its target.
 	void SaberCutStarts(std::int32_t code, bool steered, std::size_t enemies) noexcept;
 	void SaberCutHits(const Movement::SaberAssist::Hit& hit) noexcept;
+	// The planned steps under it.
+	void SaberStepsBegin(Animation::SaberFootwork::Begin begins, const Movement::CutSteps& steps) noexcept;
+	void SaberStepsEnd(Animation::SaberFootwork::End end) noexcept;
 
 	void RecordDriver(const DriverSnapshot& snapshot) noexcept;
 	void ApplySettings(const Config::FeelProfile& feel) noexcept;

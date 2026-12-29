@@ -1,17 +1,21 @@
-#include "SaberLegs.h"
+#include "Animation/SaberLegs.h"
 
 #include <algorithm>
 #include <cmath>
 #include <numeric>
 #include <utility>
 
-namespace OSF::Locomotion::Offline
+namespace OSF::Locomotion::Animation
 {
 	namespace
 	{
 		using Quat = SaberLegs::Quat;
+		using Vec2 = SaberLegs::Vec2;
 		using Vec3 = SaberLegs::Vec3;
+		using Math::Ahead;
+		using Math::RightOf;
 		using Math::Smoothstep;
+		using Math::Turned;
 		using Math::WrapPi;
 
 		constexpr std::size_t kLeft = 0, kRight = 1;
@@ -28,7 +32,7 @@ namespace OSF::Locomotion::Offline
 
 		constexpr float kLandSec = 0.105f;         // The front foot stands this long before the hit,
 		constexpr float kLatestSec = 0.045f;       // and at least this long.
-		constexpr float kWaitSec = 0.20f;          // For a next slash, before the feet go back into the stance.
+		constexpr float kWaitSec = 0.20f;          // For a next cut, before the feet go back into the stance.
 		constexpr float kStayM = 0.15f, kStayRad = 35.0f * kDeg;  // Way and turn that need no step.
 		constexpr float kTwoStepsM = 1.15f;
 		constexpr float kRunMps = 1.5f;
@@ -41,6 +45,8 @@ namespace OSF::Locomotion::Offline
 		constexpr float kRoomM = 0.20f;            // Between two feet that pass.
 		constexpr float kCarried = 0.35f;          // The share of the body's way that a lifted foot follows by itself.
 		constexpr float kHeelM = 0.20f;            // From the ball back to the heel.
+		constexpr float kStrainedSec = 0.05f;      // A leg may be too short for a frame or two.
+		constexpr float kSinksM = 0.24f, kRisesM = 0.10f;  // At most, with the ground.
 
 		// The length of a leg as a share: from where it resists, the same in the air, and what it never exceeds.
 		constexpr float kEasy = 0.940f, kEasyInAir = 0.915f, kLongest = 0.968f;
@@ -124,11 +130,9 @@ namespace OSF::Locomotion::Offline
 		return { m_keys[m_count - 1].value, 0.0f };
 	}
 
-	SaberLegs::SaberLegs(const Animation::ClipLibrary& clips, const Animation::LegChainIndices& left, const Animation::LegChainIndices& right,
-		const Animation::ArmClearanceChainIndices& arms, const Pose& stance)
+	SaberLegs::SaberLegs(std::span<const Math::PoseJoint> rest, std::span<const std::int16_t> parents, const LegChainIndices& left, const LegChainIndices& right,
+		const ArmClearanceChainIndices& arms, const Pose& stance)
 	{
-		const auto& rest = clips.restPose;
-		const auto  parents = clips.skeleton->joint_parents();
 		std::vector<Quat> rotation(rest.size());
 		std::vector<Vec3> position(rest.size());
 		for (std::size_t i = 0; i < rest.size(); ++i) {
@@ -193,11 +197,62 @@ namespace OSF::Locomotion::Offline
 
 	void SaberLegs::Watch(const Pose& shown, Vec2 at, float heading, float dt)
 	{
+		if (!(dt > 0.0f)) return;
 		m_now += dt;
 		m_shownDt = dt;
 		m_before = std::exchange(m_shown, Read(shown));
 		m_shown.at = at;
 		m_shown.heading = heading;
+		for (const auto leg : { kLeft, kRight }) {
+			auto& ball = m_shown.ball[leg];
+			m_groundZ[leg] = m_terrain[leg].HeightAt(ball);
+			ball.z -= m_groundZ[leg];
+			m_shown.foot[leg] = Inverse(Tilt(leg, ball.z)) * m_shown.foot[leg];
+		}
+		m_watched = std::min(m_watched + 1, 2);
+	}
+
+	void SaberLegs::Forget() noexcept
+	{
+		m_active = false;
+		m_watched = 0;
+		m_terrain = {};
+		m_groundZ = {};
+	}
+
+	bool SaberLegs::Strained() const noexcept
+	{
+		return m_active && std::max(m_feet[kLeft].strainedSec, m_feet[kRight].strainedSec) > kStrainedSec;
+	}
+
+	// How the ground turns a foot whose ball is this high above it. One in the air is level.
+	Quat SaberLegs::Tilt(std::size_t foot, float height) const
+	{
+		Quat full;
+		RigMath::QuatFromVectors({ 0, 0, 1 }, m_terrain[foot].terrainNormal, full.data());
+		return Share(full, 1.0f - Smoothstep(0.03f, 0.12f, height - m_floor));
+	}
+
+	// The hips stay between the feet. A foot on a higher step does not raise them until the other one is up there too.
+	float SaberLegs::Between() const noexcept
+	{
+		const float lower = std::min(m_groundZ[kLeft], m_groundZ[kRight]);
+		return std::clamp(std::min(0.5f * (m_groundZ[kLeft] + m_groundZ[kRight]), std::max(lower, 0.0f)), -kSinksM, kRisesM);
+	}
+
+	// Low enough as well for the leg that reaches down. `middle` is the joint of the hips on level ground.
+	float SaberLegs::Sink(const Quat& hips, const Vec3& middle, const Pose& pose, Vec2 at, float heading) const
+	{
+		constexpr float kStraight = 0.95f;
+		float sink = Between();
+		for (const auto leg : { kLeft, kRight }) {
+			const auto& foot = m_feet[leg];
+			const Vec3  joint = middle + Rotate(hips, Position(pose[m_limbs[leg].at.thigh])), ankle = AnkleOf(foot.ball, foot.yaw, foot.pitch);
+			const float aside = (InActor(Flat(ankle) - at, heading) - Flat(joint)).Length(), longest = kStraight * m_legM;
+			const float mayDrop = std::sqrt(std::max(longest * longest - aside * aside, 0.0f));
+			sink = std::min(sink, m_groundZ[leg] + std::max(mayDrop - (joint.z - ankle.z), 0.0f));
+		}
+		return std::max(sink, -kSinksM);
 	}
 
 	// Heading and pitch of a foot, whatever its roll.
@@ -225,13 +280,16 @@ namespace OSF::Locomotion::Offline
 	// Takes over the feet and the hips that somebody else posed.
 	void SaberLegs::Capture()
 	{
+		m_now = 0.0f;  // Small numbers stay exact, however long the game has been running.
+		m_sinkM = Between();
+		m_sinkMps = 0.0f;
 		const float rate = 1.0f / m_shownDt;
 		const Quat  world = Yawed(m_shown.heading), worldBefore = Yawed(m_before.heading);
 		const float hipsYaw = HeadingOf(m_shown.hips, m_hipsBind);
 		m_hips = {
 			.x = { m_shown.com.x, (m_shown.com.x - m_before.com.x) * rate },
 			.y = { m_shown.com.y, (m_shown.com.y - m_before.com.y) * rate },
-			.z = { m_shown.com.z, (m_shown.com.z - m_before.com.z) * rate },
+			.z = { m_shown.com.z - m_sinkM, (m_shown.com.z - m_before.com.z) * rate },
 			.yaw = { hipsYaw, WrapPi(hipsYaw - HeadingOf(m_before.hips, m_hipsBind)) * rate },
 		};
 		m_extraHips = m_shown.hips * Inverse(Yawed(hipsYaw - m_stanceHipsYaw) * m_stanceHips);
@@ -527,7 +585,7 @@ namespace OSF::Locomotion::Offline
 			const auto  height = [&](float t, float z, float speed = 0.0f) { m_tracks.z.Add(t, kHipsM + z, speed); };
 			if (runs && !m_gathers) {
 				height(top, within(-0.045f, top));
-			} else if (m_gathers || span >= 0.32f || from >= -0.02f) {  // Else still low from the slash before, without the time to dip.
+			} else if (m_gathers || span >= 0.32f || from >= -0.02f) {  // Else still low from the cut before, without the time to dip.
 				const float first = within(runs ? -0.07f : -0.085f, load);
 				height(load, first);
 				if (top - load > 0.06f) height(top, std::max(first, std::min(-0.085f, first + 0.06f)) + 0.035f * std::clamp((top - load) / 0.12f, 0.0f, 1.0f));
@@ -696,16 +754,18 @@ namespace OSF::Locomotion::Offline
 	}
 
 	// The ball stays. The foot turns on it once the hips drag it.
-	void SaberLegs::Stand(Foot& foot, float t, const Vec3& joint, float hipsYaw)
+	bool SaberLegs::Stand(Foot& foot, float t, const Vec3& joint, float hipsYaw)
 	{
 		const float out = WrapPi(foot.yaw - hipsYaw) * foot.side;
 		foot.turnedIn = std::min(-10.0f * kDeg, std::max(foot.turnedIn, out));
 		foot.yaw = hipsYaw + foot.side * std::clamp(out, foot.turnedIn, kOutRad);
-		const float wanted = std::max(HeelRise(joint, foot).pitch, t < m_hit ? foot.heelUp : 0.0f);
+		const auto  heel = HeelRise(joint, foot);
+		const float wanted = std::max(heel.pitch, t < m_hit ? foot.heelUp : 0.0f);
 		if (!std::exchange(foot.hasStoodPitch, true)) foot.stoodPitch = foot.pitch - wanted;
 		const float fade = 1.0f - Smoothstep(0.0f, foot.stoodPitch < 0.0f ? 0.05f : 0.12f, t - foot.stoodAt);
 		foot.pitch = wanted + foot.stoodPitch * fade;
 		foot.ball.z = m_floor + kHeelM * std::max(0.0f, -std::sin(foot.pitch)) + (foot.pitch >= 0.0f ? std::max(foot.stoodHeight - m_floor, 0.0f) * fade : 0.0f);
+		return !heel.falls;
 	}
 
 	void SaberLegs::Apply(Pose& pose, const Pose& upper, Vec2 at, float heading, float dt)
@@ -724,16 +784,20 @@ namespace OSF::Locomotion::Offline
 
 		const auto& chain = m_limbs[kLeft].at;
 		const Quat  hips = Share(m_extraHips, 1.0f - Smoothstep(0.0f, 0.2f, t - m_extraSince)) * Leaned(m_hips.lean.value) * Yawed(yaw - m_stanceHipsYaw) * m_stanceHips;
-		const Vec3  com{ m_hips.x.value, m_hips.y.value, m_hips.z.value };
+		const auto underFoot = [&](std::size_t leg) { return m_terrain[leg].HeightAt(Over(InActor(Flat(m_feet[leg].ball) - at, heading), 0.0f)); };
+		for (const auto leg : { kLeft, kRight }) m_groundZ[leg] = underFoot(leg);
+		const Vec3 toMiddle = Rotate(m_comBind, Position(pose[chain.hips])), onLevel{ m_hips.x.value, m_hips.y.value, m_hips.z.value };
+		Math::ApproachCriticallyDamped(m_sinkM, m_sinkMps, Sink(hips, onLevel + toMiddle, pose, at, heading), 0.05f, dt);
+		const Vec3 com = onLevel + Vec3{ 0.0f, 0.0f, m_sinkM };
 		std::copy_n(std::array{ com.x, com.y, com.z }.data(), 3, pose[chain.com].pos);
 		std::ranges::copy(m_comBind, pose[chain.com].rot);
 		std::ranges::copy(Inverse(m_comBind) * hips, pose[chain.hips].rot);
-		const Vec3 middle = com + Rotate(m_comBind, Position(pose[chain.hips]));
+		const Vec3 middle = com + toMiddle;
 
 		for (const auto leg : { kLeft, kRight }) {
 			auto& foot = m_feet[leg];
 			const Vec3 local = middle + Rotate(hips, Position(pose[m_limbs[leg].at.thigh]));
-			const Vec3 joint = Over(at + InWorld(Flat(local), heading), local.z);
+			const Vec3 joint = Over(at + InWorld(Flat(local), heading), local.z - m_groundZ[leg]);
 			const float hipsYaw = heading + yaw;
 			const auto before = foot;
 			if (foot.flies && t >= foot.step.land) {
@@ -753,23 +817,27 @@ namespace OSF::Locomotion::Offline
 					}
 				}
 			}
+			bool reaches = true;
 			if (foot.flies) Swing(leg, t, at, heading, joint, hipsYaw);
-			else Stand(foot, t, joint, hipsYaw);
+			else reaches = Stand(foot, t, joint, hipsYaw);
+			foot.strainedSec = reaches ? 0.0f : foot.strainedSec + dt;
+			m_groundZ[leg] = underFoot(leg);
 
 			const auto placed = Placed(leg, t);
 			foot.speed = (foot.ball - before.ball) * (1.0f / dt);
 			foot.yawSpeed = WrapPi(foot.yaw - before.yaw) / dt;
 			foot.pitchSpeed = (foot.pitch - before.pitch) / dt;
 
-			const Vec3 ankle = Over(InActor(Flat(placed.ankle) - at, heading), placed.ankle.z);
-			const Quat rotation = Yawed(-heading) * placed.rotation;
+			const auto inActor = [&](const Vec3& v) { return Over(InActor(Flat(v) - at, heading), v.z); };
+			const Quat level = Yawed(-heading) * placed.rotation, tilt = Tilt(leg, foot.ball.z), rotation = tilt * level;
+			const Vec3 up{ 0.0f, 0.0f, m_groundZ[leg] }, ball = inActor(foot.ball), ankle = ball + up + Rotate(tilt, inActor(placed.ankle) - ball);
 			const Vec3 knee = Over(InActor(Ahead(hipsYaw) * 0.55f + Ahead(foot.yaw) * 0.45f, heading), 0.0f);
 			Bend(pose, leg, hips, local, ankle, rotation, knee, foot.kneeOff * (1.0f - Smoothstep(0.0f, 0.15f, t - m_extraSince)));
 
 			// The toes stay flat while the heel is up.
 			const Vec2 side = RightOf(foot.yaw - heading);
 			const Quat lift = About(Over(side, 0.0f), std::max(foot.pitch, 0.0f) * foot.toes);
-			std::ranges::copy(Inverse(rotation) * lift * rotation * m_limbs[leg].toeBind, pose[m_limbs[leg].at.toe].rot);
+			std::ranges::copy(Inverse(level) * lift * level * m_limbs[leg].toeBind, pose[m_limbs[leg].at.toe].rot);
 		}
 	}
 
@@ -780,9 +848,28 @@ namespace OSF::Locomotion::Offline
 			const float under = m_floor - shown.ball[leg].z;
 			if (under <= 0.0f) continue;
 			const Vec3 ankle = shown.ankle[leg] + Vec3{ 0, 0, under };
-			const Vec3 knee = RigMath::Cross(shown.ankle[leg] - shown.joint[leg], Rotate(shown.thigh[leg], m_limbs[leg].hinge));
-			Bend(pose, leg, shown.hips, shown.joint[leg], ankle, shown.foot[leg], knee, 0.0f);
+			Bend(pose, leg, shown.hips, shown.joint[leg], ankle, shown.foot[leg], KneeOf(shown, leg), 0.0f);
 		}
+	}
+
+	void SaberLegs::Level(Pose& pose, float sunkM) const
+	{
+		if (std::ranges::none_of(m_terrain, &TerrainFootState::HasResidual)) return;
+		const auto shown = Read(pose);
+		const auto lowered = [](const Vec3& at, float by) { return Vec3{ at.x, at.y, at.z - by }; };
+		pose[m_limbs[kLeft].at.com].pos[2] -= sunkM;
+		for (const auto leg : { kLeft, kRight }) {
+			const Vec3 ball = lowered(shown.ball[leg], m_terrain[leg].HeightAt(shown.ball[leg]));
+			const Quat tilt = Inverse(Tilt(leg, ball.z));
+			const Vec3 ankle = ball + Rotate(tilt, shown.ankle[leg] - shown.ball[leg]);
+			Bend(pose, leg, shown.hips, lowered(shown.joint[leg], sunkM), ankle, tilt * shown.foot[leg], KneeOf(shown, leg), 0.0f);
+		}
+	}
+
+	// Where the knee points.
+	Vec3 SaberLegs::KneeOf(const Shown& shown, std::size_t leg) const
+	{
+		return RigMath::Cross(shown.ankle[leg] - shown.joint[leg], Rotate(shown.thigh[leg], m_limbs[leg].hinge));
 	}
 
 	// `joint` and `ankle` are the ends of the leg, `knee` the direction it bends to.

@@ -11,9 +11,11 @@
 #include "Animation/TwoBoneLegIK.h"
 #include "Animation/WalkStopPlant.h"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <optional>
+#include <utility>
 #include <vector>
 
 namespace OSF::Locomotion::Animation
@@ -109,6 +111,22 @@ namespace OSF::Locomotion::Animation
 			*this = {};
 		}
 
+		// For feet that somebody else has placed on the same ground, with the hips this far from their height on level ground.
+		void Restart(float hipsM) noexcept
+		{
+			const auto before = std::exchange(*this, {});
+			for (std::size_t i = 0; i < m_feet.size(); ++i) m_feet[i].terrain = before.m_feet[i].terrain;
+			m_pelvisDrop = std::max(-hipsM, 0.0f);
+			m_pelvisLift = std::max(hipsM, 0.0f);
+			m_uphillMove = before.m_uphillMove;
+			m_onSlope = before.m_onSlope;
+			m_onSlopeVel = before.m_onSlopeVel;
+			m_prevActor = before.m_prevActor;
+		}
+
+		// How far the ground and the reach of the legs have moved the hips.
+		[[nodiscard]] float HipsM() const noexcept { return m_pelvisLift - m_pelvisDrop; }
+
 		[[nodiscard]] int WalkSupport() const noexcept { return m_walk.support; }
 
 		// Releases active ground locks smoothly (e.g. on clip switch) so the old clip's world pin
@@ -137,6 +155,9 @@ namespace OSF::Locomotion::Animation
 		{
 			return m_uphillMove > 0.15f;
 		}
+
+		// The smoothed ground under foot 0 (left) or 1 (right).
+		[[nodiscard]] const TerrainFootState& Terrain(std::size_t idx) const noexcept { return m_feet[idx].terrain; }
 
 		// Current smoothed local terrain Z offset for foot 0 (left) or 1 (right).
 		[[nodiscard]] float FootTerrainZ(std::size_t idx) const noexcept

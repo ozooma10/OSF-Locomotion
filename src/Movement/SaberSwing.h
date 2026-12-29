@@ -15,6 +15,7 @@ namespace OSF::Locomotion::Movement
 	struct SaberCut
 	{
 		static constexpr float kFps = 30.0f;
+		static constexpr float kClipSec = 28.0f / kFps;  // The same for all of them.
 
 		std::int32_t code = 0;
 		float        hitSec = 0.0f;

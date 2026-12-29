@@ -116,6 +116,14 @@ namespace OSF::Locomotion::Matching
 			m_ringSynced = false;
 		}
 
+		// Changes the outgoing pose. Its motion stays.
+		template <class Change>
+		void ChangeDisplayed(Change&& change)
+		{
+			if (m_hasPrev) change(m_poseRing[m_curSlot]);
+			if (m_hasPrevPrev) change(m_poseRing[m_curSlot ^ 1u]);
+		}
+
 		// Records the FINAL post-warped rendered pose (after OffsetRootBone, OrientationWarper,
 		// AdditiveLeanAndLook, and FootLockIK) into a 2-frame pose ring so any future
 		// TriggerTransition computes exact outgoing linear & angular velocities lazily on demand

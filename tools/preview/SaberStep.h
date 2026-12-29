@@ -6,6 +6,7 @@
 #include "SaberAim.h"
 
 #include "Movement/SmoothMover.h"
+#include "Movement/StepPath.h"
 
 #include <array>
 #include <cstdint>
@@ -24,21 +25,7 @@ namespace OSF::Locomotion::Offline
 		kInGame = 65536,  // The plugin's own SaberAssist. Unlike the others it has nothing of its own.
 	};
 
-	// The smoothest way to a place at a set moment, without acceleration left there.
-	struct Path
-	{
-		struct State
-		{
-			Vec2 at, velocity, acceleration;
-		};
-
-		State from{};
-		Vec2  to{};
-		Vec2  velocity{};  // At the end, and from then on.
-		float sec = 0.0f;
-
-		[[nodiscard]] State After(float passed) const noexcept;
-	};
+	using Path = Movement::StepPath;
 
 	class SaberStep
 	{

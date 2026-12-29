@@ -10,6 +10,7 @@
 #include "Animation/LeanAndLook.h"
 #include "Animation/ResolvedBank.h"
 #include "Animation/SlopeEstimator.h"
+#include "Math/Vec2.h"
 #include "Movement/DirectionalMath.h"
 
 #include <array>
@@ -62,6 +63,7 @@ namespace OSF::Locomotion::Offline
 		Animation::SlopeEstimator estimator{};
 		bool                      hasNormal = false;
 		RigMath::Vec3             normal{ 0.0f, 0.0f, 1.0f };
+		std::optional<std::array<Math::Vec2, 2>> ownFeet;  // In the world, if neither the clips nor the pins place them.
 	};
 
 	// Joints by lower-case name.

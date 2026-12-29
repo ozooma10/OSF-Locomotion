@@ -46,7 +46,8 @@ namespace OSF::Locomotion::Animation
 			const FrameContext& ctx,
 			const float*        localBuf,
 			BankMode            targetBankMode,
-			bool                prevStampedUpper) noexcept
+			bool                prevStampedUpper,
+			bool                takesLegsBack) noexcept
 		{
 			if (self.mode == DriveMode::kActive &&
 			    IsFullBodyBankMode(self.activeBankMode) &&
@@ -63,7 +64,11 @@ namespace OSF::Locomotion::Animation
 			} else if (self.mode == DriveMode::kActive &&
 			           IsLowerBodyOnlyBankMode(self.activeBankMode) &&
 			           IsLowerBodyOnlyBankMode(targetBankMode)) {
-				self.inertializer.SeedDisplayed(self.displayedPose);
+				// The steps of a cut leave the legs in motion.
+				if (!takesLegsBack) {
+					self.LevelDisplayedLegs();
+					self.inertializer.SeedDisplayed(self.displayedPose);
+				}
 				self.ResetTransientBankState(ctx.headingRad, ctx.capsulePos, /*resetUpperBodyRelease=*/true);
 			} else if (self.mode == DriveMode::kActive &&
 			           IsFullBodyBankMode(self.activeBankMode) &&
@@ -294,6 +299,45 @@ namespace OSF::Locomotion::Animation
 		return true;
 	}
 
+	SaberFootwork::Body LocomotionDriver::Impl::SaberBody(const FrameContext& ctx, bool lowerBodyOnly, float deltaTime) const noexcept
+	{
+		// The planned steps have the size of the bind pose, and the way of the body is in world metres.
+		constexpr float kSizeOff = 0.02f;
+		const auto& root = ctx.preRoot;
+		const auto& motion = ctx.movement.motion;
+		return {
+			.at = { root.pos.x, root.pos.y },
+			.heading = std::atan2(root.row1.x, root.row1.y),
+			.speedMps = motion.hasVelocity ? std::hypot(motion.velX, motion.velY) : trajectory.SmoothedSpeedXY(),
+			.dt = deltaTime,
+			.canStep = lowerBodyOnly && mode == DriveMode::kActive && ctx.hasPreRoot && !ctx.isSneaking &&
+				!ctx.inJumpState && !ctx.isInAir && !(ctx.hasSyncJumpState && ctx.syncJumpState != 0) && !ActiveBank().airborne.IsAirborneOrLanding() &&
+				std::abs(root.scale - 1.0f) < kSizeOff && std::abs(liveHeightScale - 1.0f) < kSizeOff,
+		};
+	}
+
+	// The foot lock puts the blend out of this pose on the ground again, which it is on already.
+	void LocomotionDriver::Impl::LevelDisplayedLegs() noexcept
+	{
+		if (!saberFootwork) return;
+		const auto& legs = saberFootwork->Legs();
+		legs.Level(displayedPose, legs.Active() ? legs.SunkM() : footLock.HipsM());
+	}
+
+	// The clips went on unseen under the planned steps of a cut. Returns true when their legs are due on screen again.
+	bool LocomotionDriver::Impl::TakeLegsBack(const SaberFootwork::Body& body, const Movement::CutSteps* steps) noexcept
+	{
+		if (!saberFootwork) return false;
+		const auto end = saberFootwork->HandBack(body, steps);
+		if (end == SaberFootwork::End::kNone) return false;
+		Telemetry::DiagLog::SaberStepsEnd(end);
+		const auto& legs = saberFootwork->Legs();
+		legs.Level(displayedPose, legs.SunkM());
+		inertializer.ChangeDisplayed([&](auto& pose) { legs.Level(pose, legs.SunkM()); });
+		footLock.Restart(legs.SunkM());
+		return true;
+	}
+
 	std::int8_t LocomotionDriver::Impl::UpdateSlopeGrade(const FrameContext& ctx, float deltaTime, bool suppressSlope) noexcept
 	{
 		return slopeEstimator.Update(
@@ -344,6 +388,7 @@ namespace OSF::Locomotion::Animation
 	{
 		const AirborneYieldReason airYieldReason = airStep.yieldReason;
 		stopRotation = {};
+		ForgetSaberSteps();
 		Audio::Footsteps::SetLocomotionActive(false);
 		footstepCtrl.Reset();
 		const bool preserveYieldedAir =
@@ -533,6 +578,7 @@ namespace OSF::Locomotion::Animation
 		m_impl->inertializer.Reset();
 		m_impl->ResetPosePipeline(/*resetUpperBodyRelease=*/true, /*resetDynamics=*/true, /*resetArmClearance=*/true, /*softReleaseFeet=*/false);
 		m_impl->footstepCtrl.Reset();
+		m_impl->ForgetSaberSteps();
 		m_impl->holsteredBank.airborne.Reset();
 		m_impl->combatBank.airborne.Reset();
 		m_impl->mode = DriveMode::kInactive;
@@ -657,6 +703,7 @@ namespace OSF::Locomotion::Animation
 				m_impl->jumpHandoff = {};
 				m_impl->wallReach.Reset();
 				m_impl->wallStep.Reset();
+				m_impl->ForgetSaberSteps();
 				status.yieldReason = !status.loaded ? "dbUnloaded" : "incompatibleRig";
 				Movement::Directional::PublishAnimation({
 					.capsuleVelX = m_impl->trajectory.SmoothedVelX(),
@@ -807,11 +854,15 @@ namespace OSF::Locomotion::Animation
 				}
 			}
 
+			const auto  saberBody = m_impl->SaberBody(ctx, lowerBodyOnly && !firstPersonPose, clampedDt);
+			const auto* cutSteps = authMotion.hasVelocity && authMotion.cutSteps ? &*authMotion.cutSteps : nullptr;
+			const bool  takesLegsBack = targetBankMode != BankMode::kNone && m_impl->TakeLegsBack(saberBody, cutSteps);
+
 			const auto surface = API::CharacterBus::GetSingleton().QuerySurfaceModifier();
 			const bool packChanged = targetBankMode != BankMode::kNone &&
 				SelectPlayerPacks(ctx, combatMode, firstPersonPose, surface.context.View());
-			if (targetBankMode != BankMode::kNone && (packChanged || targetBankMode != m_impl->activeBankMode)) {
-				HandleBankModeTransition(*m_impl, ctx, localBuf, targetBankMode, prevStampedUpper);
+			if (targetBankMode != BankMode::kNone && (takesLegsBack || packChanged || targetBankMode != m_impl->activeBankMode)) {
+				HandleBankModeTransition(*m_impl, ctx, localBuf, targetBankMode, prevStampedUpper, takesLegsBack);
 			}
 
 			// Start smooth upper-body yield/reacquire before SelectClip overwrites displayedPose.
@@ -1072,6 +1123,8 @@ namespace OSF::Locomotion::Animation
 					.lowerBodyOnly = lowerBodyOnly,
 					.isFemalePlayer = (m_impl->playerAudience == Audience::Female),
 					.bodyBulk = m_impl->playerBodyBulk,
+					.saberBody = saberBody,
+					.cutSteps = cutSteps,
 				};
 				SampledFrame sampled{};
 				sampledClip = m_impl->SelectClip(pass, query, sampled);

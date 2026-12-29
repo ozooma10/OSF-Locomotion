@@ -8,6 +8,7 @@
 #include "State/ActorState.h"
 #include "Telemetry/TelemetryObserver.h"
 
+#include <array>
 #include <cmath>
 #include <format>
 #include <mutex>
@@ -110,6 +111,22 @@ namespace OSF::Locomotion::Telemetry::DiagLog
 		} else {
 			REX::INFO("[Diag] Saber cut {} hits: no target", hit.code);
 		}
+	}
+
+	void SaberStepsBegin(Animation::SaberFootwork::Begin begins, const Movement::CutSteps& steps) noexcept
+	{
+		if (!TakeSaberEntry()) return;
+		if (begins == Animation::SaberFootwork::Begin::kCut) {
+			REX::INFO("[Diag] Saber steps: {:.2f} m in {:.2f} s until the hit", (steps.way.to - steps.way.from.at).Length(), steps.hitSec);
+		} else {
+			REX::INFO("[Diag] Saber steps: into a run at {:.1f} m/s", steps.onward.velocity.Length());
+		}
+	}
+
+	void SaberStepsEnd(Animation::SaberFootwork::End end) noexcept
+	{
+		static constexpr std::array kWhy{ "", "done", "a foot could not follow the body", "nobody steers or not on the ground" };
+		if (TakeSaberEntry()) REX::INFO("[Diag] Saber steps end: {}", kWhy[static_cast<std::size_t>(end)]);
 	}
 
 	void RecordDriver(const DriverSnapshot& snapshot) noexcept

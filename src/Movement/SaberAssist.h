@@ -6,6 +6,7 @@
 #include "Math/Vec2.h"
 #include "Movement/SaberSwing.h"
 #include "Movement/SmoothMover.h"
+#include "Movement/StepPath.h"
 
 #include <array>
 #include <cstddef>
@@ -16,22 +17,6 @@
 
 namespace OSF::Locomotion::Movement
 {
-	// The smoothest way to a place at a set moment, without acceleration left there.
-	struct StepPath
-	{
-		struct State
-		{
-			Math::Vec2 at, velocity, acceleration;
-		};
-
-		State      from{};
-		Math::Vec2 to{};
-		Math::Vec2 velocity{};  // At the end, and from then on.
-		float      sec = 0.0f;
-
-		[[nodiscard]] State After(float passed) const noexcept;
-	};
-
 	class SaberAssist
 	{
 	public:
@@ -102,7 +87,7 @@ namespace OSF::Locomotion::Movement
 		// The cut began `sec` ago.
 		void Start(const SaberCut& cut, float sec) noexcept;
 		void Stop() noexcept;
-		void Reset() noexcept { *this = SaberAssist{ m_feel }; }
+		void Reset() noexcept { *this = SaberAssist{ m_feel, m_cuts }; }
 
 		// Each movement tick, also between cuts. Returns nothing when the player moves by themselves.
 		[[nodiscard]] std::optional<Drive> Step(const Input& in, const SmoothMover::Config& mover);
@@ -110,15 +95,13 @@ namespace OSF::Locomotion::Movement
 		[[nodiscard]] std::optional<Hit> TakeHit() noexcept { return std::exchange(m_hit, std::nullopt); }
 		[[nodiscard]] bool          Active() const noexcept { return m_cut != nullptr; }
 		[[nodiscard]] std::uint32_t Target() const noexcept { return m_target; }  // 0 without one.
-		// The body comes to a stand at the end of WayAhead, where it faces this way.
-		[[nodiscard]] bool            Plants() const noexcept { return m_plants; }
-		[[nodiscard]] const StepPath& WayAhead() const noexcept { return m_path; }
-		[[nodiscard]] float           FacingAtHit() const noexcept { return m_facing; }
+		// For the legs, during a cut and until a while after it.
+		[[nodiscard]] std::optional<CutSteps> Steps() const;
 
 		SaberAssist() = default;
 
 	private:
-		explicit SaberAssist(const Feel& feel) noexcept : m_feel(feel) {}
+		SaberAssist(const Feel& feel, std::uint32_t cuts) noexcept : m_feel(feel), m_cuts(cuts) {}
 
 		using Vec2 = Math::Vec2;
 
@@ -185,8 +168,10 @@ namespace OSF::Locomotion::Movement
 		float m_stickTurnRadS = 0.0f;
 		bool  m_stickJumped = false;
 
+		std::uint32_t   m_cuts = 0;  // So far. A reset does not start over, or the next one would look like an old one.
 		const SaberCut* m_cut = nullptr;
-		float           m_sec = 0.0f;  // Since it began.
+		float           m_sec = 0.0f;   // Since it began,
+		float           m_tickSec = 0.0f;  // the latest tick included.
 		bool            m_starts = false;
 		std::optional<Hit> m_hit{};
 		float           m_restSec = 0.0f;  // Since the last one ended.

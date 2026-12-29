@@ -17,6 +17,7 @@
 #include "Animation/LocomotionGate.h"
 #include "Animation/LowerBodyMask.h"
 #include "Animation/PackEquipment.h"
+#include "Animation/SaberFootwork.h"
 #include "Animation/SlopeEstimator.h"
 #include "Animation/TerrainProbe.h"
 #include "Animation/WallReach.h"
@@ -239,6 +240,7 @@ namespace OSF::Locomotion::Animation
 		std::array<std::int16_t, Telemetry::kBoneTraceBoneCount> traceOzzJoints{};
 #endif
 		HandbackFootIK                 handbackFeet;
+		std::optional<SaberFootwork>   saberFootwork;  // Empty without a combat bank or a complete rig.
 		Audio::FootstepController      footstepCtrl;
 		WaistBridgeIndices             waistBridge{};
 		UpperBodyChainIndices          upperBodyChain{};
@@ -318,6 +320,8 @@ namespace OSF::Locomotion::Animation
 			bool                       lowerBodyOnly = false;
 			bool                       isFemalePlayer = false;
 			float                      bodyBulk = 0.0f;
+			SaberFootwork::Body        saberBody{};
+			const Movement::CutSteps*  cutSteps = nullptr;  // While SaberAssist steers.
 		};
 
 		// RigBinding.cpp
@@ -368,6 +372,13 @@ namespace OSF::Locomotion::Animation
 			void*               physWorld,
 			float&              outDistM,
 			float&              outPenetrationM) const noexcept;
+		[[nodiscard]] SaberFootwork::Body SaberBody(const FrameContext& ctx, bool lowerBodyOnly, float deltaTime) const noexcept;
+		[[nodiscard]] bool TakeLegsBack(const SaberFootwork::Body& body, const Movement::CutSteps* steps) noexcept;
+		void LevelDisplayedLegs() noexcept;
+		void ForgetSaberSteps() noexcept
+		{
+			if (saberFootwork) saberFootwork->Legs().Forget();
+		}
 		std::int8_t UpdateSlopeGrade(const FrameContext& ctx, float deltaTime, bool suppressSlope) noexcept;
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 		[[nodiscard]] const char* ActiveLowerOwnerName() const noexcept;

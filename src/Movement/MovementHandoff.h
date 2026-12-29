@@ -5,6 +5,7 @@
 
 #include "Config/LocomotionConfig.h"
 #include "Movement/SmoothMover.h"
+#include "Movement/StepPath.h"
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 #include "Telemetry/MovementTrace.h"
 #endif
@@ -34,6 +35,7 @@ namespace OSF::Locomotion::Movement
 		SmoothMover::PredictionState moverState{};
 		std::optional<float>         cutHeading;          // SaberAssist turns the body to it and moves it. The camera has no say.
 		bool                         cutWalks = false;    // The feet follow the velocity then. Else they come to a stand.
+		std::optional<CutSteps>      cutSteps;            // For SaberFootwork. Also for a while after a cut.
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 		Telemetry::MovementTrace     trace{};
 #endif

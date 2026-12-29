@@ -56,21 +56,6 @@ namespace OSF::Locomotion::Offline
 		}
 	}
 
-	Path::State Path::After(float passed) const noexcept
-	{
-		if (passed >= sec) return { to + velocity * (passed - sec), velocity, {} };
-		const float s = std::max(passed, 0.0f) / sec, t = sec;
-		const Vec2 way = to - from.at, v = from.velocity, w = velocity, a = from.acceleration;
-		const Vec2 c3 = way * 10.0f - (v * 6.0f + w * 4.0f) * t - a * (1.5f * t * t);
-		const Vec2 c4 = way * -15.0f + (v * 8.0f + w * 7.0f) * t + a * (1.5f * t * t);
-		const Vec2 c5 = way * 6.0f - (v + w) * (3.0f * t) - a * (0.5f * t * t);
-		return {
-			from.at + v * (t * s) + a * (0.5f * t * t * s * s) + (c3 + (c4 + c5 * s) * s) * (s * s * s),
-			v + a * (t * s) + (c3 * 3.0f + (c4 * 4.0f + c5 * (5.0f * s)) * s) * (s * s / t),
-			a + (c3 * 6.0f + (c4 * 12.0f + c5 * (20.0f * s)) * s) * (s / (t * t)),
-		};
-	}
-
 	void SaberStep::TrackStick(const Hands& hands)
 	{
 		const auto before = std::exchange(m_ownStick, hands.stick);

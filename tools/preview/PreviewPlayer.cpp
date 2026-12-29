@@ -19,11 +19,6 @@ namespace OSF::Locomotion::Offline
 		// Star Wars Genesis reports a cut only this long after its first frame. See SaberSwing.h.
 		constexpr float kNoticedSec = 0.035f;
 
-		[[nodiscard]] Path AsPath(const Movement::StepPath& path) noexcept
-		{
-			return { .from = { path.from.at, path.from.velocity, path.from.acceleration }, .to = path.to, .velocity = path.velocity, .sec = path.sec };
-		}
-
 		[[nodiscard]] Config::FeelProfile SaberSettings()
 		{
 			Config::Preferences own{};
@@ -82,7 +77,7 @@ namespace OSF::Locomotion::Offline
 		if (!SampleIdle(state, state.combatBank, false)) throw std::runtime_error("the pack has no stance for a weapon");
 		m_saber = std::make_unique<Saber>(assets, SaberPose(assets.saber, std::move(isLeg), m_waist.com, { m_armChain.rClavicle, m_armChain.rBiceps, m_armChain.rForearm, m_armChain.rWrist }),
 			SaberHips(state.leftLegChain, state.rightLegChain, m_waist), m_body.feel.mover,
-			SaberLegs(assets.holstered.Clips(), state.leftLegChain, state.rightLegChain, m_armChain, state.targetPose));
+			SaberLegs(assets.holstered.Clips().restPose, assets.holstered.Clips().skeleton->joint_parents(), state.leftLegChain, state.rightLegChain, m_armChain, state.targetPose));
 		m_saber->intoFlight.Resize(m_joints.size());
 		m_saber->feel = SaberSettings();
 	}
@@ -124,7 +119,7 @@ namespace OSF::Locomotion::Offline
 			m_weapon->SetTravel(matched ? std::min(body.nativeSpeedMps, target) : body.nativeSpeedMps, facing, m_body.sprinting);
 			const bool active = m_body.selection->mode == DriveMode::kActive;
 			if (mode != m_body.Mode()) SwitchBank(mode);
-			if (m_saber) ChooseLegs();
+			if (m_saber) ChooseLegs(in.dt);
 			if (active) HandOverArms();
 		}
 		if (!m_body.Choose(m_weapon ? &m_starfieldFeet : nullptr)) throw std::runtime_error("clip selection gave no pose");
@@ -170,7 +165,7 @@ namespace OSF::Locomotion::Offline
 			// Finish the swing under the rules it started with, including its contact window.
 			if (!m_saber->fight.Current() || m_saber->fight.Started()) {
 				if (style != m_saber->mode) {
-					if (m_saber->legs.Active() || m_saber->flies) SwitchBank(m_body.Mode());
+					if (m_saber->legs.Active() || m_saber->flies) TakeLegsBack();
 					m_saber->legs.Release();
 					m_saber->flies = false;
 					if ((style == kInGame) != (m_saber->mode == kInGame)) std::swap(m_saber->feel, m_body.feel);
@@ -333,7 +328,7 @@ namespace OSF::Locomotion::Offline
 		const auto& fight = saber.fight;
 		const auto* strike = fight.Current();
 		const bool light = strike && !strike->wholeBody;
-		saber.steersCut = saber.noticed = false;
+		saber.steersCut = false;
 		if (fight.Started()) saber.begins = light && saber.tuned.steers ? &Movement::kSaberCuts[static_cast<std::size_t>(strike - fight.Lights().data())] : nullptr;
 		if (!raised || (strike && !light) || body.crouch || body.jump || m_body.jump.inAir) {
 			saber.begins = nullptr;
@@ -343,7 +338,6 @@ namespace OSF::Locomotion::Offline
 		body.turnsHipsItself = false;
 		if (saber.begins && fight.Sec() >= kNoticedSec) {
 			saber.assist.Start(*std::exchange(saber.begins, nullptr), fight.Sec());
-			saber.noticed = true;
 		}
 
 		std::array<SaberAssist::Enemy, SaberFight::kDummies> enemies;
@@ -377,12 +371,36 @@ namespace OSF::Locomotion::Offline
 		body.sprint = body.loweredWeapon = body.hasNativeSpeed = false;
 	}
 
+	// As SaberBody in the driver.
+	SaberFootwork::Body PreviewPlayer::BodyNow(float dt) const
+	{
+		return {
+			.at = { m_body.x, m_body.y },
+			.heading = m_body.heading,
+			.speedMps = m_body.move.speed,
+			.dt = dt,
+			.canStep = !m_body.jump.inAir && !m_body.input.jump && IsLowerBodyOnlyBankMode(m_body.Mode()),
+		};
+	}
+
+	// As TakeLegsBack in the driver.
+	void PreviewPlayer::TakeLegsBack()
+	{
+		auto& state = *m_body.selection;
+		const auto& legs = m_saber->legs;
+		legs.Level(state.displayedPose, legs.SunkM());
+		state.inertializer.ChangeDisplayed([&](auto& pose) { legs.Level(pose, legs.SunkM()); });
+		state.footLock.Restart(legs.SunkM());
+		SwitchBank(m_body.Mode());
+	}
+
 	// A slash that is struck from the ground gets its own steps and a heavy move the legs of its clip. The mod's legs go on
 	// unseen and take over from the pose on screen.
-	void PreviewPlayer::ChooseLegs()
+	void PreviewPlayer::ChooseLegs(float dt)
 	{
 		auto& saber = *m_saber;
-		const bool onGround = !m_body.jump.inAir && !m_body.input.jump && IsLowerBodyOnlyBankMode(m_body.Mode());
+		const auto body = BodyNow(dt);
+		const bool onGround = body.canStep;
 		const auto* strike = saber.mode && onGround ? saber.fight.Current() : nullptr;
 		const float sec = saber.fight.Sec();
 		if (strike && saber.fight.Started() && strike->wholeBody) {
@@ -390,17 +408,18 @@ namespace OSF::Locomotion::Offline
 			saber.flies = true;
 			saber.intoFlight.TriggerTransition(m_body.Pose(), strike->blendSec);
 		}
+		if (saber.mode == kInGame && !saber.flies) {
+			const auto steps = saber.tuned.plansSteps ? saber.assist.Steps() : std::nullopt;
+			if (saber.footwork.HandBack(body, steps ? &*steps : nullptr) != SaberFootwork::End::kNone) TakeLegsBack();
+			return;
+		}
 		const bool goesOn = onGround && (saber.flies ? strike != nullptr : !saber.legs.Done());
 		if ((saber.flies || saber.legs.Active()) && !goesOn) {
 			saber.flies = false;
 			saber.legs.Release();
-			SwitchBank(m_body.Mode());
+			TakeLegsBack();
 		} else if (saber.legs.Active() && !saber.legs.Leaves() && strike && !saber.fight.Started() && !saber.step.Finds() && sec <= strike->hitSec) {
-			if (saber.mode == kInGame) {
-				if (saber.assist.Plants()) saber.legs.Follow(saber.assist.WayAhead().to, saber.assist.FacingAtHit());
-			} else {
-				saber.legs.Follow(saber.step.WayAhead().to, saber.step.FacingAtHit());
-			}
+			saber.legs.Follow(saber.step.WayAhead().to, saber.step.FacingAtHit());
 		} else if (saber.legs.Leaves()) {
 			const auto on = saber.step.Onward(saber.legs.LeftSec());
 			saber.legs.Follow(on.to, on.velocity.Length() > 0.1f ? on.velocity.Heading() : m_body.heading);
@@ -411,6 +430,8 @@ namespace OSF::Locomotion::Offline
 	{
 		auto& saber = *m_saber;
 		auto& pose = m_body.Pose();
+		const auto& ground = m_body.selection->footLock;
+		saber.legs.StandOn(ground.Terrain(0), ground.Terrain(1));
 		if (saber.legs.Active()) {
 			saber.legs.Apply(pose, StarfieldJoints(), { m_body.x, m_body.y }, m_body.heading, dt);
 		} else if (saber.flies) {
@@ -427,22 +448,25 @@ namespace OSF::Locomotion::Offline
 		constexpr float kShortestSec = 0.10f, kMovesMps = 0.5f, kStepOutSec = 0.28f;
 		auto& saber = *m_saber;
 		auto& legs = saber.legs;
+		const auto body = BodyNow(dt);
 		saber.intoFlight.RecordFinalDisplayedPose(m_body.Pose(), dt);
-		legs.Watch(m_body.Pose(), { m_body.x, m_body.y }, m_body.heading, dt);
+		if (saber.mode == kInGame && !saber.flies) {
+			const auto steps = saber.tuned.plansSteps ? saber.assist.Steps() : std::nullopt;
+			(void)saber.footwork.Plan(m_body.Pose(), body, steps ? &*steps : nullptr);
+			return;
+		}
+		legs.Watch(m_body.Pose(), body.at, body.heading, dt);
 		if (!saber.mode || m_body.jump.inAir || !IsLowerBodyOnlyBankMode(m_body.Mode())) return;
 
 		const auto* strike = saber.fight.Current();
 		const float sec = saber.fight.Sec(), left = strike ? strike->hitSec - sec : -1.0f;
 		const bool  owned = legs.Active() && !legs.Leaves(), moves = m_body.move.speed > kMovesMps;
-		const bool inGame = saber.mode == kInGame && !(strike && strike->wholeBody);
-		if (inGame && !saber.tuned.plansSteps && !saber.flies) return;
-		const bool plants = inGame ? saber.assist.Plants() : saber.step.Plants();
+		const bool plants = saber.mode != kInGame && saber.step.Plants();
 		if (left >= 0.0f && !strike->wholeBody && plants) {
-			const bool begins = inGame ? saber.noticed : saber.fight.Started() || saber.step.Finds();
+			const bool begins = saber.fight.Started() || saber.step.Finds();
 			if (!begins && (owned || left < kShortestSec)) return;
 			saber.flies = false;
-			legs.Start(inGame ? AsPath(saber.assist.WayAhead()) : saber.step.WayAhead(), inGame ? saber.assist.FacingAtHit() : saber.step.FacingAtHit(),
-				left, strike->nextSec - sec, strike->DurationSec() - sec);
+			legs.Start(saber.step.WayAhead(), saber.step.FacingAtHit(), left, strike->nextSec - sec, strike->DurationSec() - sec);
 		} else if (saber.flies ? !strike || !strike->wholeBody || (moves && sec >= strike->freeSec) : owned && ((moves && !plants) || left >= 0.0f)) {
 			saber.flies = false;
 			legs.Leave(saber.step.Onward(kStepOutSec));
@@ -455,13 +479,15 @@ namespace OSF::Locomotion::Offline
 		auto& state = *m_body.selection;
 		const bool wasFull = IsFullBodyBankMode(state.activeBankMode);
 		if (state.mode == DriveMode::kActive) {
-			if (next == state.activeBankMode) {
-				state.footLock.Reset();  // Its feet were not the ones on screen.
-			} else if (wasFull && IsLowerBodyOnlyBankMode(next)) {
+			if (wasFull && IsLowerBodyOnlyBankMode(next)) {
 				if (m_ownArms) m_release.Start(state.displayedPose, 0.12f);
 				else m_release.Reset();
-			} else {
+			} else if (next != state.activeBankMode) {  // Else TakeLegsBack has seen to the pose already.
 				auto shown = state.displayedPose;
+				if (m_saber && !wasFull && IsLowerBodyOnlyBankMode(next)) {
+					const auto& legs = m_saber->legs;
+					legs.Level(shown, legs.Active() ? legs.SunkM() : state.footLock.HipsM());
+				}
 				if (!m_ownArms && IsFullBodyBankMode(next)) {
 					for (std::size_t i = 0; i < shown.size(); ++i) {
 						if (!m_isLower[i]) shown[i] = StarfieldJoints()[i];
@@ -559,6 +585,8 @@ namespace OSF::Locomotion::Offline
 			(void)ApplyCombatCrouchComHeightLift(pose, state.leftLegChain, state.rightLegChain,
 				StarfieldJoints()[m_upperBody.com].pos[2], m_crouchLift.Update(carries && selection.isSneaking, sampled.entering, in.dt));
 		}
+		if (m_saber && m_saber->legs.Active()) m_body.footing.ownFeet = { m_saber->legs.FootAt(0), m_saber->legs.FootAt(1) };
+		else m_body.footing.ownFeet.reset();
 		const auto ground = PlaceFeet(state, m_body.brake, selection, m_body.query, clip, sampled, false,
 			m_assets.hills.slopeRad != 0.0f ? &m_body.footing : nullptr);
 		if (m_weapon) {

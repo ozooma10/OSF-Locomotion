@@ -94,21 +94,6 @@ namespace OSF::Locomotion::Movement
 		return mover;
 	}
 
-	StepPath::State StepPath::After(float passed) const noexcept
-	{
-		if (passed >= sec) return { to + velocity * (passed - sec), velocity, {} };
-		const float s = std::max(passed, 0.0f) / sec, t = sec;
-		const Vec2 way = to - from.at, v = from.velocity, w = velocity, a = from.acceleration;
-		const Vec2 c3 = way * 10.0f - (v * 6.0f + w * 4.0f) * t - a * (1.5f * t * t);
-		const Vec2 c4 = way * -15.0f + (v * 8.0f + w * 7.0f) * t + a * (1.5f * t * t);
-		const Vec2 c5 = way * 6.0f - (v + w) * (3.0f * t) - a * (0.5f * t * t);
-		return {
-			from.at + v * (t * s) + a * (0.5f * t * t * s * s) + (c3 + (c4 + c5 * s) * s) * (s * s * s),
-			v + a * (t * s) + (c3 * 3.0f + (c4 * 4.0f + c5 * (5.0f * s)) * s) * (s * s / t),
-			a + (c3 * 6.0f + (c4 * 12.0f + c5 * (20.0f * s)) * s) * (s / (t * t)),
-		};
-	}
-
 	SaberAssist::Legs SaberAssist::LegsFor(Vec2 velocity, float heading, bool walks) noexcept
 	{
 		constexpr float kWalksBelowMps = 2.4f;
@@ -121,6 +106,7 @@ namespace OSF::Locomotion::Movement
 
 	void SaberAssist::Start(const SaberCut& cut, float sec) noexcept
 	{
+		++m_cuts;
 		m_cut = &cut;
 		m_sec = sec;
 		m_starts = true;
@@ -478,6 +464,28 @@ namespace OSF::Locomotion::Movement
 		return into > most ? m_body.velocity + (velocity + off * ((into - most) / distance) - m_body.velocity).Limited(kHardestMps2 * dt) : velocity;
 	}
 
+	std::optional<CutSteps> SaberAssist::Steps() const
+	{
+		constexpr float kStrideSec = 0.28f;  // Out of the stance and into a run.
+		if (!m_cut && m_restSec > kForgetSec) return std::nullopt;
+		const auto way = WayOfStick({ m_body.at, m_run }, kStrideSec);
+		CutSteps steps{
+			.cut = m_cuts,
+			.plants = m_plants,
+			.way = m_path,
+			.facing = m_facing,
+			.onward = { .from = m_body, .to = way.at, .velocity = way.velocity, .sec = kStrideSec },
+		};
+		if (m_cut) {
+			// The way begins where the latest tick did.
+			const float sec = m_sec - m_tickSec;
+			steps.hitSec = m_cut->hitSec - sec;
+			steps.nextSec = m_cut->nextSec - sec;
+			steps.endSec = SaberCut::kClipSec - sec;
+		}
+		return steps;
+	}
+
 	std::optional<SaberAssist::Drive> SaberAssist::Step(const Input& in, const SmoothMover::Config& mover)
 	{
 		if (!(in.dt > 1e-4f)) return std::nullopt;
@@ -492,13 +500,14 @@ namespace OSF::Locomotion::Movement
 		if (!m_cut || !m_trail.count) {
 			m_body = { in.at, in.velocity, ((in.velocity - m_body.velocity) * (1.0f / dt)).Limited(20.0f) };
 		}
+		m_mover = InFight(mover);
 		if (!m_cut) {
+			m_run.SyncFromActual(in.at.x, in.at.y, in.velocity.x, in.velocity.y);
 			m_restSec += dt;
 			if (m_restSec > kForgetSec) m_choice = 0;
 			return std::nullopt;
 		}
 
-		m_mover = InFight(mover);
 		if (!m_trail.count) m_run.SyncFromActual(in.at.x, in.at.y, in.velocity.x, in.velocity.y);
 		FollowCapsule(in);
 		if (m_stickJumped && m_ghost) {
@@ -556,6 +565,7 @@ namespace OSF::Locomotion::Movement
 		const Vec2 velocity = (next.at - m_body.at) * (1.0f / dt);
 		m_body = next;
 		m_sec += dt;
+		m_tickSec = dt;
 		const Drive drive{ .velocity = velocity, .heading = Turn(next, dt), .walks = !(m_plants && slows) && velocity.Length() > kStepsMps };
 		m_askedRad = WrapPi(drive.heading - m_heading);
 		if (m_sec >= m_cut->nextSec + kPlantedSec) Stop();

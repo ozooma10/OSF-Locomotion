@@ -6,7 +6,6 @@
 
 #include "OfflineBody.h"
 #include "SaberHips.h"
-#include "SaberLegs.h"
 #include "SaberPose.h"
 #include "SaberStep.h"
 #include "StarfieldWeapon.h"
@@ -15,6 +14,7 @@
 #include "Animation/HipBounce.h"
 #include "Animation/LocomotionPack.h"
 #include "Animation/LowerBodyMask.h"
+#include "Animation/SaberFootwork.h"
 #include "Movement/SaberAssist.h"
 
 #include <cstdint>
@@ -125,7 +125,7 @@ namespace OSF::Locomotion::Offline
 		{
 			Movement::SaberAssist::Feel assist{};
 			bool                        steers = true;       // The setting of the plugin.
-			bool                        plansSteps = false;  // SaberLegs instead of the clips, which the plugin does not have.
+			bool                        plansSteps = false;  // SaberFootwork instead of the clips.
 		};
 		// From the next cut on.
 		void Tune(const GameFeel& feel) noexcept { m_gameFeel = feel; }
@@ -151,7 +151,9 @@ namespace OSF::Locomotion::Offline
 		void ShowStarfieldArms();
 		[[nodiscard]] Math::PoseJoint WeaponInHand() const;
 		// Who poses the legs of a steered slash.
-		void ChooseLegs();
+		[[nodiscard]] Animation::SaberFootwork::Body BodyNow(float dt) const;
+		void TakeLegsBack();
+		void ChooseLegs(float dt);
 		void PoseLegs(float dt);
 		void PlanLegs(float dt);
 		void Append(const Input& in, const GroundedPose& ground, std::vector<char>& out);
@@ -196,11 +198,11 @@ namespace OSF::Locomotion::Offline
 
 		struct Saber
 		{
-			Saber(const PlayerAssets& assets, SaberPose pose, SaberHips hips, const Movement::SmoothMover::Config& mover, SaberLegs legs)
+			Saber(const PlayerAssets& assets, SaberPose pose, SaberHips hips, const Movement::SmoothMover::Config& mover, Animation::SaberLegs planned)
 				: fight(assets.saber)
 				, pose(std::move(pose))
 				, step(fight, mover)
-				, legs(std::move(legs))
+				, footwork(std::move(planned))
 				, aim(fight)
 				, hips(std::move(hips))
 			{}
@@ -209,7 +211,8 @@ namespace OSF::Locomotion::Offline
 			SaberPose              pose;
 			SaberStep              step;
 			SaberStep::Hands       hands{};
-			SaberLegs              legs;          // Under a slash that is struck from the ground.
+			Animation::SaberFootwork footwork;
+			Animation::SaberLegs&  legs = footwork.Legs();  // Under a slash that is struck from the ground.
 			SaberAim               aim;           // For Duelist, like the next two.
 			SaberHips              hips;
 			SaberTempo             tempo;
@@ -219,9 +222,8 @@ namespace OSF::Locomotion::Offline
 			float                  duels = 0.0f;  // Fades the hips and the grip of Duelist when the style changes.
 			SaberStyle             mode{};
 			bool                   flies = false; // A heavy move brings its own.
-			Movement::SaberAssist     assist;     // For the style that shows the plugin, like the next five.
+			Movement::SaberAssist     assist;     // For the style that shows the plugin, like the next four.
 			const Movement::SaberCut* begins = nullptr;  // Not noticed yet.
-			bool                      noticed = false;           // In this frame.
 			bool                      steersCut = false;
 			Config::FeelProfile       feel{};
 			GameFeel                  tuned{};

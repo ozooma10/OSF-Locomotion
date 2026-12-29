@@ -238,6 +238,7 @@ namespace OSF::Locomotion::Offline
 				.speedMps = query.actualSpeedXY,
 				.travelSlopeRad = slopeRad,
 				.isGrounded = !in.airStep.isLandingPose,
+				.ownFeet = footing->ownFeet ? &*footing->ownFeet : nullptr,
 			}, [&](const FootRay& ray) { return footing->hills.Probe(ray.from.y); });
 			terrain = found.terrain;
 			footing->normal = found.normalWorld;

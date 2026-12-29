@@ -690,7 +690,8 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 						const bool steersSaber = holsteredActive && driving && camera.saberAssist && !powerTargetAim && !sneaking &&
 							!teleportCarry.active && rt.saberLockedSec <= kStickLeadsSec;
 						const auto cut = steersSaber ? SteerSaberCut(moverCfg, gaitOut.targetSpeedMps, camWorldYaw) : std::nullopt;
-						if (!steersSaber) EndSaberCut();
+						if (steersSaber) sample.cutSteps = rt.saberAssist.Steps();
+						else EndSaberCut();
 						saberHit = rt.saberAssist.TakeHit();
 						if (cut) {
 							smoothOut.velX = cut->velocity.x;

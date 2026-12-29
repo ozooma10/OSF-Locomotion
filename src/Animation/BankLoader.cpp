@@ -403,6 +403,7 @@ namespace OSF::Locomotion::Animation
 		const auto& cClips = m_impl->combatBank.Motion().Clips();
 		const int expectedJoints = cClips.NumJoints();
 		m_impl->combatBank.hasIdleHipsRef = false;
+		m_impl->saberFootwork.reset();
 		if (m_impl->waistBridge.com >= 0 && m_impl->waistBridge.hips >= 0) {
 			auto captureIdleHipsRef = [&](std::int32_t clipIdx, float outRef[4]) -> bool {
 				if (clipIdx < 0 || static_cast<std::size_t>(clipIdx) >= cClips.animations.size()) {
@@ -424,6 +425,12 @@ namespace OSF::Locomotion::Animation
 				return true;
 			};
 			const bool okStand = captureIdleHipsRef(m_impl->combatBank.standIdle, m_impl->combatBank.standIdleHipsActorRef);
+			const auto& leftLeg = m_impl->leftLegChain;
+			const auto& rightLeg = m_impl->rightLegChain;
+			if (okStand && leftLeg.Valid() && leftLeg.HasToe() && rightLeg.Valid() && rightLeg.HasToe() && m_impl->armClearanceChain.Valid()) {
+				m_impl->saberFootwork.emplace(SaberLegs(cClips.restPose, cClips.skeleton->joint_parents(),
+					leftLeg, rightLeg, m_impl->armClearanceChain, m_impl->targetPose));
+			}
 			const bool okCrouch = captureIdleHipsRef(m_impl->combatBank.crouchIdle, m_impl->combatBank.crouchIdleHipsActorRef);
 			if (okStand && !okCrouch) {
 				std::memcpy(m_impl->combatBank.crouchIdleHipsActorRef, m_impl->combatBank.standIdleHipsActorRef, sizeof(m_impl->combatBank.standIdleHipsActorRef));

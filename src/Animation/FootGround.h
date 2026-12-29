@@ -3,8 +3,10 @@
 // Finds the floor under each foot. The caller casts the rays, so the offline player shares these rules with the game.
 
 #include "Animation/FootLockIK.h"
+#include "Math/Vec2.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 
@@ -30,6 +32,7 @@ namespace OSF::Locomotion::Animation
 		float                     travelSlopeRad = 0.0f;
 		float                     penetrationM = 0.0f;  // How far a landing has already raised the body.
 		bool                      isGrounded = true;
+		const std::array<Math::Vec2, 2>* ownFeet = nullptr;  // In the world, if neither the clips nor the pins place them.
 	};
 
 	struct FootGround
@@ -50,9 +53,13 @@ namespace OSF::Locomotion::Animation
 		TerrainProbeHit hits[2];
 		for (std::size_t i = 0; i < 2u; ++i) {
 			feet[i] = RigMath::TransformPoint(root, legs[i]->footPos);
+			if (in.ownFeet) {
+				feet[i].x = (*in.ownFeet)[i].x;
+				feet[i].y = (*in.ownFeet)[i].y;
+			}
 			probes[i] = { feet[i].x, feet[i].y, root.pos.z };
 			float pinX = 0.0f, pinY = 0.0f;
-			if (footLock.TryGetLockedFootWorldXY(i, pinX, pinY) && std::hypot(pinX - feet[i].x, pinY - feet[i].y) < 0.45f) {
+			if (!in.ownFeet && footLock.TryGetLockedFootWorldXY(i, pinX, pinY) && std::hypot(pinX - feet[i].x, pinY - feet[i].y) < 0.45f) {
 				probes[i].x = pinX;
 				probes[i].y = pinY;
 			}
@@ -62,7 +69,7 @@ namespace OSF::Locomotion::Animation
 
 		// Forefoot stair-nose look-ahead while climbing so swinging boots clear risers ahead of the ankle ray.
 		const auto isRaised = [&](const TerrainProbeHit& hit) { return hit.valid && hit.groundWorldZ - root.pos.z > 0.04f; };
-		if (in.speedMps > 0.45f && in.isGrounded &&
+		if (in.speedMps > 0.45f && in.isGrounded && !in.ownFeet &&
 		    (in.travelSlopeRad > 0.06f || footLock.IsUphillClimbing() || isRaised(hits[0]) || isRaised(hits[1]))) {
 			const auto& stride = in.strideDirLocal;
 			const auto  strideWorld = RigMath::Normalize({
