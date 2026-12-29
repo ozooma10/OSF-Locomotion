@@ -344,7 +344,7 @@ namespace OSF::Locomotion::Animation
 	{
 		const AirborneYieldReason airYieldReason = airStep.yieldReason;
 		stopRotation = {};
-		pistolCarry.Reset();
+		weaponCarry.Reset();
 		Audio::Footsteps::SetLocomotionActive(false);
 		footstepCtrl.Reset();
 		const bool preserveYieldedAir =
@@ -571,7 +571,7 @@ namespace OSF::Locomotion::Animation
 		m_impl->interactionGuard.Reset();
 		m_impl->curInteractYield = {};
 		m_impl->primaryWeapon = {};
-		m_impl->pistolCarry.Reset();
+		m_impl->weaponCarry.Reset();
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 		m_impl->diag.Reset();
 #endif
@@ -688,8 +688,8 @@ namespace OSF::Locomotion::Animation
 				++diag.weaponLogCount;
 				diag.loggedWeapon = m_impl->primaryWeapon;
 				diag.loggedWeaponRig = m_impl->binding.weaponRig;
-				REX::INFO("[Locomotion] Primary weapon {:08X} (category={}, atSide={}), weapon bone {}, rigBones={}, nodes={}",
-					diag.loggedWeapon.id, static_cast<unsigned>(diag.loggedWeapon.category.type), diag.loggedWeapon.category.atSide,
+				REX::INFO("[Locomotion] Primary weapon {:08X} (category={}, carried={}), weapon bone {}, rigBones={}, nodes={}",
+					diag.loggedWeapon.id, static_cast<unsigned>(diag.loggedWeapon.category.type), diag.loggedWeapon.category.carried,
 					diag.loggedWeaponRig, m_impl->binding.rigBoneCount, m_impl->binding.nodeCount);
 			}
 #endif
@@ -700,9 +700,9 @@ namespace OSF::Locomotion::Animation
 				ctx.isPowerCasting || ctx.animObjActive ||
 				ctx.input.IsHeld(Input::Action::kPrimaryAttack) || ctx.input.IsHeld(Input::Action::kSecondaryAttack) ||
 				ctx.input.IsHeld(Input::Action::kMelee) || ctx.input.IsHeld(Input::Action::kAltAttack);
-			m_impl->carriesPistol = freeArms && m_impl->primaryWeapon.category.type == WeaponType::Pistol;
-			// Starfield's pistol sprint already keeps step with ours.
-			const bool armsSwinging = !ctx.isSneaking && !(m_impl->carriesPistol && ctx.isSprinting) &&
+			m_impl->armsHeldStill = freeArms ? m_impl->primaryWeapon.category.ArmsHeldStill() : 0u;
+			// Starfield's own arms keep step with ours in a sprint, within 4%.
+			const bool armsSwinging = !ctx.isSneaking && !(m_impl->armsHeldStill != 0u && ctx.isSprinting) &&
 				(rawHasMoveInput || m_impl->trajectory.SmoothedSpeedXY() >= 0.25f);
 
 			const bool paralyzed = ctx.player && ctx.player->IsParalyzed();
@@ -1045,7 +1045,7 @@ namespace OSF::Locomotion::Animation
 			feedback.nativeMovementOverride = gate.realNativeOverride;
 			feedback.powerTargetAimActive = gate.allowPowerTargetAim;
 			feedback.loweredWeapon360Blocked = gate.blockLowered360Special;
-			feedback.loweredArmsRun = m_impl->carriesPistol;
+			feedback.loweredArmsRun = m_impl->armsHeldStill != 0u && m_impl->primaryWeapon.category.type == WeaponType::Pistol;
 			feedback.facingBlockers = gate.facingBlockers;
 			if (!gate.allowDirectionalStops) {
 				query.stopFacing = {};

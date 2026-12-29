@@ -64,6 +64,16 @@ namespace OSF::Locomotion::Animation
 		"r_pinky", "r_pinky1", "r_pinky2",
 	};
 
+	// `side` is 'l' or 'r'.
+	[[nodiscard]] inline bool IsFingerBoneName(std::string_view lowerName, char side) noexcept
+	{
+		if (lowerName.size() < 2 || lowerName[0] != side || lowerName[1] != '_') return false;
+		for (const std::string_view finger : { "thumb", "index", "middle", "ring", "pinky" }) {
+			if (lowerName.substr(2).starts_with(finger)) return true;
+		}
+		return false;
+	}
+
 	[[nodiscard]] inline bool IsDrivenLocomotionBoneName(std::string_view lowerName) noexcept
 	{
 		for (const auto& name : kDrivenLocomotionBones) {

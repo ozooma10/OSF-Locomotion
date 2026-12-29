@@ -509,7 +509,7 @@ namespace OSF::Locomotion::Animation
 
 			if (pass.lowerBodyOnly || externalUpperYield) {
 				OSF_PERF_SCOPE(Telemetry::PerfStage::kDriverWaistBridgeAndRelease);
-				self.pistolCarry.Reset();
+				self.weaponCarry.Reset();
 				if (self.upperBodyRelease.IsReacquiring()) {
 					self.upperBodyRelease.Reset();
 				}
@@ -537,7 +537,7 @@ namespace OSF::Locomotion::Animation
 				}
 #endif
 			} else {
-				self.HoldPistol(pass.localBuf, pass.deltaTime);
+				self.HoldArmsStill(pass.localBuf, pass.deltaTime);
 				if (self.upperBodyRelease.IsReacquiring()) {
 					(void)self.upperBodyRelease.UpdateReacquire(self.binding.upperOnlyOzzIndices, self.waistBridge, pass.deltaTime, self.displayedPose);
 				} else if (self.upperBodyRelease.IsReleasing()) {

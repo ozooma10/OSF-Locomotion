@@ -121,8 +121,8 @@ namespace
 		auto classify = [&](std::initializer_list<std::uint32_t> keywords) {
 			return keys.Classify(keywords, [](auto id) { return id; }).type;
 		};
-		auto atSide = [&](std::initializer_list<std::uint32_t> keywords) {
-			return keys.Classify(keywords, [](auto id) { return id; }).atSide;
+		auto carried = [&](std::initializer_list<std::uint32_t> keywords) {
+			return keys.Classify(keywords, [](auto id) { return id; }).carried;
 		};
 		Require(classify({ 0x0104a0a0, 0 }) == WeaponType::Pistol &&
 			classify({ 0x0104a0a1, 0x011e325d }) == WeaponType::Rifle &&
@@ -132,10 +132,14 @@ namespace
 			classify({ 0x0104a0a4 }) == WeaponType::Melee && classify({ 0x0104a0a5 }) == WeaponType::Melee &&
 			classify({ 0x0204a0a0 }) == WeaponType::Unknown && classify({}) == WeaponType::Unknown &&
 			classify({ 0x0104a0a1, 0x0104a0a0 }) == WeaponType::Unknown, "base category keyword mismatch");
-		Require(atSide({ 0, 0x0104a0a4 }) && atSide({ 0x0104a0a0 }) && !atSide({ 0x0104a0a5 }) &&
-			!atSide({ 0x0104a0a4, 0x0104a0a5 }) && !atSide({ 0x0104a0a5, 0x0104a0a4 }) &&
-			!atSide({ 0x0104a0a1 }) && !atSide({}),
-			"only pistols and one-handed melee weapons move with our arms");
+		Require(carried({ 0, 0x0104a0a4 }) && carried({ 0x0104a0a0 }) && carried({ 0x0104a0a3 }) &&
+			carried({ 0x0104a0a3, 0x0103165e }) && !carried({ 0x0104a0a5 }) &&
+			!carried({ 0x0104a0a4, 0x0104a0a5 }) && !carried({ 0x0104a0a5, 0x0104a0a4 }) &&
+			!carried({ 0x0104a0a1 }) && !carried({ 0x01226454 }) && !carried({}),
+			"only pistols, heavy weapons and one-handed melee weapons move with our arms");
+		Require(Category{ WeaponType::Pistol }.ArmsHeldStill() == 1 && Category{ WeaponType::Heavy }.ArmsHeldStill() == 2 &&
+			Category{ WeaponType::Melee }.ArmsHeldStill() == 0 && Category{}.ArmsHeldStill() == 0,
+			"a pistol is held in one hand and a heavy weapon in both");
 		SampleCache cache;
 		unsigned submissions = 0;
 		std::uint32_t token = 0;
@@ -144,7 +148,7 @@ namespace
 		const auto old = token;
 		cache.Publish(token, { 73, { WeaponType::Melee, true } });
 		const auto primary = cache.Poll(1.05, post);
-		Require(primary.id == 73 && primary.category.type == WeaponType::Melee && primary.category.atSide && submissions == 1,
+		Require(primary.id == 73 && primary.category.type == WeaponType::Melee && primary.category.carried && submissions == 1,
 			"equipment sample missed or polled per frame");
 		Require(cache.Poll(1.2, post).id == 73 && cache.Pending(token) && old != token, "refresh failed");
 		cache.Publish(old, { 62, { WeaponType::Pistol } });

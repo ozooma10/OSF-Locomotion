@@ -11,7 +11,7 @@
 #include "Animation/HipBounce.h"
 #include "Animation/LocomotionPack.h"
 #include "Animation/LowerBodyMask.h"
-#include "Animation/PistolCarry.h"
+#include "Animation/WeaponCarry.h"
 
 #include <cstdint>
 #include <memory>
@@ -101,8 +101,10 @@ namespace OSF::Locomotion::Offline
 		void PlaceArms(float dt);
 		void ShowStarfieldArms();
 		[[nodiscard]] Math::PoseJoint WeaponInHand() const;
-		// Blades and pistols hang at the side, so our arms can carry them.
-		[[nodiscard]] bool CarriedAtSide() const noexcept { return m_weapon->Grip() == WeaponGrip::kMelee || m_weapon->Grip() == WeaponGrip::kPistol; }
+		// Blades swing with our arms. Pistols and heavy weapons are held still, in one hand and in both.
+		[[nodiscard]] bool Carried() const noexcept { return m_weapon->Grip() == WeaponGrip::kMelee || HeldStill(); }
+		[[nodiscard]] bool HeldStill() const noexcept { return m_weapon->Grip() == WeaponGrip::kPistol || HeldInBothHands(); }
+		[[nodiscard]] bool HeldInBothHands() const noexcept { return m_weapon->Grip() == WeaponGrip::kHeavy; }
 		void Append(const GroundedPose& ground, std::vector<char>& out);
 
 		[[nodiscard]] const std::vector<Math::PoseJoint>& StarfieldJoints() const noexcept { return m_weapon->Pose().Joints(); }
@@ -132,8 +134,8 @@ namespace OSF::Locomotion::Offline
 		Animation::UpperBodyReleaseBlender             m_release;
 		Animation::CrouchLift                          m_crouchLift;
 		Animation::HipBounce                           m_hipBounce;
-		Animation::PistolCarry                         m_pistolCarry;
-		Animation::PistolCarry::Joints                 m_gunArm{};
+		Animation::WeaponCarry                         m_weaponCarry;
+		Animation::WeaponCarry::Joints                 m_carryJoints{};
 		Movement::LoweredWeapon360Controller           m_lowered360;
 		Movement::DrawCarry                            m_drawCarry;
 		Movement::InteractionYieldGuard                m_yieldGuard;

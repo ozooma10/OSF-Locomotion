@@ -17,12 +17,12 @@
 #include "Animation/LocomotionGate.h"
 #include "Animation/LowerBodyMask.h"
 #include "Animation/PackEquipment.h"
-#include "Animation/PistolCarry.h"
 #include "Animation/SlopeEstimator.h"
 #include "Animation/TerrainProbe.h"
 #include "Animation/WallReach.h"
 #include "Animation/WallResponse.h"
 #include "Animation/WallStep.h"
+#include "Animation/WeaponCarry.h"
 #include "Audio/FootstepController.h"
 #include "Movement/DirectionalMath.h"
 
@@ -32,6 +32,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <mutex>
+#include <span>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -46,14 +47,6 @@ namespace OSF::Locomotion::Animation
 		       lower == "c_head";
 	}
 
-	[[nodiscard]] inline bool IsWeaponFingerBoneName(std::string_view lower) noexcept
-	{
-		for (const std::string_view finger : { "r_thumb", "r_index", "r_middle", "r_ring", "r_pinky" }) {
-			if (lower.starts_with(finger)) return true;
-		}
-		return false;
-	}
-
 	struct BoundBone
 	{
 		std::uint32_t nodeIndex = 0;  // index in BGSModelNode::nodes for NiAVObject::local mirroring
@@ -61,7 +54,8 @@ namespace OSF::Locomotion::Animation
 		std::uint16_t ozzIndex = 0;
 		bool          writeTranslation = false;  // true only for COM
 		bool          isHeadNeck = false;        // C_Neck / C_Neck_Twist / C_Neck1 / C_Head
-		bool          isWeaponFinger = false;    // Right hand
+		bool          isRightFinger = false;
+		bool          isLeftFinger = false;
 		BoneRegion    region = BoneRegion::kUpperBody;
 	};
 
@@ -88,9 +82,9 @@ namespace OSF::Locomotion::Animation
 		std::uint16_t                spine1Rig = UINT16_MAX;
 		std::uint16_t                spine2Rig = UINT16_MAX;
 		std::uint16_t                chestRig = UINT16_MAX;
-		std::uint16_t                weaponRig = UINT16_MAX;  // Set only when it shares its parent with weaponArm.
+		std::uint16_t                weaponRig = UINT16_MAX;  // Set only when it shares its parent with the right arm.
 		std::uint32_t                weaponNodeIndex = UINT32_MAX;
-		std::array<ArmBone, 4>       weaponArm{};  // Right wrist up to the clavicle.
+		std::array<ArmBone, WeaponCarry::kBones> arms{};  // As WeaponCarry::kBoneNames.
 		std::vector<BoundBone>       bones;
 		std::size_t                  lowerWaistEnd = 0;  // [0..lowerWaistEnd) = lower + waist
 		std::size_t                  bodyUpperEnd = 0;   // [lowerWaistEnd..bodyUpperEnd) = upper non-head
@@ -114,6 +108,8 @@ namespace OSF::Locomotion::Animation
 		}
 
 		[[nodiscard]] bool CanHoldWeapon() const noexcept { return weaponRig != UINT16_MAX; }
+		// Right wrist up to the clavicle.
+		[[nodiscard]] auto WeaponArm() const noexcept { return std::span(arms).first<WeaponCarry::kChainBones>(); }
 
 		// Preserve vector heap capacity across rebinds so transient rig rebuilds never allocate.
 		void Invalidate() noexcept
@@ -135,7 +131,7 @@ namespace OSF::Locomotion::Animation
 			chestRig = UINT16_MAX;
 			weaponRig = UINT16_MAX;
 			weaponNodeIndex = UINT32_MAX;
-			weaponArm = {};
+			arms = {};
 			lowerWaistEnd = 0;
 			bodyUpperEnd = 0;
 			bones.clear();
@@ -229,8 +225,8 @@ namespace OSF::Locomotion::Animation
 		WallReach                      wallReach;
 		WallStep                       wallStep;
 		UpperBodyReleaseBlender        upperBodyRelease;
-		PistolCarry                    pistolCarry;
-		bool                           carriesPistol = false;  // Lowered, so our arms can take it along.
+		WeaponCarry                    weaponCarry;
+		std::uint8_t                   armsHeldStill = 0;  // PackEquipment::Category::ArmsHeldStill while we carry the weapon.
 		AdditiveLeanLibrary            leanLib;
 		AdditiveAimOffsetLibrary       aimOffsetLib;
 		AdditiveLeanAndLookController  leanAndLook;
@@ -336,7 +332,7 @@ namespace OSF::Locomotion::Animation
 		void CaptureExternalHandbackSnapshot(const float* localBuf, double nowSec, float deltaTime) noexcept;
 		void CaptureWaistLivePose(const float* localBuf) noexcept;
 		void HoldWeapon(const FrameContext& ctx, const float* localBuf, bool stampUpperBody) noexcept;
-		void HoldPistol(const float* localBuf, float deltaTime) noexcept;
+		void HoldArmsStill(const float* localBuf, float deltaTime) noexcept;
 		bool StampDisplayedPose(const RE::BGSModelNode* model, float* localBuf,
 			bool stampUpperBody, bool stampHeadNeck,
 			const OSFLocomotionBlackboardV1* replay = nullptr) const noexcept;

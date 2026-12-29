@@ -9,21 +9,27 @@ namespace OSF::Locomotion::Animation::PackEquipment
 	struct Category
 	{
 		WeaponType type{};
-		bool atSide = false;  // One hand carries it at the side, so our arms can take it along.
+		bool carried = false;  // Our arms can take it along while it is lowered.
+
+		// A blade swings with the stride. These arms hold still instead: the right one for a pistol, both for a heavy weapon.
+		[[nodiscard]] constexpr std::uint8_t ArmsHeldStill() const noexcept
+		{
+			return type == WeaponType::Pistol ? 1u : type == WeaponType::Heavy ? 2u : 0u;
+		}
 	};
 
 	// Starfield.esm KYWD local IDs, independent of individual WEAP records.
 	struct TypeKeywords
 	{
-		struct Entry { std::uint32_t local; WeaponType type; bool atSide = false; };
+		struct Entry { std::uint32_t local; WeaponType type; bool carried = false; };
 		static constexpr Entry entries[]{
 			{ 0x04A0A0, WeaponType::Pistol, true },
 			{ 0x04A0A1, WeaponType::Rifle },
 			{ 0x226455, WeaponType::Rifle },  // WeaponTypeAssaultRifle
 			{ 0x1E325D, WeaponType::Rifle },  // WeaponTypeSniper
 			{ 0x226454, WeaponType::Shotgun },
-			{ 0x04A0A3, WeaponType::Heavy },
-			{ 0x03165E, WeaponType::Heavy },  // WeaponTypeMinigun
+			{ 0x04A0A3, WeaponType::Heavy, true },
+			{ 0x03165E, WeaponType::Heavy, true },  // WeaponTypeMinigun
 			{ 0x04A0A4, WeaponType::Melee, true },  // WeaponTypeMelee1H
 			{ 0x04A0A5, WeaponType::Melee }   // WeaponTypeMelee2H
 		};
@@ -50,7 +56,7 @@ namespace OSF::Locomotion::Animation::PackEquipment
 					// A conflicting set has no reliable category, regardless of order.
 					const bool first = result.type == WeaponType::Unknown;
 					if (!first && result.type != entries[i].type) return {};
-					result = { entries[i].type, entries[i].atSide && (first || result.atSide) };
+					result = { entries[i].type, entries[i].carried && (first || result.carried) };
 					break;
 				}
 			}
@@ -65,7 +71,7 @@ namespace OSF::Locomotion::Animation::PackEquipment
 
 		[[nodiscard]] bool CanSwingArms(bool lowered, bool canHoldWeapon) const noexcept
 		{
-			return id == 0u || (id != kUnknownWeapon && lowered && category.atSide && canHoldWeapon);
+			return id == 0u || (id != kUnknownWeapon && lowered && category.carried && canHoldWeapon);
 		}
 	};
 
@@ -119,7 +125,7 @@ namespace OSF::Locomotion::Animation::PackEquipment
 		static constexpr std::uint64_t Pack(std::uint32_t ticket, const Primary& primary) noexcept
 		{
 			return (static_cast<std::uint64_t>(ticket) << 40) |
-				(static_cast<std::uint64_t>(primary.category.atSide) << 39) |
+				(static_cast<std::uint64_t>(primary.category.carried) << 39) |
 				(static_cast<std::uint64_t>(primary.category.type) << 32) | primary.id;
 		}
 		std::atomic<std::uint64_t> m_result{ kUnknownWeapon };
