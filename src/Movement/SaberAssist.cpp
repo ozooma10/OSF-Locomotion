@@ -19,6 +19,7 @@ namespace OSF::Locomotion::Movement
 		constexpr float kHardestMps2 = 45.0f;
 		constexpr float kLongerM = 0.10f;  // The blade reaches this much further than the stop of a cut.
 		constexpr float kCarries[]{ 0.0f, 1.25f, 2.5f, 3.75f };
+		constexpr float kFollowsRate = 22.0f;  // How soon the run takes the way of the stick, in 1/s. Genesis turns in 0.1 to 0.2 s.
 		constexpr float kFreezeSec = 0.13f;  // From when the front foot stands until the hit, a planted step holds its goal.
 		constexpr float kPlantedSec = 0.05f; // After the moment the next cut may start.
 
@@ -64,6 +65,17 @@ namespace OSF::Locomotion::Movement
 			const auto it = id ? std::ranges::find(enemies, id, &SaberAssist::Enemy::id) : enemies.end();
 			return it != enemies.end() ? &*it : nullptr;
 		}
+	}
+
+	// Outside of cuts a turn has weight. In a fight it would brake the run each time the player changes direction.
+	SmoothMover::Config SaberAssist::InFight(SmoothMover::Config mover) noexcept
+	{
+		const auto& ground = mover.surface;
+		mover.accelRate = kFollowsRate;
+		mover.lateralFrictionRate = kFollowsRate * ground.turn;
+		mover.maxStartAccelMps2 = mover.maxExitAccelMps2 = kHardestMps2 * ground.accel;
+		mover.maxLateralDecelMps2 = mover.reversalBrakeDecelMps2 = kHardestMps2 * ground.turn;
+		return mover;
 	}
 
 	StepPath::State StepPath::After(float passed) const noexcept
@@ -433,7 +445,7 @@ namespace OSF::Locomotion::Movement
 			return std::nullopt;
 		}
 
-		m_mover = mover;
+		m_mover = InFight(mover);
 		if (!m_trail.count) m_run.SyncFromActual(in.at.x, in.at.y, in.velocity.x, in.velocity.y);
 		FollowCapsule(in);
 		if (m_stickJumped && m_ghost) {

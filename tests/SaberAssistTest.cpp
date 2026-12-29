@@ -292,6 +292,47 @@ namespace
 		}
 	}
 
+	// The stick jumps in the middle of a chain of cuts. In a recorded fight Genesis was back at a run within 0.2 s.
+	void Turns()
+	{
+		constexpr float kRunMps = 4.3f, kDt = 1.0f / 60.0f, kLateSec = 0.034f;
+		const std::array far{ At(30, 180.0f, 30.0f) }, beside{ At(30, 90.0f, 1.3f) };
+		for (const bool close : { false, true }) {
+			for (const float angle : { 90.0f, 135.0f, 180.0f }) {
+				float slowSec = 0.0f, slowest = 1e3f, topMps2 = 0.0f;
+				for (const float at : { 0.10f, 0.25f, 0.40f, 0.55f }) {
+					SaberAssist assist;
+					const Vec2  before = Ahead(0.0f), after = Ahead(-angle * kDegToRad);  // Away from whoever is beside.
+					Vec2  body{}, velocity = before * kRunMps;
+					float heading = 0.0f, sec = 0.0f, slow = 0.0f, backSec = 1.0f;
+					for (const auto& cut : std::span{ kSaberCuts }.first(2)) {
+						assist.Start(cut, kLateSec);
+						for (float passed = kLateSec; passed < cut.nextSec; passed += kDt, sec += kDt) {
+							const Vec2 stick = sec < at ? before : after;
+							const auto drive = assist.Step({ .dt = kDt, .at = body, .velocity = velocity, .heading = heading, .stick = stick,
+								.runMps = kRunMps, .enemies = close ? beside : far }, {});
+							if (!drive) break;
+							topMps2 = std::max(topMps2, (drive->velocity - velocity).Length() / kDt);
+							velocity = drive->velocity;
+							heading = drive->heading;
+							body = body + velocity * kDt;
+							if (sec < at) continue;
+							if (velocity.Length() < 2.0f) slow += kDt;
+							slowest = std::min(slowest, velocity.Length());
+							if (backSec == 1.0f && Dot(velocity, after) > 3.6f) backSec = sec - at;
+						}
+					}
+					slowSec = std::max(slowSec, slow);
+					if (g_print) std::printf("%s, %.0f degrees at %.2f s: back at a run after %.2f s, %.2f s below 2 m/s\n", close ? "beside an enemy" : "in the open", angle, at, backSec, slow);
+					Check(backSec < (close ? 0.45f : 0.25f), "A turn in a fight is back at a run", backSec);
+				}
+				Check(slowSec < (close ? 0.25f : 0.12f), "A turn in a fight does not stand", slowSec);
+				if (angle == 90.0f && !close) Check(slowest > 2.5f, "A turn to the side keeps its pace", slowest);
+				Check(topMps2 < 65.0f, "A turn stays within what a step may do", topMps2);
+			}
+		}
+	}
+
 	void Moves()
 	{
 		for (const Vec2 speed : { Vec2{ 0.0f, 1.5f }, Vec2{ 1.5f, 0.0f }, Vec2{ -1.2f, -1.2f } }) {
@@ -347,6 +388,7 @@ int main(int argc, char** argv)
 	Picks();
 	Runs();
 	KeepsRunning();
+	Turns();
 	Moves();
 	Blocked();
 	if (g_failures) return EXIT_FAILURE;

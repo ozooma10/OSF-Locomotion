@@ -125,6 +125,8 @@ namespace OSF::Locomotion::Movement
 			float                 sec = 0.0f;
 		};
 
+		[[nodiscard]] static SmoothMover::Config InFight(SmoothMover::Config mover) noexcept;
+
 		[[nodiscard]] bool Pushed() const noexcept;
 		void               TrackStick(const Input& in);
 		[[nodiscard]] Vec2 Around(Vec2 stick, std::span<const Enemy> enemies) const;
