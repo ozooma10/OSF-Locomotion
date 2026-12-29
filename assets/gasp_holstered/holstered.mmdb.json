@@ -403,7 +403,7 @@
       "startFrame": 4149,
       "isLoop": false,
       "peakRootSpeedMps": 1.701,
-      "minFootZ": 0.1072,
+      "minFootZ": 0.1075,
       "maxFootZ": 0.3079,
       "entryWindow": [
         0,
@@ -931,7 +931,7 @@
       "startFrame": 8081,
       "isLoop": false,
       "peakRootSpeedMps": 5.991,
-      "minFootZ": 0.1136,
+      "minFootZ": 0.1135,
       "maxFootZ": 0.8112,
       "entryWindow": [
         0,
@@ -947,7 +947,7 @@
       "startFrame": 8157,
       "isLoop": false,
       "peakRootSpeedMps": 5.991,
-      "minFootZ": 0.1136,
+      "minFootZ": 0.1135,
       "maxFootZ": 0.8112,
       "entryWindow": [
         0,
@@ -1346,7 +1346,7 @@
       "durationSec": 4.1,
       "startFrame": 11153,
       "isLoop": false,
-      "peakRootSpeedMps": 6.032,
+      "peakRootSpeedMps": 6.033,
       "minFootZ": 0.1134,
       "maxFootZ": 0.8035,
       "entryWindow": [
@@ -1722,7 +1722,7 @@
       "durationSec": 5.833,
       "startFrame": 14119,
       "isLoop": false,
-      "peakRootSpeedMps": 2.051,
+      "peakRootSpeedMps": 2.052,
       "minFootZ": 0.106,
       "maxFootZ": 0.2551,
       "entryWindow": [
@@ -2043,7 +2043,7 @@
       "startFrame": 16558,
       "isLoop": false,
       "peakRootSpeedMps": 5.931,
-      "minFootZ": 0.0779,
+      "minFootZ": 0.0778,
       "maxFootZ": 0.6777,
       "entryWindow": [
         19,
@@ -2679,7 +2679,7 @@
       "startFrame": 21105,
       "isLoop": false,
       "peakRootSpeedMps": 1.697,
-      "minFootZ": 0.106,
+      "minFootZ": 0.1083,
       "maxFootZ": 0.3092,
       "entryWindow": [
         27,
@@ -2743,7 +2743,7 @@
       "startFrame": 21559,
       "isLoop": false,
       "peakRootSpeedMps": 1.697,
-      "minFootZ": 0.1081,
+      "minFootZ": 0.1086,
       "maxFootZ": 0.309,
       "entryWindow": [
         26,
@@ -2775,7 +2775,7 @@
       "startFrame": 21794,
       "isLoop": false,
       "peakRootSpeedMps": 1.697,
-      "minFootZ": 0.1123,
+      "minFootZ": 0.1126,
       "maxFootZ": 0.309,
       "entryWindow": [
         26,
@@ -2791,7 +2791,7 @@
       "startFrame": 21919,
       "isLoop": false,
       "peakRootSpeedMps": 1.697,
-      "minFootZ": 0.1122,
+      "minFootZ": 0.1142,
       "maxFootZ": 0.309,
       "entryWindow": [
         25,
