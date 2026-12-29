@@ -194,6 +194,64 @@ The provider submits a vertical drive for the duration of a player move. Observe
 
 Each run saves `handoffs.bin`, `handoffs.json` and the scorer with the ordinary harness result. To rescore without launching Starfield, run `python -B tools/workbench/handoffs.py <run>/handoffs.bin <run>/rescore.json`. Keep the harness result for cleanup status.
 
+### Saber arena
+
+From this worktree, run `pwsh -File tools/Start-SaberArena.ps1` and open [the arena](http://127.0.0.1:18761/). Stop the foreground server with Ctrl+C. The script builds only the offline player and installs aiohttp and Three.js under `build/arena` on first use. Use `-SkipBuild` to reuse the executable or `-Port` to choose another loopback port. Each tab runs a separate player. Refresh after rebuilding.
+
+Use Python with NumPy, npm, a WebGL 2 desktop browser, the local Starfield data and a sibling OSF Animation Tools checkout (or set `OSF_ANIMATION_TOOLS`). The base pack must match `assets/animations.json` in this worktree. The launcher can read it from the main OSF Locomotion checkout. The local exporter reads the installed rig, melee poses and flight suit. No assets are published and no MO2 files are written.
+
+The upper left identifies the source. The launcher checks `C:\Star Wars Genesis\Game\mods\Star Wars Genesis - Lightsaber Moveset\Meshes` first, then `build/arena/genesis/Meshes` in this worktree. Extract the Lightsaber Moveset ZIP into `build/arena/genesis` to use all five light and three power moves offline without installing the mod. Pass `-Meshes <folder>` for another installation or `-Slashes <file>` for an existing export from the original workbench. Without either folder the arena uses three local Starfield melee slashes and three power moves. An explicitly selected missing or broken source fails startup. The local export uses authored hit markers and estimates reach, takeoff and missing transition timings. The fallback compares controls and cannot establish how the Genesis attacks feel in game.
+
+| Style | Light attacks |
+| --- | --- |
+| 1 · Freeform | Movement controls the legs and direction through the entire slash. No opponent selection. |
+| 2 · Adaptive | Same travel as Freeform. When standing, the legs brace in place. The upper body turns up to 22 degrees toward a nearby opponent and carries momentum through the cut, limited to 38 degrees of twist. Moving away drops the target. |
+| 3 · Assisted | The original arena picks a reachable target, turns and adjusts the last step. Running past a dummy can keep the run going. |
+| 4 · Dynamic | Keep steering while the hips and shoulders turn into a predicted encounter. The legs brace in place at rest. A light attack can add up to 18 cm while you approach. |
+| 5 · Duelist | The body faces the camera during a light attack while the legs keep the travel of the stick. The press picks the slash that fits where the enemy will be. |
+
+All five use the original committed standing, running and sprint power moves. Change styles in place by clicking a tab or pressing 1–5. During an attack the change waits for the next swing or idle. Tap **T** then **J** in each style without moving to compare the same angled approach. Try reversing as the slash lands, then running past a target and chaining attacks. **Contacts** counts distinct dummy touches per swing from the simulated blade sweep. It does not indicate game damage.
+
+The legs come from the mod, which expects a body that faces the view. Outside a slash the styles turn the body into its run and tell the mod that the view is there too. A stick pushed from rest therefore counts as moving at once, without the 10 ms the mod waits for a tap. Guarding hands the real camera back. If the run ended with the back to it, the hips come round at up to 8 rad/s, where the mod's own waist limit would throw them up to 52° within one frame. The plain camera-facing player keeps the mod's limit.
+
+Dynamic chooses one target at the press using the predicted player path, the target's motion and the clip's hit marker. The body can turn up to 76° relative to travel with up to 38° of additional torso twist. Releasing movement, turning the stick more than 12° or passing the target cancels any unused step. Turning more than 35° drops the target for that swing. The blade carries through a late reversal. Normal collision separation still applies, including when dummies move. A late cut can miss.
+
+Duelist tries every light clip and several windups of 200 to 467 ms at the press and keeps the cheapest. Missing the enemy costs most, then a late hit, a long way for the blade, a repeated clip, and turning or leaning. The last light of a chain favors the downward chop. It only aims at enemies within 65° of the camera. The chest turns up to 35° toward the target. The hips lead the slash by up to 55° at rest and 40° in a run, and the waist takes up to 65° from there. If the blade would fall short, the hips lean up to 14 cm over the feet before the 18 cm step begins. While you move, the windup plays at 0.75 to 1.35 times its speed so that the hit follows a footfall. The slash lets go 0.45 s after its hit and the body turns back into the run. The saber stays in the blended hand between slashes. The other styles keep the game's separate blend, in which it can flip over. When the style changes within a chain, the hips and the grip fade over 0.15 s. Backing away during a cut uses Starfield's backward speed of 4.4 m/s instead of 5.0. Standing cuts turn and drop the hips but take no steps.
+
+| Action | Keyboard and mouse | Standard gamepad |
+| --- | --- | --- |
+| Move, look | WASD, click the arena to capture the mouse, Esc to release, Q/E to turn, wheel to zoom | Left and right sticks |
+| Light, power | J / L or left / right mouse while captured | X / Y |
+| Sprint, jump, guard pose | Shift, Space, F | Left stick press, A, LT |
+| Change style | 1 / 2 / 3 / 4 / 5 | LB / RB |
+| Reset, close start, pause | R, T, P | View, D-pad up, Menu |
+| Moving dummies, knockback | M, K | Use the on-screen buttons |
+
+For offline regression checks, run `python -B tools/arena/test_modes.py -v` after the build. This drives the native preview with local assets, including reversals at four frame rates, passing cuts on both sides, head-on turns, step cancellation, Duelist's facing, step limit, style switches and blade continuity, switching within a combo, power commitment, contact and resets. With the server running, install the browser test dependency using `npm.cmd install --prefix build/arena --ignore-scripts playwright@1.57.0` and run `node tools/arena/test_browser.cjs` with Edge installed. It saves screenshots in `build/arena` and exercises keyboard, pointer lock and simulated gamepad input.
+
+### Genesis swing onset
+
+Run `pwsh -File tools/Test-SaberTiming.ps1` to inspect the eight third-person moves in the installed Genesis moveset. The reported lead times assume 30 frames per second. They describe the authored clips. Playback speed, blending and graph delivery can change what a plugin observes.
+
+Compare older third-person saber taps and power attempts without launching the game. These six runs include retries. Later runs with the same suffix used ordinary weapons.
+
+```powershell
+$runs = (Get-ChildItem '../OSF Blades/artifacts/blade-hits' -Directory -Filter '20261225-*-BladeHitsGenesis' | Sort-Object Name).FullName
+python tools/workbench/saber_timing.py --archive $runs --out artifacts/saber-timing/archive.json
+```
+
+The archive has no graph stream. Measure from the trial marker immediately before the command to the first player hit frame that allows a hit. Contact and damage can occur separately. The exploratory wrist signal needs two successive samples more than 10 cm from the pre-command position relative to the hips, within 200 ms. Gaps over 50 ms count as missing evidence. The same check 250 ms before the command estimates unrelated movement.
+
+With permission to run Starfield, use the local watcher. The disposable Blades profile uses All Trilogy Lightsabers, the Genesis animation layers, the installed Locomotion release and a private observer. It sends native combat commands without desktop input. This isolates the moveset from the rest of the Genesis load order.
+
+```powershell
+xmake build OSFSwingProbe
+$payload = 'build/swing-probe/OSFSwingProbe.dll', 'tools/workbench/saber_timing.py', '../OSF Blades/tools/SaberGame.ps1'
+& '../OSF Test Harness/Submit-GameRun.ps1' -Script 'OSF Locomotion\tools\Test-SaberTiming.ps1' -ScriptArgs '-Live' -Payload $payload -Purpose 'Measure Genesis swing onset before the player hit frame' -Wait
+```
+
+Keep the harness result for cleanup status. Inspect `clips.json`, `swings.bin` and `timing.json` in the printed OSF Blades artifact directory. Replay with `pwsh -File tools/Test-SaberTiming.ps1 -Rescore $runDirectory`. A successful capture checks coverage only. Compare requests, outgoing events and changes of the numeric `bTailAttack` code. Each hit frame takes the latest preceding signal of each kind within one second and after the previous hit frame. Review misses, extra signals, draw, idle and gun controls, and the shortest lead before choosing a trigger. The standing scenario does not exercise running or sprint attacks.
+
 ### Starborn powers
 
 Use the standalone packed release, the pinned third-person test save in cell `2876329`, default keyboard bindings (Z for powers) and explicit permission for foreground input on the selected machine. These tests grant powers and change ranks, position and gravity only in disposable sessions. The incoming tests also move Sarah, increase player health and use a temporary Papyrus script. Never run the course on a personal save.

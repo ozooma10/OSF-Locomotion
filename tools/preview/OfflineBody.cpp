@@ -30,20 +30,9 @@ namespace OSF::Locomotion::Offline
 		void FindIdleHips(ClipSelectionState& state)
 		{
 			auto& bank = state.combatBank;
-			const auto& clips = bank.Motion().Clips();
-			const auto joints = JointsByName(clips);
+			const auto joints = JointsByName(bank.Motion().Clips());
 			const auto find = [&](bool crouch, float (&into)[4]) {
-				const auto& entries = bank.Motion().Database().clips;
-				const auto idle = std::ranges::find_if(entries, [crouch](const auto& clip) {
-					return clip.gait == ClipGait::kIdle && clip.isLoop && clip.isCrouch == crouch;
-				});
-				if (idle == entries.end()) return false;
-				ozz::animation::SamplingJob job;
-				job.animation = clips.animations[static_cast<std::size_t>(idle - entries.begin())].get();
-				job.context = &state.samplingCtxs[0];
-				job.output = ozz::make_span(state.slotSoa[0]);
-				if (!job.Run()) return false;
-				UnpackSoaToAoS(state.slotSoa[0], clips.NumJoints(), state.targetPose);
+				if (!SampleIdle(state, bank, crouch)) return false;
 				Math::QuatMul(state.targetPose[joints.at("com")].rot, state.targetPose[joints.at("c_hips")].rot, into);
 				Math::QuatNormalize(into);
 				return true;
@@ -80,12 +69,12 @@ namespace OSF::Locomotion::Offline
 	{
 		if (jump && !inAir) {
 			inAir = true;
-			velocity = 6.1f;
+			velocity = physics.launch;
 		}
 		if (!inAir) return;
-		velocity -= (velocity > 0.0f ? 9.7f : 14.0f) * dt;
+		velocity -= (velocity > 0.0f ? physics.rise : physics.fall) * dt;
 		height += velocity * dt;
-		if (velocity < 0.0f && height <= floor) *this = { .height = floor };
+		if (velocity < 0.0f && height <= floor) *this = { .physics = physics, .height = floor };
 	}
 
 	float Hills::HeightAt(float y) const noexcept
@@ -110,6 +99,23 @@ namespace OSF::Locomotion::Offline
 		const auto names = clips.skeleton->joint_names();
 		for (int i = 0; i < clips.NumJoints(); ++i) joints[Math::ToLower(names[i])] = i;
 		return joints;
+	}
+
+	bool SampleIdle(ClipSelectionState& state, const LocomotionBank& bank, bool crouch)
+	{
+		const auto& clips = bank.Motion().Clips();
+		const auto& entries = bank.Motion().Database().clips;
+		const auto idle = std::ranges::find_if(entries, [crouch](const auto& clip) {
+			return clip.gait == ClipGait::kIdle && clip.isLoop && clip.isCrouch == crouch;
+		});
+		if (idle == entries.end()) return false;
+		ozz::animation::SamplingJob job;
+		job.animation = clips.animations[static_cast<std::size_t>(idle - entries.begin())].get();
+		job.context = &state.samplingCtxs[0];
+		job.output = ozz::make_span(state.slotSoa[0]);
+		if (!job.Run()) return false;
+		UnpackSoaToAoS(state.slotSoa[0], clips.NumJoints(), state.targetPose);
+		return true;
 	}
 
 	std::unique_ptr<ClipSelectionState> StartSelection(const ResolvedBank& bank)
@@ -296,6 +302,18 @@ namespace OSF::Locomotion::Offline
 		walking = in.walk && mag > 0.08f;
 		sprinting = !walking && !in.crouch && in.sprint && mag > 0.08f;
 		move = {};
+		if (in.velocity) {
+			move.velX = (*in.velocity)[0];
+			move.velY = (*in.velocity)[1];
+			move.speed = std::hypot(move.velX, move.velY);
+			move.yawVelRadS = Math::WrapPi(*in.heading - heading) / dt;
+			previousHeading = heading;
+			heading = Movement::Wrap2Pi(*in.heading);
+			x += move.velX * dt;
+			y += move.velY * dt;
+			m_mover.SyncFromActual(x, y, move.velX, move.velY);
+			return;
+		}
 		if (in.strafing) {
 			Strafe(mag);
 			return;
@@ -318,6 +336,19 @@ namespace OSF::Locomotion::Offline
 		heading = Movement::Wrap2Pi(heading + commitYaw);
 		x += move.velX * dt;
 		y += move.velY * dt;
+	}
+
+	void Body::PushTo(float toX, float toY)
+	{
+		const float awayX = toX - x, awayY = toY - y, away = std::hypot(awayX, awayY);
+		if (away < 1e-5f) return;
+		const float into = std::min(0.0f, (move.velX * awayX + move.velY * awayY) / away);
+		move.velX -= into * awayX / away;
+		move.velY -= into * awayY / away;
+		move.speed = std::hypot(move.velX, move.velY);
+		x = toX;
+		y = toY;
+		m_mover.SyncFromActual(x, y, move.velX, move.velY);
 	}
 
 	void Body::Strafe(float mag)
@@ -355,8 +386,9 @@ namespace OSF::Locomotion::Offline
 		const bool follows = mag > 0.08f || move.speed >= 1.25f;
 		const float behind = Math::WrapPi(in.cameraYaw - heading);
 		const float vanilla = follows ? std::clamp(behind / dt, -kStarfieldTurnRadS, kStarfieldTurnRadS) : 0.0f;
-		move.yawVelRadS = Movement::ComputeCombatStationaryAimAngVel(in.cameraYaw, heading, vanilla, dt, true, false, mag, move.speed,
-			in.snapAlign, in.snapAlign ? 12.0f : 8.0f);
+		move.yawVelRadS = in.heading ? Math::WrapPi(*in.heading - heading) / dt :
+			Movement::ComputeCombatStationaryAimAngVel(in.cameraYaw, heading, vanilla, dt, true, false, mag, move.speed,
+				in.snapAlign, in.snapAlign ? 12.0f : 8.0f);
 		previousHeading = heading;
 		heading = Movement::Wrap2Pi(heading + move.yawVelRadS * dt);
 		x += move.velX * dt;
@@ -369,7 +401,8 @@ namespace OSF::Locomotion::Offline
 		auto& state = *selection;
 		auto& bank = state.ActiveBank();
 		const auto& db = bank.Motion().Database();
-		const auto trajectory = TrajectoryFor(feel, bank.Motion());
+		auto       trajectory = TrajectoryFor(feel, bank.Motion());
+		if (in.viewFollowsStick) trajectory.startTapDebounceSec = 0.0f;
 		const bool combat = IsStrafeBankMode(state.activeBankMode);
 		const bool active = state.mode == DriveMode::kActive;
 		const float mag = std::hypot(in.moveX, in.moveY);
@@ -461,6 +494,7 @@ namespace OSF::Locomotion::Offline
 			.isTouchingGround = !jump.inAir,
 			.isInAir = jump.inAir,
 			.hasGravityScale = true,
+			.nativeGravityScale = gravityG,
 			.hasGroundDistance = true,
 			.groundDistanceM = jump.height - floor,
 			.liveLFootY = query.lFootLocal[1],
@@ -486,6 +520,12 @@ namespace OSF::Locomotion::Offline
 		const auto mode = selection->activeBankMode;
 		const bool combat = IsStrafeBankMode(mode);
 		const bool lowerBody = IsLowerBodyOnlyBankMode(mode);
+		float view = input.cameraYaw;
+		if (input.turnsHipsItself && !query.isMoving) {
+			constexpr float kMostRad = 1.25f;  // UpdateCombatStationary allows 1.31.
+			const float hips = heading + selection->offsetRoot.AbsorbedYawOffsetCw(heading);
+			view = Math::Wrap2Pi(hips + std::clamp(Math::WrapPi(view - hips), -kMostRad, kMostRad));
+		}
 		return {
 			.feelCfg = feel,
 			.airStep = airStep,
@@ -494,7 +534,7 @@ namespace OSF::Locomotion::Offline
 			.capsulePos = { x, y, footing.hills.HeightAt(y) },
 			.headingRad = heading,
 			.preVisualHeading = previousVisualHeading,
-			.cameraYawRad = input.cameraYaw,
+			.cameraYawRad = view,
 			.moveX = input.moveX,
 			.moveY = input.moveY,
 			.moveMag = std::hypot(input.moveX, input.moveY),

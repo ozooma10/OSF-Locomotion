@@ -34,6 +34,17 @@ target("OSFPowerProbe")
     set_pcxxheader("../../src/pch.h")
 target_end()
 
+-- Read-only timings for the Genesis arena. The test runner owns the capture.
+target("OSFSwingProbe")
+    set_default(false)
+    set_values("commonlib.plugin.install", false)
+    set_targetdir("$(builddir)/swing-probe")
+    add_rules("commonlibsf.plugin", {name = "OSFSwingProbe", author = "OSF", description = "Private melee timing test"})
+    add_files("SwingProbe.cpp")
+    add_includedirs("../../include")
+    set_pcxxheader("../../src/pch.h")
+target_end()
+
 -- Optional live test consumer. No sibling SDK or Papyrus fixture is needed
 -- for any of the Locomotion plugin targets.
 target("OSFPairProbe")

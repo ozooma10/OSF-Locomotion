@@ -12,17 +12,28 @@
 #include "Animation/SlopeEstimator.h"
 #include "Movement/DirectionalMath.h"
 
+#include <array>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <vector>
 
 namespace OSF::Locomotion::Offline
 {
+	// Launch in m/s, pull on the way up and down in m/s^2.
+	struct JumpPhysics
+	{
+		float launch = 6.1f;
+		float rise = 9.7f;
+		float fall = 14.0f;
+	};
+
 	// Stands in for Starfield's character during a jump: 1.92 m high and 1.15 s long at 1 g.
 	struct JumpArc
 	{
+		JumpPhysics physics{};
 		bool  inAir = false;
 		float height = 0.0f;
 		float velocity = 0.0f;
@@ -55,6 +66,9 @@ namespace OSF::Locomotion::Offline
 
 	// Joints by lower-case name.
 	[[nodiscard]] std::unordered_map<std::string, int> JointsByName(const Animation::ClipLibrary& clips);
+
+	// Puts the first frame of the standing clip into the state's target pose.
+	[[nodiscard]] bool SampleIdle(Animation::ClipSelectionState& state, const Animation::LocomotionBank& bank, bool crouch);
 
 	// The shipped clip selection on one bank, ready to take over on its first frame.
 	[[nodiscard]] std::unique_ptr<Animation::ClipSelectionState> StartSelection(const Animation::ResolvedBank& bank);
@@ -109,6 +123,16 @@ namespace OSF::Locomotion::Offline
 		bool  snapAlign = false;
 		bool  loweredWeapon = false;
 		bool  armsHeld = false;
+
+		// The saber arena plans these itself.
+		std::optional<float>                heading;   // Where the body faces after this step.
+		std::optional<std::array<float, 2>> velocity;  // Instead of the stick's. Needs a heading.
+		// The view has jumped to where the stick points. The body must count as moving at once, because the mod pulls the
+		// hips of a standing one after its view.
+		bool viewFollowsStick = false;
+		// The body may come to rest facing far from the view. PreviewPlayer::ClampPelvis turns the hips then. The limit in the
+		// clip selection would throw them round within one frame.
+		bool turnsHipsItself = false;
 	};
 
 	class Body
@@ -125,6 +149,8 @@ namespace OSF::Locomotion::Offline
 		// The two halves of Select, for a caller that changes the bank mode in between. `starfieldFeet` stand in for the
 		// feet on screen on the first frame of a mode.
 		void               Move(const BodyInput& in);
+		// Something solid pushed the moved body to here, and it loses the speed into that.
+		void               PushTo(float toX, float toY);
 		[[nodiscard]] bool Choose(const Animation::FootPoseHistory* starfieldFeet = nullptr);
 
 		[[nodiscard]] Animation::BankMode Mode() const noexcept { return selection->activeBankMode; }
@@ -150,6 +176,7 @@ namespace OSF::Locomotion::Offline
 		Animation::SampledFrame                sampled{};
 		Animation::AirborneStepResult          airStep{};
 		JumpArc                                jump{};
+		float                                  gravityG = 1.0f;  // As Starfield reports it. The arc has its own pull.
 		float                                  x, y, heading;
 		float                                  previousHeading = 0.0f;
 		float                                  previousVisualHeading = 0.0f;
