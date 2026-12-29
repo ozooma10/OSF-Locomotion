@@ -124,8 +124,8 @@ namespace OSF::Locomotion::Offline
 		struct GameFeel
 		{
 			Movement::SaberAssist::Feel assist{};
-			bool                        steers = true;       // The setting of the plugin.
-			bool                        plansSteps = false;  // SaberFootwork instead of the clips.
+			bool                        steers = true;      // The setting of the plugin.
+			bool                        plansSteps = true;  // SaberFootwork instead of the clips.
 		};
 		// From the next cut on.
 		void Tune(const GameFeel& feel) noexcept { m_gameFeel = feel; }

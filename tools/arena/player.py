@@ -42,7 +42,7 @@ FEEL = struct.Struct("<9f")
 ARENA = struct.Struct("<ifIIffi")
 DUMMY = struct.Struct("<4f")
 DRAWN = 16 | 32
-LIGHT, POWER, MOVING, RECOIL = 128, 256, 512, 1024
+JUMP, LIGHT, POWER, MOVING, RECOIL = 8, 128, 256, 512, 1024
 STEP = 1 / 120
 
 

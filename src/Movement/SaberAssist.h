@@ -74,13 +74,13 @@ namespace OSF::Locomotion::Movement
 		// How much a cut takes over.
 		struct Feel
 		{
-			float pullM = 1.6f;                    // A step leads at most this far from where the stick alone would. 0 leaves the way to the stick.
-			float turnRadS = 14.0f;                // How fast the body comes round.
-			float aimRad = Math::kPi;              // Enemies further off the stick or the camera are not meant.
-			float twistRad = Math::kPi;            // How far off its way a running body may face. Further is a run backward.
-			float triesM = 0.6f;                   // The step toward somebody well out of reach.
-			float facesM = 0.0f;                   // Who is out of reach but no further away than this is still faced.
-			bool  byCamera = false;                // The camera says who is meant, also on the run, and the body faces it without an enemy.
+			float pullM = 1.6f;                         // A step leads at most this far from where the stick alone would. 0 leaves the way to the stick.
+			float turnRadS = 600.0f * Math::kDegToRad;  // How fast the body comes round.
+			float aimRad = Math::kPi;                   // Enemies further off the stick or the camera are not meant.
+			float twistRad = 60.0f * Math::kDegToRad;   // How far off its way a running body may face. Further is a run backward.
+			float triesM = 0.3f;                        // The step toward somebody well out of reach.
+			float facesM = 0.0f;                        // Who is out of reach but no further away than this is still faced.
+			bool  byCamera = false;                     // The camera says who is meant, also on the run, and the body faces it without an enemy.
 		};
 		void Tune(const Feel& feel) noexcept { m_feel = feel; }
 

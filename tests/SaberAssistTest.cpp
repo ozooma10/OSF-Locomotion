@@ -1,6 +1,7 @@
 // Light lightsaber cuts: when one starts, whom it is for, and where the turn and the last step leave the body at the hit.
 #include "Movement/SaberAssist.h"
 
+#include <algorithm>
 #include <array>
 #include <cstdio>
 #include <cstdlib>
@@ -142,7 +143,10 @@ namespace
 				Check(report->code == cut.code && report->target == (scene.enemies.empty() ? 0u : assist.Target()),
 					"The log names the cut and its target, if they are still there", report->code);
 				if (report->target && scene.lagTicks <= 1 && scene.wallY > 1e2f && scene.stiffSec == 0.0f) {
-					Check(report->meters < 3.0f && std::abs(report->offRad) < 1.0f, "The log tells how the cut met them", report->offRad);
+					// A run does not turn around to somebody it has passed.
+					const auto  met = std::ranges::find(scene.enemies, report->target, &SaberAssist::Enemy::id)->at - at;
+					const bool  passed = velocity.Length() > 1.0f && std::abs(WrapPi(met.Heading() - velocity.Heading())) > SaberAssist::Feel{}.twistRad;
+					Check(report->meters < 3.0f && (passed || std::abs(report->offRad) < 1.0f), "The log tells how the cut met them", report->offRad);
 				}
 			}
 			if (assist.Target()) out.target = assist.Target();
@@ -399,6 +403,90 @@ namespace
 			"The step ends where they were last seen", gone.last.y);
 	}
 
+	// A run keeps facing about where it goes, however close somebody passes by, and does not whip round behind them.
+	void TwistsLittle()
+	{
+		constexpr float kRunMps = 4.3f, kDt = 1.0f / 60.0f, kLateSec = 0.034f;
+		const auto furthest = [&](const SaberAssist::Feel& feel, float aside) {
+			const std::array beside{ SaberAssist::Enemy{ .id = 31, .at = { aside, 1.4f } } };
+			SaberAssist assist;
+			assist.Tune(feel);
+			Vec2  at{}, velocity{ 0.0f, kRunMps };
+			float heading = 0.0f, most = 0.0f;
+			for (const auto& cut : kSaberCuts) {
+				assist.Start(cut, kLateSec);
+				for (float passed = kLateSec; passed < cut.nextSec; passed += kDt) {
+					const auto drive = assist.Step({ .dt = kDt, .at = at, .velocity = velocity, .heading = heading, .stick = { 0.0f, 1.0f }, .runMps = kRunMps, .enemies = beside }, {});
+					if (!drive) break;
+					velocity = drive->velocity;
+					heading = drive->heading;
+					at = at + velocity * kDt;
+					most = std::max(most, std::abs(WrapPi(heading - velocity.Heading())));
+				}
+			}
+			return most * kRadToDeg;
+		};
+		for (const float aside : { 0.6f, -0.6f, 1.2f, -1.2f }) {
+			const float off = furthest({}, aside);
+			if (g_print) std::printf("past somebody %.1f m aside: faces up to %.0f degrees off its way\n", aside, off);
+			Check(off > 20.0f && off < 65.0f, "A run turns to somebody beside it, but only so far", off);
+		}
+		Check(furthest({ .twistRad = kPi }, 0.6f) > 90.0f, "Without the limit it would turn around");
+	}
+
+	// What the legs learn about a cut.
+	void TellsTheLegs()
+	{
+		constexpr float kDt = 1.0f / 60.0f, kLateSec = 0.034f;
+		const std::array ahead{ At(32, 0.0f, 1.9f) };
+		SaberAssist assist;
+		Vec2  at{}, velocity{};
+		float heading = 0.0f;
+		const auto tick = [&](Vec2 stick) {
+			const auto drive = assist.Step({ .dt = kDt, .at = at, .velocity = velocity, .heading = heading, .stick = stick, .runMps = 4.3f * stick.Length(), .enemies = ahead }, {});
+			velocity = drive ? drive->velocity : Vec2{};
+			heading = drive ? drive->heading : heading;
+			at = at + velocity * kDt;
+		};
+		for (int i = 0; i < 90; ++i) tick({});
+		Check(!assist.Steps(), "Without a cut the legs stay with the clips");
+
+		const auto& cut = kSaberCuts[0];
+		assist.Start(cut, kLateSec);
+		Vec2 goal{};
+		for (float sec = kLateSec; sec < cut.nextSec; sec += kDt) {
+			const Vec2 before = at;
+			tick({});
+			const auto steps = assist.Steps();
+			if (!steps) {
+				Check(false, "A cut tells the legs where it goes", sec);
+				return;
+			}
+			Check(std::abs(steps->hitSec - (cut.hitSec - sec)) < 1e-3f && steps->nextSec > steps->hitSec && steps->endSec > steps->nextSec, "They know when it hits", steps->hitSec);
+			Check(steps->plants, "A cut from rest ends standing", sec);
+			if (steps->hitSec < 0.0f) continue;
+			goal = steps->way.to;
+			Check((steps->way.from.at - before).Length() < 0.02f && std::abs(steps->way.sec - steps->hitSec) < kDt + 1e-3f, "The way starts at the body and ends at the hit", steps->way.sec);
+		}
+		Check((goal - at).Length() < 0.06f && std::abs((ahead[0].at - goal).Length() - cut.stopM) < 0.06f, "The body ends up where they were told", (goal - at).Length());
+
+		const auto first = assist.Steps()->cut;
+		assist.Start(kSaberCuts[1], kLateSec);
+		tick({});
+		const auto second = assist.Steps()->cut;
+		assist.Reset();
+		assist.Start(cut, kLateSec);
+		tick({});
+		Check(first != second && assist.Steps() && assist.Steps()->cut != second && assist.Steps()->cut != first, "Every cut has its own number, also after a reset", second);
+
+		assist.Stop();
+		tick({ 0.0f, -1.0f });
+		const auto after = assist.Steps();
+		Check(after && after->hitSec < 0.0f, "The legs are still led out of the last cut");
+		for (int i = 0; i < 90; ++i) tick({ 0.0f, -1.0f });
+		Check(!assist.Steps(), "Then they go back to the clips");
+	}
+
 	void Blocked()
 	{
 		// A wall between them. The body stops at it and is not thrown when the cut ends.
@@ -439,6 +527,8 @@ int main(int argc, char** argv)
 	KeepsRunning();
 	Turns();
 	Moves();
+	TwistsLittle();
+	TellsTheLegs();
 	Blocked();
 	if (g_failures) return EXIT_FAILURE;
 	std::puts("Saber assist tests passed");

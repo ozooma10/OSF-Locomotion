@@ -5,7 +5,7 @@ const canvas = byId("stage"), status = byId("status");
 const query = new URLSearchParams(location.search);
 
 // PreviewPlayer::GameFeel, in the order that the server takes it. The first is what the plugin does today.
-const game = {pull:1.6, turn:802.14, aim:180, twist:180, lunge:.6, faces:0, camera:0, steers:1, steps:0};
+const game = {pull:1.6, turn:600, aim:180, twist:60, lunge:.3, faces:0, camera:0, steers:1, steps:1};
 const prototypes = [
   {name:"Freeform", text:"Light attacks follow your movement. No targeting or step."},
   {name:"Adaptive", text:"Your feet follow input. Your torso guides the cut."},
@@ -15,13 +15,13 @@ const prototypes = [
 ];
 const variants = [
   {name:"Off", text:"The game with the assist switched off.", feel:{...game, steers:0}},
-  {name:"In game", text:"The assist exactly as it is in the game now.", feel:game},
-  {name:"Real steps", text:"The same reach with planned footsteps, a softer turn and shorter lunges.",
-    feel:{...game, turn:600, twist:60, lunge:.3, steps:1}},
+  {name:"In game", text:"The assist as it is in the game now, with planned footsteps.", feel:game},
+  {name:"Before", text:"The first assist: faster turns, longer lunges and the legs of the clips.",
+    feel:{...game, turn:802.14, twist:180, lunge:.6, steps:0}},
   {name:"Light touch", text:"Helps by half a metre at most and never lunges at somebody far away.",
-    feel:{...game, pull:.5, turn:500, aim:60, twist:45, lunge:0, faces:2.8, steps:1}},
+    feel:{...game, pull:.5, turn:500, aim:60, twist:45, lunge:0, faces:2.8}},
   {name:"Crosshair", text:"You face the camera during a cut. Nothing pulls you, as in Jedi Academy.",
-    feel:{...game, pull:0, turn:500, aim:35, lunge:0, faces:2.8, camera:1, steps:1}},
+    feel:{...game, pull:0, turn:500, aim:35, twist:180, lunge:0, faces:2.8, camera:1}},
   {name:"Yours", text:"Your own mix. Any change under Tune the feel lands here."}
 ];
 const styles = query.has("prototypes") ? prototypes : variants;
@@ -34,13 +34,13 @@ const sliders = [
   {key:"lunge", name:"Lunge at somebody out of reach", max:1, step:.05, unit:" m"},
   {key:"faces", name:"Turn to enemies up to", max:4, step:.1, unit:" m away"},
   {key:"camera", name:"The camera picks the enemy"},
-  {key:"steps", name:"Planned footsteps (not in the game yet)"}
+  {key:"steps", name:"Planned footsteps"}
 ];
 if (own >= 0) {
   let saved = {};
   try { saved = JSON.parse(localStorage.getItem("saber-feel")) || {}; } catch {}
   const known = Object.keys(game).filter(key => Number.isFinite(saved[key]));
-  styles[own].feel = {...variants[2].feel, ...Object.fromEntries(known.map(key => [key, saved[key]]))};
+  styles[own].feel = {...game, ...Object.fromEntries(known.map(key => [key, saved[key]]))};
 }
 const buttons = styles.map(({name}, i) => {
   const button = document.createElement("button"), key = document.createElement("kbd");

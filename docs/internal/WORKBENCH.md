@@ -205,13 +205,13 @@ The upper left identifies the source. The launcher checks `C:\Star Wars Genesis\
 | Style | Light attacks |
 | --- | --- |
 | 1 · Off | The game with the lightsaber assist switched off. |
-| 2 · In game | `SaberAssist` as the plugin runs it, at the speeds of the Natural feel with Fast sprint. The arena notices a cut 35 ms late, about as Genesis reports it. |
-| 3 · Real steps | The same reach with a softer turn, shorter lunges, at most 60 degrees of twist while running and the planned steps of `SaberLegs`. |
+| 2 · In game | `SaberAssist` and the planned steps of `SaberFootwork` as the plugin runs them, at the speeds of the Natural feel with Fast sprint. The arena notices a cut 35 ms late, about as Genesis reports it. |
+| 3 · Before | The first assist, for comparison: turns of 802°/s, lunges of 0.6 m, no limit to the twist while running and the legs of the clips. |
 | 4 · Light touch | Up to 0.5 m of pull, only toward enemies within 60 degrees, and no lunge at anybody further away. |
 | 5 · Crosshair | The body faces the camera during a cut and nothing pulls it. |
-| 6 · Yours | Starts as Real steps. Any change under **Tune the feel** (G) lands here and stays in the browser. **Copy numbers** puts the values on the clipboard. |
+| 6 · Yours | Starts as In game. Any change under **Tune the feel** (G) lands here and stays in the browser. **Copy numbers** puts the values on the clipboard. |
 
-Styles 2 to 6 run the production `SaberAssist` with different values of `SaberAssist::Feel`. Its defaults are the values of the game. A new value counts from the next cut on. The planned steps exist only in the arena, so a style that uses them needs more than new values in the plugin. Power moves keep the arena's own travel. The arena knows no walls, stagger or game damage, and its enemies do not fight back.
+Styles 2 to 6 run the production `SaberAssist` with different values of `SaberAssist::Feel`. Its defaults are the values of the game, and `GAME` in `tools/arena/test_modes.py` and `game` in `arena.js` repeat them. A new value counts from the next cut on. [SaberFootwork](../../src/Animation/SaberFootwork.h) decides when the planned steps of [SaberLegs](../../src/Animation/SaberLegs.h) take the legs from the clips and when they give them back. `--hills` and `--steps` of the preview put slopes and stairs under them. Power moves keep the arena's own travel. The arena knows no walls, stagger or game damage, and its enemies do not fight back.
 
 The styles that led to the assist are at [/?prototypes](http://127.0.0.1:18761/?prototypes):
 

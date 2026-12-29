@@ -17,15 +17,15 @@ async function variants(page, arena, errors) {
     await page.keyboard.press("j");
     await page.getByText("Light 1",{exact:true}).waitFor({timeout:10000});
   };
-  for (const [key, name] of [["1","Off"],["3","Real steps"],["4","Light touch"],["5","Crosshair"],["2","In game"]]) {
+  for (const [key, name] of [["1","Off"],["3","Before"],["4","Light touch"],["5","Crosshair"],["2","In game"]]) {
     await page.keyboard.press(key);
     await active(name);
     await cut();
   }
   // A change waits for the next swing.
-  await page.keyboard.press("3");
+  await page.keyboard.press("4");
   assert.match(await page.locator("#description").innerText(), /Next swing/);
-  await active("Real steps");
+  await active("Light touch");
   await page.keyboard.press("g");
   const pull = page.locator("#sliders input").first();
   await pull.fill("0.8");

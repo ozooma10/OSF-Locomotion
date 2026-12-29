@@ -1,15 +1,16 @@
 """Drive the real preview through its binary interface, including its pose and contact passes."""
 import unittest
+from copy import copy
 
 import numpy as np
 
-from player import Assets, Player, INPUT, DRAWN, LIGHT, POWER, MOVING, RECOIL, STEP, start
+from player import Assets, Player, INPUT, DRAWN, JUMP, LIGHT, POWER, MOVING, RECOIL, STEP, start
 
 GUARD = 64
 # As in arena.js: pull, turn, aim, twist, lunge, faces, camera, steers, steps.
-GAME = (1.6, 802.14, 180, 180, .6, 0, 0, 1, 0)
-OFF = (*GAME[:7], 0, 0)
-STEPS = (1.6, 600, 180, 60, .3, 0, 0, 1, 1)
+GAME = (1.6, 600, 180, 60, .3, 0, 0, 1, 1)
+BEFORE = (1.6, 802.14, 180, 180, .6, 0, 0, 1, 0)
+OFF = (*GAME[:7], 0, 1)
 LIGHT_TOUCH = (.5, 500, 60, 45, 0, 2.8, 0, 1, 1)
 CROSSHAIR = (0, 500, 35, 180, 0, 2.8, 1, 1, 1)
 
@@ -17,7 +18,8 @@ CROSSHAIR = (0, 500, 35, 180, 0, 2.8, 1, 1, 1)
 class ArenaTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.player = Player(Assets())
+        cls.assets = Assets()
+        cls.player = Player(cls.assets)
         cls.addClassCleanup(cls.player.close)
         cls.free, cls.adaptive, cls.assisted, cls.dynamic, cls.duelist, cls.in_game = cls.player.modes
         # These share one run and the hips of the arena. The plugin's style has its own speed and leaves both to the mod.
@@ -271,7 +273,7 @@ class ArenaTests(unittest.TestCase):
         return np.linalg.norm(cut[:, 1:3] - own[:, 1:3], axis=1).max(), cut, arena
 
     def test_feel(self):
-        pulls = [self.cut(feel, (1., 0, 0))[0] for feel in (OFF, CROSSHAIR, LIGHT_TOUCH, STEPS, GAME)]
+        pulls = [self.cut(feel, (1., 0, 0))[0] for feel in (OFF, CROSSHAIR, LIGHT_TOUCH, BEFORE, GAME)]
         self.assertLess(max(pulls[:2]), .001)
         self.assertGreater(pulls[2], .3)
         self.assertLessEqual(pulls[2], .5)
@@ -285,8 +287,86 @@ class ArenaTests(unittest.TestCase):
             frames, _ = self.play((mode, 1.3, 0, 0, 0), (mode, .35, x, y, 0),
                                   *((mode, .1, x, y, i % 2 * LIGHT) for i in range(20)))
             return np.rad2deg(np.ptp(np.unwrap(frames[-240:, 4])))
-        self.assertGreater(twist(GAME), 120)
-        self.assertLess(twist(STEPS), 90)
+        self.assertGreater(twist(BEFORE), 120)
+        self.assertLess(twist(GAME), 90)
+
+    def test_untuned_is_the_plugin(self):
+        # Nobody tells a new player how the assist feels, so these are the defaults of SaberAssist::Feel.
+        stages = (self.in_game, 1.3, 0, 0, 0), (self.in_game, .45, 0, 1, 0), (self.in_game, 1.2, .3, .8, LIGHT)
+        tuned, _ = self.play(*stages)
+        self.player = Player(self.assets)  # Only for this test.
+        self.addCleanup(self.player.close)
+        own, _ = self.play(*stages)
+        np.testing.assert_allclose(own[:, :7], tuned[:, :7], atol=1e-4)
+
+    def feet(self, frames):
+        """Where the balls of both feet are, in the world and above the feet of the actor."""
+        joints = [joint["name"].lower() for joint in self.player.about["joints"]]
+        c, s = np.cos(frames[:, 4]), np.sin(frames[:, 4])
+        for name in ("l_toe", "r_toe"):
+            x, y, z = frames[:, 16 + 7 * joints.index(name) + 4:][:, :3].T
+            yield np.stack((frames[:, 1] + x * c + y * s, frames[:, 2] - x * s + y * c, z), 1)
+
+    def slid(self, frames, up=.03):
+        """How far the foot that carries the body moves. While both are down, that is the steadier one."""
+        moves = []
+        for foot in self.feet(frames):
+            move = np.linalg.norm(np.diff(foot[:, :2], axis=0), axis=1)
+            moves.append(np.where(foot[1:, 2] < foot[:, 2].min() + up, move, np.inf))
+        least = np.min(moves, axis=0)
+        return least[np.isfinite(least)].sum()
+
+    def test_planned_steps_do_not_slide(self):
+        before = (self.in_game, 1.3, 0, 0, 0), (self.in_game, .25, 0, 1, 0)
+        # Out of a run some of it is the run itself.
+        for name, share, cut in (("stands", .1, ((self.in_game, .6, 0, 0, 0), (self.in_game, 1., 0, 0, LIGHT))),
+                                 ("runs", .75, ((self.in_game, 1., 0, 1, LIGHT),))):
+            with self.subTest(name):
+                slides = []
+                for feel in (BEFORE, GAME):
+                    self.player.tune(feel)
+                    slides.append(self.slid(self.play(*before, *cut)[0][-round(1. / STEP):]))
+                self.assertLess(slides[1], share * slides[0])
+
+    def test_planned_steps_follow_a_slope(self):
+        # The hills go up from y = 4 m to 12 m. A cut there, up, down and across the slope.
+        slope, assets = np.tan(np.deg2rad(20)), copy(self.assets)
+        assets.command = [*assets.command[:3], "--hills", "20", *assets.command[3:]]
+        self.player = Player(assets)  # Only for this test.
+        self.addCleanup(self.player.close)
+        self.player.tune(GAME)
+        way = ((1.0, 0, 0, 0, 0), (1.25, 1, 0, 0, 0), (.3, 0, 0, 0, 0), (1.75, 0, 1, 0, 0), (1.3, 0, 0, 0, 0))
+        for yaw in (0, np.pi / 2, np.pi):
+            with self.subTest(yaw=yaw):
+                data = b"".join(INPUT.pack(STEP, x, y, camera, 0, DRAWN | self.in_game | flags) * round(seconds / STEP)
+                                for seconds, x, y, camera, flags in (*way, (.5, 0, 0, yaw, 0), (.9, 0, 0, yaw, LIGHT)))
+                rows = np.frombuffer(self.player.step(data, reset=True), "<f4").reshape(-1, self.player.size // 4)
+                cut, level = rows[-round(.9 / STEP):], rows[round(.9 / STEP)]
+                ball = min(foot[0, 2] for foot in self.feet(level[None]))
+                for foot in self.feet(cut):
+                    ground = slope * (np.clip(foot[:, 1], 4, 12) - 4)
+                    above = (foot[:, 2] + cut[:, 3] - ground) * np.cos(np.deg2rad(20)) - ball
+                    still = np.linalg.norm(np.diff(foot[:, :2], axis=0), axis=1) < .0005
+                    self.assertGreater(above.min(), -.03)
+                    self.assertGreater(np.count_nonzero(still), 30)
+                    self.assertLess(np.percentile(above[1:][still], 90), .03)
+                self.assertGreater(cut[:, 2].min(), 5)
+                self.assertLess(cut[:, 2].max(), 11)
+
+    def test_clips_take_over_without_a_jump(self):
+        # A cut that ends, one that is run out of, and one that a jump breaks off. The body turns in an instant, and the feet
+        # with it, but the planned ones must not add to that.
+        start = (self.in_game, 1.3, 0, 0, 0), (self.in_game, .45, 0, 1, 0), (self.in_game, .7, 0, 0, 0)
+        for name, stages in dict(ends=((1.6, 0, 0, LIGHT),), runs=((.6, 0, 0, LIGHT), (1., 0, -1, LIGHT)),
+                                 jumps=((.35, 0, 0, LIGHT), (.03, 0, 0, LIGHT | JUMP), (1.2, 0, 0, LIGHT))).items():
+            with self.subTest(name):
+                jolts = []
+                for feel in (BEFORE, GAME):
+                    self.player.tune(feel)
+                    frames, _ = self.play(*start, *((self.in_game, *stage) for stage in stages))
+                    last = frames[-round(sum(stage[0] for stage in stages) / STEP):]
+                    jolts.append(max(np.linalg.norm(np.diff(foot, 2, axis=0), axis=1).max() for foot in self.feet(last)))
+                self.assertLess(jolts[1], jolts[0])
 
     def test_feel_waits_for_the_next_cut(self):
         def run(later):
