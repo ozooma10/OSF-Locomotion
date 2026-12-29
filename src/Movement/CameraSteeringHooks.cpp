@@ -276,6 +276,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 				? Audio::Footsteps::UpdateSaberSwing(nowNs, *weaponPosture.saberCut)
 				: std::nullopt;
 			bool saberAssistNow = false;
+			std::size_t saberEnemies = 0;
 			bool lowered360ActiveNow = false;
 			bool drawCarryNow = false;
 			bool combatSmoothGateNow = false;
@@ -344,6 +345,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 				lowered360ActiveNow = out.activeNow && !holstered && out.lowered360Out.active;
 				saberAssistNow = lowered360ActiveNow && steersSaber;
 				if (saberSwing && saberAssistNow) rt.saberSwing = saberSwing;
+				saberEnemies = rt.saberEnemies.At(nowNs).size();
 
 				if (!osfDecision.locksMovement && !osfScene) {
 					rt.osfMovementLocked.store(false, std::memory_order_relaxed);
@@ -438,6 +440,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 				}
 			});
 			if (saberAssistNow) WatchSaberEnemies();
+			if (saberSwing) Telemetry::DiagLog::SaberCutStarts(saberSwing->cut->code, saberAssistNow, saberEnemies);
 			rt.thirdPersonStateDirty.store(out.inThirdPersonNow, std::memory_order_release);
 			if (!steersPlayer) {
 				rt.animation.ClearRootMotion();

@@ -21,6 +21,7 @@ namespace OSF::Locomotion::Telemetry::DiagLog
 		constexpr std::uint32_t kNoCamera = 999u;
 		constexpr std::uint32_t kMaxEntriesPerLoad = 240u;
 		constexpr std::uint32_t kMaxSettingsEntries = 40u;
+		constexpr std::uint32_t kMaxSaberEntriesPerLoad = 600u;
 
 		// A change in any of these writes an entry early.
 		struct Situation
@@ -57,6 +58,12 @@ namespace OSF::Locomotion::Telemetry::DiagLog
 		std::mutex    g_lock;
 		Entries       g_entries{};
 		std::uint32_t g_settingsEntries = 0u;
+		std::atomic<std::uint32_t> g_saberEntries{ 0u };
+
+		[[nodiscard]] bool TakeSaberEntry() noexcept
+		{
+			return Detailed() && g_saberEntries.fetch_add(1u, std::memory_order_relaxed) < kMaxSaberEntriesPerLoad;
+		}
 
 		void ClearCounts() noexcept
 		{
@@ -86,6 +93,22 @@ namespace OSF::Locomotion::Telemetry::DiagLog
 			if (!previous || now.ns <= previous->ns) return 0.0f;
 			const float seconds = static_cast<float>(now.ns - previous->ns) * 1e-9f;
 			return seconds > 0.05f && seconds < 5.0f ? std::hypot(now.x - previous->x, now.y - previous->y) / seconds : 0.0f;
+		}
+	}
+
+	void SaberCutStarts(std::int32_t code, bool steered, std::size_t enemies) noexcept
+	{
+		if (TakeSaberEntry()) REX::INFO("[Diag] Saber cut {} starts: steered={} enemies={}", code, steered, enemies);
+	}
+
+	void SaberCutHits(const Movement::SaberAssist::Hit& hit) noexcept
+	{
+		if (!TakeSaberEntry()) return;
+		if (hit.target) {
+			REX::INFO("[Diag] Saber cut {} hits: target={:08X} at {:.2f} m (wants {:.2f} m), {:+.0f} degrees off",
+				hit.code, hit.target, hit.meters, hit.stopM, hit.offRad * Math::kRadToDeg);
+		} else {
+			REX::INFO("[Diag] Saber cut {} hits: no target", hit.code);
 		}
 	}
 
@@ -125,6 +148,7 @@ namespace OSF::Locomotion::Telemetry::DiagLog
 			std::scoped_lock lock{ g_lock };
 			g_entries = {};
 		}
+		g_saberEntries.store(0u, std::memory_order_relaxed);
 		ClearCounts();
 		REX::INFO("[Diag] World reset ({})", reason ? reason : "unknown");
 	}

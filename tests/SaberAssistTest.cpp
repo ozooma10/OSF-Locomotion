@@ -125,12 +125,21 @@ namespace
 		}
 		Result out;
 		bool   hit = false;
+		int    reports = 0;
 		assist.Start(cut, sec);
 		while (assist.Active()) {
 			if (scene.during) scene.during(scene, sec);
 			for (auto& enemy : scene.enemies) enemy.at = enemy.at + enemy.velocity * dt;
 			const auto drive = tick();
 			if (!drive) break;
+			if (const auto report = assist.TakeHit()) {
+				++reports;
+				Check(report->code == cut.code && report->target == (scene.enemies.empty() ? 0u : assist.Target()),
+					"The log names the cut and its target, if they are still there", report->code);
+				if (report->target && scene.lagTicks <= 1 && scene.wallY > 1e2f) {
+					Check(report->meters < 3.0f && std::abs(report->offRad) < 1.0f, "The log tells how the cut met them", report->offRad);
+				}
+			}
 			if (assist.Target()) out.target = assist.Target();
 			out.topMps = std::max(out.topMps, drive->velocity.Length());
 			out.topMps2 = std::max(out.topMps2, (drive->velocity - velocity).Length() / dt);
@@ -151,6 +160,7 @@ namespace
 				}
 			}
 		}
+		Check(reports == 1, "Every cut is logged once", reports);
 		out.endSec = sec;
 		out.last = at;
 		out.lastVelocity = velocity;

@@ -436,6 +436,14 @@ namespace OSF::Locomotion::Movement
 		const auto* target = Find(in.enemies, m_target);
 		// A cut into the air holds nobody who wants to run.
 		if (!m_target && Pushed()) m_steps = m_plants = false;
+		if (left <= 0.0f && left > -dt) {
+			m_hit = Hit{ .code = m_cut->code, .target = target ? m_target : 0, .stopM = m_cut->stopM };
+			if (target) {
+				const Vec2 to = target->at - in.at;
+				m_hit->meters = to.Length();
+				m_hit->offRad = WrapPi(in.heading - to.Heading() - m_cut->noseRad);
+			}
+		}
 		// After the hit nobody chases them as they reel.
 		if (target && left > (m_plants ? kFreezeSec : 0.0f)) m_enemy = target->at;
 

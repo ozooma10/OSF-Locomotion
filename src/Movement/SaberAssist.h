@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <utility>
 
 namespace OSF::Locomotion::Movement
 {
@@ -63,6 +64,16 @@ namespace OSF::Locomotion::Movement
 			bool       walks = false;   // The feet follow the velocity. Else they come to a stand.
 		};
 
+		// How the game left the player when the blade struck, for the detailed log.
+		struct Hit
+		{
+			std::int32_t  code = 0;
+			std::uint32_t target = 0;   // 0 without one. The rest is about them.
+			float         meters = 0.0f;
+			float         stopM = 0.0f;   // What the cut wants.
+			float         offRad = 0.0f;  // The turn that was still missing.
+		};
+
 		// The cut began `sec` ago.
 		void Start(const SaberCut& cut, float sec) noexcept;
 		void Stop() noexcept;
@@ -71,6 +82,7 @@ namespace OSF::Locomotion::Movement
 		// Each movement tick, also between cuts. Returns nothing when the player moves by themselves.
 		[[nodiscard]] std::optional<Drive> Step(const Input& in, const SmoothMover::Config& mover);
 
+		[[nodiscard]] std::optional<Hit> TakeHit() noexcept { return std::exchange(m_hit, std::nullopt); }
 		[[nodiscard]] bool          Active() const noexcept { return m_cut != nullptr; }
 		[[nodiscard]] std::uint32_t Target() const noexcept { return m_target; }  // 0 without one.
 
@@ -139,6 +151,7 @@ namespace OSF::Locomotion::Movement
 		const SaberCut* m_cut = nullptr;
 		float           m_sec = 0.0f;  // Since it began.
 		bool            m_starts = false;
+		std::optional<Hit> m_hit{};
 		float           m_restSec = 0.0f;  // Since the last one ended.
 
 		StepPath::State      m_body{};

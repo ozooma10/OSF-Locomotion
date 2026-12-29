@@ -622,6 +622,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 				SmoothMover::StepOutput smoothOut{};
 				GaitSpeedResolver::Output gaitOut{};
 				MotionSample sample{};
+				std::optional<SaberAssist::Hit> saberHit;
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 				LARGE_INTEGER nowFilterQpc{};
 				QueryPerformanceCounter(&nowFilterQpc);
@@ -682,6 +683,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 							!teleportCarry.active && rt.saberLockedSec <= kStickLeadsSec;
 						const auto cut = steersSaber ? SteerSaberCut(moverCfg, gaitOut.targetSpeedMps, camWorldYaw) : std::nullopt;
 						if (!steersSaber) EndSaberCut();
+						saberHit = rt.saberAssist.TakeHit();
 						if (cut) {
 							smoothOut.velX = cut->velocity.x;
 							smoothOut.velY = cut->velocity.y;
@@ -759,6 +761,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 
 					PublishThirdPerson(smoothOut, gaitOut, sample, holsteredActive, smoothAllowed);
 				}
+				if (saberHit) Telemetry::DiagLog::SaberCutHits(*saberHit);
 
 				// Starfield picks the swing of the arms it poses by this speed, and it runs where we jog.
 				const bool matchArmSwing = weaponDrawnNow ? !animation.loweredArmsRun : camera.scannerOpen;
