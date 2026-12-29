@@ -17,6 +17,7 @@
 #include "Animation/LocomotionGate.h"
 #include "Animation/LowerBodyMask.h"
 #include "Animation/PackEquipment.h"
+#include "Animation/PistolCarry.h"
 #include "Animation/SlopeEstimator.h"
 #include "Animation/TerrainProbe.h"
 #include "Animation/WallReach.h"
@@ -228,6 +229,8 @@ namespace OSF::Locomotion::Animation
 		WallReach                      wallReach;
 		WallStep                       wallStep;
 		UpperBodyReleaseBlender        upperBodyRelease;
+		PistolCarry                    pistolCarry;
+		bool                           carriesPistol = false;  // Lowered, so our arms can take it along.
 		AdditiveLeanLibrary            leanLib;
 		AdditiveAimOffsetLibrary       aimOffsetLib;
 		AdditiveLeanAndLookController  leanAndLook;
@@ -333,6 +336,7 @@ namespace OSF::Locomotion::Animation
 		void CaptureExternalHandbackSnapshot(const float* localBuf, double nowSec, float deltaTime) noexcept;
 		void CaptureWaistLivePose(const float* localBuf) noexcept;
 		void HoldWeapon(const FrameContext& ctx, const float* localBuf, bool stampUpperBody) noexcept;
+		void HoldPistol(const float* localBuf, float deltaTime) noexcept;
 		bool StampDisplayedPose(const RE::BGSModelNode* model, float* localBuf,
 			bool stampUpperBody, bool stampHeadNeck,
 			const OSFLocomotionBlackboardV1* replay = nullptr) const noexcept;

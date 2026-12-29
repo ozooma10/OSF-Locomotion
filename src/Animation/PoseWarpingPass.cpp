@@ -509,6 +509,7 @@ namespace OSF::Locomotion::Animation
 
 			if (pass.lowerBodyOnly || externalUpperYield) {
 				OSF_PERF_SCOPE(Telemetry::PerfStage::kDriverWaistBridgeAndRelease);
+				self.pistolCarry.Reset();
 				if (self.upperBodyRelease.IsReacquiring()) {
 					self.upperBodyRelease.Reset();
 				}
@@ -535,10 +536,13 @@ namespace OSF::Locomotion::Animation
 							: (self.waistBridge.HasFullTwoBoneWaist() ? "2-bone(C_Spine+C_Spine1)" : "1-bone(C_Spine)"));
 				}
 #endif
-			} else if (self.upperBodyRelease.IsReacquiring()) {
-				(void)self.upperBodyRelease.UpdateReacquire(self.binding.upperOnlyOzzIndices, self.waistBridge, pass.deltaTime, self.displayedPose);
-			} else if (self.upperBodyRelease.IsReleasing()) {
-				self.upperBodyRelease.Reset();
+			} else {
+				self.HoldPistol(pass.localBuf, pass.deltaTime);
+				if (self.upperBodyRelease.IsReacquiring()) {
+					(void)self.upperBodyRelease.UpdateReacquire(self.binding.upperOnlyOzzIndices, self.waistBridge, pass.deltaTime, self.displayedPose);
+				} else if (self.upperBodyRelease.IsReleasing()) {
+					self.upperBodyRelease.Reset();
+				}
 			}
 
 			const bool canBrace = outStampUpperBody && !pass.lowerBodyOnly && !pass.combatMode &&

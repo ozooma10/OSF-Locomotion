@@ -3,8 +3,8 @@
 from statistics import median
 
 # Marker of each filmed draw, and whether our clips pose its arms on the move.
-# Weapon, whether our arms swing, and whether Starfield animates at our speed. A pistol keeps its calmer run.
-ARMED_DRAWS = {1: ('Fists', True, True), 3: ('Pistol', False, False), 5: ('Rifle', False, True), 7: ('Knife', True, True)}
+# Weapon, whether our arms swing, and whether Starfield animates at our speed. Our pistol hold comes from its calmer run.
+ARMED_DRAWS = {1: ('Fists', True, True), 3: ('Pistol', True, False), 5: ('Rifle', False, True), 7: ('Knife', True, True)}
 
 # Marker order of the filmed idle.
 IDLE_ROUTES = 'Clothes, front', 'Clothes, angle', 'Clothes, side', 'Clothes, stops', 'Suit, front', 'Suit, angle', 'Starfield'

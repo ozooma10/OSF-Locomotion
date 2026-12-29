@@ -1,5 +1,6 @@
 #include "Animation/AirborneController.h"
 #include "Animation/LowerBodyMask.h"
+#include "Animation/PistolCarry.h"
 #include "Animation/PoseWarping.h"
 #include "Animation/ResolvedBank.h"
 #include "Config/LocomotionConfig.h"
@@ -9,8 +10,10 @@
 #include "Movement/DirectionalMath.h"
 #include "Movement/SmoothMover.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <numbers>
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -1896,6 +1899,48 @@ namespace
 	}
 
 	// Only a standing body has its waist limited. Stopping, drawing or a flick of the camera can leave the hips far outside.
+	// Starfield's run swings a lowered pistol at 1.7 strides a second, whatever our legs do.
+	void TestPistolCarry()
+	{
+		constexpr float kSwingRad = 0.35f;
+		constexpr PistolCarry::Joints kArm{ 3, 2, 1, 0 };
+		const auto turned = [](float rad) { return std::array<float, 4>{ std::sin(0.5f * rad), 0.0f, 0.0f, std::cos(0.5f * rad) }; };
+		const auto arm = [&](float rad) {
+			PistolCarry::Rotations out;
+			out.fill(turned(rad));
+			return out;
+		};
+		for (const float dt : { 1.0f / 30.0f, 1.0f / 60.0f, 1.0f / 144.0f }) {
+			PistolCarry carry;
+			std::vector<Math::PoseJoint> pose(5);
+			float low = 10.0f, high = -10.0f, untouched = 0.0f;
+			bool startsThere = false;
+			for (int frame = 0; static_cast<float>(frame) * dt < 6.0f; ++frame) {
+				const float time = static_cast<float>(frame) * dt;
+				const float native = 0.5f + kSwingRad * std::cos(2.0f * std::numbers::pi_v<float> * 1.7f * time);
+				for (auto& joint : pose) std::ranges::copy(turned(-1.0f), joint.rot);
+				carry.Apply(pose, kArm, arm(native), dt);
+				if (frame == 0) startsThere = QuatAngleErrorRad(pose[3].rot, turned(native).data()) < 1e-3f;
+				if (time > 3.0f) {
+					const float shown = 2.0f * std::atan2(pose[3].rot[0], pose[3].rot[3]);
+					low = std::min(low, shown);
+					high = std::max(high, shown);
+				}
+				untouched = std::max(untouched, QuatAngleErrorRad(pose[4].rot, turned(-1.0f).data()));
+			}
+			Check(startsThere, "A pistol hold starts from Starfield's arm");
+			Check(high - low < 0.13f * 2.0f * kSwingRad, "A pistol hold drops Starfield's swing");
+			Check(std::abs(0.5f * (low + high) - 0.5f) < 0.03f, "A pistol hold keeps Starfield's pose");
+			Check(untouched < 1e-3f, "A pistol hold leaves other joints alone");
+
+			carry.Apply(pose, kArm, arm(1.5f), 0.0f);
+			Check(QuatAngleErrorRad(pose[3].rot, turned(1.5f).data()) > 0.8f, "A paused pistol hold stays put");
+			carry.Reset();
+			carry.Apply(pose, kArm, arm(1.5f), dt);
+			Check(QuatAngleErrorRad(pose[3].rot, turned(1.5f).data()) < 1e-3f, "A new pistol hold forgets the last one");
+		}
+	}
+
 	void TestReachingTwistLimit()
 	{
 		constexpr float kCapsuleRadS = 8.0f, kGainRadS = 4.0f;
@@ -1967,6 +2012,7 @@ int main()
 {
 	std::printf("Running OSF Locomotion Combat Strafe & Lower-Body Mask tests...\n");
 	TestLowerBodyAimPreservation();
+	TestPistolCarry();
 	TestCombatDatabaseAndMatcher();
 	TestArmedStarfieldSpeeds();
 	TestCombatStrafeSmoothMover();

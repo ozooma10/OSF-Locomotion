@@ -72,6 +72,8 @@ namespace OSF::Locomotion::Offline
 			.com = find("com"), .hips = find("c_hips"), .waist = find("c_waist"),
 			.spine0 = find("c_spine"), .spine1 = find("c_spine1"), .spine2 = find("c_spine2"), .chest = find("c_chest"),
 		};
+		m_gunArm = { static_cast<std::size_t>(find("r_wrist")), static_cast<std::size_t>(find("r_forearm")),
+			static_cast<std::size_t>(find("r_biceps")), static_cast<std::size_t>(find("r_clavicle")) };
 		m_release.BindSkeleton(m_joints.size());
 		m_weapon = std::make_unique<StarfieldWeapon>(assets.weapon, lower, assets.armedRun);
 	}
@@ -96,7 +98,7 @@ namespace OSF::Locomotion::Offline
 		m_body.Move(body);
 		if (m_weapon) {
 			const float target = m_body.move.targetSpeed;
-			// The mod slows the swing of lowered arms to its own pace, except with a pistol.
+			// The mod tells Starfield its own pace for lowered arms. A pistol keeps the run, which holds it best.
 			const bool matched = !body.strafing && m_weapon->Grip() != WeaponGrip::kPistol && target > 0.0f;
 			const float facing = body.strafing ? Math::WrapPi(in.cameraYaw + std::atan2(in.moveX, in.moveY) - m_body.heading) : 0.0f;
 			m_weapon->SetTravel(matched ? std::min(body.nativeSpeedMps, target) : body.nativeSpeedMps, facing, m_body.sprinting);
@@ -146,14 +148,15 @@ namespace OSF::Locomotion::Offline
 		body.nativeSpeedMps = m_weapon->SpeedMps(in.moveX, in.moveY, body.walk, body.sprint, body.crouch);
 
 		const auto grip = m_weapon->Grip();
-		const bool freeArms = m_weapon->Drawn() && (grip == WeaponGrip::kFists || (grip == WeaponGrip::kMelee && lowered.active));
+		const bool freeArms = m_weapon->Drawn() && (grip == WeaponGrip::kFists || (CarriedAtSide() && lowered.active));
 		const bool armsBusy = weaponState != kWeaponDrawn || m_weapon->Aimed();
 		m_easeArms = freeArms && !armsBusy;
 		m_yield = m_yieldGuard.Update({
 			.nowSec = m_timeSec,
 			.freeArms = freeArms,
 			.armsBusy = armsBusy,
-			.armsSwinging = !body.crouch && (hasInput || state.trajectory.SmoothedSpeedXY() >= 0.25f),
+			.armsSwinging = !body.crouch && !(grip == WeaponGrip::kPistol && m_body.sprinting) &&
+				(hasInput || state.trajectory.SmoothedSpeedXY() >= 0.25f),
 		});
 		body.armsHeld = m_yield.armsHeld;
 
@@ -351,13 +354,21 @@ namespace OSF::Locomotion::Offline
 		auto& pose = state.displayedPose;
 		m_ownArms = !IsLowerBodyOnlyBankMode(m_body.Mode()) && !m_yield.YieldsUpperBody();
 		if (!m_ownArms) {
+			m_pistolCarry.Reset();
 			if (m_release.IsReacquiring()) m_release.Reset();
 			ApplyUpperBodyPreservation(pose, StarfieldJoints(), m_waist, 0.30f);
 			if (m_release.IsReleasing()) m_ownArms = m_release.UpdateAndBlend(StarfieldJoints(), m_upperJoints, m_waist, dt, pose);
-		} else if (m_release.IsReacquiring()) {
-			(void)m_release.UpdateReacquire(m_upperJoints, m_waist, dt, pose);
-		} else if (m_release.IsReleasing()) {
-			m_release.Reset();
+		} else {
+			if (WeaponDrawn() && m_weapon->Grip() == WeaponGrip::kPistol) {
+				PistolCarry::Rotations starfield;
+				for (std::size_t i = 0; i < m_gunArm.size(); ++i) std::copy_n(StarfieldJoints()[m_gunArm[i]].rot, 4, starfield[i].begin());
+				m_pistolCarry.Apply(pose, m_gunArm, starfield, dt);
+			}
+			if (m_release.IsReacquiring()) {
+				(void)m_release.UpdateReacquire(m_upperJoints, m_waist, dt, pose);
+			} else if (m_release.IsReleasing()) {
+				m_release.Reset();
+			}
 		}
 		state.inertializer.RecordFinalDisplayedPose(pose, dt, m_ownArms ? &m_body.allJoints : &m_body.lowerJoints);
 	}
@@ -369,7 +380,7 @@ namespace OSF::Locomotion::Offline
 			if (m_isLower[i]) continue;
 			if (!m_ownArms || !m_isDriven[i]) m_shown[i] = starfield[i];
 		}
-		if (!m_ownArms || m_weapon->Grip() != WeaponGrip::kMelee) return;
+		if (!m_ownArms || !CarriedAtSide()) return;
 		for (const auto& [name, joint] : m_joints) {
 			for (const std::string_view finger : { "r_thumb", "r_index", "r_middle", "r_ring", "r_pinky" }) {
 				if (name.starts_with(finger)) m_shown[joint] = starfield[joint];
@@ -377,11 +388,11 @@ namespace OSF::Locomotion::Offline
 		}
 	}
 
-	// Starfield hangs the weapon from the chest and animates the hand to meet it. A blade follows the hand that swings.
+	// Starfield hangs the weapon from the chest and animates the hand to meet it. One at the side follows our hand.
 	PoseJoint PreviewPlayer::WeaponInHand() const
 	{
 		const auto& weapon = m_weapon->Pose().Weapon();
-		if (!WeaponDrawn() || !m_ownArms || m_weapon->Grip() != WeaponGrip::kMelee) return weapon;
+		if (!WeaponDrawn() || !m_ownArms || !CarriedAtSide()) return weapon;
 		PoseJoint starfieldHand, shownHand;
 		for (const int joint : { m_armChain.rClavicle, m_armChain.rBiceps, m_armChain.rForearm, m_armChain.rWrist }) {
 			starfieldHand = Compose(starfieldHand, StarfieldJoints()[joint]);

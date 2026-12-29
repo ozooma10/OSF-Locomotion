@@ -441,7 +441,9 @@ namespace OSF::Locomotion::Animation
 	void LocomotionDriver::Impl::HoldWeapon(const FrameContext& ctx, const float* localBuf, bool stampUpperBody) noexcept
 	{
 		heldWeapon.reset();
-		if (!stampUpperBody || ctx.weaponState == 0u || !primaryWeapon.category.swings || !binding.CanHoldWeapon()) return;
+		if (!stampUpperBody || ctx.weaponState == 0u || !primaryWeapon.category.atSide || !binding.CanHoldWeapon()) return;
+		// A pistol in first person stays where Starfield has it.
+		if (primaryWeapon.category.type == WeaponType::Pistol && lastStampedFirstPerson) return;
 		for (std::size_t i = binding.lowerWaistEnd; i < binding.bodyUpperEnd; ++i) {
 			const auto& b = binding.bones[i];
 			if (!b.isWeaponFinger || b.ozzIndex >= displayedPose.size()) continue;
@@ -468,6 +470,23 @@ namespace OSF::Locomotion::Animation
 		if (const auto weapon = readLocal(binding.weaponRig)) {
 			heldWeapon = RigMath::Compose(shownHand, RigMath::Relative(nativeHand, *weapon));
 		}
+	}
+
+	void LocomotionDriver::Impl::HoldPistol(const float* localBuf, float deltaTime) noexcept
+	{
+		if (!carriesPistol) {
+			pistolCarry.Reset();
+			return;
+		}
+		static_assert(std::tuple_size_v<decltype(binding.weaponArm)> == PistolCarry::kBones);
+		PistolCarry::Joints joints{};
+		PistolCarry::Rotations starfield{};
+		for (std::size_t i = 0; i < joints.size(); ++i) {
+			const auto& bone = binding.weaponArm[i];
+			joints[i] = bone.ozzIndex;
+			RigMath::MatrixToUnitQuat(localBuf + static_cast<std::size_t>(bone.rigIndex) * 16u, starfield[i].data());
+		}
+		pistolCarry.Apply(displayedPose, joints, starfield, deltaTime);
 	}
 
 	bool LocomotionDriver::Impl::StampDisplayedPose(

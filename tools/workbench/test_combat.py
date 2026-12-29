@@ -34,7 +34,7 @@ class ArmedChecks(unittest.TestCase):
             self.assertEqual(checks['Knife arms'][0], 'failed')
             self.assertEqual(checks['Pistol arms'][0], 'passed')
         self.assertEqual(armed_checks(rows(speed_xy=0))['Knife arms'][0], 'blocked')
-        for wrong in (dict(mm_upper_owner='gasp_360'), dict(gv_speed=3.8)):
+        for wrong in (dict(mm_upper_owner='weapon_vanilla'), dict(gv_speed=3.8)):
             self.assertEqual(armed_checks(rows(3, **wrong))['Pistol arms'][0], 'failed')
 
 
