@@ -208,21 +208,24 @@ The upper left identifies the source. The launcher checks `C:\Star Wars Genesis\
 | 2 · Adaptive | Same travel as Freeform. When standing, the legs brace in place. The upper body turns up to 22 degrees toward a nearby opponent and carries momentum through the cut, limited to 38 degrees of twist. Moving away drops the target. |
 | 3 · Assisted | The original arena picks a reachable target, turns and adjusts the last step. Running past a dummy can keep the run going. |
 | 4 · Dynamic | Keep steering while the hips and shoulders turn into a predicted encounter. The legs brace in place at rest. A light attack can add up to 18 cm while you approach. |
+| 5 · Duelist | The body faces the camera during a light attack while the legs keep the travel of the stick. The press picks the slash that fits where the enemy will be. |
 
-All four use the original committed standing, running and sprint power moves. Change styles in place by clicking a tab or pressing 1–4. During an attack the change waits for the next swing or idle. Tap **T** then **J** in each style without moving to compare the same angled approach. Try reversing as the slash lands, then running past a target and chaining attacks. **Contacts** counts distinct dummy touches per swing from the simulated blade sweep. It does not indicate game damage.
+All five use the original committed standing, running and sprint power moves. Change styles in place by clicking a tab or pressing 1–5. During an attack the change waits for the next swing or idle. Tap **T** then **J** in each style without moving to compare the same angled approach. Try reversing as the slash lands, then running past a target and chaining attacks. **Contacts** counts distinct dummy touches per swing from the simulated blade sweep. It does not indicate game damage.
 
 Dynamic chooses one target at the press using the predicted player path, the target's motion and the clip's hit marker. The body can turn up to 76° relative to travel with up to 38° of additional torso twist. Releasing movement, turning the stick more than 12° or passing the target cancels any unused step. Turning more than 35° drops the target for that swing. The blade carries through a late reversal. Normal collision separation still applies, including when dummies move. A late cut can miss.
+
+Duelist tries every light clip and several windups of 200 to 467 ms at the press and keeps the cheapest. Missing the enemy costs most, then a late hit, a long way for the blade, a repeated clip, and turning or leaning. The last light of a chain favors the downward chop. It only aims at enemies within 65° of the camera. The chest turns up to 35° toward the target. The hips lead the slash by up to 55° at rest and 40° in a run, and the waist takes up to 65° from there. If the blade would fall short, the hips lean up to 14 cm over the feet before the 18 cm step begins. While you move, the windup plays at 0.75 to 1.35 times its speed so that the hit follows a footfall. The slash lets go 0.45 s after its hit and the body turns back into the run. The saber stays in the blended hand between slashes. The other styles keep the game's separate blend, in which it can flip over. When the style changes within a chain, the hips and the grip fade over 0.15 s. Backing away during a cut uses Starfield's backward speed of 4.4 m/s instead of 5.0. Standing cuts turn and drop the hips but take no steps.
 
 | Action | Keyboard and mouse | Standard gamepad |
 | --- | --- | --- |
 | Move, look | WASD, click the arena to capture the mouse, Esc to release, Q/E to turn, wheel to zoom | Left and right sticks |
 | Light, power | J / L or left / right mouse while captured | X / Y |
 | Sprint, jump, guard pose | Shift, Space, F | Left stick press, A, LT |
-| Change style | 1 / 2 / 3 / 4 | LB / RB |
+| Change style | 1 / 2 / 3 / 4 / 5 | LB / RB |
 | Reset, close start, pause | R, T, P | View, D-pad up, Menu |
 | Moving dummies, knockback | M, K | Use the on-screen buttons |
 
-For offline regression checks, run `python -B tools/arena/test_modes.py -v` after the build. This drives the native preview with local assets, including reversals at four frame rates, passing cuts on both sides, head-on turns, step cancellation, switching within a combo, power commitment, contact and resets. With the server running, install the browser test dependency using `npm.cmd install --prefix build/arena --ignore-scripts playwright@1.57.0` and run `node tools/arena/test_browser.cjs` with Edge installed. It saves screenshots in `build/arena` and exercises keyboard, pointer lock and simulated gamepad input.
+For offline regression checks, run `python -B tools/arena/test_modes.py -v` after the build. This drives the native preview with local assets, including reversals at four frame rates, passing cuts on both sides, head-on turns, step cancellation, Duelist's facing, step limit, style switches and blade continuity, switching within a combo, power commitment, contact and resets. With the server running, install the browser test dependency using `npm.cmd install --prefix build/arena --ignore-scripts playwright@1.57.0` and run `node tools/arena/test_browser.cjs` with Edge installed. It saves screenshots in `build/arena` and exercises keyboard, pointer lock and simulated gamepad input.
 
 ### Genesis swing onset
 
