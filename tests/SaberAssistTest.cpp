@@ -253,6 +253,19 @@ namespace
 		Check(back.target == 6, "Found before the retreat");
 	}
 
+	// Who runs past somebody is not pulled in further than the blade needs, and still meets them.
+	void Reaches()
+	{
+		for (int cut = 0; cut < 5; ++cut) {
+			const Scene scene{ .cut = cut, .enemies = { { 21, { 1.35f, 0.9f }, {} } }, .stick = { 0.0f, 1.0f }, .velocity = { 0.0f, 3.83f } };
+			const auto  r = Play(scene);
+			CheckLimits(r, scene, "reaches");
+			Check(r.target == 21 && Gap(r) < 1.50f, "A run past somebody keeps them in reach", Gap(r));
+			Check(r.speed > 0.75f * 3.83f, "It keeps its pace at the hit", r.speed);
+			if (g_print) std::printf("past somebody 1.35 m aside, cut %d: %.2f m away at the hit, %.2f m/s\n", cut + 11, Gap(r), r.speed);
+		}
+	}
+
 	// How fast the body moves in a chain of cuts beside an enemy, in shares of the run. The stick stays where it is.
 	[[nodiscard]] float PaceInCombo(float stickDeg, float meters)
 	{
@@ -387,6 +400,7 @@ int main(int argc, char** argv)
 	Stands();
 	Picks();
 	Runs();
+	Reaches();
 	KeepsRunning();
 	Turns();
 	Moves();

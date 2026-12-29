@@ -27,6 +27,7 @@ namespace OSF::Locomotion::Movement
 		// Movement keys only point in eight directions, so a run at somebody is rarely exact. It must not end there.
 		constexpr float kIntoM = 0.15f, kPastM = 0.45f;
 		constexpr float kNearM = 0.90f;  // No step leads closer to an enemy.
+		constexpr float kReachesM = 1.40f;  // Who runs past may stay this far out. In play, nearly every steered cut still hit there.
 		constexpr float kLookPastHitSec = 0.40f;
 		constexpr float kTurnsAwayM = 0.45f;  // For each rad/s of the stick.
 		constexpr float kPlantBelow = 0.35f, kRunOnAbove = 0.65f;  // Of Past().
@@ -245,7 +246,7 @@ namespace OSF::Locomotion::Movement
 		const float distance = std::max(off.Length(), 1e-3f);
 		const float near = std::min(kNearM, distance), far = std::max(near, stopM);
 		const Vec2  passes = way.at - enemy;
-		const float from = std::lerp(std::clamp(distance, near, far), std::clamp(passes.Length(), near, far), past);
+		const float from = std::lerp(std::clamp(distance, near, far), std::clamp(passes.Length(), near, std::max(far, kReachesM)), past);
 		const Vec2  out = Turned(off * (1.0f / distance), WrapPi(passes.Heading() - off.Heading()) * past);
 		const Vec2  goal = enemy + out * from, go = goal - m_body.at;
 		const float length = go.Length();
