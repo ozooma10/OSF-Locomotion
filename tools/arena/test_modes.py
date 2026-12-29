@@ -11,7 +11,7 @@ class ArenaTests(unittest.TestCase):
     def setUpClass(cls):
         cls.player = Player(Assets())
         cls.addClassCleanup(cls.player.close)
-        cls.free, cls.adaptive, cls.assisted, cls.dynamic = cls.player.modes
+        cls.free, cls.adaptive, cls.assisted, cls.dynamic, cls.duelist = cls.player.modes
 
     def play(self, *stages, dt=STEP):
         data = bytearray()
@@ -27,7 +27,7 @@ class ArenaTests(unittest.TestCase):
         for mode in self.player.modes:
             frames, arena = self.play((mode, 1.3, 0, 0, 0), (mode, .55, 0, 1, 0), (mode, .65, 0, 0, 0),
                                       (mode, 1., 0, 0, LIGHT))
-            start = np.flatnonzero(arena[:, 0] == 0)[0]
+            start = np.flatnonzero(arena[:, 0] >= 0)[0]
             distance = np.linalg.norm(frames[-1, 1:3] - frames[start, 1:3])
             if mode == self.assisted:
                 self.assertGreater(distance, .25)
@@ -95,6 +95,101 @@ class ArenaTests(unittest.TestCase):
         self.assertEqual(np.count_nonzero(arena[:, 2] & 1), 1)
         self.assertLess(np.max(abs(np.unwrap(frames[:, 4]))), np.deg2rad(25))
 
+    def duel(self, seconds, x, y, spin=0., press=lambda t: False, run=.4):
+        """Holds a stick while the camera turns, then attacks."""
+        def ticks(length, first, stick, light):
+            for i in range(round(length / STEP)):
+                angle = (first + spin * i * STEP) % (2 * np.pi)
+                yield INPUT.pack(STEP, *stick, angle, 0, DRAWN | self.duelist | (LIGHT if light(i * STEP) else 0))
+        data = (INPUT.pack(STEP, 0, 0, 0, 0, DRAWN | self.duelist) * 156 + b"".join(ticks(run, 0., (x, y), lambda _: False))
+                + b"".join(ticks(seconds, spin * run, (x, y), press)))
+        rows = np.frombuffer(self.player.step(data, reset=True), "<f4").reshape(-1, self.player.size // 4)
+        first, tail = 156 + round(run / STEP), self.player.tail // 4
+        self.assertTrue(np.isfinite(rows[:, 16:tail]).all(), "non-finite skeleton")
+        return rows[first:], rows.view("<i4")[first:, tail:]
+
+    def off_camera(self, frames):
+        camera = frames[:, self.player.tail // 4 + 4]
+        return abs((frames[:, 4] - camera + np.pi) % (2 * np.pi) - np.pi)
+
+    def test_duelist_faces_camera(self):
+        # The run goes any way under a cut. The body looks where the camera does and turns back into the run after it.
+        for x, y in ((1, 0), (-1, 0), (0, -1), (.7, -.7)):
+            for spin in (0., 2.5):
+                with self.subTest(stick=(x, y), spin=spin):
+                    frames, arena = self.duel(1.6, x, y, spin, lambda t: t < .05)
+                    seconds = arena[:, 1].copy().view("<f4")
+                    hits = np.array([strike["hit"] for strike in self.player.about["strikes"]])
+                    lands = np.flatnonzero((arena[:, 0] >= 0) & (seconds >= hits[arena[:, 0]]))[0]
+                    # Half a turn takes longer than the windup of some of Starfield's slashes.
+                    most = 35 if self.player.about["source"] == "Starfield fallback" else 15
+                    self.assertLess(self.off_camera(frames)[lands], np.deg2rad(most))
+                    self.assertLess(lands * STEP, .5)
+                    self.assertGreater(self.off_camera(frames)[-1], np.deg2rad(30))
+                    self.assertGreater(frames[:, 6].min(), 3.5)
+
+    def test_duelist_does_not_chase(self):
+        # A dummy stands behind the camera's back. The cut goes ahead and the player stays.
+        data = start(self.duelist, close=True) + INPUT.pack(STEP, 0, 0, np.pi, 0, DRAWN | self.duelist) * 120
+        data += INPUT.pack(STEP, 0, 0, np.pi, 0, DRAWN | self.duelist | LIGHT) * 90
+        rows = np.frombuffer(self.player.step(data, reset=True), "<f4").reshape(-1, self.player.size // 4)
+        arena = rows.view("<i4")[-90:, self.player.tail // 4:]
+        self.assertTrue(np.any(arena[:, 0] >= 0))
+        self.assertTrue(np.all(arena[:, 6] == -1))
+        self.assertFalse(np.any(arena[:, 2]))
+        self.assertLess(self.off_camera(rows[-1:])[0], np.deg2rad(5))
+        np.testing.assert_allclose(rows[-1, 1:3], rows[-90, 1:3], atol=.001)
+
+    def test_duelist_pass(self):
+        for angle in (-13, 13):
+            x, y = np.sin(np.deg2rad(angle)), np.cos(np.deg2rad(angle))
+            for ticks in (42, 60, 66):
+                with self.subTest(angle=angle, ticks=ticks):
+                    def run(mode):
+                        return self.play((mode, 1.3, 0, 0, 0), (mode, ticks * STEP, x, y, 0), (mode, 1.1, x, y, LIGHT))
+                    free, _ = run(self.free)
+                    cut, arena = run(self.duelist)
+                    self.assertEqual(np.count_nonzero(arena[:, 2] & 1), 1)
+                    self.assertLessEqual(np.linalg.norm(cut[:, 1:3] - free[:, 1:3], axis=1).max(), .181)
+
+    def test_duelist_blade_stays_in_hand(self):
+        # Chained cuts begin where the blade is. It never snaps over to the next one.
+        if self.player.about["source"] == "Starfield fallback":
+            self.skipTest("one of Starfield's slashes spins around faster than that")
+        tail = self.player.tail // 4
+        for x, y, spin in ((0, 0, 0), (1, 0, -3.), (-1, 0, 3.), (0, -1, 0)):
+            with self.subTest(stick=(x, y)):
+                frames, arena = self.duel(3., x, y, spin, lambda t: t % .55 < .05)
+                turn, hilt = frames[:, tail - 7:tail - 4].astype(float), frames[:, tail - 3:tail].astype(float)
+                scale = frames[:, tail - 4:tail - 3].astype(float)
+                up = np.broadcast_to((0., 0., self.player.about["blade"]), hilt.shape)
+                sideways = 2 * np.cross(turn, up)
+                tip = hilt + up + scale * sideways + np.cross(turn, sideways)
+                speed = np.linalg.norm(np.diff(tip, axis=0), axis=1) / STEP
+                self.assertGreater(len(np.unique(arena[arena[:, 0] >= 0, 0])), 1)
+                self.assertLess(speed.max(), 55)
+
+    def test_duelist_switch(self):
+        # The camera has turned before the style changes within a chain. The body follows it and the hips do not jump.
+        joints = [joint["name"] for joint in self.player.about["joints"]]
+        com = 16 + 7 * joints.index("COM")
+        for before, after in ((self.free, self.duelist), (self.dynamic, self.duelist), (self.duelist, self.dynamic)):
+            with self.subTest(before=before, after=after):
+                stages = [(before, 156, 0), *((before, 1, 0) for _ in range(60)), (before, 6, LIGHT), (before, 46, 0),
+                          (after, 30, LIGHT), (after, 60, 0)]
+                data, tick = bytearray(), 0
+                for mode, ticks, buttons in stages:
+                    for _ in range(ticks):
+                        yaw = 1.5 * np.clip((tick - 156) / 60, 0, 1)
+                        data += INPUT.pack(STEP, 0, 0, yaw, 0, DRAWN | mode | buttons)
+                        tick += 1
+                rows = np.frombuffer(self.player.step(bytes(data), reset=True), "<f4").reshape(-1, self.player.size // 4)
+                turn = rows[220:, com:com + 4]
+                turned = 2 * np.arccos(np.clip(abs(np.sum(turn[1:] * turn[:-1], axis=1)), 0, 1))
+                self.assertLess(turned.max(), np.deg2rad(9))
+                if after == self.duelist:
+                    self.assertLess(self.off_camera(rows[-30:]).max(), np.deg2rad(20))
+
     def test_combo_switch(self):
         for i, mode in enumerate(self.player.modes):
             other = self.player.modes[(i + 1) % len(self.player.modes)]
@@ -102,10 +197,11 @@ class ArenaTests(unittest.TestCase):
                                       (other, .12, 0, 0, 0), *((other, .1, 0, 0, j % 2 * LIGHT) for j in range(16)),
                                       (other, 3., 0, 0, 0))
             active = frames.view("<i4")[:, 15] & sum(self.player.modes)
-            self.assertTrue(np.any(arena[:, 0] == 0))
-            self.assertTrue(np.any(arena[:, 0] == 1))
-            self.assertTrue(np.all(active[arena[:, 0] == 0] == mode))
-            self.assertTrue(np.all(active[arena[:, 0] == 1] == other))
+            seconds, swings = arena[:, 1].copy().view("<f4"), arena[:, 0] >= 0
+            starts = np.flatnonzero(swings[1:] & (~swings[:-1] | (seconds[1:] < seconds[:-1]))) + 1
+            self.assertGreaterEqual(len(starts), 2)
+            self.assertTrue(np.all(active[starts[0]:starts[1]] == mode))
+            self.assertTrue(np.all(active[starts[1]:] == other))
             self.assertEqual((active[-1], arena[-1, 0], arena[-1, 6]), (other, -1, -1))
 
     def test_committed_power(self):
@@ -149,9 +245,9 @@ class ArenaTests(unittest.TestCase):
         for root in roots[1:]:
             np.testing.assert_allclose(roots[0], root, atol=.001)
         if self.player.about["source"] == "Starfield fallback":
-            self.assertEqual(contacts, [0, 1, 1, 0])
+            self.assertEqual(contacts, [0, 1, 1, 0, 1])
         elif self.player.about["source"] == "Genesis":
-            self.assertEqual(contacts, [0, 0, 1, 1])
+            self.assertEqual(contacts, [0, 0, 1, 1, 1])
 
 
 if __name__ == "__main__":

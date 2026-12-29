@@ -44,6 +44,18 @@ async function run() {
       await page.locator("#hits").getByText("1",{exact:true}).waitFor({timeout:10000});
     }
     await shot("dynamic");
+    await page.keyboard.press("5");
+    await active(4);
+    assert.match(await page.locator("#description").innerText(), /face the camera/);
+    await page.keyboard.press("t");
+    await page.getByText("Ready",{exact:true}).waitFor();
+    await page.locator("#hits").getByText("0",{exact:true}).waitFor();
+    await page.keyboard.press("j");
+    await page.getByText(/^Light \d$/).waitFor();
+    if ((await page.locator("#source").innerText()).startsWith("Genesis")) {
+      await page.locator("#hits").getByText("1",{exact:true}).waitFor({timeout:10000});
+    }
+    await shot("duelist");
     await page.keyboard.press("r");
     await page.getByText("Ready",{exact:true}).waitFor();
     await page.keyboard.press("l");
@@ -67,13 +79,13 @@ async function run() {
       Object.defineProperty(navigator,"getGamepads",{value:()=>[pad]});
     });
     await page.locator("#pad").waitFor({state:"visible"});
-    await active(3);
+    await active(4);
     await page.waitForFunction(()=>parseFloat(document.querySelector("#speed").textContent)>1);
     // Keep LB held while handing mouse control back to the browser.
     await page.evaluate(() => document.exitPointerLock());
     await page.waitForFunction(()=>document.querySelector("#lock").textContent === "Click arena");
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
-    assert.match(await page.locator("#description").innerText(), /Turn into the cut/);
+    assert.match(await page.locator("#description").innerText(), /face the camera/);
     await page.evaluate(() => {
       const buttons = navigator.getGamepads()[0].buttons;
       buttons[4].pressed = false;

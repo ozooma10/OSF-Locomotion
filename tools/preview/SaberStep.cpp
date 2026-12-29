@@ -137,6 +137,27 @@ namespace OSF::Locomotion::Offline
 		return { .from = m_body, .to = way.at, .velocity = way.velocity, .sec = sec };
 	}
 
+	Forecast SaberStep::Foresee(Vec2 stick, float runMps, float dt) const
+	{
+		Forecast way;
+		auto     mover = m_run;
+		Vec2     at = m_body.at;
+		for (auto& point : way.at) {
+			stick = Turned(stick, m_stickTurnRadS * dt);
+			const auto moved = mover.StepStrafe(0.0f, std::min(stick.Length(), 1.0f), runMps, stick.Heading(), dt, m_mover);
+			const Vec2 free = at + Vec2{ moved.velX, moved.velY } * dt;
+			at = m_fight.KeepApart(free);
+			if (const Vec2 pushed = at - free; pushed.Length() > 1e-5f) {
+				Vec2 velocity{ moved.velX, moved.velY };
+				velocity = velocity - pushed * (std::min(0.0f, Dot(velocity, pushed)) / Dot(pushed, pushed));
+				mover.SyncFromActual(at.x, at.y, velocity.x, velocity.y);
+			}
+			point = at;
+			dt = Forecast::kStepSec;
+		}
+		return way;
+	}
+
 	// 0: the stick leads into the enemy. 1: past them, or away.
 	float SaberStep::Past(Vec2 enemy, const Way& way) const
 	{

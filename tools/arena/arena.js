@@ -7,7 +7,8 @@ const descriptions = [
   "Light attacks follow your movement. No targeting or step.",
   "Your feet follow input. Your torso guides the cut.",
   "The last step and turn line up the strike.",
-  "Turn into the cut as you pass. A short step helps only as you close in."
+  "Turn into the cut as you pass. A short step helps only as you close in.",
+  "You face the camera during a cut. The cut fits where the enemy will be."
 ];
 const keys = new Set(), taps = new Set();
 let requested = 0, active = 0, paused = false, reset = "R", waiting = false;

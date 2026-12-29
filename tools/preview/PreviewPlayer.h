@@ -5,6 +5,7 @@
 // PoseWarpingPass.cpp.
 
 #include "OfflineBody.h"
+#include "SaberHips.h"
 #include "SaberLegs.h"
 #include "SaberPose.h"
 #include "SaberStep.h"
@@ -38,7 +39,7 @@ namespace OSF::Locomotion::Offline
 		kHeavyStrike = 256,
 		kDummiesMove = 512,
 		kDummiesGiveWay = 1024,
-		// SaberStyle occupies the next four bits.
+		// SaberStyle occupies the next five bits.
 	};
 
 	struct Input
@@ -123,6 +124,10 @@ namespace OSF::Locomotion::Offline
 	private:
 		[[nodiscard]] Animation::BankMode UseWeapon(const Input& in, BodyInput& body);
 		void Steer(BodyInput& body, bool facesTravel);
+		// During a light attack of Duelist. The body faces the camera until the slash lets go, so that the next one of a chain
+		// finds it turned already.
+		[[nodiscard]] bool Aims() const noexcept;
+		[[nodiscard]] SaberAim::Look LookAhead(const BodyInput& body) const;
 		void SwitchBank(Animation::BankMode next);
 		void HandOverArms();
 		[[nodiscard]] GroundedPose Place(const Input& in);
@@ -175,11 +180,13 @@ namespace OSF::Locomotion::Offline
 
 		struct Saber
 		{
-			Saber(const PlayerAssets& assets, std::vector<std::uint8_t> isLeg, const Movement::SmoothMover::Config& mover, SaberLegs legs)
+			Saber(const PlayerAssets& assets, SaberPose pose, SaberHips hips, const Movement::SmoothMover::Config& mover, SaberLegs legs)
 				: fight(assets.saber)
-				, pose(assets.saber, std::move(isLeg))
+				, pose(std::move(pose))
 				, step(fight, mover)
 				, legs(std::move(legs))
+				, aim(fight)
+				, hips(std::move(hips))
 			{}
 
 			SaberFight             fight;
@@ -187,6 +194,13 @@ namespace OSF::Locomotion::Offline
 			SaberStep              step;
 			SaberStep::Hands       hands{};
 			SaberLegs              legs;          // Under a slash that is struck from the ground.
+			SaberAim               aim;           // For Duelist, like the next two.
+			SaberHips              hips;
+			SaberTempo             tempo;
+			Strike::Blade          shown{};       // The blade on screen, from the body,
+			Point                  hipsAt{};      // and the hips without their lean.
+			Vec2                   lean{};
+			float                  duels = 0.0f;  // Fades the hips and the grip of Duelist when the style changes.
 			SaberStyle             mode{};
 			bool                   flies = false; // A heavy move brings its own.
 			Matching::Inertializer intoFlight;

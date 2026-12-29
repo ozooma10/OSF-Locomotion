@@ -6,6 +6,7 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <vector>
 
 namespace OSF::Locomotion::Offline
@@ -28,6 +29,20 @@ namespace OSF::Locomotion::Offline
 		static constexpr float       kBladeM = 0.80f;       // Along +Z of the saber's joint.
 		static constexpr float       kBodyRadiusM = 0.25f;  // Of a dummy, for the blade.
 		static constexpr float       kApartM = 0.70f;       // How close the middles of two bodies get.
+		static constexpr std::size_t kNone = ~std::size_t{ 0 };
+
+		// Contact is possible from three frames before a hit to five after it.
+		static constexpr float kReachFromSec = -3.0f / Strike::kFps, kReachToSec = 5.0f / Strike::kFps;
+
+		// A light attack that enters its windup late and lets go early.
+		struct Cut
+		{
+			static constexpr float kHeldSec = 0.45f;  // After the hit.
+
+			std::size_t light = 0;
+			float       fromSec = 0.0f;
+			float       blendSec = 0.0f;
+		};
 
 		struct Input
 		{
@@ -41,6 +56,8 @@ namespace OSF::Locomotion::Offline
 			bool   sprinting = false;
 			bool   dummiesMove = false;
 			bool   dummiesGiveWay = false;
+			float  pace = 1.0f;          // Of a light attack until it lands.
+			std::function<Cut()> pick{}; // For a light attack that starts now, else they come in their order.
 		};
 
 		// The slashes that show, the latest one last.
@@ -48,6 +65,8 @@ namespace OSF::Locomotion::Offline
 		{
 			const Strike* strike = nullptr;
 			float         sec = 0.0f;
+			float         blendSec = 0.0f;
+			float         leaveSec = 0.0f;
 			float         weight = 0.0f;
 			bool          leaving = false;
 
@@ -64,10 +83,14 @@ namespace OSF::Locomotion::Offline
 		// The slash in progress, until it ends or the next one starts.
 		[[nodiscard]] const Strike* Current() const noexcept { return m_strike; }
 		[[nodiscard]] float Sec() const noexcept { return m_swing.sec; }
+		[[nodiscard]] float SecToHit() const noexcept { return (m_strike->hitSec - m_swing.sec) / m_pace; }
 		[[nodiscard]] bool Started() const noexcept { return m_started; }
 		[[nodiscard]] const std::vector<Layer>& Layers() const noexcept { return m_layers; }
 
 		[[nodiscard]] const std::array<Dummy, kDummies>& Dummies() const noexcept { return m_dummies; }
+		[[nodiscard]] std::span<const Strike> Lights() const noexcept { return m_moves.Strikes().first(m_moves.ComboLength()); }
+		// Light attacks so far in the chain that a press would go on with.
+		[[nodiscard]] std::size_t ChainLength() const noexcept { return m_nextLight; }
 		// The light slash that a press would start now.
 		[[nodiscard]] const Strike& Next() const noexcept { return m_moves.Strikes()[m_nextLight]; }
 		[[nodiscard]] bool HasTouched(std::size_t dummy) const noexcept { return (m_swing.touched & (1u << dummy)) != 0; }
@@ -75,12 +98,17 @@ namespace OSF::Locomotion::Offline
 		[[nodiscard]] std::uint32_t Touched() const noexcept { return m_touchedNow; }
 		[[nodiscard]] std::uint32_t Counted() const noexcept { return m_countedNow; }
 
+		// Between the part of a blade at the height of a body and that body. Below 0 it passes through.
+		[[nodiscard]] static float Gap(const Strike::Blade& blade, Vec2 body) noexcept;
+
 		// Keep the player inside the training ring and clear of the dummies.
 		[[nodiscard]] Vec2 KeepApart(Vec2 at) const noexcept;
 
 	private:
 		void MoveDummies(const Input& in);
 		void Start(const Strike& strike);
+		void Start(const Cut& cut);
+		void Start(const Strike& strike, float fromSec, float blendSec, float leaveSec);
 		// A slash can start before the blade of the one before it is past its last chance to touch.
 		struct Swing
 		{
@@ -98,6 +126,9 @@ namespace OSF::Locomotion::Offline
 		std::vector<Layer>          m_layers;
 		const Strike*               m_strike = nullptr;
 		bool                        m_started = false;
+		float                       m_nextSec = 0.0f;   // From here on another slash may follow.
+		float                       m_endSec = 0.0f;
+		float                       m_pace = 1.0f;
 		std::size_t                 m_nextLight = 0;    // Of the combo.
 		double                      m_comboUntilSec = 0.0;
 		double                      m_lightAtSec = -1.0;

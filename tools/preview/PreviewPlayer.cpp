@@ -61,7 +61,8 @@ namespace OSF::Locomotion::Offline
 		for (const auto& [name, joint] : m_joints) isLeg[joint] = name == "root" || IsLowerBodyBoneName(name);
 		auto& state = *m_body.selection;
 		if (!SampleIdle(state, state.combatBank, false)) throw std::runtime_error("the pack has no stance for a weapon");
-		m_saber = std::make_unique<Saber>(assets, std::move(isLeg), m_body.feel.mover,
+		m_saber = std::make_unique<Saber>(assets, SaberPose(assets.saber, std::move(isLeg), m_waist.com, { m_armChain.rClavicle, m_armChain.rBiceps, m_armChain.rForearm, m_armChain.rWrist }),
+			SaberHips(state.leftLegChain, state.rightLegChain, m_waist), m_body.feel.mover,
 			SaberLegs(assets.holstered.Clips(), state.leftLegChain, state.rightLegChain, m_armChain, state.targetPose));
 		m_saber->intoFlight.Resize(m_joints.size());
 	}
@@ -128,6 +129,10 @@ namespace OSF::Locomotion::Offline
 			.airborne = m_body.jump.inAir,
 		});
 		if (m_saber) {
+			const auto style = static_cast<SaberStyle>(in.flags & (kSteered | kFreeform | kAdaptive | kDynamic | kDuelist));
+			const bool paced = Aims() && hasInput && m_saber->fight.SecToHit() > 0.0f;
+			if (!paced) m_saber->tempo.Reset();
+			m_saber->aim.Watch(in.cameraYaw, in.dt);
 			m_saber->fight.Update({
 				.nowSec = m_timeSec,
 				.dt = in.dt,
@@ -139,18 +144,23 @@ namespace OSF::Locomotion::Offline
 				.sprinting = m_body.sprinting,
 				.dummiesMove = (in.flags & kDummiesMove) != 0,
 				.dummiesGiveWay = (in.flags & kDummiesGiveWay) != 0,
+				.pace = paced ? m_saber->tempo.Pace(state, m_saber->fight.Current()->hitSec - m_saber->fight.Sec(), in.dt) : 1.0f,
+				.pick = style == kDuelist ? [&] { return m_saber->aim.Pick(LookAhead(body), m_saber->shown); } : std::function<SaberFight::Cut()>{},
 			});
 			// Finish the swing under the rules it started with, including its contact window.
 			if (!m_saber->fight.Current() || m_saber->fight.Started()) {
-				const auto mode = static_cast<SaberStyle>(in.flags & (kSteered | kFreeform | kAdaptive | kDynamic));
-				if (mode != m_saber->mode) {
+				if (style != m_saber->mode) {
 					if (m_saber->legs.Active() || m_saber->flies) SwitchBank(m_body.Mode());
 					m_saber->legs.Release();
 					m_saber->flies = false;
-					m_saber->mode = mode;
+					m_saber->mode = style;
 				}
 			}
-			m_saber->pose.Update(m_weapon->Pose().Joints(), m_weapon->Pose().Weapon(), m_saber->fight.Layers());
+			constexpr float kStyleFadeSec = 0.15f;
+			auto& duels = m_saber->duels;
+			duels = std::clamp(duels + (m_saber->mode == kDuelist ? in.dt : -in.dt) / kStyleFadeSec, 0.0f, 1.0f);
+			if (duels <= 0.0f) m_saber->aim.Rest();
+			m_saber->pose.Update(m_weapon->Pose().Joints(), m_weapon->Pose().Weapon(), m_saber->fight.Layers(), duels);
 		}
 		const bool ownLegs = m_saber && (m_saber->legs.Active() || m_saber->flies);
 		m_starfieldFeet.Update(ownLegs ? m_body.Pose() : StarfieldJoints(), state.leftLegChain, state.rightLegChain, in.dt);
@@ -209,6 +219,26 @@ namespace OSF::Locomotion::Offline
 		return gate.targetBankMode;
 	}
 
+	bool PreviewPlayer::Aims() const noexcept
+	{
+		const auto* strike = m_saber->fight.Current();
+		return m_saber->mode == kDuelist && strike && !strike->wholeBody;
+	}
+
+	SaberAim::Look PreviewPlayer::LookAhead(const BodyInput& body) const
+	{
+		const Vec2 stick = Turned(Vec2{ body.moveX, body.moveY }, body.cameraYaw);
+		return {
+			.dt = body.dt,
+			.way = m_saber->step.Foresee(stick, m_weapon->SpeedMps(body.moveX, body.moveY, body.walk, body.sprint, body.crouch), body.dt),
+			.stick = stick,
+			.velocity = { m_body.move.velX, m_body.move.velY },
+			.heading = m_body.heading,
+			.cameraYaw = body.cameraYaw,
+			.hips = m_saber->hipsAt,
+		};
+	}
+
 	// Moves the body through a slash. Without one it can turn into its travel, so that the legs of a fight run ahead
 	// whichever way the stick points.
 	void PreviewPlayer::Steer(BodyInput& body, bool facesTravel)
@@ -225,7 +255,14 @@ namespace OSF::Locomotion::Offline
 			.inAir = body.jump || m_body.jump.inAir,
 			.style = power ? kSteered : m_saber->mode,
 		};
-		const auto drive = step.Move(m_saber->hands);
+		auto drive = step.Move(m_saber->hands);
+		const bool aims = facesTravel && Aims();
+		if (m_saber->mode == kDuelist) {
+			const auto look = LookAhead(body);
+			if (!aims) m_saber->aim.Release();
+			m_saber->aim.Follow(look);
+			if (aims) drive = { .heading = m_saber->aim.Turned(look), .offset = m_saber->aim.StepBy() };
+		}
 		if (drive.velocity) body.velocity = { drive.velocity->x, drive.velocity->y };
 		else if (!facesTravel) return;
 
@@ -243,7 +280,7 @@ namespace OSF::Locomotion::Offline
 			const float turn = Math::WrapPi(toward - m_body.heading) * Math::ExpAlpha(body.dt, kHalfLifeSec);
 			body.heading = Math::Wrap2Pi(m_body.heading + std::clamp(turn, -kFastestRadS * body.dt, kFastestRadS * body.dt));
 		}
-		if (facesTravel && Movement::HasActiveMoveInput(size) && !(drive.heading && drive.velocity)) {
+		if (facesTravel && !aims && Movement::HasActiveMoveInput(size) && !(drive.heading && drive.velocity)) {
 			body.cameraYaw = Math::Wrap2Pi(stick.Heading());
 			body.moveX = 0.0f;
 			body.moveY = size;
@@ -438,6 +475,17 @@ namespace OSF::Locomotion::Offline
 			PlaceArms(in.dt);
 		}
 		m_shown = pose;
+		// Only for the screen. The choice of clips goes on from legs without the slash.
+		if (m_saber) {
+			auto& saber = *m_saber;
+			saber.lean = {};
+			if (saber.duels > 0.0f && !m_ownArms) {
+				saber.lean = saber.hips.Apply(m_shown, saber.pose, m_body.move.speed, saber.aim.Yaw(), saber.aim.Lean()) * saber.duels;
+				if (saber.duels < 1.0f) {
+					for (std::size_t i = 0; i < pose.size(); ++i) Blend(m_shown[i], pose[i], 1.0f - saber.duels);
+				}
+			}
+		}
 		if (WeaponDrawn()) ShowStarfieldArms();
 		// Distribute the turn in actor space after the waist bridge. The chest,
 		// arms and blade inherit it together, including for contact tests.
@@ -566,6 +614,8 @@ namespace OSF::Locomotion::Offline
 		append(&frame, sizeof(frame));
 		append(m_actorPose.data(), m_actorPose.size() * sizeof(JointPose));
 		if (m_saber) {
+			const auto& hips = actor[static_cast<std::size_t>(m_waist.com)].pos;
+			m_saber->hipsAt = { hips[0] - m_saber->lean.x, hips[1] - m_saber->lean.y, hips[2] };
 			const auto arena = Fight(in, actor.back());
 			append(&arena, sizeof(arena));
 		}
@@ -574,6 +624,11 @@ namespace OSF::Locomotion::Offline
 	ArenaFrame PreviewPlayer::Fight(const Input& in, const PoseJoint& saber)
 	{
 		auto& fight = m_saber->fight;
+		constexpr float kBlade[3]{ 0.0f, 0.0f, SaberFight::kBladeM };
+		auto& [hilt, tip] = m_saber->shown;
+		std::copy_n(saber.pos, 3, hilt.begin());
+		Math::QuatRotVec(saber.rot, kBlade, tip.data());
+		for (std::size_t axis = 0; axis < 3; ++axis) tip[axis] += hilt[axis];
 		PoseJoint body{ .pos = { m_body.x, m_body.y, m_body.jump.height } };
 		Math::QuatYawZ(-m_body.heading, body.rot);
 		fight.Land(Compose(body, saber), { m_body.x, m_body.y }, m_body.heading);
@@ -586,7 +641,7 @@ namespace OSF::Locomotion::Offline
 			.counted = fight.Counted(),
 			.cameraYaw = in.cameraYaw,
 			.cameraPitch = in.cameraPitch,
-			.target = m_saber->mode && fight.Current() ? m_saber->step.Target() : -1,
+			.target = !m_saber->mode || !fight.Current() ? -1 : m_saber->mode == kDuelist && !fight.Current()->wholeBody ? m_saber->aim.Target() : m_saber->step.Target(),
 		};
 		std::ranges::transform(fight.Dummies(), out.dummies, [](const Dummy& dummy) {
 			return std::remove_reference_t<decltype(out.dummies[0])>{ dummy.at.x, dummy.at.y, dummy.sinceHitSec, dummy.blowHeading };

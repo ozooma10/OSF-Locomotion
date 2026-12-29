@@ -74,7 +74,7 @@ namespace
 			text += "],\"dummies\":" + std::to_string(SaberFight::kDummies) +
 				",\"blade\":" + std::to_string(SaberFight::kBladeM) + ",\"combo\":" + std::to_string(assets.saber.ComboLength()) +
 				",\"modes\":[" + std::to_string(kFreeform) + "," + std::to_string(kAdaptive) + "," +
-				std::to_string(kSteered) + "," + std::to_string(kDynamic) + "],\"strikes\":[";
+				std::to_string(kSteered) + "," + std::to_string(kDynamic) + "," + std::to_string(kDuelist) + "],\"strikes\":[";
 			for (const auto& strike : assets.saber.Strikes()) {
 				text += (text.ends_with('[') ? "{\"hit\":" : ",{\"hit\":") + std::to_string(strike.hitSec) + "}";
 			}
@@ -126,7 +126,7 @@ namespace
 			} else if (option == "--jump") {
 				assets.jump = ParseJump(argv[i + 1]);
 			} else if (option == "--saber") {
-				assets.saber.Load(argv[i + 1], JointsByName(assets.holstered.Clips()));
+				assets.saber.Load(argv[i + 1], assets.holstered.Clips());
 			} else if (option == "--weapon") {
 				if (!assets.weapon.Load(argv[i + 1], JointsByName(assets.holstered.Clips()), error)) throw std::runtime_error(error);
 				assets.hasWeapon = true;

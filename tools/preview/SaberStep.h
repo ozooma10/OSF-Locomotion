@@ -3,7 +3,7 @@
 // The saber arena compares light attacks with different amounts of control over the turn and the last step.
 // All styles use the same full-body travel for power attacks.
 
-#include "SaberFight.h"
+#include "SaberAim.h"
 
 #include "Movement/SmoothMover.h"
 
@@ -20,6 +20,7 @@ namespace OSF::Locomotion::Offline
 		kFreeform = 4096,
 		kAdaptive = 8192,
 		kDynamic = 16384,
+		kDuelist = 32768,
 	};
 
 	// The smoothest way to a place at a set moment, without acceleration left there.
@@ -85,6 +86,8 @@ namespace OSF::Locomotion::Offline
 		[[nodiscard]] const Path& WayAhead() const noexcept { return m_path; }
 		// Where the stick alone would bring the body.
 		[[nodiscard]] Path Onward(float sec) const;
+		// The same moment by moment and around the dummies. `dt` is how long the frame at hand takes.
+		[[nodiscard]] Forecast Foresee(Vec2 stick, float runMps, float dt) const;
 		// Where the player faces when the slash lands.
 		[[nodiscard]] float FacingAtHit() const noexcept { return m_facing; }
 		[[nodiscard]] float TorsoYaw() const noexcept { return m_twist; }

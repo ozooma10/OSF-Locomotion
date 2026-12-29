@@ -2,6 +2,8 @@
 
 #include "Math/LocomotionMath.h"
 
+#include <cmath>
+
 namespace OSF::Locomotion::Offline
 {
 	[[nodiscard]] inline Math::PoseJoint Compose(const Math::PoseJoint& parent, const Math::PoseJoint& local) noexcept
@@ -12,6 +14,12 @@ namespace OSF::Locomotion::Offline
 		Math::QuatMul(parent.rot, local.rot, out.rot);
 		Math::QuatNormalize(out.rot);
 		return out;
+	}
+
+	inline void Blend(Math::PoseJoint& joint, const Math::PoseJoint& to, float share) noexcept
+	{
+		for (int axis = 0; axis < 3; ++axis) joint.pos[axis] = std::lerp(joint.pos[axis], to.pos[axis], share);
+		Math::QuatSlerp(joint.rot, to.rot, share, joint.rot);
 	}
 
 	// The local transform for which Compose(parent, local) gives child.
