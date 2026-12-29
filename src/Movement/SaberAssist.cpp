@@ -23,7 +23,9 @@ namespace OSF::Locomotion::Movement
 		constexpr float kPlantedSec = 0.05f; // After the moment the next cut may start.
 
 		// The stick means the enemy if it leads closer to them than the first distance, and past them from the second on.
-		constexpr float kIntoM = 0.45f, kNearM = 0.90f;
+		// Movement keys only point in eight directions, so a run at somebody is rarely exact. It must not end there.
+		constexpr float kIntoM = 0.15f, kPastM = 0.45f;
+		constexpr float kNearM = 0.90f;  // No step leads closer to an enemy.
 		constexpr float kLookPastHitSec = 0.40f;
 		constexpr float kTurnsAwayM = 0.45f;  // For each rad/s of the stick.
 		constexpr float kPlantBelow = 0.35f, kRunOnAbove = 0.65f;  // Of Past().
@@ -200,7 +202,7 @@ namespace OSF::Locomotion::Movement
 		if (const Vec2 ahead = enemy - way.points[way.count - 1]; Dot(m_stick, ahead) > 0.0f) {
 			nearest = std::min(nearest, std::abs(Dot(ahead, RightOf(m_stick.Heading()))) + kTurnsAwayM * std::abs(m_stickTurnRadS));
 		}
-		const float free = Smoothstep(kIntoM, kNearM, nearest);
+		const float free = Smoothstep(kIntoM, kPastM, nearest);
 		const Vec2  since = m_ghost ? m_began : m_body.at;
 		const Vec2  goes = way.at - since, to = enemy - since;
 		if (goes.Length() <= 0.05f || to.Length() <= 1e-3f) return free;
@@ -462,7 +464,8 @@ namespace OSF::Locomotion::Movement
 		if (m_steps && left > 1e-4f) {
 			next = TakeStep(left, dt);
 		} else {
-			if (m_plants && m_target) m_plants = Past(m_enemy, WayOfStick({ m_body.at, m_run }, 0.0f)) <= kRunOnAbove;
+			// After the hit the stick has its say again. KeepOff holds whoever still pushes into the enemy.
+			if (Pushed()) m_plants = false;
 			Vec2 velocity = Run(m_run, m_stick, dt);
 			if (m_plants) velocity = {};
 			else if (m_target) velocity = KeepOff(velocity, target ? *target : Enemy{ .at = m_enemy }, dt);

@@ -1,10 +1,12 @@
 // Light lightsaber cuts: when one starts, whom it is for, and where the turn and the last step leave the body at the hit.
 #include "Movement/SaberAssist.h"
 
+#include <array>
 #include <cstdio>
 #include <cstdlib>
 #include <deque>
 #include <functional>
+#include <span>
 #include <string_view>
 #include <vector>
 
@@ -251,6 +253,45 @@ namespace
 		Check(back.target == 6, "Found before the retreat");
 	}
 
+	// How fast the body moves in a chain of cuts beside an enemy, in shares of the run. The stick stays where it is.
+	[[nodiscard]] float PaceInCombo(float stickDeg, float meters)
+	{
+		constexpr float kRunMps = 4.3f, kDt = 1.0f / 60.0f, kLateSec = 0.034f;
+		const std::array enemies{ At(20, 0.0f, meters) };
+		const Vec2  stick = Ahead(stickDeg * kDegToRad);
+		SaberAssist assist;
+		Vec2  at{}, velocity = stick * kRunMps;
+		float heading = stickDeg * kDegToRad, way = 0.0f, sec = 0.0f;
+		for (const auto& cut : std::span{ kSaberCuts }.first(2)) {
+			assist.Start(cut, kLateSec);
+			for (float passed = kLateSec; passed < cut.nextSec; passed += kDt) {
+				const auto drive = assist.Step({ .dt = kDt, .at = at, .velocity = velocity, .heading = heading, .stick = stick,
+					.runMps = kRunMps, .enemies = enemies }, {});
+				if (!drive) break;
+				velocity = drive->velocity;
+				heading = drive->heading;
+				at = at + velocity * kDt;
+				way += velocity.Length() * kDt;
+				sec += kDt;
+			}
+		}
+		return way / sec / kRunMps;
+	}
+
+	void KeepsRunning()
+	{
+		for (const float meters : { 1.2f, 1.6f, 2.2f }) {
+			for (const float angle : { 0.0f, 10.0f, 22.5f, 30.0f, 45.0f, 60.0f, 90.0f, 135.0f }) {
+				const float pace = PaceInCombo(angle, meters), other = PaceInCombo(-angle, meters);
+				if (g_print) std::printf("%.1f m away, stick %.1f degrees off: %.0f%% of the run\n", meters, angle, pace * 100.0f);
+				Check(std::abs(pace - other) < 0.05f, "Both sides of an enemy are alike", other);
+				// A step that keeps them in reach may cost some of it.
+				if (angle >= 22.5f) Check(pace > 0.70f, "A stick that leads past the enemy keeps its pace through the cuts", pace);
+				else if (angle == 0.0f) Check(pace < 0.60f, "A stick held into the enemy still ends in blade distance", pace);
+			}
+		}
+	}
+
 	void Moves()
 	{
 		for (const Vec2 speed : { Vec2{ 0.0f, 1.5f }, Vec2{ 1.5f, 0.0f }, Vec2{ -1.2f, -1.2f } }) {
@@ -305,6 +346,7 @@ int main(int argc, char** argv)
 	Stands();
 	Picks();
 	Runs();
+	KeepsRunning();
 	Moves();
 	Blocked();
 	if (g_failures) return EXIT_FAILURE;
