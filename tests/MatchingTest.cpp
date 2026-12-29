@@ -5415,6 +5415,68 @@ namespace
 		}
 	}
 
+	// A stick can ask for a slow walk. It sets off once and then keeps walking, or the player limps from one start to the next.
+	void TestSlowSticks(const ResolvedBank& holstered)
+	{
+		MotionDatabase db;
+		std::string error;
+		std::vector<std::string> files;
+		ClipLibrary clips;
+		if (db.LoadFromFile("assets/gasp_combat/combat.mmdb", error)) {
+			for (const auto& clip : db.clips) files.push_back(clip.glbRelPath);
+		}
+		if (files.empty() || !LoadClipLibrary(db.rootDir, files, clips, error)) {
+			Check(false, "TestSlowSticks: failed to load the combat clips");
+			return;
+		}
+		ResolvedBank combat;
+		combat.BindBase(BankKind::Combat, std::move(db), std::move(clips));
+
+		constexpr int kHz = 60;
+		constexpr float dt = 1.0f / kHz;
+		const auto feel = OSF::Locomotion::Config::FeelProfile::MakePreset(OSF::Locomotion::Config::FeelPreset::kNatural);
+		constexpr float kRaisedWalkMps = 4.0f, kRaisedSneakMps = 1.74f;  // Starfield's speeds for a full stick
+		for (const bool raised : { false, true }) {
+			for (const bool sneak : { false, true }) {
+				for (const float stick : { 0.12f, 0.2f, 0.3f, 0.5f }) {
+					for (const float angle : { 0.0f, 0.5f * std::numbers::pi_v<float>, std::numbers::pi_v<float> }) {
+						Body player(holstered, feel, 0.0f, 0.0f, 0.0f, &combat);
+						if (raised) player.selection->activeBankMode = BankMode::kHolsteredStrafeFullBody;
+						int shown = -1, restarts = 0;
+						float shownSec = 0.0f;
+						bool walksOn = false, straight = true;
+						for (int i = 0; i < 7 * kHz; ++i) {
+							const float push = i < kHz ? 0.0f : stick;
+							const BodyInput in{ .timeSec = i * double(dt), .dt = dt, .moveX = push * std::sin(angle), .moveY = push * std::cos(angle),
+								.crouch = sneak, .strafing = raised, .nativeSpeedMps = (sneak ? kRaisedSneakMps : kRaisedWalkMps) * push };
+							if (!player.Select(in)) {
+								Check(false, "A slow stick gave no pose");
+								return;
+							}
+							const auto& clip = player.Clip();
+							// Finding the right foot may take a moment.
+							const bool changed = player.selection->currentClip != shown || player.selection->localTimeSec < shownSec;
+							if (clip.isStart && changed && i > kHz + kHz / 3) ++restarts;
+							shown = player.selection->currentClip;
+							shownSec = player.selection->localTimeSec;
+							walksOn = clip.isLoop && clip.gait != ClipGait::kIdle;
+							if (raised && walksOn) {
+								const auto& frame = player.selection->ActiveBank().Motion().Database().frames[clip.startFrameIndex];
+								const float x = frame.trajPosXY[4][0], y = frame.trajPosXY[4][1];
+								straight = (x * std::sin(angle) + y * std::cos(angle)) > 0.9f * std::hypot(x, y);
+							}
+						}
+						if (restarts || !walksOn || !straight)
+							std::printf("  Stick %.2f at %.0f deg, %s, %s: %d restarts, %s\n", stick, angle * 180.0f / std::numbers::pi_v<float>,
+								raised ? "weapon raised" : "unarmed", sneak ? "sneaking" : "walking", restarts, player.Clip().name.c_str());
+						Check(!restarts && walksOn, "A slow stick sets off once and then keeps walking");
+						Check(straight, "A slow stick steps the way it points");
+					}
+				}
+			}
+		}
+	}
+
 	// Low steps drag the same way when they blend. Turn a walk or a crouch, then let go.
 	void TestLowStepClearance(const ResolvedBank& bank)
 	{
@@ -6279,6 +6341,7 @@ namespace
 		TestMovingBootClearance(bank);
 		TestLowStepClearance(bank);
 		TestHills(bank);
+		TestSlowSticks(bank);
 		TestWalkStrideStaysCentered(bank);
 		TestWalkLandings(bank);
 		TestWalkCutEntry(bank);

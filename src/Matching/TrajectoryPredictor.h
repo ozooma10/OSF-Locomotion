@@ -81,6 +81,7 @@ namespace OSF::Locomotion::Matching
 		StopFacing stopFacing{};
 		// Weapon-drawn / combat 8-way camera-facing strafe mode fields:
 		bool  strafeMode = false;
+		float strafePaceMps = -1.0f;   // the speed Starfield moves the body at, < 0 when unknown
 		bool  strafeReversal = false;  // abrupt >120 deg strafe direction flip (A->D, W->S, diag->opp)
 		bool  loopsOnly = false;       // calm first-person legs: no starts, stops, cuts or gait changes
 		bool  strafeCut90 = false;     // sharp ~70..120 deg 90-deg strafe cut (W->A/D, A/D->W/S -> Box_*)
@@ -967,7 +968,9 @@ namespace OSF::Locomotion::Matching
 			}
 			const float mocapScale = std::clamp(dirClipSpeed / std::max(0.45f, physRefSpeed), 0.80f, 1.35f);
 
-			const float targetClipSpeed = isMoving ? (dirClipSpeed * (walkOrAds && mag < 0.55f ? std::max(0.65f, mag / 0.55f) : mag)) : 0.0f;
+			// A slight push still has to tell the directions apart.
+			const float push = walkOrAds && mag < 0.55f ? std::max(0.65f, mag / 0.55f) : in.isCrouching ? std::max(0.65f, mag) : mag;
+			const float targetClipSpeed = isMoving ? dirClipSpeed * push : 0.0f;
 			const float curClipSpeed = m_speedXY * mocapScale;
 
 			float velDot = 1.0f;
@@ -1036,6 +1039,7 @@ namespace OSF::Locomotion::Matching
 			ioQuery.smoothedSpeedXY = curClipSpeed;
 			ioQuery.actualSpeedXY = m_speedXY;
 			ioQuery.desiredSpeedXY = targetClipSpeed;
+			ioQuery.strafePaceMps = in.hasNativeSpeed ? in.nativeSpeedMps : -1.0f;
 			ioQuery.speedScale = 1.0f;
 			ioQuery.turnAngleRad = turnAngleRad;
 			ioQuery.sustainedCut90 = false;

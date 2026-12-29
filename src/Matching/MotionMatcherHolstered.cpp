@@ -107,8 +107,8 @@ namespace OSF::Locomotion::Matching
 				const bool slowGaitLoop = (clip.gait == ClipGait::kWalk || clip.gait == ClipGait::kCrouch);
 				const bool sprintLoop = (clip.gait == ClipGait::kSprint);
 				const float minLoopSpeed = isCurrentClip
-					? (slowGaitLoop ? 0.45f : (sprintLoop ? 1.35f : 1.15f))
-					: (slowGaitLoop ? 0.80f : (sprintLoop ? 2.10f : 1.60f));
+					? (slowGaitLoop ? 0.45f * ctx.slowPace : (sprintLoop ? 1.35f : 1.15f))
+					: (slowGaitLoop ? 0.80f * ctx.slowPace : (sprintLoop ? 2.10f : 1.60f));
 				if (q.smoothedSpeedXY < minLoopSpeed) {
 					return false;
 				}
@@ -850,10 +850,12 @@ namespace OSF::Locomotion::Matching
 			q.turnAngleRad + 0.075f * std::abs(q.camYawRateCw) >= 2.05f;
 		ctx.sharpCut90 = !q.inReversal && q.sustainedCut90 && !sweepingPastCut;
 		ctx.sharpRev180 = (q.inReversal || q.turnAngleRad >= 2.05f);
+		const float walkCruiseSpeed = 0.90f * walkRatio;
+		if (ctx.activelyMoving) ctx.slowPace = std::min(1.0f, 0.80f * q.desiredSpeedXY / walkCruiseSpeed);
 		ctx.cruisingForward = ctx.activelyMoving && !q.inReversal && !ctx.sharpCut90 &&
 		                      q.turnAngleRad < 1.15f &&
 		                      ((ctx.wantsWalk || q.isCrouching)
-			                      ? (q.smoothedSpeedXY >= 0.90f * walkRatio)
+			                      ? (q.smoothedSpeedXY >= walkCruiseSpeed * ctx.slowPace)
 			                      : (q.smoothedSpeedXY >= 2.3f * jogRatio));
 		ctx.sprintSpeedTurn = ctx.wantsSprint && q.actualSpeedXY >= 2.20f;
 		ctx.qDispX = q.trajPosXY[3][0] - q.trajPosXY[2][0];
