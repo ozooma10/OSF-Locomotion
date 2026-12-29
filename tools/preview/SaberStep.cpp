@@ -12,6 +12,7 @@ namespace OSF::Locomotion::Offline
 		using Math::WrapPi;
 
 		constexpr float kDeg = Math::kDegToRad;
+		constexpr float kTwist = 38.0f * kDeg;
 
 		// What a step may do. Starfield's own lunges reach 5.7 m/s and 38 m/s^2.
 		constexpr float kPullM = 1.6f;               // Away from where the stick alone leads.
@@ -79,7 +80,7 @@ namespace OSF::Locomotion::Offline
 		m_runMps = hands.runMps;
 		m_stickTurnRadS += ((m_stickJumped ? 0.0f : turned) - m_stickTurnRadS) * (1.0f - std::exp(-hands.dt / 0.08f));
 		m_sinceSlashSec = m_fight.Current() ? 0.0f : m_sinceSlashSec + hands.dt;
-		m_stick = hands.assisted ? Around(m_ownStick) : m_ownStick;
+		m_stick = hands.style == kSteered ? Around(m_ownStick) : m_ownStick;
 	}
 
 	// The stick of somebody who runs around an enemy leads a little inward, or a held key would carry them off.
@@ -222,13 +223,19 @@ namespace OSF::Locomotion::Offline
 		return past < 1.0f && Pushed() && (way.at - enemy).Length() <= strike.stopM ? Reach::kRun : Reach::kNone;
 	}
 
-	// The normal mover already took the step. Only the upper body can reach toward
-	// an opponent. Carry the previous world angle through the cut as the feet turn.
+	// Carry the previous world angle through the cut as the feet turn.
+	void SaberStep::CarryCut(float left, float turn, float aim, float dt)
+	{
+		const float cut = Smoothstep(-0.18f, -0.04f, left) * (1.0f - Smoothstep(0.08f, 0.20f, left));
+		const float carry = m_twist - cut * turn;
+		m_twist = std::clamp(Lerp(carry, aim, Math::ExpAlpha(dt, Lerp(0.055f, 0.22f, cut))), -kTwist, kTwist);
+	}
+
+	// The normal mover already took the step. Only the upper body can reach toward an opponent.
 	void SaberStep::Adapt(const Strike& strike, const Hands& hands, float turn)
 	{
-		constexpr float kAim = 22.0f * kDeg, kTwist = 38.0f * kDeg;
+		constexpr float kAim = 22.0f * kDeg;
 		const float left = strike.hitSec - m_fight.Sec();
-		const float cut = Smoothstep(-0.18f, -0.04f, left) * (1.0f - Smoothstep(0.08f, 0.20f, left));
 		if (m_fight.Started()) {
 			float best = 1e3f;
 			for (std::size_t i = 0; i < SaberFight::kDummies; ++i) {
@@ -256,8 +263,86 @@ namespace OSF::Locomotion::Offline
 				aim = std::clamp(WrapPi(to.Heading() + strike.noseRad - m_heading), -kAim, kAim);
 			}
 		}
-		const float carry = m_twist - cut * turn;
-		m_twist = std::clamp(Lerp(carry, aim, Math::ExpAlpha(hands.dt, Lerp(0.055f, 0.22f, cut))), -kTwist, kTwist);
+		CarryCut(left, turn, aim, hands.dt);
+	}
+
+	// Aim at the encounter along the player's own run. A passing cut turns across the stride
+	// at the hips and shoulders. A change of mind ends the assist for the rest of the swing.
+	SaberStep::Drive SaberStep::Guide(const Strike& strike, float dt)
+	{
+		constexpr float kStepM = 0.18f, kHips = 76.0f * kDeg;
+		constexpr float kStopStep = 12.0f * kDeg, kStopTurn = 35.0f * kDeg;
+		const float left = strike.hitSec - m_fight.Sec();
+		const bool moving = Movement::HasActiveMoveInput(m_stick.Length());
+		const bool starts = m_fight.Started();
+		if (starts) {
+			m_points = moving ? m_stick : Ahead(m_heading);
+			m_stepLeftM = Pushed() ? kStepM : 0.0f;
+			m_plants = !moving && m_body.velocity.Length() < 0.12f;
+			m_path = PathTo(m_body.at, {}, left);
+			m_facing = m_heading;
+		}
+		if (moving) m_plants = false;
+		const float redirect = moving ? Between(m_stick, m_points) : 0.0f;
+		if (left < -0.08f || redirect > kStopTurn) m_target = -1;
+		if (!starts && m_target < 0) return {};
+		if (m_target >= 0 && m_fight.HasTouched(static_cast<std::size_t>(m_target))) return { .heading = m_heading };
+
+		// Update both predictions during wind-up. Never chase the dummy's recoil.
+		const float ahead = std::max(0.0f, left + dt);
+		const auto way = WayOfStick({ m_body.at, m_run }, ahead);
+		const auto predictGap = [&](const Dummy& dummy) {
+			const Vec2 to = dummy.at - m_body.at;
+			const Vec2 run = way.at - m_body.at - dummy.speed * std::min(ahead, 0.25f);
+			// A straight run stops at the dummy. A projection through its centre would turn the player backwards.
+			const float along = Dot(to, run) / std::max(Dot(run, run), 1e-6f);
+			if (along <= 0.0f) return to - run;
+			const float side = (to - run * along).Length();
+			if (side >= SaberFight::kApartM) return to - run;
+			const float before = std::sqrt(SaberFight::kApartM * SaberFight::kApartM - side * side);
+			return to - run.Limited(std::max(0.0f, along * run.Length() - before));
+		};
+		if (starts) {
+			float best = 1e3f;
+			for (std::size_t i = 0; i < SaberFight::kDummies; ++i) {
+				const auto& dummy = m_fight.Dummies()[i];
+				const auto angle = Between(dummy.at - m_body.at, m_points);
+				const auto gap = predictGap(dummy).Length();
+				if (angle > 65.0f * kDeg || gap > strike.stopM + 0.85f) continue;
+				const float score = angle + std::abs(gap - strike.stopM);
+				if (score < best) {
+					best = score;
+					m_target = static_cast<int>(i);
+				}
+			}
+			if (m_target < 0) return {};
+		}
+
+		const auto& dummy = m_fight.Dummies()[static_cast<std::size_t>(m_target)];
+		const Vec2 to = dummy.at - m_body.at;
+		const Vec2 atHit = predictGap(dummy);
+		// Lead the turn by a fraction of a stride. Aim farther ahead as contact approaches.
+		const Vec2 aim = Lerp(to, atHit, std::min(1.0f, 0.14f / std::max(ahead, dt)));
+		const float axis = moving ? m_stick.Heading() : m_points.Heading();
+		const float turn = WrapPi(aim.Heading() + strike.noseRad - axis);
+		const float hips = std::clamp(0.70f * turn, -kHips, kHips);
+		const float shoulders = std::clamp(turn - hips, -kTwist, kTwist);
+		m_facing = Math::Wrap2Pi(axis + hips);
+		const float rate = Math::ExpAlpha(dt, 0.045f);
+		const float delta = std::clamp(WrapPi(m_facing - m_heading) * rate, -8.0f * dt, 8.0f * dt);
+		m_twist = Lerp(m_twist, shoulders, rate);
+		Drive drive{ .heading = Math::Wrap2Pi(m_heading + delta) };
+
+		// Spend the allowance only on a predicted shortfall while already closing.
+		// Releasing or redirecting the stick cancels all unused distance immediately.
+		if (!Pushed() || redirect > kStopStep || Dot(m_stick, to) <= 0.0f) m_stepLeftM = 0.0f;
+		if (m_stepLeftM > 0.0f && left > 0.0f && Dot(m_body.velocity, to) > 0.0f && Dot(m_stick, atHit) > 0.0f) {
+			const float need = std::clamp(atHit.Length() - strike.stopM, 0.0f, m_stepLeftM);
+			const float pace = std::min(0.8f, 0.25f * m_body.velocity.Length()) * Smoothstep(0.0f, 0.08f, m_fight.Sec());
+			drive.offset = atHit.Limited(std::min(need, pace * dt));
+			m_stepLeftM = std::max(0.0f, m_stepLeftM - drive.offset.Length());
+		}
+		return drive;
 	}
 
 	void SaberStep::Choose(const Body& body, const Hands& hands)
@@ -274,14 +359,19 @@ namespace OSF::Locomotion::Offline
 		const auto* strike = m_fight.Current();
 		const float sec = m_fight.Sec();
 		const bool  started = strike && m_fight.Started();
+		if (hands.style == kDynamic && strike && !hands.inAir) {
+			m_choice = -1;
+			if (m_target < 0) CarryCut(strike->hitSec - sec, turn, 0.0f, hands.dt);
+			return;  // Guide already chose before the ordinary mover ran.
+		}
 		if (!strike || started) {
 			m_ghost.reset();
 			m_target = -1;
 			m_steps = m_plants = false;
 		}
-		if (!hands.assisted) {
+		if (hands.style != kSteered) {
 			m_choice = -1;
-			if (hands.adaptive && strike && !hands.inAir) {
+			if (hands.style == kAdaptive && strike && !hands.inAir) {
 				Adapt(*strike, hands, turn);
 			} else {
 				m_twist = 0.0f;
@@ -412,7 +502,7 @@ namespace OSF::Locomotion::Offline
 		return Math::Wrap2Pi(m_heading + std::clamp(WrapPi(wanted - m_heading), -most, most));
 	}
 
-	std::optional<SaberStep::Drive> SaberStep::Move(const Hands& hands)
+	SaberStep::Drive SaberStep::Move(const Hands& hands)
 	{
 		// A new attack chooses its own path. Keep the previous choice for tie-breaking only.
 		if (m_fight.Started()) {
@@ -422,14 +512,15 @@ namespace OSF::Locomotion::Offline
 		TrackStick(hands);
 		const auto* strike = m_fight.Current();
 		const float dt = hands.dt;
-		m_drives = hands.assisted && strike && !hands.inAir;  // Nobody steers a jump.
+		m_drives = hands.style == kSteered && strike && !hands.inAir;  // Nobody steers a jump.
 		if (!m_drives) {
 			m_ghost.reset();
-			if (!hands.adaptive || !strike || hands.inAir) {
+			if (hands.style == kDynamic && strike && !hands.inAir) return Guide(*strike, dt);
+			if (hands.style != kAdaptive || !strike || hands.inAir) {
 				m_target = -1;
 				m_steps = m_plants = false;
 			}
-			return std::nullopt;
+			return {};
 		}
 		const float sec = m_fight.Sec(), before = sec - dt;
 		// A slash that starts in this frame is not on its way yet. Who stands planted waits for it.

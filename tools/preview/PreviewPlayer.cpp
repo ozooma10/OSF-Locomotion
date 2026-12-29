@@ -163,7 +163,7 @@ namespace OSF::Locomotion::Offline
 			});
 			// Finish the swing under the rules it started with, including its contact window.
 			if (!m_saber->fight.Current() || m_saber->fight.Started()) {
-				const auto mode = in.flags & (kSteered | kFreeform | kAdaptive);
+				const auto mode = static_cast<SaberStyle>(in.flags & (kSteered | kFreeform | kAdaptive | kDynamic));
 				if (mode != m_saber->mode) {
 					if (m_saber->legs.Active() || m_saber->flies) SwitchBank(m_body.Mode());
 					m_saber->legs.Release();
@@ -244,16 +244,18 @@ namespace OSF::Locomotion::Offline
 			.cameraYaw = body.cameraYaw,
 			.runMps = m_weapon->SpeedMps(0.0f, size, body.walk, body.sprint, body.crouch),
 			.inAir = body.jump || m_body.jump.inAir,
-			.assisted = power || m_saber->mode == kSteered,
-			.adaptive = !power && m_saber->mode == kAdaptive,
+			.style = power ? kSteered : m_saber->mode,
 		};
 		const auto drive = step.Move(m_saber->hands);
-		if (drive) body.velocity = { drive->velocity.x, drive->velocity.y };
+		if (drive.velocity) body.velocity = { drive.velocity->x, drive.velocity->y };
 		else if (!facesTravel) return;
 
 		const Vec2 stick = step.Stick();
-		if (drive && drive->heading) {
-			body.heading = drive->heading;
+		if (drive.heading) {
+			body.heading = drive.heading;
+			// Apply the small step separately so no assist velocity carries over into a reversal.
+			m_body.x += drive.offset.x;
+			m_body.y += drive.offset.y;
 		} else if (!Movement::HasActiveMoveInput(size)) {
 			body.heading = m_body.heading;
 		} else {
@@ -261,12 +263,12 @@ namespace OSF::Locomotion::Offline
 			const float toward = facesTravel ? stick.Heading() : body.cameraYaw;
 			const float turn = Math::WrapPi(toward - m_body.heading) * Math::ExpAlpha(body.dt, kHalfLifeSec);
 			body.heading = Math::Wrap2Pi(m_body.heading + std::clamp(turn, -kFastestRadS * body.dt, kFastestRadS * body.dt));
-			if (facesTravel) {
-				body.cameraYaw = Math::Wrap2Pi(stick.Heading());
-				body.moveX = 0.0f;
-				body.moveY = size;
-				return;
-			}
+		}
+		if (facesTravel && Movement::HasActiveMoveInput(size) && !(drive.heading && drive.velocity)) {
+			body.cameraYaw = Math::Wrap2Pi(stick.Heading());
+			body.moveX = 0.0f;
+			body.moveY = size;
+			return;
 		}
 		body.cameraYaw = *body.heading;
 		const Vec2 local = Turned(stick, -*body.heading);
@@ -460,7 +462,7 @@ namespace OSF::Locomotion::Offline
 		if (WeaponDrawn()) ShowStarfieldArms();
 		// Distribute the turn in actor space after the waist bridge. The chest,
 		// arms and blade inherit it together, including for contact tests.
-		if (m_saber && m_saber->mode == kAdaptive && m_saber->step.TorsoYaw() != 0.0f) {
+		if (m_saber && m_saber->mode && m_saber->step.TorsoYaw() != 0.0f) {
 			float yaw[4];
 			Math::QuatYawZ(-0.25f * m_saber->step.TorsoYaw(), yaw);
 			auto parent = m_shown[m_waist.com];

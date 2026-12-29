@@ -11,7 +11,7 @@ class ArenaTests(unittest.TestCase):
     def setUpClass(cls):
         cls.player = Player(Assets())
         cls.addClassCleanup(cls.player.close)
-        cls.free, cls.adaptive, cls.assisted = cls.player.modes
+        cls.free, cls.adaptive, cls.assisted, cls.dynamic = cls.player.modes
 
     def play(self, *stages, dt=STEP):
         data = bytearray()
@@ -25,7 +25,7 @@ class ArenaTests(unittest.TestCase):
 
     def test_position_and_target(self):
         for mode in self.player.modes:
-            frames, arena = self.play((mode, 1.3, 0, 0, 0), (mode, .525, 0, 1, 0), (mode, .65, 0, 0, 0),
+            frames, arena = self.play((mode, 1.3, 0, 0, 0), (mode, .55, 0, 1, 0), (mode, .65, 0, 0, 0),
                                       (mode, 1., 0, 0, LIGHT))
             start = np.flatnonzero(arena[:, 0] == 0)[0]
             distance = np.linalg.norm(frames[-1, 1:3] - frames[start, 1:3])
@@ -52,9 +52,52 @@ class ArenaTests(unittest.TestCase):
             blade = slice(self.player.tail // 4 - 7, self.player.tail // 4)
             self.assertGreater(np.max(abs(free[:, blade] - adaptive[:, blade])), .03)
 
+    def test_dynamic_release(self):
+        # Start a short step toward the front dummy, then interrupt it before its distance runs out.
+        for dt in (1/30, 1/60, STEP, 1/144):
+            for x, y in ((0, -1), (1, 0), (0, 0)):
+                with self.subTest(dt=dt, stick=(x, y)):
+                    def run(mode):
+                        return self.play((mode, 1.3, 0, 0, 0), (mode, .25, 0, 1, 0),
+                                         (mode, .125, 0, 1, LIGHT), (mode, .45, x, y, 0), dt=dt)
+                    baseline, _ = run(self.free)
+                    guided, arena = run(self.dynamic)
+                    last = len(guided) - round(.45 / dt) - 1
+                    delta = guided[:, 1:3] - baseline[:, 1:3]
+                    self.assertGreater(delta[last, 1], .01)
+                    self.assertLess(delta[last, 1], .18)
+                    np.testing.assert_allclose(delta[last:] - delta[last], 0., atol=.001)
+                    if x or y:
+                        self.assertTrue(np.all(arena[last + 1:, 6] == -1))
+
+    def test_dynamic_pass(self):
+        for angle in (-13, 13):
+            x, y = np.sin(np.deg2rad(angle)), np.cos(np.deg2rad(angle))
+            for ticks in (16, 42, 60, 78):
+                with self.subTest(angle=angle, ticks=ticks):
+                    def run(mode):
+                        return self.play((mode, 1.3, 0, 0, 0), (mode, ticks * STEP, x, y, 0),
+                                         (mode, 1.1, x, y, LIGHT))
+                    free, _ = run(self.free)
+                    guided, arena = run(self.dynamic)
+                    self.assertEqual(np.count_nonzero(arena[:, 2] & 1), int(ticks != 16))
+                    drift = np.linalg.norm(guided[:, 1:3] - free[:, 1:3], axis=1)
+                    self.assertLessEqual(drift.max(), .181)
+                    turn = np.unwrap(guided[-133:, 4])
+                    self.assertLess(np.max(abs(turn - turn[0])), np.pi / 2)
+                    if ticks == 60:
+                        self.assertLess(drift.max(), .001)
+
+    def test_dynamic_head_on(self):
+        # The run would cross the dummy's centre without body collision.
+        mode = self.dynamic
+        frames, arena = self.play((mode, 1.3, 0, 0, 0), (mode, .8, 0, 1, 0), (mode, 1., 0, 1, LIGHT))
+        self.assertEqual(np.count_nonzero(arena[:, 2] & 1), 1)
+        self.assertLess(np.max(abs(np.unwrap(frames[:, 4]))), np.deg2rad(25))
+
     def test_combo_switch(self):
         for i, mode in enumerate(self.player.modes):
-            other = self.player.modes[(i + 1) % 3]
+            other = self.player.modes[(i + 1) % len(self.player.modes)]
             frames, arena = self.play((mode, 1.3, 0, 0, 0), (mode, .08, 0, 0, LIGHT),
                                       (other, .12, 0, 0, 0), *((other, .1, 0, 0, j % 2 * LIGHT) for j in range(16)),
                                       (other, 3., 0, 0, 0))
@@ -103,10 +146,12 @@ class ArenaTests(unittest.TestCase):
             contacts.append(int(np.count_nonzero(touches & 1)))
             if mode != self.assisted:
                 np.testing.assert_allclose(rows[-1, 1:3], roots[-1], atol=.001)
-        np.testing.assert_allclose(roots[0], roots[1], atol=.001)
-        np.testing.assert_allclose(roots[1], roots[2], atol=.001)
+        for root in roots[1:]:
+            np.testing.assert_allclose(roots[0], root, atol=.001)
         if self.player.about["source"] == "Starfield fallback":
-            self.assertEqual(contacts, [0, 1, 1])
+            self.assertEqual(contacts, [0, 1, 1, 0])
+        elif self.player.about["source"] == "Genesis":
+            self.assertEqual(contacts, [0, 0, 1, 1])
 
 
 if __name__ == "__main__":

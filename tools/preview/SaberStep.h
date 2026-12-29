@@ -1,19 +1,27 @@
 #pragma once
 
-// The idea that the saber arena is there to judge: the last step before a slash is steered, so that the body stands at the
-// right distance when the blade lands. There is no lock-on. Whom a slash is for is known before the press, from the stick,
-// the camera and who was fought last. The stick also decides what becomes of the run: pushed into the enemy the player
-// plants, pushed past them or around them the run goes on and only the body turns.
+// The saber arena compares light attacks with different amounts of control over the turn and the last step.
+// All styles use the same full-body travel for power attacks.
 
 #include "SaberFight.h"
 
 #include "Movement/SmoothMover.h"
 
 #include <array>
+#include <cstdint>
 #include <optional>
 
 namespace OSF::Locomotion::Offline
 {
+	// Mutually exclusive input flags. Zero retains the original camera-facing comparison.
+	enum SaberStyle : std::uint32_t
+	{
+		kSteered = 2048,  // Assisted
+		kFreeform = 4096,
+		kAdaptive = 8192,
+		kDynamic = 16384,
+	};
+
 	// The smoothest way to a place at a set moment, without acceleration left there.
 	struct Path
 	{
@@ -47,14 +55,14 @@ namespace OSF::Locomotion::Offline
 			float cameraYaw = 0.0f;
 			float runMps = 0.0f;      // Of a stick this far out.
 			bool  inAir = false;
-			bool  assisted = false;
-			bool  adaptive = false;
+			SaberStyle style{};
 		};
 
 		struct Drive
 		{
-			Vec2                 velocity{};
+			std::optional<Vec2>  velocity; // Full control of travel for Assisted and powers only.
 			std::optional<float> heading;  // Else it is up to the stick, or to the camera while blocking.
+			Vec2                 offset{}; // A small adjustment without adding momentum to the mover.
 		};
 
 		SaberStep(const SaberFight& fight, const Movement::SmoothMover::Config& mover)
@@ -62,8 +70,7 @@ namespace OSF::Locomotion::Offline
 			, m_mover(mover)
 		{}
 
-		// Where the body goes in this frame. Nothing while it is free.
-		[[nodiscard]] std::optional<Drive> Move(const Hands& hands);
+		[[nodiscard]] Drive Move(const Hands& hands);
 		// The stick that Move() went by.
 		[[nodiscard]] Vec2 Stick() const noexcept { return m_stick; }
 		// After the body moved: whom the slash that starts or the next one is for.
@@ -107,7 +114,9 @@ namespace OSF::Locomotion::Offline
 		static constexpr float kPushed = 0.25f;
 		[[nodiscard]] bool Pushed() const noexcept { return m_stick.Length() > kPushed; }
 		void TrackStick(const Hands& hands);
+		void CarryCut(float left, float turn, float aim, float dt);
 		void Adapt(const Strike& strike, const Hands& hands, float turn);
+		[[nodiscard]] Drive Guide(const Strike& strike, float dt);
 		[[nodiscard]] Vec2 Around(Vec2 stick) const;
 		[[nodiscard]] Vec2 Run(Movement::SmoothMover& mover, Vec2 stick, float dt) const;
 		[[nodiscard]] Way  WayOfStick(Ghost ghost, float left) const;
@@ -137,6 +146,7 @@ namespace OSF::Locomotion::Offline
 		bool                  m_drives = false;  // Moved it there.
 		float                 m_heading = 0.0f;
 		float                 m_twist = 0.0f;  // Clockwise upper-body turn relative to the moving legs.
+		float                 m_stepLeftM = 0.0f; // Dynamic's remaining allowance for this cut.
 		Movement::SmoothMover m_run;
 		std::optional<Ghost>  m_ghost;           // The body as the stick alone would have moved it since the slash began,
 		Vec2                  m_began{};         // from here.

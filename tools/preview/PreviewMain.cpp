@@ -73,7 +73,8 @@ namespace
 		if (assets.saber.Loaded()) {
 			text += "],\"dummies\":" + std::to_string(SaberFight::kDummies) +
 				",\"blade\":" + std::to_string(SaberFight::kBladeM) + ",\"combo\":" + std::to_string(assets.saber.ComboLength()) +
-				",\"modes\":[" + std::to_string(kFreeform) + "," + std::to_string(kAdaptive) + "," + std::to_string(kSteered) + "],\"strikes\":[";
+				",\"modes\":[" + std::to_string(kFreeform) + "," + std::to_string(kAdaptive) + "," +
+				std::to_string(kSteered) + "," + std::to_string(kDynamic) + "],\"strikes\":[";
 			for (const auto& strike : assets.saber.Strikes()) {
 				text += (text.ends_with('[') ? "{\"hit\":" : ",{\"hit\":") + std::to_string(strike.hitSec) + "}";
 			}

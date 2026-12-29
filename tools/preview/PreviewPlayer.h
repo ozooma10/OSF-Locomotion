@@ -38,10 +38,7 @@ namespace OSF::Locomotion::Offline
 		kHeavyStrike = 256,
 		kDummiesMove = 512,
 		kDummiesGiveWay = 1024,
-		// Mutually exclusive. No flag retains the original camera-facing comparison.
-		kSteered = 2048,  // Assisted
-		kFreeform = 4096,
-		kAdaptive = 8192,
+		// SaberStyle occupies the next four bits.
 	};
 
 	struct Input
@@ -190,7 +187,7 @@ namespace OSF::Locomotion::Offline
 			SaberStep              step;
 			SaberStep::Hands       hands{};
 			SaberLegs              legs;          // Under a slash that is struck from the ground.
-			std::uint32_t          mode = 0;
+			SaberStyle             mode{};
 			bool                   flies = false; // A heavy move brings its own.
 			Matching::Inertializer intoFlight;
 			std::vector<Math::PoseJoint> flight;
