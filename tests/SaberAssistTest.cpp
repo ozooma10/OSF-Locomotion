@@ -266,6 +266,28 @@ namespace
 		}
 	}
 
+	// Nobody ends up inside the enemy: not who runs at them, and not who already stood there.
+	void KeepsDistance()
+	{
+		for (int cut = 0; cut < 5; ++cut) {
+			const float stopM = kSaberCuts[static_cast<std::size_t>(cut)].stopM;
+			const auto  check = [&](const Scene& scene, const char* what) {
+				const auto r = Play(scene);
+				CheckLimits(r, scene, what);
+				if (g_print) std::printf("%s, cut %d: %.2f m away at the hit, wants %.2f m, %.2f m/s\n", what, cut + 11, Gap(r), stopM, r.speed);
+				Check(r.target == 22 && Gap(r) > stopM - 0.20f && Gap(r) < 1.50f, what, Gap(r));
+				return r;
+			};
+			for (const Vec2 stick : { Vec2{}, Vec2{ 0.0f, 1.0f } }) {
+				check({ .cut = cut, .enemies = { At(22, 0.0f, 0.70f) }, .stick = stick }, "Who stands in the enemy steps back");
+			}
+			for (const float aside : { 0.5f, 0.8f }) {
+				const auto r = check({ .cut = cut, .enemies = { { 22, { aside, 1.0f }, {} } }, .stick = { 0.0f, 1.0f }, .velocity = { 0.0f, 3.83f } }, "Who runs past close by keeps clear");
+				Check(r.speed > 0.70f * 3.83f, "They keep their pace", r.speed);
+			}
+		}
+	}
+
 	// How fast the body moves in a chain of cuts beside an enemy, in shares of the run. The stick stays where it is.
 	[[nodiscard]] float PaceInCombo(float stickDeg, float meters)
 	{
@@ -401,6 +423,7 @@ int main(int argc, char** argv)
 	Picks();
 	Runs();
 	Reaches();
+	KeepsDistance();
 	KeepsRunning();
 	Turns();
 	Moves();

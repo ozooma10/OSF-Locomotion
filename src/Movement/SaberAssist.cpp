@@ -26,7 +26,8 @@ namespace OSF::Locomotion::Movement
 		// The stick means the enemy if it leads closer to them than the first distance, and past them from the second on.
 		// Movement keys only point in eight directions, so a run at somebody is rarely exact. It must not end there.
 		constexpr float kIntoM = 0.15f, kPastM = 0.45f;
-		constexpr float kNearM = 0.90f;  // No step leads closer to an enemy.
+		constexpr float kNearerM = 0.10f;  // No step leads closer to an enemy than this much below the stop of the cut.
+		constexpr float kBacksM = 0.50f;   // Who is closer already steps back this far at most. Bodies touch at about 0.65 m.
 		constexpr float kReachesM = 1.40f;  // Who runs past may stay this far out. In play, nearly every steered cut still hit there.
 		constexpr float kLookPastHitSec = 0.40f;
 		constexpr float kTurnsAwayM = 0.45f;  // For each rad/s of the stick.
@@ -50,6 +51,8 @@ namespace OSF::Locomotion::Movement
 		constexpr float kDriftSec = 0.05f;    // To take over a small difference.
 		constexpr float kHeldBackM = 0.15f;   // A larger one means that something is in the way.
 		constexpr float kHeldBackRate = 16.0f;
+
+		[[nodiscard]] float NearestM(const SaberCut& cut) noexcept { return cut.stopM - kNearerM; }
 
 		// Which way from the enemy a speed may point without leading closer than `share` of the present distance.
 		[[nodiscard]] Vec2 ClearOf(Vec2 velocity, Vec2 out, float share) noexcept
@@ -244,7 +247,7 @@ namespace OSF::Locomotion::Movement
 	{
 		const Vec2  off = (m_ghost ? m_began : m_body.at) - enemy;
 		const float distance = std::max(off.Length(), 1e-3f);
-		const float near = std::min(kNearM, distance), far = std::max(near, stopM);
+		const float near = std::min(NearestM(*m_cut), distance + kBacksM), far = std::max(near, stopM);
 		const Vec2  passes = way.at - enemy;
 		const float from = std::lerp(std::clamp(distance, near, far), std::clamp(passes.Length(), near, std::max(far, kReachesM)), past);
 		const Vec2  out = Turned(off * (1.0f / distance), WrapPi(passes.Heading() - off.Heading()) * past);
@@ -414,14 +417,14 @@ namespace OSF::Locomotion::Movement
 		return next;
 	}
 
-	// Who pushes into the enemy leans on a spring instead of a wall. Who passes may come as near as anybody.
+	// Who pushes into the enemy leans on a spring instead of a wall. Who passes may come as near as a step.
 	Vec2 SaberAssist::KeepOff(Vec2 velocity, const Enemy& enemy, float dt) const
 	{
 		const Vec2  off = m_body.at - enemy.at;
 		const float distance = std::max(off.Length(), 1e-3f);
 		const float into = Dot(enemy.velocity - velocity, off) / distance;
 		const float past = Past(enemy.at, WayOfStick({ m_body.at, m_run }, 0.0f));
-		const float near = std::lerp(m_holdM, std::min(m_holdM, kNearM), past);
+		const float near = std::lerp(m_holdM, std::min(m_holdM, NearestM(*m_cut)), past);
 		const float most = std::sqrt(2.0f * kSoftMps2 * std::max(0.0f, distance - near));
 		return into > most ? m_body.velocity + (velocity + off * ((into - most) / distance) - m_body.velocity).Limited(kHardestMps2 * dt) : velocity;
 	}
@@ -488,7 +491,7 @@ namespace OSF::Locomotion::Movement
 		if (m_target && left > 1e-4f) {
 			const Vec2  off = next.at - m_enemy;
 			const float distance = std::max(off.Length(), 1e-3f), closes = std::max(0.0f, -Dot(next.velocity, off) / distance);
-			const float near = std::min(kNearM, distance);
+			const float near = std::min(NearestM(*m_cut), distance);
 			m_holdM = std::clamp(distance - closes * closes / (2.0f * kSoftMps2), near, std::max(m_cut->stopM, near));
 		}
 		if ((next.velocity - Vec2{ m_run.VelX(), m_run.VelY() }).Length() > 1e-3f) {
