@@ -257,6 +257,15 @@ for _, name in ipairs({"FootChange", "SprintCurve"}) do
     target_end()
 end
 
+target("osf-locomotion-saber-assist-test")
+    set_kind("binary")
+    set_default(false)
+    add_tests("default")
+    add_deps("osf-locomotion-core")
+    add_files("SaberAssistTest.cpp")
+    add_includedirs("../src")
+target_end()
+
 target("osf-locomotion-wall-test")
     add_rules("locomotion.wall_poses")
     set_kind("binary")

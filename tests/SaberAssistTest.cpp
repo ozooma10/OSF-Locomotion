@@ -1,0 +1,286 @@
+// Light lightsaber cuts: when one starts, whom it is for, and where the turn and the last step leave the body at the hit.
+#include "Movement/SaberAssist.h"
+
+#include <cstdio>
+#include <cstdlib>
+#include <deque>
+#include <functional>
+#include <string_view>
+#include <vector>
+
+using namespace OSF::Locomotion;
+using namespace OSF::Locomotion::Math;
+using Movement::kSaberCuts;
+using Movement::SaberAssist;
+using Movement::SaberCut;
+using Movement::SaberSwingWatch;
+
+namespace
+{
+	int  g_failures = 0;
+	bool g_print = false;
+
+	void Check(bool ok, const char* what, double got = 0.0)
+	{
+		if (ok) return;
+		std::printf("FAIL: %s (%.3f)\n", what, got);
+		++g_failures;
+	}
+
+	constexpr std::uint64_t kMs = 1'000'000;
+
+	void Swings()
+	{
+		// Frames 8 ms apart. The number comes 26 ms after the first frame of the cut, or did not change.
+		const auto starts = [](SaberSwingWatch& watch, std::uint64_t from, std::int32_t before, std::int32_t after, std::uint64_t comesMs) {
+			for (std::uint64_t t = 0; t < 200; t += 8) {
+				if (const auto swing = watch.Update((from + t) * kMs, t >= comesMs ? after : before)) return std::pair{ swing->cut->code, static_cast<float>(from + t - swing->beganNs / kMs) * 1e-3f };
+			}
+			return std::pair{ 0, 0.0f };
+		};
+		SaberSwingWatch watch;
+		(void)watch.Update(900 * kMs, 0);
+		watch.Press(992 * kMs);
+		watch.ClipEnds(1000 * kMs);
+		auto got = starts(watch, 1000, 0, 11, 26);
+		Check(got.first == 11 && std::abs(got.second - 0.032f) < 1e-4f, "A cut starts with its number and knows how old it is", got.second);
+		Check(starts(watch, 1300, 11, 1, 100).first == 0, "The hit starts nothing");
+
+		watch.Press(2000 * kMs);
+		watch.ClipEnds(2000 * kMs);
+		Check(starts(watch, 2000, 1, 12, 34).first == 12, "The next cut of the chain starts");
+
+		// Broken off before its hit, so the number stays.
+		watch.Press(2300 * kMs);
+		watch.ClipEnds(2307 * kMs);
+		got = starts(watch, 2307, 12, 12, 0);
+		Check(got.first == 12 && got.second >= 0.045f && got.second < 0.056f, "The same cut again starts without a change", got.second);
+
+		watch.ClipEnds(3000 * kMs);
+		Check(starts(watch, 3000, 12, 12, 0).first == 0, "A clip that ends without an attack is no cut");
+		watch.Press(3900 * kMs);
+		watch.ClipEnds(4000 * kMs);
+		Check(starts(watch, 4000, 0, 11, 20).first == 0, "An attack long before is none either");
+		for (const int heavy : { 16, 17, 22 }) {
+			watch.Press(5000 * kMs);
+			watch.ClipEnds(5005 * kMs);
+			Check(starts(watch, 5005, 0, heavy, 26).first == 0, "Heavy attacks stay with the game", heavy);
+		}
+		watch.Press(6000 * kMs);
+		watch.ClipEnds(6005 * kMs);
+		watch.Reset();
+		Check(starts(watch, 6005, 0, 11, 26).first == 0, "Another world forgets the cut");
+	}
+
+	struct Scene
+	{
+		int                             cut = 0;
+		std::vector<SaberAssist::Enemy> enemies;
+		Vec2                            stick{};
+		Vec2                            velocity{};
+		float                           heading = 0.0f;
+		float                           cameraYaw = 0.0f;
+		float                           fps = 60.0f;
+		float                           lateSec = 0.034f;
+		int                             lagTicks = 1;      // Until the capsule has done what was commanded.
+		float                           wallY = 1e3f;      // Nobody gets past it.
+		std::function<void(Scene&, float)> during;         // With the seconds into the cut.
+	};
+
+	struct Result
+	{
+		Vec2          at{}, enemyAt{};   // At the hit.
+		float         heading = 0.0f;
+		float         speed = 0.0f;
+		std::uint32_t target = 0;
+		float         topMps = 0.0f, topMps2 = 0.0f, topTurnRadS = 0.0f;
+		Vec2          last{}, lastVelocity{};
+		float         endSec = 0.0f;
+	};
+
+	Result Play(Scene scene)
+	{
+		constexpr float kRunMps = 3.83f;
+		const float dt = 1.0f / scene.fps;
+		const auto& cut = kSaberCuts[static_cast<std::size_t>(scene.cut)];
+		SaberAssist assist;
+		Vec2  at{}, velocity = scene.velocity;
+		float heading = scene.heading, sec = scene.lateSec;
+		std::deque<Vec2> late;
+		const auto tick = [&] {
+			return assist.Step({ .dt = dt, .at = at, .velocity = velocity, .heading = heading, .stick = scene.stick, .cameraYaw = scene.cameraYaw,
+				.runMps = kRunMps * std::min(scene.stick.Length(), 1.0f), .enemies = scene.enemies }, {});
+		};
+		const auto move = [&](Vec2 by) {
+			late.push_back(by);
+			if (static_cast<int>(late.size()) <= scene.lagTicks) return;
+			at = at + late.front();
+			at.y = std::min(at.y, scene.wallY);
+			late.pop_front();
+		};
+		for (int i = 0; i < 20; ++i) {
+			Check(!tick(), "Nothing is steered between cuts");
+			late.push_back(velocity * dt);
+			while (static_cast<int>(late.size()) > scene.lagTicks) late.pop_front();
+		}
+		Result out;
+		bool   hit = false;
+		assist.Start(cut, sec);
+		while (assist.Active()) {
+			if (scene.during) scene.during(scene, sec);
+			for (auto& enemy : scene.enemies) enemy.at = enemy.at + enemy.velocity * dt;
+			const auto drive = tick();
+			if (!drive) break;
+			if (assist.Target()) out.target = assist.Target();
+			out.topMps = std::max(out.topMps, drive->velocity.Length());
+			out.topMps2 = std::max(out.topMps2, (drive->velocity - velocity).Length() / dt);
+			out.topTurnRadS = std::max(out.topTurnRadS, std::abs(WrapPi(drive->heading - heading)) / dt);
+			velocity = drive->velocity;
+			heading = drive->heading;
+			move(velocity * dt);
+			sec += dt;
+			if (!hit && sec >= cut.hitSec) {
+				hit = true;
+				// What the capsule still owes is on its way.
+				out.at = at;
+				for (const auto& step : late) out.at = out.at + step;
+				out.heading = heading;
+				out.speed = velocity.Length();
+				for (const auto& enemy : scene.enemies) {
+					if (enemy.id == out.target) out.enemyAt = enemy.at;
+				}
+			}
+		}
+		out.endSec = sec;
+		out.last = at;
+		out.lastVelocity = velocity;
+		return out;
+	}
+
+	[[nodiscard]] float Gap(const Result& r) { return (r.enemyAt - r.at).Length(); }
+	[[nodiscard]] float Off(const Result& r, int cut)
+	{
+		return std::abs(WrapPi(r.heading - (r.enemyAt - r.at).Heading() - kSaberCuts[static_cast<std::size_t>(cut)].noseRad)) * kRadToDeg;
+	}
+	[[nodiscard]] SaberAssist::Enemy At(std::uint32_t id, float degrees, float meters, Vec2 velocity = {})
+	{
+		return { id, Ahead(degrees * kDegToRad) * meters, velocity };
+	}
+
+	void CheckLimits(const Result& r, const Scene& scene, const char* name)
+	{
+		// 45 m/s^2 within a tick. The mean speeds of two ticks may differ a little more as a step arrives.
+		const bool gentle = r.topMps <= 7.1f && r.topMps2 <= 62.0f && r.topTurnRadS <= 18.1f;
+		if (!gentle) std::printf("  %s: %.0f fps, cut %d: %.2f m/s, %.1f m/s2, %.1f rad/s\n", name, scene.fps, scene.cut + 11, r.topMps, r.topMps2, r.topTurnRadS);
+		Check(gentle, "The body stays within what a step may do");
+	}
+
+	// From rest: the blade distance and the turn at every frame rate, delay and side.
+	void Stands()
+	{
+		float worstGap = 0.0f, worstOff = 0.0f;
+		for (int cut = 0; cut < 5; ++cut) {
+			for (const float fps : { 30.0f, 60.0f, 144.0f }) {
+				for (const float late : { 0.026f, 0.051f }) {
+					for (const float side : { 0.0f, 40.0f, -65.0f }) {
+						for (const float away : { 0.0f, 0.5f }) {
+							const auto& c = kSaberCuts[static_cast<std::size_t>(cut)];
+							const Scene scene{ .cut = cut, .enemies = { At(7, side, c.stopM + away) }, .fps = fps, .lateSec = late, .lagTicks = fps > 100 ? 2 : 1 };
+							const auto  r = Play(scene);
+							CheckLimits(r, scene, "stands");
+							Check(r.target == 7, "Somebody in reach is found from rest", side);
+							worstGap = std::max(worstGap, std::abs(Gap(r) - c.stopM));
+							worstOff = std::max(worstOff, Off(r, cut));
+							Check(r.lastVelocity.Length() < 0.6f, "The step ends standing", r.lastVelocity.Length());
+							Check(r.endSec >= c.nextSec, "It holds until the next cut may start", r.endSec);
+						}
+					}
+				}
+			}
+		}
+		if (g_print) std::printf("from rest: distance within %.3f m, turn within %.1f degrees\n", worstGap, worstOff);
+		Check(worstGap < 0.16f, "The blade distance is right at the hit", worstGap);
+		Check(worstOff < 8.0f, "The body faces them as the cut needs it", worstOff);
+	}
+
+	void Picks()
+	{
+		const std::vector two{ At(1, -35.0f, 1.9f), At(2, 40.0f, 1.8f) };
+		Check(Play({ .enemies = two, .stick = Ahead(-0.6f), .velocity = Ahead(-0.6f) * 3.8f }).target == 1, "The stick picks the left one");
+		Check(Play({ .enemies = two, .stick = Ahead(0.7f), .velocity = Ahead(0.7f) * 3.8f }).target == 2, "The stick picks the right one");
+		Check(Play({ .enemies = two, .cameraYaw = -0.6f }).target == 1, "At rest the camera picks");
+		Check(Play({ .enemies = { At(1, 180.0f, 1.6f) }, .cameraYaw = 0.0f }).target == 0, "Nobody behind the camera is meant at rest");
+		Check(Play({ .enemies = { At(1, 180.0f, 1.6f) }, .stick = Ahead(kPi) }).target == 1, "A stick pulled back turns around");
+		Check(Play({ .enemies = { At(3, 0.0f, 3.9f) } }).target == 0, "Nobody is dragged across the room");
+		Check(Play({ .cut = 2, .enemies = { At(3, 0.0f, 2.8f) }, .stick = Ahead(0.0f), .velocity = Ahead(0.0f) * 3.8f }).target == 0,
+			"The quickest cut does not leap at somebody it cannot reach in time");
+		Check(Play({}).target == 0, "Without enemies nothing is found");
+	}
+
+	void Runs()
+	{
+		for (int cut = 0; cut < 5; ++cut) {
+			// Straight at them: no running through, no backing away.
+			const Scene into{ .cut = cut, .enemies = { At(4, 0.0f, 2.1f) }, .stick = { 0.0f, 1.0f }, .velocity = { 0.0f, 3.83f } };
+			const auto  r = Play(into);
+			CheckLimits(r, into, "into");
+			Check(r.target == 4 && Gap(r) > 0.80f && Gap(r) < kSaberCuts[static_cast<std::size_t>(cut)].stopM + 0.16f, "A run ends in blade distance", Gap(r));
+			// Past them: the run goes on.
+			const Scene past{ .cut = cut, .enemies = { { 5, { 1.0f, 1.4f }, {} } }, .stick = { 0.0f, 1.0f }, .velocity = { 0.0f, 3.83f } };
+			const auto  p = Play(past);
+			CheckLimits(p, past, "past");
+			Check(p.lastVelocity.Length() > 2.5f, "Who runs past keeps running", p.lastVelocity.Length());
+		}
+		// Letting go of the stick hands back a body that slows down, and pulling back moves away after the hit.
+		const auto back = Play({ .enemies = { At(6, 0.0f, 1.7f) }, .during = [](Scene& scene, float sec) {
+			if (sec > 0.50f) scene.stick = { 0.0f, -1.0f };
+		} });
+		Check(back.target == 6, "Found before the retreat");
+	}
+
+	void Moves()
+	{
+		for (const Vec2 speed : { Vec2{ 0.0f, 1.5f }, Vec2{ 1.5f, 0.0f }, Vec2{ -1.2f, -1.2f } }) {
+			const Scene scene{ .enemies = { At(8, 0.0f, 1.9f, speed) } };
+			const auto  r = Play(scene);
+			CheckLimits(r, scene, "walks");
+			Check(r.target == 8 && std::abs(Gap(r) - kSaberCuts[0].stopM) < 0.30f && Off(r, 0) < 15.0f, "Somebody who walks is still met", Gap(r));
+		}
+		// They come into reach after the cut began.
+		const auto late = Play({ .enemies = { At(9, 0.0f, 3.6f, { 0.0f, -4.0f }) } });
+		Check(late.target == 9, "A cut into the air finds somebody who comes");
+		// They are gone from the list in the middle of it.
+		const auto gone = Play({ .enemies = { At(10, 0.0f, 1.8f) }, .during = [](Scene& scene, float sec) {
+			if (sec > 0.2f) scene.enemies.clear();
+		} });
+		Check(gone.target == 10 && std::isfinite(gone.last.x) && std::abs((Vec2{ 0.0f, 1.8f } - gone.last).Length() - kSaberCuts[0].stopM) < 0.2f,
+			"The step ends where they were last seen", gone.last.y);
+	}
+
+	void Blocked()
+	{
+		// A wall between them. The body stops at it and is not thrown when the cut ends.
+		const Scene scene{ .enemies = { At(11, 0.0f, 2.4f) }, .wallY = 0.30f };
+		const auto  r = Play(scene);
+		Check(r.last.y <= 0.301f && r.lastVelocity.Length() < 1.0f, "A wall holds the step", r.lastVelocity.Length());
+
+		SaberAssist assist;
+		assist.Start(kSaberCuts[0], 0.03f);
+		assist.Stop();
+		Check(!assist.Step({ .dt = 0.016f }, {}) && !assist.Active(), "An ended cut steers nothing");
+	}
+}
+
+int main(int argc, char** argv)
+{
+	g_print = argc > 1 && std::string_view(argv[1]) == "--print";
+	Swings();
+	Stands();
+	Picks();
+	Runs();
+	Moves();
+	Blocked();
+	if (g_failures) return EXIT_FAILURE;
+	std::puts("Saber assist tests passed");
+	return EXIT_SUCCESS;
+}
