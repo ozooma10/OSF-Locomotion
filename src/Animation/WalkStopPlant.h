@@ -68,7 +68,11 @@ namespace OSF::Locomotion::Animation
 			RigMath::Vec3 toeL, RigMath::Vec3 toeR) noexcept;
 
 		void RollToe(const WalkStopConfig& input, const RigMath::Transform& root, RigMath::Vec3 toe,
-			RigMath::Vec3& trail, RigMath::Vec3& lead, bool& solveTrail, bool& solveLead) noexcept;
+			RigMath::Vec3& trail, bool& solveTrail) noexcept;
+
+		// The body brakes under the landing heel, so the clip pulls it back before Track sees it slow down.
+		// Keep its furthest low point.
+		void HoldHeel(int landingSide, const RigMath::Transform& root, RigMath::Vec3& lead, bool& solveLead) const noexcept;
 
 		void Track(const RigMath::Transform& root, RigMath::Vec3 left, RigMath::Vec3 right,
 			float dt, int landingSide, float actualSpeedMps = 0.0f) noexcept;

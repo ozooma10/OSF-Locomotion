@@ -6350,7 +6350,7 @@ namespace
 		int resumedStops[2]{};
 		int latePlants[2]{};
 		int jogRestarts[2]{};
-		float worstWalkBrake = 0.0f;
+		float worstWalkBrake = 0.0f, worstWalkDip = 0.0f;
 		float worstWalkSettle = 0.0f;
 		float interruptedSlip = 0.0f, interruptedStance = 0.0f;
 		float maxRestartSlip = 0.0f, maxRestartHipRetreat = 0.0f, maxStanceDrift = 0.0f;
@@ -6434,6 +6434,18 @@ namespace
 			bool acceptedStart = false;
 			bool tapped = false;
 			float lowPeak = -1e6f, brakeRetreat = 0.0f;
+			// A foot that comes down after the release and rises again did not land.
+			struct Dip
+			{
+				float top = 0.0f, bottom = 1e6f, worst = 0.0f;
+
+				void Observe(float z)
+				{
+					if (z < bottom) bottom = z;
+					worst = std::max(worst, std::min(top - bottom, z - bottom));
+					if (z > top) { top = z; bottom = z; }
+				}
+			} dips[2];
 			// Match the external heel-rise measurement in travel.walk_retreat.
 			// A low forefoot can still slide after the ankle leaves its low band.
 			struct ToePass
@@ -6605,6 +6617,11 @@ namespace
 					};
 					observe(toes[0], curWL, WorldToe(aw, postL, disp[left.toe]));
 					observe(toes[1], curWR, WorldToe(aw, postR, disp[right.toe]));
+				}
+
+				if (!holdingW && walkMode && camera == 0.0f && (step - cruiseFrames) * dt <= 0.45f) {
+					dips[0].Observe(postL.footPos.z);
+					dips[1].Observe(postR.footPos.z);
 				}
 
 				// Include the interval before IK finds support. A late pin can
@@ -6807,7 +6824,9 @@ namespace
 			if (walkMode && camera == 0.0f) {
 				worstWalkBrake = std::max(worstWalkBrake, brakeRetreat);
 				worstWalkSettle = std::max(worstWalkSettle, worstSettleAnyFootSpd);
-				Check(brakeRetreat < 0.05f, "Low walk heel avoids sliding back during the initial braking step");
+				Check(brakeRetreat < 0.01f, "Low walk heel avoids sliding back during the initial braking step");
+				worstWalkDip = std::max({ worstWalkDip, dips[0].worst, dips[1].worst });
+				Check(std::max(dips[0].worst, dips[1].worst) < 0.10f, "A foot that is about to land does not spring back up in a walk stop");
 				if (checkToeRoll) {
 					std::printf("  Snappy slow walk %d Hz, %d frames: heel-rise toe retreat %.2f cm\n", hz, cruiseFrames, 100 * toeRetreat);
 					Check(toeRetreat >= 0.0f && toeRetreat < 0.02f,
@@ -7066,7 +7085,7 @@ namespace
 		}
 		Check(walkPlants[0] >= 20 && walkPlants[1] >= 20, "Full-body walk stops exercise both lead feet throughout the stride");
 		std::printf("  Full-body walk plants through return: %d left, %d right\n", walkPlants[0], walkPlants[1]);
-		std::printf("  Maximum low walk heel retreat during braking: %.2f cm\n", 100 * worstWalkBrake);
+		std::printf("  Maximum low walk heel retreat during braking: %.2f cm, swing dip %.2f cm\n", 100 * worstWalkBrake, 100 * worstWalkDip);
 		std::printf("  Worst walk restart retreat: ankle %.2f cm, hips %.2f cm, stance drift %.2f cm\n",
 			100 * maxRestartSlip, 100 * maxRestartHipRetreat, 100 * maxStanceDrift);
 		// Exercise direct restarts before lift, mid-return and during
@@ -7089,7 +7108,7 @@ namespace
 		// at each distinct walking speed. Fast Sprint shares Matched's walk.
 		for (const auto preset : { FeelPreset::kSnappy, FeelPreset::kWeighted }) {
 			for (const auto speed : { SpeedProfile::kMatched, SpeedProfile::kVanilla }) {
-				worstWalkBrake = worstWalkSettle = interruptedSlip = interruptedStance = 0.0f;
+				worstWalkBrake = worstWalkDip = worstWalkSettle = interruptedSlip = interruptedStance = 0.0f;
 				for (int side : { 0, 1 }) walkPlants[side] = latePlants[side] = resumedStops[side] = 0;
 				const auto name = std::string(FeelProfile::PresetName(preset)) + " " + FeelProfile::SpeedProfileName(speed);
 				for (const int hz : { 30, 60, 120, 144 }) {
@@ -7117,8 +7136,8 @@ namespace
 					Check(walkPlants[side] >= 20 && latePlants[side] && resumedStops[side] >= 20,
 						"Each style exercises both feet through late plants, holds and interruptions");
 				}
-				std::printf("  %s worst low heel retreat %.2f cm, settle %.3f m/s, interrupted retreat %.2f cm, stance drift %.2f cm\n",
-					name.c_str(), 100 * worstWalkBrake, worstWalkSettle, 100 * interruptedSlip, 100 * interruptedStance);
+				std::printf("  %s worst low heel retreat %.2f cm, swing dip %.2f cm, settle %.3f m/s, interrupted retreat %.2f cm, stance drift %.2f cm\n",
+					name.c_str(), 100 * worstWalkBrake, 100 * worstWalkDip, worstWalkSettle, 100 * interruptedSlip, 100 * interruptedStance);
 			}
 		}
 		for (int hz : { 30, 60, 120, 144 }) {
