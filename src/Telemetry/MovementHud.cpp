@@ -257,11 +257,33 @@ namespace OSF::Locomotion::Telemetry::MovementView
 			canvas.Arrow(origin + Vec3{ 0, 0, 1.04f }, WorldVector(0, 0.8f, f.visualHeading), kFacing);
 		}
 
+		constexpr const char* kGaits[]{ "Idle", "Walk", "Run", "Sprint", "Crouch" };
+
+		std::string PlayingLegend(const Frame& f, std::string_view font, std::string_view frozen)
+		{
+#if OSF_LOCOMOTION_DEV_TELEMETRY
+			const auto set = Animation::LocomotionDriver::GetSingleton().CurrentCompareSet();
+			const bool vanilla = set == Animation::CompareSet::kVanilla;
+			constexpr const char* colors[]{ "#70FF96", "#FFDA60", "#FA88EF" };
+			const auto index = static_cast<std::size_t>(set);
+			const auto title = std::format("<font size='26' color='{}'>{}</font>   {} of 3, F7 for next",
+				colors[index], Animation::ToString(set), index + 1);
+#else
+			constexpr bool vanilla = false;
+			constexpr std::string_view title = "PLAYING";
+#endif
+			const std::string_view provider{ f.provider.data() };
+			auto html = std::format("{}{}{}<br><font size='17'>{:.45}<br><font color='#B8C9DD'>", font, title, frozen, PlayingNow(f, vanilla));
+			if (f.hasClip) html += std::format("{}, {}", kGaits[f.gait], provider.starts_with("base") ? "built-in clip" : provider);
+			return html + "</font></font></font>";
+		}
+
 		std::string Legend(Mode mode, const Snapshot& snapshot)
 		{
 			const auto& f = snapshot.frame;
 			constexpr auto font = "<font face='Consolas' size='20' color='#EDF3FF'>";
 			const auto* frozen = snapshot.frozen ? "   FROZEN" : "";
+			if (mode == Mode::kPlaying) return PlayingLegend(f, font, frozen);
 			if (mode == Mode::kOffsetRoot) {
 				auto html = std::format("{}OFFSET ROOT{}<br>", font, frozen);
 				if (!f.root) {
@@ -278,7 +300,6 @@ namespace OSF::Locomotion::Telemetry::MovementView
 					root.local.x * 100, root.local.y * 100, f.animation.data());
 				return html;
 			}
-			constexpr const char* gaits[]{ "Idle", "Walk", "Run", "Sprint", "Crouch" };
 			constexpr const char* air[]{ "Ground", "Jump", "Step off", "Falling", "Pre-land", "Landing" };
 			const auto* state = f.blocked ? "Wall" : f.air ? air[f.air] : f.reversal ? "Reversal" :
 				f.stopDistance > 0.01f ? "Braking" : f.strafe ? "Strafe" : "Ground";
@@ -287,7 +308,7 @@ namespace OSF::Locomotion::Telemetry::MovementView
 			auto html = std::format(
 				"{}<font color='#50EBFF'>{}</font>   {}   {}{}<br>"
 				"{:.2f} m/s   Z {:+.2f} m/s   {:.1f} m/s^2<br>",
-				font, movement ? "MOVEMENT" : "MATCHING", gaits[f.gait], state, frozen,
+				font, movement ? "MOVEMENT" : "MATCHING", kGaits[f.gait], state, frozen,
 				RigMath::LengthXY(f.player.velocity), f.verticalSpeed, RigMath::LengthXY(snapshot.trail.Acceleration()));
 			if (movement) {
 				html += "<font color='#FFDA60'>Input</font>    <font color='#70FF96'>Velocity</font>    "
@@ -334,10 +355,12 @@ namespace OSF::Locomotion::Telemetry::MovementView
 		if (!snapshot) return !layer.IsObject() || Call(stage, "removeChild", { layer });
 
 		const auto bounds = Viewport(root, stage);
-		auto* camera = WorldCamera();
-		if (!camera || !(bounds.width > 0 && bounds.height > 0)) {
+		const bool playing = mode == Mode::kPlaying;  // Text alone, so nothing to project.
+		auto* camera = playing ? nullptr : WorldCamera();
+		const bool ready = camera || playing;
+		if (!ready || !(bounds.width > 0 && bounds.height > 0)) {
 			if (layer.IsObject()) layer.SetMember("visible", false);
-			return camera != nullptr;
+			return ready;
 		}
 		if (!layer.IsObject() && !CreateLayer(root, stage, layer)) return false;
 		Value graphics, text;
@@ -349,14 +372,14 @@ namespace OSF::Locomotion::Telemetry::MovementView
 		const double x = bounds.x + 36 * scale;
 		const double y = bounds.y + 66 * scale;
 		layer.SetMember("visible", true);
-		Canvas canvas{ graphics, *camera, bounds };
-		DrawWorld(canvas, mode, *snapshot);
+		std::optional<Canvas> canvas;
+		if (camera) DrawWorld(canvas.emplace(graphics, *camera, bounds), mode, *snapshot);
 		graphics.Invoke("lineStyle");
 		Call(graphics, "beginFill", { 0x071423, 0.86 });
-		Call(graphics, "drawRect", { x, y, 468 * scale, 180 * scale });
+		Call(graphics, "drawRect", { x, y, 468 * scale, (playing ? 104 : 180) * scale });
 		graphics.Invoke("endFill");
-		if (mode == Mode::kOffsetRoot && snapshot->frame.root)
-			canvas.RootDial(*snapshot->frame.root, x + 378 * scale, y + 90 * scale, scale);
+		if (canvas && mode == Mode::kOffsetRoot && snapshot->frame.root)
+			canvas->RootDial(*snapshot->frame.root, x + 378 * scale, y + 90 * scale, scale);
 		text.SetMember("x", x + 16 * scale);
 		text.SetMember("y", y + 10 * scale);
 		text.SetMember("scaleX", scale);

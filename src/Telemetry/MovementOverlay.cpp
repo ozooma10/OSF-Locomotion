@@ -22,6 +22,7 @@ namespace OSF::Locomotion::Telemetry::MovementView
 		bool g_attached = false;
 		bool g_reported = false;
 		std::atomic_bool g_enabled{};
+		std::atomic_bool g_showPlaying{};
 		std::mutex g_lock;
 		Snapshot g_latest;
 
@@ -44,14 +45,24 @@ namespace OSF::Locomotion::Telemetry::MovementView
 			return leg;
 		}
 
-		void Label(Frame& frame, std::string_view text) noexcept
+		void Label(std::span<char> label, std::string_view text) noexcept
 		{
 			// Pack names are user data. Keep them out of the HUD's HTML markup.
-			const auto size = std::min(text.size(), frame.animation.size() - 1);
+			const auto size = std::min(text.size(), label.size() - 1);
 			for (std::size_t i = 0; i < size; ++i) {
 				const char c = text[i];
-				frame.animation[i] = c >= ' ' && c < 127 && c != '<' && c != '>' && c != '&' ? c : '_';
+				label[i] = c >= ' ' && c < 127 && c != '<' && c != '>' && c != '&' ? c : '_';
 			}
+		}
+
+		void SetMode(Mode mode)
+		{
+			g_mode = mode;
+			g_enabled.store(mode != Mode::kOff);
+			if (mode == Mode::kOff) Reset();
+			g_reported = false;
+			constexpr const char* names[]{ "Off", "Playing", "Movement", "Matching", "Offset Root" };
+			REX::INFO("[MovementView] {}", names[static_cast<std::size_t>(mode)]);
 		}
 	}
 
@@ -76,7 +87,10 @@ namespace OSF::Locomotion::Telemetry::MovementView
 			.air = status.airbornePhase
 		};
 		if (clip) {
-			Label(frame, clip->name);
+			Label(frame.animation, clip->name);
+			const auto bindings = driver.ActiveBank().Motion().Bindings();
+			if (status.clipIndex >= 0 && static_cast<std::size_t>(status.clipIndex) < bindings.size())
+				Label(frame.provider, bindings[status.clipIndex].provider);
 			if (driver.comOzzIndex < driver.displayedPose.size())
 				frame.root = ReadRootOffset(driver.offsetRoot, frame.heading);
 			if (frame.air == kOSFAir_Grounded && !frame.blocked && std::isfinite(status.localFrame)) {
@@ -95,7 +109,7 @@ namespace OSF::Locomotion::Telemetry::MovementView
 				frame.legs[1] = SampleLeg(driver, raw.preRoot, driver.rightLegChain, 1);
 			}
 		} else {
-			Label(frame, yieldReason);
+			Label(frame.animation, yieldReason);
 		}
 
 		std::scoped_lock lock{ g_lock };
@@ -111,17 +125,15 @@ namespace OSF::Locomotion::Telemetry::MovementView
 	void Cycle()
 	{
 		switch (g_mode) {
-		case Mode::kOff: g_mode = Mode::kMovement; break;
-		case Mode::kMovement: g_mode = Mode::kMatching; break;
-		case Mode::kMatching: g_mode = Mode::kOffsetRoot; break;
-		case Mode::kOffsetRoot: g_mode = Mode::kOff; break;
+		case Mode::kOff: SetMode(Mode::kPlaying); break;
+		case Mode::kPlaying: SetMode(Mode::kMovement); break;
+		case Mode::kMovement: SetMode(Mode::kMatching); break;
+		case Mode::kMatching: SetMode(Mode::kOffsetRoot); break;
+		case Mode::kOffsetRoot: SetMode(Mode::kOff); break;
 		}
-		g_enabled.store(g_mode != Mode::kOff);
-		if (g_mode == Mode::kOff) Reset();
-		g_reported = false;
-		constexpr const char* names[]{ "Off", "Movement", "Matching", "Offset Root" };
-		REX::INFO("[MovementView] {}", names[static_cast<std::size_t>(g_mode)]);
 	}
+
+	void ShowPlaying() { g_showPlaying.store(true); }
 
 	void Freeze()
 	{
@@ -131,6 +143,7 @@ namespace OSF::Locomotion::Telemetry::MovementView
 
 	void Update(bool menuBlocked)
 	{
+		if (g_showPlaying.exchange(false) && g_mode == Mode::kOff) SetMode(Mode::kPlaying);
 		const bool show = g_mode != Mode::kOff && !menuBlocked;
 		if (!show && !g_attached) return;
 
@@ -138,6 +151,7 @@ namespace OSF::Locomotion::Telemetry::MovementView
 		if (show) {
 			std::scoped_lock lock{ g_lock };
 			if (g_latest.Visible(NowSec())) snapshot = g_latest;
+			else if (g_mode == Mode::kPlaying) snapshot.emplace();
 		}
 		if (!snapshot && !g_attached) return;
 		g_attached = true; // A partially initialized layer must also be removed on Off.

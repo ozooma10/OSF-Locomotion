@@ -40,10 +40,11 @@ For a report, include the plugin log and a short clip showing the transition. Th
 
 ## Movement HUD
 
-In the daily or packed Debug build, switch to third person and tap **F3**. It cycles through **Movement**, **Matching**, **Offset Root** and **Off**. **F2** freezes the drawing while the game keeps running. Orbit the camera or switch views to inspect the same instant. Press F2 again to resume with a fresh trail. Change `MovementViewKey` and `FreezeViewKey` under `[General]` in the INI to rebind them. Zero disables a shortcut.
+In the daily or packed Debug build, switch to third person and tap **F3**. It cycles through **Playing**, **Movement**, **Matching**, **Offset Root** and **Off**. **F2** freezes the drawing while the game keeps running. Orbit the camera or switch views to inspect the same instant. Press F2 again to resume with a fresh trail. Change `MovementViewKey` and `FreezeViewKey` under `[General]` in the INI to rebind them. Zero disables a shortcut.
 
 | View | What to look for |
 | --- | --- |
+| Playing | Read which clip moves the body, its gait and the pack it comes from, or why Starfield has the body. The development build also names the set that F7 picked. |
 | Movement | Sprint forward, reverse and release. Yellow shows input, green shows horizontal velocity, orange shows acceleration and white shows visual facing. Blue traces the last two seconds. The orange ring estimates the stop along current travel. |
 | Matching | Compare the cyan search trajectory with the pink path from the selected clip. Yellow shows capsule facing. White traces the legs and visual facing. Green rings mark horizontal foot locks at ankle height. Look for a gap between the ankle and its pin during a turn. |
 | Offset Root | Start running, cut sideways and release. Yellow marks the capsule and cyan marks the root after the controller applies its offset. Compare the arrows during the cut and watch the two rings come back together at rest. |
@@ -60,7 +61,7 @@ Use the [standard development build](DEVELOPMENT.md#generate-the-motion-librarie
 
 F11 saves the previous three seconds of movement and bone poses, including the wall and footstep columns. F4 starts and stops a longer recording. Both shortcuts are development features.
 
-F7 compares two sets of animation packs in the development build. Put one version in `SFSE/Plugins/OSF/Locomotion/Packs` and the other in `ComparePacks` beside it, then restart. Each press switches the whole set and names the loaded pack IDs on the HUD. An empty folder plays the built-in animations. Every launch starts on `Packs`. The release ignores `ComparePacks`.
+F7 compares two sets of animation packs with each other and with Starfield in the development build. Put the new version in `SFSE/Plugins/OSF/Locomotion/Packs` and the earlier one in `ComparePacks` beside it, then restart. Each press steps from **NEW** to **EARLIER** to **VANILLA** and shows the Playing view, which also opens by itself when `ComparePacks` holds a pack. An empty folder plays the built-in animations. **VANILLA** hands movement and animation to Starfield as F6 does, without changing the saved setting. If F6 is off as well, the other sets stay off and the view says so. Every launch starts on **NEW**. The release ignores `ComparePacks`.
 
 For the first pass use third person, holstered, on flat ground. Try sprinting into a wall on either stride and leaving immediately. Reverse A ↔ D while sprinting, steer into a sustained curve, then jump laterally and change direction before landing. Test short walk and run changes separately with a weapon drawn.
 

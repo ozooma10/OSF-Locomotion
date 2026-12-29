@@ -299,6 +299,7 @@ namespace OSF::Locomotion::Config
 	FeelProfile Preferences::Resolve() const noexcept
 	{
 		auto profile = FeelProfile::BasePreset(options);
+		profile.enabled = profile.enabled && !vanilla;
 		tuning.ApplyTo(profile);
 		if (liveArm) profile.armCarriageDeg = *liveArm;
 		profile.ApplySpeedProfile();

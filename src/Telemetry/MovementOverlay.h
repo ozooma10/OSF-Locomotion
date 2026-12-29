@@ -16,6 +16,7 @@ namespace OSF::Locomotion::Telemetry::MovementView
 
 	// Owned by UI::PerformInputProcessing, after forwarding the original queue.
 	void Cycle();
+	void ShowPlaying();  // Unless another view is open. Any thread.
 	void Freeze();
 	void Update(bool menuBlocked);
 	bool DrawHud(Mode mode, const Snapshot* snapshot);

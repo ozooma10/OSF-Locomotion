@@ -183,7 +183,7 @@ namespace OSF::Locomotion::Animation
 			const auto join = [](const std::vector<std::string>& ids) {
 				std::string names;
 				for (const auto& id : ids) names += (names.empty() ? "" : ", ") + id;
-				return names.empty() ? std::string("built-in") : names;
+				return names;
 			};
 			m_impl->packNames = join(loaded);
 			m_impl->comparePackNames = join(compared);
@@ -435,7 +435,7 @@ namespace OSF::Locomotion::Animation
 	bool LocomotionDriver::SelectPlayerPacks(const FrameContext& ctx, bool combat, bool firstPerson, std::string_view surface)
 	{
 #if OSF_LOCOMOTION_DEV_TELEMETRY
-		const auto& packs = m_impl->comparing.load() ? m_impl->comparePacks : m_impl->packs;
+		const auto& packs = m_impl->compareSet.load() == CompareSet::kComparePacks ? m_impl->comparePacks : m_impl->packs;
 #else
 		const auto& packs = m_impl->packs;
 #endif
