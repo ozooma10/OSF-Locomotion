@@ -8,6 +8,8 @@ namespace OSF::Locomotion::Matching
 {
 	namespace
 	{
+		constexpr float kStrafeWalkCruiseMps = 1.00f;
+
 		[[nodiscard]] bool PassesStrafeMovingGaitGate(
 			const ClipEntry&                        clip,
 			const QueryFeatures&                    q,
@@ -135,13 +137,13 @@ namespace OSF::Locomotion::Matching
 			if (!isCurrentClip) {
 				const bool slowGait = q.isCrouching || ctx.wantsWalk;
 				// Below Starfield's armed walk of 1.09 m/s, or changing direction would step off from a stand.
-				const float maxStartSpd = slowGait ? 0.90f : (ctx.wantsSprint ? 2.50f : 2.00f);
+				const float maxStartSpd = slowGait ? 0.90f * ctx.slowPace : (ctx.wantsSprint ? 2.50f : 2.00f);
 				const bool yieldToPivot = q.strafeReversal && ctx.hasPivotForGait;
 				const bool yieldToBoxCut = q.strafeCut90 && ctx.hasBoxCutForGait;
 				return !(yieldToPivot || yieldToBoxCut || q.actualSpeedXY >= maxStartSpd);
 			}
 			const std::uint32_t startExit = (q.isCrouching || ctx.wantsWalk) ? 18u : 22u;
-			const float cruiseSpd = (q.isCrouching || ctx.wantsWalk) ? 1.00f : (ctx.wantsSprint ? 4.20f : 2.35f);
+			const float cruiseSpd = (q.isCrouching || ctx.wantsWalk) ? kStrafeWalkCruiseMps * ctx.slowPace : (ctx.wantsSprint ? 4.20f : 2.35f);
 			return !(curFrame >= startExit && q.actualSpeedXY >= cruiseSpd);
 		}
 
@@ -394,6 +396,10 @@ namespace OSF::Locomotion::Matching
 		ctx.wantsWalk = !q.isCrouching && ctx.activelyMoving && !ctx.wantsSprint &&
 		                (q.walkMode || q.desiredSpeedXY <= 2.35f);
 		ctx.wantsRun = !q.isCrouching && ctx.activelyMoving && !ctx.wantsSprint && !ctx.wantsWalk;
+		if (q.strafePaceMps > 0.0f) {
+			// Starfield's armed walk of 1.09 m/s keeps the full limits.
+			ctx.slowPace = std::min(1.0f, 0.92f * q.strafePaceMps / kStrafeWalkCruiseMps);
+		}
 		ctx.desiredGait = !ctx.activelyMoving ? 0u : (ctx.wantsWalk ? 1u : (ctx.wantsSprint ? 3u : 2u));
 		ctx.stationaryTurn = !ctx.activelyMoving && (q.actualSpeedXY < 0.30f) &&
 		                     (std::abs(q.turnInPlaceDeltaCw) >= 0.45f);
@@ -477,8 +483,8 @@ namespace OSF::Locomotion::Matching
 			if (clip.isLoop && !q.loopsOnly) {
 				const bool slowGait = q.isCrouching || ctx.wantsWalk;
 				const float minLoopSpd = isCurrentClip
-					? (slowGait ? 0.35f : (ctx.wantsSprint ? 1.35f : 0.85f))
-					: (slowGait ? 0.70f : (ctx.wantsSprint ? 2.00f : 1.50f));
+					? (slowGait ? 0.35f * ctx.slowPace : (ctx.wantsSprint ? 1.35f : 0.85f))
+					: (slowGait ? 0.70f * ctx.slowPace : (ctx.wantsSprint ? 2.00f : 1.50f));
 				return q.actualSpeedXY >= minLoopSpd;
 			}
 			return true;

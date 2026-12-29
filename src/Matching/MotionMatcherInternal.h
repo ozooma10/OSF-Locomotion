@@ -5,11 +5,24 @@
 #include "Matching/MotionMatcher.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 
 namespace OSF::Locomotion::Matching::detail
 {
 	inline constexpr std::uint32_t kWalkStrideFrame = 18u;
+	inline constexpr float kFullJogStopSpeedMps = 3.50f;
+
+	// A slow jog can already be below the normal stop thresholds when input release is confirmed.
+	[[nodiscard]] inline float JogStopScale(float jogSpeedMps) noexcept
+	{
+		return std::min(1.0f, jogSpeedMps / kFullJogStopSpeedMps);
+	}
+
+	[[nodiscard]] inline float LightJogStopMin(float jogSpeedMps) noexcept
+	{
+		return std::lerp(1.80f, 2.40f, Movement::JogSpeedFraction(jogSpeedMps)) * JogStopScale(jogSpeedMps);
+	}
 
 	[[nodiscard]] inline float DistanceSquared(const float a[3], const float b[3]) noexcept
 	{

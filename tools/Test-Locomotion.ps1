@@ -38,7 +38,7 @@ param(
     [ValidateSet('Matched','FastSprint','Vanilla','Custom')]
     [string]$SpeedProfile,
     [ValidateRange(0.70,1.90)][double]$CustomWalkMps = 1.69,
-    [ValidateRange(3.50,5.40)][double]$CustomJogMps = 3.83,
+    [ValidateRange(2.00,5.40)][double]$CustomJogMps = 3.83,
     [ValidateRange(5.75,10.00)][double]$CustomSprintMps = 5.98,
     [switch]$TravelSpeeds,
     [string]$FeelArchive,

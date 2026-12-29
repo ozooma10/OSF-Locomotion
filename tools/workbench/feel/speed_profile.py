@@ -12,7 +12,7 @@ PROFILES = {
     "FastSprint": (1.69, 3.83, 7.75),
     "Vanilla": (1.09, 5.00, 7.75),
 }
-CUSTOM_RANGES = {"Walk": (0.70, 1.90), "Jog": (3.50, 5.40), "Sprint": (5.75, 10.00)}
+CUSTOM_RANGES = {"Walk": (0.70, 1.90), "Jog": (2.00, 5.40), "Sprint": (5.75, 10.00)}
 
 
 def settings_hash(text, mode):

@@ -116,7 +116,7 @@ namespace OSF::Locomotion::Config
 
 	inline constexpr NumericSetting<CustomSpeeds> kSpeedSettings[]{
 		{ "locomotion.customWalkMps", "customwalkmps", &CustomSpeeds::walk, 0.70, 1.90 },
-		{ "locomotion.customJogMps", "customjogmps", &CustomSpeeds::jog, 3.50, 5.40 },
+		{ "locomotion.customJogMps", "customjogmps", &CustomSpeeds::jog, 2.00, 5.40 },
 		{ "locomotion.customSprintMps", "customsprintmps", &CustomSpeeds::sprint, 5.75, 10.00 },
 	};
 	static_assert(kSpeedSettings[0].max < kSpeedSettings[1].min && kSpeedSettings[1].max < kSpeedSettings[2].min);

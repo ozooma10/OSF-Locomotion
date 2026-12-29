@@ -803,7 +803,8 @@ namespace OSF::Locomotion::Movement
 				const bool timedPlant = cfg.momentum.pivotTime > 0.0f && (!crouchMode || cfg.matchPivotTiming);
 				const float slowThreshold = timedPlant && walkMode && !crouchMode ?
 					std::min(1.25f, 0.8f * cfg.walkSpeedMps) : 1.25f;
-				const float minRevSpeed = ((crouchMode || walkMode) ? slowThreshold : 2.35f) * std::clamp(effScale, 0.55f, 1.45f);
+				const float jogThreshold = std::min(2.35f, 0.8f * cfg.jogSpeedMps);
+				const float minRevSpeed = ((crouchMode || walkMode) ? slowThreshold : jogThreshold) * std::clamp(effScale, 0.55f, 1.45f);
 				// A fresh about-face from straight travel must not inherit a turn
 				// from several strides ago. Keep real angular momentum, otherwise
 				// take the shorter arc. Inside the same tolerance used for

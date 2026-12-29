@@ -1076,6 +1076,14 @@ namespace
 				q.actualSpeedXY = q.profileSprintSpeedMps;
 				Check(!MotionMatcher::IsClipAllowedForQuery(db.clips[tr.clipIndex], q),
 					"Reaching the Custom sprint speed closes the jog transition window");
+				q.profileWalkSpeedMps = 1.90f;
+				q.profileJogSpeedMps = 2.00f;
+				q.actualSpeedXY = q.profileJogSpeedMps;
+				Check(MotionMatcher::IsClipAllowedForQuery(db.clips[tr.clipIndex], q),
+					"A 2 m/s jog can transition to sprint");
+				q.actualSpeedXY = q.profileWalkSpeedMps;
+				Check(!MotionMatcher::IsClipAllowedForQuery(db.clips[tr.clipIndex], q),
+					"The fastest walk stays below the slow jog transition window");
 			}
 
 			// 7b. Steady sprint -> release Shift (still holding W) -> selects Transition_Sprint_to_Run:
@@ -5460,6 +5468,99 @@ namespace
 		Check(slowest < 1.0f, "The hips still come round to the camera after an armed stop");
 	}
 
+	// A stick can ask for a slow walk. It sets off once and then keeps walking, or the player limps from one start to the next.
+	void TestSlowSticks(const ResolvedBank& holstered)
+	{
+		MotionDatabase db;
+		std::string error;
+		std::vector<std::string> files;
+		ClipLibrary clips;
+		if (db.LoadFromFile("assets/gasp_combat/combat.mmdb", error)) {
+			for (const auto& clip : db.clips) files.push_back(clip.glbRelPath);
+		}
+		if (files.empty() || !LoadClipLibrary(db.rootDir, files, clips, error)) {
+			Check(false, "TestSlowSticks: failed to load the combat clips");
+			return;
+		}
+		ResolvedBank combat;
+		combat.BindBase(BankKind::Combat, std::move(db), std::move(clips));
+
+		constexpr int kHz = 60;
+		constexpr float dt = 1.0f / kHz;
+		const auto feel = OSF::Locomotion::Config::FeelProfile::MakePreset(OSF::Locomotion::Config::FeelPreset::kNatural);
+		constexpr float kRaisedWalkMps = 4.0f, kRaisedSneakMps = 1.74f;  // Starfield's speeds for a full stick
+		for (const bool raised : { false, true }) {
+			for (const bool sneak : { false, true }) {
+				for (const float stick : { 0.12f, 0.2f, 0.3f, 0.5f }) {
+					for (const float angle : { 0.0f, 0.5f * std::numbers::pi_v<float>, std::numbers::pi_v<float> }) {
+						Body player(holstered, feel, 0.0f, 0.0f, 0.0f, &combat);
+						if (raised) player.selection->activeBankMode = BankMode::kHolsteredStrafeFullBody;
+						int shown = -1, restarts = 0;
+						float shownSec = 0.0f;
+						bool walksOn = false, straight = true;
+						for (int i = 0; i < 7 * kHz; ++i) {
+							const float push = i < kHz ? 0.0f : stick;
+							const BodyInput in{ .timeSec = i * double(dt), .dt = dt, .moveX = push * std::sin(angle), .moveY = push * std::cos(angle),
+								.crouch = sneak, .strafing = raised, .nativeSpeedMps = (sneak ? kRaisedSneakMps : kRaisedWalkMps) * push };
+							if (!player.Select(in)) {
+								Check(false, "A slow stick gave no pose");
+								return;
+							}
+							const auto& clip = player.Clip();
+							// Finding the right foot may take a moment.
+							const bool changed = player.selection->currentClip != shown || player.selection->localTimeSec < shownSec;
+							if (clip.isStart && changed && i > kHz + kHz / 3) ++restarts;
+							shown = player.selection->currentClip;
+							shownSec = player.selection->localTimeSec;
+							walksOn = clip.isLoop && clip.gait != ClipGait::kIdle;
+							if (raised && walksOn) {
+								const auto& frame = player.selection->ActiveBank().Motion().Database().frames[clip.startFrameIndex];
+								const float x = frame.trajPosXY[4][0], y = frame.trajPosXY[4][1];
+								straight = (x * std::sin(angle) + y * std::cos(angle)) > 0.9f * std::hypot(x, y);
+							}
+						}
+						if (restarts || !walksOn || !straight)
+							std::printf("  Stick %.2f at %.0f deg, %s, %s: %d restarts, %s\n", stick, angle * 180.0f / std::numbers::pi_v<float>,
+								raised ? "weapon raised" : "unarmed", sneak ? "sneaking" : "walking", restarts, player.Clip().name.c_str());
+						Check(!restarts && walksOn, "A slow stick sets off once and then keeps walking");
+						Check(straight, "A slow stick steps the way it points");
+					}
+				}
+			}
+		}
+	}
+
+	// Nothing leads into a crouch on the move, so the blend has to give the hips time to come down.
+	void TestCrouchOnTheMove(const ResolvedBank& bank)
+	{
+		constexpr int kHz = 60;
+		constexpr float dt = 1.0f / kHz;
+		const auto feel = OSF::Locomotion::Config::FeelProfile::MakePreset(OSF::Locomotion::Config::FeelPreset::kNatural);
+		for (const float stick : { 0.2f, 0.5f, 1.0f }) {
+			for (const bool down : { true, false }) {
+				float fastest = 0.0f;
+				for (int phase = 0; phase < 6; ++phase) {
+					Body player(bank, feel);
+					const int change = 4 * kHz + phase * kHz / 6;
+					float before = 0.0f;
+					for (int i = 0; i < change + kHz; ++i) {
+						const BodyInput in{ .timeSec = i * double(dt), .dt = dt, .moveY = i < kHz ? 0.0f : stick, .walk = stick == 1.0f,
+							.crouch = (i >= change) == down };
+						if (!player.Select(in)) {
+							Check(false, "Crouching on the move gave no pose");
+							return;
+						}
+						const float hips = ComputeLegFk(player.Pose(), player.selection->leftLegChain).hipsPos.z;
+						if (i > change) fastest = std::max(fastest, std::abs(hips - before) * kHz);
+						before = hips;
+					}
+				}
+				std::printf("  Crouch %s at stick %.1f: hips move at most %.1f m/s\n", down ? "down" : "up", stick, fastest);
+				Check(fastest < 1.7f, "The hips take their time into and out of a crouch on the move");
+			}
+		}
+	}
+
 	// Low steps drag the same way when they blend. Turn a walk or a crouch, then let go.
 	void TestLowStepClearance(const ResolvedBank& bank)
 	{
@@ -6325,6 +6426,8 @@ namespace
 		TestLowStepClearance(bank);
 		TestHills(bank);
 		TestArmedStops(bank);
+		TestSlowSticks(bank);
+		TestCrouchOnTheMove(bank);
 		TestWalkStrideStaysCentered(bank);
 		TestWalkLandings(bank);
 		TestWalkCutEntry(bank);
@@ -6634,6 +6737,8 @@ namespace
 					lowPeak = z <= 0.145f ? std::max(lowPeak, y) : -1e6f;
 					brakeRetreat = std::max(brakeRetreat, lowPeak - y);
 				}
+				if (!walkMode && speedProfile == SpeedProfile::kCustom && step + 1 == cruiseFrames)
+					Check(actClip.gait == ClipGait::kRunLoop, "Custom jog reaches a running loop before release");
 				if (walkMode && camera == 0.0f && step + 1 == cruiseFrames) {
 					const int side = footLock.WalkSupport();
 					walkTrace.Begin(side, aw, curWL, curWR, WorldToe(aw, side == 0 ? postL : postR, disp[side == 0 ? left.toe : right.toe]));
@@ -6929,7 +7034,7 @@ namespace
 				}
 				prefs.movement = {};
 				for (float walk : { 0.70f, 1.30f, 1.90f })
-					for (float jog : { 3.50f, 4.45f, 5.40f })
+					for (float jog : { 2.00f, 3.70f, 5.40f })
 						for (float sprint : { 5.75f, 7.88f, 10.0f }) {
 							prefs.options.customSpeeds = { walk, jog, sprint };
 							replay("mixed-" + std::to_string(walk) + "-" + std::to_string(jog) + "-" + std::to_string(sprint));
@@ -7025,6 +7130,18 @@ namespace
 				"Settings replay loads custom tuning and bindings");
 			replay("tuned", tuned);
 			return;
+		}
+
+		// The shortest brake exposes a late foot plant at 30 Hz (Natural) and 60 Hz (Snappy).
+		Preferences slowJog{};
+		slowJog.options.speedProfile = SpeedProfile::kCustom;
+		slowJog.options.customSpeeds.jog = 2.00f;
+		slowJog.movement.stopDistance = 95;
+		for (auto style : { FeelPreset::kNatural, FeelPreset::kSnappy, FeelPreset::kWeighted }) {
+			slowJog.options.preset = style;
+			const auto profile = slowJog.Resolve();
+			for (int hz : { 30, 60, 120, 144 })
+				runFullStop("Slow jog", style, false, hz, false, hz, 0, 0, SpeedProfile::kCustom, &profile);
 		}
 
 		// Side-view repro and nearby releases, including the opposite support foot.

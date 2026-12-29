@@ -266,6 +266,9 @@ namespace OSF::Locomotion::Matching
 			bool         sharpCut90 = false;
 			bool         sharpRev180 = false;
 			bool         cruisingForward = false;
+			// Below 1 when a stick asks for less than the usual walking speed. The limits for a walk that is under
+			// way shrink with it, or the player would set off again at every step.
+			float        slowPace = 1.0f;
 			bool         sprintSpeedTurn = false;
 			float        qDispX = 0.0f;
 			float        qDispY = 0.0f;
@@ -300,6 +303,7 @@ namespace OSF::Locomotion::Matching
 			bool         wantsSprint = false;
 			bool         wantsWalk = false;
 			bool         wantsRun = false;
+			float        slowPace = 1.0f;  // as in QueryEvalContext, for walking and sneaking
 			std::uint8_t desiredGait = 0u;
 			bool         stationaryTurn = false;
 			std::int8_t  wantTurnDir = 0;
