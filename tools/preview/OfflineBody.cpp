@@ -362,7 +362,8 @@ namespace OSF::Locomotion::Offline
 		auto& state = *selection;
 		auto& bank = state.ActiveBank();
 		const auto& db = bank.Motion().Database();
-		const auto trajectory = TrajectoryFor(feel, bank.Motion());
+		auto       trajectory = TrajectoryFor(feel, bank.Motion());
+		if (in.viewFollowsStick) trajectory.startTapDebounceSec = 0.0f;
 		const bool combat = IsStrafeBankMode(state.activeBankMode);
 		const bool active = state.mode == DriveMode::kActive;
 		const float mag = std::hypot(in.moveX, in.moveY);

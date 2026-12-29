@@ -52,6 +52,25 @@ class ArenaTests(unittest.TestCase):
             blade = slice(self.player.tail // 4 - 7, self.player.tail // 4)
             self.assertGreater(np.max(abs(free[:, blade] - adaptive[:, blade])), .03)
 
+    def hip_turns(self, frames):
+        """How far the hips turn in the world from each frame to the next."""
+        joints = [joint["name"] for joint in self.player.about["joints"]]
+        hips = 16 + 7 * joints.index("C_Hips")
+        x, y, z, w = frames[:, hips:hips + 4].astype(float).T
+        sin, cos = np.sin(-frames[:, 4] / 2), np.cos(-frames[:, 4] / 2)
+        turn = np.stack((cos * x - sin * y, cos * y + sin * x, cos * z + sin * w, cos * w - sin * z), axis=1)
+        return 2 * np.arccos(np.clip(abs(np.sum(turn[1:] * turn[:-1], axis=1)), 0, 1))
+
+    def test_start_does_not_throw_hips(self):
+        # Every style tells the legs that the view is where the stick points. Hips that still stood would be thrown round after it.
+        for mode in self.player.modes:
+            for dt in (STEP, 1/144):
+                for x, y in ((1, 0), (-1, 0), (0, -1), (.7, -.7), (-.3, -.3)):
+                    with self.subTest(mode=mode, dt=dt, stick=(x, y)):
+                        frames, _ = self.play((mode, 1.3, 0, 0, 0), (mode, .4, x, y, 0), (mode, .8, 0, 0, 0),
+                                              (mode, .4, -x, -y, 0), dt=dt)
+                        self.assertLess(self.hip_turns(frames)[round(1.2 / dt):].max(), np.deg2rad(9))
+
     def test_dynamic_release(self):
         # Start a short step toward the front dummy, then interrupt it before its distance runs out.
         for dt in (1/30, 1/60, STEP, 1/144):

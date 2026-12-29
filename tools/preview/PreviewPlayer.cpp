@@ -284,6 +284,7 @@ namespace OSF::Locomotion::Offline
 			body.cameraYaw = Math::Wrap2Pi(stick.Heading());
 			body.moveX = 0.0f;
 			body.moveY = size;
+			body.viewFollowsStick = true;
 			return;
 		}
 		body.cameraYaw = *body.heading;

@@ -102,6 +102,9 @@ namespace OSF::Locomotion::Offline
 		// The saber arena plans these itself.
 		std::optional<float>                heading;   // Where the body faces after this step.
 		std::optional<std::array<float, 2>> velocity;  // Instead of the stick's. Needs a heading.
+		// The view has jumped to where the stick points. The body must count as moving at once, because the mod pulls the
+		// hips of a standing one after its view.
+		bool viewFollowsStick = false;
 	};
 
 	class Body
