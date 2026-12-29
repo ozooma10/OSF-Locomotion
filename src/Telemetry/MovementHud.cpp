@@ -342,7 +342,10 @@ namespace OSF::Locomotion::Telemetry::MovementView
 		auto* ui = RE::UI::GetSingleton();
 		if (!ui || !ui->IsMenuOpen(hudName)) return true;
 		const auto menu = ui->GetMenu(hudName);
-		if (!menu || !menu->uiMovie || !menu->uiMovie->asMovieRoot) return true;
+		// IsMenuOpen includes pending loads. The worker publishes uiMovie before
+		// setup finishes, so wait for HUDMenu to join the active menu stack.
+		if (!menu || (menu->flags & RE::IMenu::kAdvancesMovie) == 0) return true;
+		if (!menu->uiMovie || !menu->uiMovie->asMovieRoot) return true;
 		auto& root = *menu->uiMovie->asMovieRoot;
 		Value display, stage;
 		if (menu->menuObj.IsDisplayObject()) display = menu->menuObj;
