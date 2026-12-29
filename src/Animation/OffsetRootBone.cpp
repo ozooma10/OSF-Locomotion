@@ -90,6 +90,7 @@ namespace OSF::Locomotion::Animation
 		bool limitYawAcceleration, bool cameraBrake) noexcept
 	{
 		m_turnedByTravel = false;
+		m_waist = {};
 		const float curHeading = Math::Wrap2Pi(capsuleHeadingRad);
 		const float dt = std::clamp(deltaTime, 0.0f, 0.1f);
 		if (!m_hasPrevHeading) {
@@ -197,12 +198,14 @@ namespace OSF::Locomotion::Animation
 		// Guard against sudden teleports / cutscene snaps (> 60 deg in one frame).
 		if (std::abs(dCapsuleCw) > 1.05f) {
 			m_visualYawOffsetCw = 0.0f;
+			m_waist = {};
 			return 0.0f;
 		}
 
 		// In vanity / free-orbit camera mode (or lowered weapon while capsule is stationary),
 		// decay feet cleanly square with capsule heading so legs never twist while inspecting.
 		if (freeOrbit) {
+			m_waist = {};
 			if (m_visualYawOffsetCw != 0.0f) {
 				const float decay = std::exp(-Math::kLn2 * dt / 0.10f);
 				m_visualYawOffsetCw *= decay;
@@ -230,21 +233,30 @@ namespace OSF::Locomotion::Animation
 			}
 		}
 
-		// Hard safety clamp on COM twist |upperRefYaw - visualWorldHeading| <= maxWaistTwistRad,
-		// plus a hard capsule-relative envelope (<= 52 deg) so unholstering from 120-180 deg
-		// off-camera can NEVER spin legs backwards or stretch torso skinning.
 		// When weapon is lowered (useHeadingTwistRef), Starfield's chest tracks capsule heading
 		// rather than cameraYaw, so clamp relative to curHeading instead of pulling toward camYaw.
-		const float visHeading = Math::Wrap2Pi(curHeading + m_visualYawOffsetCw);
-		const float twistRefYaw = useHeadingTwistRef ? curHeading : camYawRad;
-		const float twistErrCw = Math::WrapPi(twistRefYaw - visHeading);
-		const float maxTwist = std::clamp(maxWaistTwistRad, 0.70f, 1.55f);
-		if (std::abs(twistErrCw) > maxTwist) {
-			const float excess = twistErrCw - std::copysign(maxTwist, twistErrCw);
-			m_visualYawOffsetCw = Math::WrapPi(m_visualYawOffsetCw + excess);
-		}
-		m_visualYawOffsetCw = std::clamp(m_visualYawOffsetCw, -kMaxCombatComFromCapRad, kMaxCombatComFromCapRad);
+		m_turnLeftRad = std::max(0.0f, std::max(kCatchUpRadS, std::abs(camYawRateCw) + kGainRadS) * dt - std::abs(clipDeltaCw));
+		LimitTwist(curHeading, useHeadingTwistRef ? curHeading : camYawRad, 0.0f, std::clamp(maxWaistTwistRad, 0.70f, 1.55f),
+			kMaxCombatComFromCapRad, m_waist.bodyReached);
 		return m_visualYawOffsetCw;
+	}
+
+	void OffsetRootBoneController::LimitTwist(float headingRad, float upperBodyYawRad, float clipHipsYawCw,
+		float maxTwistRad, float maxFromCapsuleRad, bool& reached) noexcept
+	{
+		const auto excessCw = [&] {
+			const float twist = Math::WrapPi(upperBodyYawRad - (headingRad + m_visualYawOffsetCw + clipHipsYawCw));
+			return twist - std::clamp(twist, -maxTwistRad, maxTwistRad);
+		};
+		const float excess = excessCw();
+		const float turn = reached ? excess : std::clamp(excess, -m_turnLeftRad, m_turnLeftRad);
+		m_turnLeftRad = std::max(0.0f, m_turnLeftRad - std::abs(turn));
+		m_visualYawOffsetCw = Math::WrapPi(m_visualYawOffsetCw + turn);
+
+		// Starfield's upper body faces the way of the capsule, however far away the camera is. Legs must not end up backwards under it.
+		const float fromCapsule = Math::WrapPi(m_visualYawOffsetCw + m_waist.clipHipsYawCw);
+		m_visualYawOffsetCw = Math::WrapPi(m_visualYawOffsetCw - (fromCapsule - std::clamp(fromCapsule, -maxFromCapsuleRad, maxFromCapsuleRad)));
+		reached = std::abs(excessCw()) < 1e-4f;
 	}
 
 	float OffsetRootBoneController::UpdateTravel(float capsuleHeadingRad, float targetCw, float deltaTime) noexcept
@@ -252,6 +264,7 @@ namespace OSF::Locomotion::Animation
 		constexpr float kHalfLifeSec = 0.10f;  // Turns 90 degrees in about 0.3 s.
 		constexpr float kFacingViewRad = 0.02f;
 		SyncCapsuleHeading(capsuleHeadingRad);
+		m_waist = {};
 		// Going from one side to the other leads past the view, never around the back.
 		Math::ApproachCriticallyDamped(m_visualYawOffsetCw, m_visualYawVelCw, targetCw, kHalfLifeSec, std::clamp(deltaTime, 0.0f, 0.1f));
 		m_turnedByTravel = std::abs(m_visualYawOffsetCw) > kFacingViewRad;
@@ -264,22 +277,9 @@ namespace OSF::Locomotion::Animation
 		float clipHipsYawCw,
 		float maxPelvisTwistRad) noexcept
 	{
-		const float curHeading = Math::Wrap2Pi(capsuleHeadingRad);
 		const float maxTwist = std::clamp(maxPelvisTwistRad, 0.60f, 1.35f);
-		const float realPelvisWorldYaw = Math::Wrap2Pi(curHeading + m_visualYawOffsetCw + clipHipsYawCw);
-		const float realWaistTwistCw = Math::WrapPi(camYawRad - realPelvisWorldYaw);
-		if (std::abs(realWaistTwistCw) > maxTwist) {
-			const float excess = realWaistTwistCw - std::copysign(maxTwist, realWaistTwistCw);
-			m_visualYawOffsetCw = Math::WrapPi(m_visualYawOffsetCw + excess);
-		}
-		// Hard capsule-relative pelvis guard: never let real pelvis spin > 52 deg (0.91 rad) away
-		// from Starfield's capsule/upper-body heading even if camera lags 120-180 deg off-axis.
-		const float maxCapTwist = std::max(maxTwist, kMaxCombatComFromCapRad);
-		const float capRelPelvisCw = Math::WrapPi(m_visualYawOffsetCw + clipHipsYawCw);
-		if (std::abs(capRelPelvisCw) > maxCapTwist) {
-			const float capExcess = capRelPelvisCw - std::copysign(maxCapTwist, capRelPelvisCw);
-			m_visualYawOffsetCw = Math::WrapPi(m_visualYawOffsetCw - capExcess);
-		}
+		m_waist.clipHipsYawCw = clipHipsYawCw;
+		LimitTwist(Math::Wrap2Pi(capsuleHeadingRad), camYawRad, clipHipsYawCw, maxTwist, std::max(maxTwist, kMaxCombatComFromCapRad), m_waist.pelvisReached);
 		return m_visualYawOffsetCw;
 	}
 

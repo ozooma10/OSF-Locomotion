@@ -5415,6 +5415,51 @@ namespace
 		}
 	}
 
+	// Flick the camera while a stop with a raised weapon plays. The hips must follow it without a jump.
+	void TestArmedStops(const ResolvedBank& holstered)
+	{
+		using namespace OSF::Locomotion::Math;
+		MotionDatabase db;
+		std::string error;
+		if (!db.LoadFromFile("assets/gasp_combat/combat.mmdb", error)) return Check(false, "Load the combat clips for armed stops");
+		std::vector<std::string> paths;
+		for (const auto& clip : db.clips) paths.push_back(clip.glbRelPath);
+		ClipLibrary clips;
+		if (!LoadClipLibrary(db.rootDir, paths, clips, error)) return Check(false, "Load the combat clips for armed stops");
+		ResolvedBank combat;
+		combat.BindBase(BankKind::Combat, std::move(db), std::move(clips));
+
+		const auto feel = OSF::Locomotion::Config::FeelProfile::MakePreset(OSF::Locomotion::Config::FeelPreset::kNatural);
+		constexpr float kRunMps = 4.6f, kFlickSec = 0.35f;
+		float worst = 0.0f, slowest = 0.0f;
+		for (const int hz : { 30, 60, 120 }) {
+			const float dt = 1.0f / hz;
+			for (const float travel : { 0.0f, 0.5f * kPi, kPi }) {
+				for (const float spin : { 6.0f, -10.0f }) {  // rad/s
+					Body player(holstered, feel, 0.0f, 0.0f, 0.0f, &combat);
+					player.selection->activeBankMode = BankMode::kCombatLowerBody;
+					float camera = 0.0f, before = 0.0f, settledSec = 0.0f;
+					for (int i = 0; i < 4 * hz; ++i) {
+						const float sec = i * dt - 1.8f;  // Since letting go.
+						const bool runs = sec > -0.8f && sec < 0.0f;
+						if (sec >= 0.0f && sec < kFlickSec) camera += spin * dt;
+						if (!player.Select({ .timeSec = i * double(dt), .dt = dt, .moveX = runs ? std::sin(travel) : 0.0f, .moveY = runs ? std::cos(travel) : 0.0f,
+								.cameraYaw = Wrap2Pi(camera), .strafing = true, .nativeSpeedMps = runs ? kRunMps : 0.0f }))
+							return Check(false, "An armed stop gave no pose");
+						const float body = player.selection->offsetRoot.VisualWorldHeading(player.heading);
+						if (sec > 0.0f) worst = std::max(worst, std::abs(WrapPi(body - before)) - std::max(8.0f, sec < kFlickSec ? std::abs(spin) + 4.0f : 0.0f) * dt);
+						if (std::abs(WrapPi(camera - body)) > 0.6f) settledSec = sec;
+						before = body;
+					}
+					slowest = std::max(slowest, settledSec);
+				}
+			}
+		}
+		std::printf("  Armed stops under a flick: the hips turn %.1f deg more per frame than allowed, and face it after %.2f s\n", worst * kRadToDeg, slowest);
+		Check(worst < 5.0f * kDegToRad, "A flick of the camera does not throw the hips round at the end of an armed stop");
+		Check(slowest < 1.0f, "The hips still come round to the camera after an armed stop");
+	}
+
 	// Low steps drag the same way when they blend. Turn a walk or a crouch, then let go.
 	void TestLowStepClearance(const ResolvedBank& bank)
 	{
@@ -6279,6 +6324,7 @@ namespace
 		TestMovingBootClearance(bank);
 		TestLowStepClearance(bank);
 		TestHills(bank);
+		TestArmedStops(bank);
 		TestWalkStrideStaysCentered(bank);
 		TestWalkLandings(bank);
 		TestWalkCutEntry(bank);

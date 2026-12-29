@@ -147,7 +147,7 @@ namespace OSF::Locomotion::Animation
 		// Whether UpdateTravel still has the body turned off the view. Standing takes over once it is back.
 		[[nodiscard]] bool TurnedByTravel() const noexcept { return m_turnedByTravel; }
 
-		// Pelvis-aware waist-twist clamp (call AFTER sampling displayedPose and BEFORE ApplyToPose).
+		// Pelvis-aware waist-twist clamp for the frame of UpdateCombatStationary (call AFTER sampling displayedPose and BEFORE ApplyToPose).
 		float ClampCombatPelvisTwist(
 			float capsuleHeadingRad,
 			float camYawRad,
@@ -203,6 +203,23 @@ namespace OSF::Locomotion::Animation
 		}
 
 	private:
+		// A body can start to stand with its waist far past the limits, such as after a stop that the camera spun through.
+		// It turns back as fast as Movement::ComputeCombatStationaryAimAngVel turns the capsule, and gains on a faster camera.
+		static constexpr float kCatchUpRadS = 8.0f;
+		static constexpr float kGainRadS = 4.0f;
+
+		struct StandingWaist
+		{
+			// The limits that it has come within since. Those hold at once from then on.
+			bool  bodyReached = false;
+			bool  pelvisReached = false;
+			// A turn clip has the hips trail behind the body. The body's limit knows it from the frame before.
+			float clipHipsYawCw = 0.0f;
+		};
+
+		void LimitTwist(float headingRad, float upperBodyYawRad, float clipHipsYawCw, float maxTwistRad, float maxFromCapsuleRad,
+			bool& reached) noexcept;
+
 		float m_visualYawOffsetCw = 0.0f;
 		float m_visualYawVelCw = 0.0f;
 		float m_bodyYawRate = 0.0f;
@@ -210,6 +227,8 @@ namespace OSF::Locomotion::Animation
 		float m_prevCapsuleHeading = 0.0f;
 		bool  m_hasPrevHeading = false;
 		bool  m_turnedByTravel = false;
+		StandingWaist m_waist{};
+		float m_turnLeftRad = 0.0f;  // How much further the limits may turn the body in this frame before they are reached.
 		float m_worldPosOffX = 0.0f;
 		float m_worldPosOffY = 0.0f;
 		float m_worldPosVelX = 0.0f;

@@ -899,9 +899,10 @@ namespace
 					fc = Math::Wrap2Pi(fc + 14.0f * dt);  // ~800 deg/s CW spin (matches 194502.csv: head tracks up to 1218 deg/s, |cam-head| <= 85 deg)
 					const float capErr = Math::WrapPi(fc - fh);
 					fh = Math::Wrap2Pi(fh + std::clamp(capErr * 11.0f, -20.0f, 20.0f) * dt);
+					const float hipsTrailCw = kBakedHipsTrailCw * std::min(1.0f, static_cast<float>(i) / 9.0f);  // It builds up over 9 frames in the clip.
 					fastOrb.UpdateCombatStationary(fh, fc, 0.0f, true, 14.0f, dt);
-					fastOrb.ClampCombatPelvisTwist(fh, fc, kBakedHipsTrailCw, 0.84f);
-					const float realPelvisH = Math::Wrap2Pi(fh + fastOrb.VisualYawOffsetCw() + kBakedHipsTrailCw);
+					fastOrb.ClampCombatPelvisTwist(fh, fc, hipsTrailCw, 0.84f);
+					const float realPelvisH = Math::Wrap2Pi(fh + fastOrb.VisualYawOffsetCw() + hipsTrailCw);
 					const float realTwist = std::abs(Math::WrapPi(fc - realPelvisH));
 					maxRealPelvisTwist = std::max(maxRealPelvisTwist, realTwist);
 				}
@@ -1893,6 +1894,45 @@ namespace
 
 		std::printf("  [OK] Combat Strafe SmoothMover::StepStrafe physics (start, 180 pivot, 90 cut, ADS, stop, landHold, dist-stop)\n");
 	}
+
+	// Only a standing body has its waist limited. Stopping, drawing or a flick of the camera can leave the hips far outside.
+	void TestReachingTwistLimit()
+	{
+		constexpr float kCapsuleRadS = 8.0f, kGainRadS = 4.0f;
+		constexpr float kWaistRad = 0.84f;
+		for (const int hz : { 30, 60, 120, 144 }) {
+			const float dt = 1.0f / hz;
+			for (const float spin : { 0.0f, 4.0f, -10.0f, 14.0f }) {  // rad/s
+				for (const float behind : { 1.8f, -2.4f, 3.0f }) {
+					for (const bool draws : { false, true }) {
+						OffsetRootBoneController body;
+						body.SyncCapsuleHeading(0.0f);
+						float camera = behind, capsule = 0.0f, fastest = 0.0f, farthest = 0.0f;
+						for (int i = 0; i < 2 * hz; ++i) {
+							const float sec = i * dt;
+							const float cameraRate = sec < 0.4f ? spin : 0.0f;
+							camera += cameraRate * dt;
+							const float before = body.VisualWorldHeading(capsule);
+							capsule += std::clamp(8.5f * Math::WrapPi(camera - capsule), -kCapsuleRadS, kCapsuleRadS) * dt;
+							if (!draws && sec < 0.15f) {
+								body.Update(capsule, 0.0f, 1.0f, OffsetRootMode::kInterpolate, false, dt, {}, true);
+							} else {
+								body.UpdateCombatStationary(capsule, camera, 0.0f, false, cameraRate, dt);
+								body.ClampCombatPelvisTwist(capsule, camera, 0.0f, kWaistRad);
+							}
+							const float turned = std::abs(Math::WrapPi(body.VisualWorldHeading(capsule) - before));
+							fastest = std::max(fastest, turned - std::max(kCapsuleRadS, std::abs(cameraRate) + kGainRadS) * dt);
+							farthest = std::max(farthest, std::abs(body.VisualYawOffsetCw()));
+						}
+						if (fastest >= 0.01f) std::printf("  %d fps, camera %.1f rad behind and spinning at %.0f rad/s, %s: %.1f deg too fast\n", hz, behind, spin, draws ? "draws" : "stops", fastest * Math::kRadToDeg);
+						Check(fastest < 0.01f, "A body outside of the waist limit turns little faster than the capsule or the camera");
+						Check(farthest <= OffsetRootBoneController::kMaxCombatComFromCapRad + 1e-4f, "The hips stay within reach of the capsule meanwhile");
+						Check(std::abs(Math::WrapPi(camera - body.VisualWorldHeading(capsule))) <= kWaistRad + 0.01f, "The hips end up within the waist limit");
+					}
+				}
+			}
+		}
+	}
 }
 
 int main()
@@ -1902,6 +1942,7 @@ int main()
 	TestCombatDatabaseAndMatcher();
 	TestArmedStarfieldSpeeds();
 	TestCombatStrafeSmoothMover();
+	TestReachingTwistLimit();
 	if (g_failures > 0) {
 		std::fprintf(stderr, "CombatStrafeTest FAILED (%d failure(s))\n", g_failures);
 		return 1;
