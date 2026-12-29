@@ -40,6 +40,8 @@ For a report, include the plugin log and a short clip showing the transition. Th
 
 ## Movement HUD
 
+With comparison packs installed and F7 enabled in the daily build, **Playing** starts automatically. Load a save from the main menu, then reload with the view on. The overlay waits for the game to add the HUD to the active menu stack. Check that it appears once after each load and that F7 still switches sets.
+
 In the daily or packed Debug build, switch to third person and tap **F3**. It cycles through **Playing**, **Movement**, **Matching**, **Offset Root** and **Off**. **F2** freezes the drawing while the game keeps running. Orbit the camera or switch views to inspect the same instant. Press F2 again to resume with a fresh trail. Change `MovementViewKey` and `FreezeViewKey` under `[General]` in the INI to rebind them. Zero disables a shortcut.
 
 | View | What to look for |
