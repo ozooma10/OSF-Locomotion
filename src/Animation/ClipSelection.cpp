@@ -401,7 +401,7 @@ namespace OSF::Locomotion::Animation
 			           pass.moveMag <= 0.08f && nextClip.gait == Matching::ClipGait::kIdle) {
 				blendDur = Matching::MotionMatcher::StopToIdleBlendSec(*sig.curClipPtr, query);
 			} else if (sig.stanceChanged) {
-				blendDur = 0.28f;
+				blendDur = 0.42f;  // On the move no clip leads into or out of the crouch, so the hips need the time.
 			} else if (nextClip.isPivot || nextClip.isBoxCut) {
 				blendDur = 0.14f;
 			} else if (nextClip.isStandTurn) {

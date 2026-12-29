@@ -5477,6 +5477,37 @@ namespace
 		}
 	}
 
+	// Nothing leads into a crouch on the move, so the blend has to give the hips time to come down.
+	void TestCrouchOnTheMove(const ResolvedBank& bank)
+	{
+		constexpr int kHz = 60;
+		constexpr float dt = 1.0f / kHz;
+		const auto feel = OSF::Locomotion::Config::FeelProfile::MakePreset(OSF::Locomotion::Config::FeelPreset::kNatural);
+		for (const float stick : { 0.2f, 0.5f, 1.0f }) {
+			for (const bool down : { true, false }) {
+				float fastest = 0.0f;
+				for (int phase = 0; phase < 6; ++phase) {
+					Body player(bank, feel);
+					const int change = 4 * kHz + phase * kHz / 6;
+					float before = 0.0f;
+					for (int i = 0; i < change + kHz; ++i) {
+						const BodyInput in{ .timeSec = i * double(dt), .dt = dt, .moveY = i < kHz ? 0.0f : stick, .walk = stick == 1.0f,
+							.crouch = (i >= change) == down };
+						if (!player.Select(in)) {
+							Check(false, "Crouching on the move gave no pose");
+							return;
+						}
+						const float hips = ComputeLegFk(player.Pose(), player.selection->leftLegChain).hipsPos.z;
+						if (i > change) fastest = std::max(fastest, std::abs(hips - before) * kHz);
+						before = hips;
+					}
+				}
+				std::printf("  Crouch %s at stick %.1f: hips move at most %.1f m/s\n", down ? "down" : "up", stick, fastest);
+				Check(fastest < 1.7f, "The hips take their time into and out of a crouch on the move");
+			}
+		}
+	}
+
 	// Low steps drag the same way when they blend. Turn a walk or a crouch, then let go.
 	void TestLowStepClearance(const ResolvedBank& bank)
 	{
@@ -6342,6 +6373,7 @@ namespace
 		TestLowStepClearance(bank);
 		TestHills(bank);
 		TestSlowSticks(bank);
+		TestCrouchOnTheMove(bank);
 		TestWalkStrideStaysCentered(bank);
 		TestWalkLandings(bank);
 		TestWalkCutEntry(bank);
