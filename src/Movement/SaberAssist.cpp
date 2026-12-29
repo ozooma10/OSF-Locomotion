@@ -40,6 +40,7 @@ namespace OSF::Locomotion::Movement
 		constexpr float kSoftMps2 = 30.0f;  // Braking before a body.
 		constexpr float kTurnRadS = 14.0f, kTurnMostRadS = 18.0f;
 		constexpr float kStickCircleRadS = 6.0f;  // A stick that turns faster has jumped.
+		constexpr float kAsksRadS = 1.0f;  // A slower turn is too small to tell whether the game follows.
 
 		constexpr float kLagSec = 0.06f;      // How far the capsule may trail behind its commands.
 		constexpr float kDriftSec = 0.05f;    // To take over a small difference.
@@ -311,6 +312,8 @@ namespace OSF::Locomotion::Movement
 		if (takes) {
 			m_target = best;
 			m_enemy = at;
+			m_takenSec = m_sec;
+			m_turnedRad = m_heldSec = m_askedRad = 0.0f;
 			if (!Pushed()) {  // It stays with them when they walk.
 				m_pointsTo = m_enemy - m_body.at;
 				m_lookedYaw = in.cameraYaw;
@@ -412,6 +415,11 @@ namespace OSF::Locomotion::Movement
 	{
 		if (!(in.dt > 1e-4f)) return std::nullopt;
 		const float dt = in.dt;
+		if (m_target) {
+			const float turned = WrapPi(in.heading - m_heading);
+			m_turnedRad += turned;
+			if (std::abs(m_askedRad) > kAsksRadS * dt && turned * std::copysign(1.0f, m_askedRad) < 0.1f * std::abs(m_askedRad)) m_heldSec += dt;
+		}
 		m_heading = in.heading;
 		TrackStick(in);
 		if (!m_cut || !m_trail.count) {
@@ -442,6 +450,9 @@ namespace OSF::Locomotion::Movement
 				const Vec2 to = target->at - in.at;
 				m_hit->meters = to.Length();
 				m_hit->offRad = WrapPi(in.heading - to.Heading() - m_cut->noseRad);
+				m_hit->takenSec = m_takenSec;
+				m_hit->turnedRad = m_turnedRad;
+				m_hit->heldSec = m_heldSec;
 			}
 		}
 		// After the hit nobody chases them as they reel.
@@ -478,6 +489,7 @@ namespace OSF::Locomotion::Movement
 		m_body = next;
 		m_sec += dt;
 		const Drive drive{ .velocity = velocity, .heading = Turn(next.at, dt), .walks = !(m_plants && slows) && velocity.Length() > kStepsMps };
+		m_askedRad = WrapPi(drive.heading - m_heading);
 		if (m_sec >= m_cut->nextSec + kPlantedSec) Stop();
 		return drive;
 	}

@@ -105,8 +105,8 @@ namespace OSF::Locomotion::Telemetry::DiagLog
 	{
 		if (!TakeSaberEntry()) return;
 		if (hit.target) {
-			REX::INFO("[Diag] Saber cut {} hits: target={:08X} at {:.2f} m (wants {:.2f} m), {:+.0f} degrees off",
-				hit.code, hit.target, hit.meters, hit.stopM, hit.offRad * Math::kRadToDeg);
+			REX::INFO("[Diag] Saber cut {} hits: target={:08X} at {:.2f} m (wants {:.2f} m), {:+.0f} degrees off, turned {:+.0f} since {:.2f} s, held back for {:.2f} s",
+				hit.code, hit.target, hit.meters, hit.stopM, hit.offRad * Math::kRadToDeg, hit.turnedRad * Math::kRadToDeg, hit.takenSec, hit.heldSec);
 		} else {
 			REX::INFO("[Diag] Saber cut {} hits: no target", hit.code);
 		}

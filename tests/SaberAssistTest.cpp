@@ -84,6 +84,7 @@ namespace
 		float                           lateSec = 0.034f;
 		int                             lagTicks = 1;      // Until the capsule has done what was commanded.
 		float                           wallY = 1e3f;      // Nobody gets past it.
+		float                           stiffSec = 0.0f;   // So far into the cut the game does not turn the body.
 		std::function<void(Scene&, float)> during;         // With the seconds into the cut.
 	};
 
@@ -96,6 +97,7 @@ namespace
 		float         topMps = 0.0f, topMps2 = 0.0f, topTurnRadS = 0.0f;
 		Vec2          last{}, lastVelocity{};
 		float         endSec = 0.0f;
+		std::optional<SaberAssist::Hit> report{};
 	};
 
 	Result Play(Scene scene)
@@ -134,9 +136,10 @@ namespace
 			if (!drive) break;
 			if (const auto report = assist.TakeHit()) {
 				++reports;
+				out.report = report;
 				Check(report->code == cut.code && report->target == (scene.enemies.empty() ? 0u : assist.Target()),
 					"The log names the cut and its target, if they are still there", report->code);
-				if (report->target && scene.lagTicks <= 1 && scene.wallY > 1e2f) {
+				if (report->target && scene.lagTicks <= 1 && scene.wallY > 1e2f && scene.stiffSec == 0.0f) {
 					Check(report->meters < 3.0f && std::abs(report->offRad) < 1.0f, "The log tells how the cut met them", report->offRad);
 				}
 			}
@@ -145,7 +148,7 @@ namespace
 			out.topMps2 = std::max(out.topMps2, (drive->velocity - velocity).Length() / dt);
 			out.topTurnRadS = std::max(out.topTurnRadS, std::abs(WrapPi(drive->heading - heading)) / dt);
 			velocity = drive->velocity;
-			heading = drive->heading;
+			if (sec >= scene.stiffSec) heading = drive->heading;
 			move(velocity * dt);
 			sec += dt;
 			if (!hit && sec >= cut.hitSec) {
@@ -273,6 +276,20 @@ namespace
 		const Scene scene{ .enemies = { At(11, 0.0f, 2.4f) }, .wallY = 0.30f };
 		const auto  r = Play(scene);
 		Check(r.last.y <= 0.301f && r.lastVelocity.Length() < 1.0f, "A wall holds the step", r.lastVelocity.Length());
+
+		// The log tells a turn that the game held back from one that was never asked for.
+		for (const float stiffSec : { 0.0f, 0.20f, 1.0f }) {
+			const auto turn = Play({ .enemies = { At(12, 60.0f, 1.8f) }, .stiffSec = stiffSec });
+			if (!turn.report || !turn.report->target) {
+				Check(false, "A cut beside the player has a target", stiffSec);
+				continue;
+			}
+			const auto& [code, target, meters, stopM, off, taken, turned, held] = *turn.report;
+			Check(taken < 0.06f && std::abs(held - std::clamp(stiffSec - taken, 0.0f, kSaberCuts[0].hitSec - taken)) < 0.07f,
+				"The log tells how long the game held the body", held);
+			Check(stiffSec > 0.5f ? turned == 0.0f && std::abs(off) > 0.8f : turned > 0.8f && std::abs(off) < 0.1f,
+				"The log tells how far the body turned", turned);
+		}
 
 		SaberAssist assist;
 		assist.Start(kSaberCuts[0], 0.03f);

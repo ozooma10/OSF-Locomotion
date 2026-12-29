@@ -72,6 +72,9 @@ namespace OSF::Locomotion::Movement
 			float         meters = 0.0f;
 			float         stopM = 0.0f;   // What the cut wants.
 			float         offRad = 0.0f;  // The turn that was still missing.
+			float         takenSec = 0.0f;   // Into the cut, when it chose them.
+			float         turnedRad = 0.0f;  // Since then.
+			float         heldSec = 0.0f;    // Of that, how long the game left the body where it was.
 		};
 
 		// The cut began `sec` ago.
@@ -174,6 +177,10 @@ namespace OSF::Locomotion::Movement
 		float                m_carryMps = 0.0f;  // Speed left at the hit, if a stop there would come too soon.
 		float                m_facing = 0.0f;
 		float                m_owedRad = 0.0f;  // Of the turn, when it began.
+		float                m_takenSec = 0.0f; // These three are only for the log.
+		float                m_turnedRad = 0.0f;
+		float                m_heldSec = 0.0f;
+		float                m_askedRad = 0.0f; // In the tick before.
 		float                m_turnFromSec = 0.0f;
 		float                m_turnSec = 0.3f;
 		float                m_topMps = 0.0f;
