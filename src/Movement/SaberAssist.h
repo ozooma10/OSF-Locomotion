@@ -64,6 +64,15 @@ namespace OSF::Locomotion::Movement
 			bool       walks = false;   // The feet follow the velocity. Else they come to a stand.
 		};
 
+		// The body faces an enemy and steps any way from there. The strafe legs do the same for a body that faces the camera,
+		// so they get its heading as the camera and this as the stick.
+		struct Legs
+		{
+			Math::Vec2 stick{};
+			bool       walk = false;
+		};
+		[[nodiscard]] static Legs LegsFor(Math::Vec2 velocity, float heading, bool walks) noexcept;
+
 		// How the game left the player when the blade struck, for the detailed log.
 		struct Hit
 		{
@@ -77,10 +86,23 @@ namespace OSF::Locomotion::Movement
 			float         heldSec = 0.0f;    // Of that, how long the game left the body where it was.
 		};
 
+		// How much a cut takes over.
+		struct Feel
+		{
+			float pullM = 1.6f;                    // A step leads at most this far from where the stick alone would. 0 leaves the way to the stick.
+			float turnRadS = 14.0f;                // How fast the body comes round.
+			float aimRad = Math::kPi;              // Enemies further off the stick or the camera are not meant.
+			float twistRad = Math::kPi;            // How far off its way a running body may face. Further is a run backward.
+			float triesM = 0.6f;                   // The step toward somebody well out of reach.
+			float facesM = 0.0f;                   // Who is out of reach but no further away than this is still faced.
+			bool  byCamera = false;                // The camera says who is meant, also on the run, and the body faces it without an enemy.
+		};
+		void Tune(const Feel& feel) noexcept { m_feel = feel; }
+
 		// The cut began `sec` ago.
 		void Start(const SaberCut& cut, float sec) noexcept;
 		void Stop() noexcept;
-		void Reset() noexcept { *this = {}; }
+		void Reset() noexcept { *this = SaberAssist{ m_feel }; }
 
 		// Each movement tick, also between cuts. Returns nothing when the player moves by themselves.
 		[[nodiscard]] std::optional<Drive> Step(const Input& in, const SmoothMover::Config& mover);
@@ -88,8 +110,16 @@ namespace OSF::Locomotion::Movement
 		[[nodiscard]] std::optional<Hit> TakeHit() noexcept { return std::exchange(m_hit, std::nullopt); }
 		[[nodiscard]] bool          Active() const noexcept { return m_cut != nullptr; }
 		[[nodiscard]] std::uint32_t Target() const noexcept { return m_target; }  // 0 without one.
+		// The body comes to a stand at the end of WayAhead, where it faces this way.
+		[[nodiscard]] bool            Plants() const noexcept { return m_plants; }
+		[[nodiscard]] const StepPath& WayAhead() const noexcept { return m_path; }
+		[[nodiscard]] float           FacingAtHit() const noexcept { return m_facing; }
+
+		SaberAssist() = default;
 
 	private:
+		explicit SaberAssist(const Feel& feel) noexcept : m_feel(feel) {}
+
 		using Vec2 = Math::Vec2;
 
 		enum class Reach
@@ -140,12 +170,14 @@ namespace OSF::Locomotion::Movement
 		[[nodiscard]] float    Past(Vec2 enemy, const Way& way) const;
 		[[nodiscard]] StepPath PathTo(Vec2 goal, Vec2 velocity, float left) const;
 		[[nodiscard]] StepPath PathPast(Vec2 enemy, const Way& way, float past, float stopM, float carryMps, float left) const;
-		[[nodiscard]] Reach    ReachOf(Vec2 enemy, const Way& way, float left, float angle, StepPath& path, float& carryMps) const;
+		[[nodiscard]] Reach    ReachOf(Vec2 enemy, const Way& way, float left, float angle, StepPath& path, float& carryMps, float& shortM) const;
 		[[nodiscard]] StepPath::State TakeStep(float left, float dt);
 		[[nodiscard]] Vec2  KeepOff(Vec2 velocity, const Enemy& enemy, float dt) const;
-		[[nodiscard]] float Turn(Vec2 at, float dt);
+		[[nodiscard]] float Turn(const StepPath::State& to, float dt);
 
+		Feel                m_feel{};
 		SmoothMover::Config m_mover{};
+		float               m_cameraYaw = 0.0f;
 
 		Vec2  m_ownStick{};  // As the player holds it.
 		Vec2  m_stick{};
@@ -177,6 +209,7 @@ namespace OSF::Locomotion::Movement
 		bool                 m_plants = false;          // It ends there. Else the run goes on under the cut.
 		StepPath             m_path{};
 		float                m_carryMps = 0.0f;  // Speed left at the hit, if a stop there would come too soon.
+		float                m_shortM = 0.0f;    // The step ends this much before the distance of the cut.
 		float                m_facing = 0.0f;
 		float                m_owedRad = 0.0f;  // Of the turn, when it began.
 		float                m_takenSec = 0.0f; // These three are only for the log.

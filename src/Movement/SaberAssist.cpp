@@ -14,7 +14,6 @@ namespace OSF::Locomotion::Movement
 		constexpr float kPushed = 0.25f;  // Of the stick.
 
 		// What a step may do. Starfield's own lunges reach 5.7 m/s and 38 m/s^2.
-		constexpr float kPullM = 1.6f;  // Away from where the stick alone leads.
 		constexpr float kTopMps = 6.5f, kFasterMps = 0.5f;
 		constexpr float kHardestMps2 = 45.0f;
 		constexpr float kLongerM = 0.10f;  // The blade reaches this much further than the stop of a cut.
@@ -42,9 +41,9 @@ namespace OSF::Locomotion::Movement
 		constexpr float kLooksAwayRad = 20.0f * kDeg, kMeansRad = 75.0f * kDeg;  // Without the stick.
 		constexpr float kForgetSec = 1.0f;
 
-		constexpr float kTryM = 0.60f;      // The step toward somebody well out of reach.
 		constexpr float kSoftMps2 = 30.0f;  // Braking before a body.
-		constexpr float kTurnRadS = 14.0f, kTurnMostRadS = 18.0f;
+		constexpr float kTurnMost = 18.0f / 14.0f;  // Of Feel::turnRadS.
+		constexpr float kLetsGoRad = 90.0f * kDeg, kLostRad = 150.0f * kDeg;  // Off the way of the body.
 		constexpr float kStickCircleRadS = 6.0f;  // A stick that turns faster has jumped.
 		constexpr float kAsksRadS = 1.0f;  // A slower turn is too small to tell whether the game follows.
 
@@ -110,6 +109,16 @@ namespace OSF::Locomotion::Movement
 		};
 	}
 
+	SaberAssist::Legs SaberAssist::LegsFor(Vec2 velocity, float heading, bool walks) noexcept
+	{
+		constexpr float kWalksBelowMps = 2.4f;
+		const float speed = velocity.Length();
+		return {
+			.stick = walks && speed > 0.0f ? Turned(velocity * (1.0f / speed), -heading) : Vec2{},
+			.walk = speed < kWalksBelowMps,
+		};
+	}
+
 	void SaberAssist::Start(const SaberCut& cut, float sec) noexcept
 	{
 		m_cut = &cut;
@@ -138,7 +147,10 @@ namespace OSF::Locomotion::Movement
 		m_runMps = in.runMps;
 		m_stickTurnRadS += ((m_stickJumped ? 0.0f : turned) - m_stickTurnRadS) * (1.0f - std::exp(-in.dt / 0.08f));
 		m_stick = m_cut ? Around(m_ownStick, in.enemies) : m_ownStick;
-		if (Pushed()) {
+		m_cameraYaw = in.cameraYaw;
+		if (m_feel.byCamera) {
+			m_pointsTo = Ahead(in.cameraYaw);
+		} else if (Pushed()) {
 			m_pointsTo = m_stick;
 			m_lookedYaw = in.cameraYaw;
 		} else if (!m_looked || std::abs(WrapPi(in.cameraYaw - m_lookedYaw)) > kLooksAwayRad) {
@@ -274,11 +286,13 @@ namespace OSF::Locomotion::Movement
 	}
 
 	// `angle` is how far the enemy is off what the player points at.
-	SaberAssist::Reach SaberAssist::ReachOf(Vec2 enemy, const Way& way, float left, float angle, StepPath& path, float& carryMps) const
+	SaberAssist::Reach SaberAssist::ReachOf(Vec2 enemy, const Way& way, float left, float angle, StepPath& path, float& carryMps, float& shortM) const
 	{
+		shortM = 0.0f;
 		// A cut on its way may be too late to turn that far.
-		if (m_ghost && std::abs(WrapPi((enemy - m_body.at).Heading() - m_heading)) > kTurnRadS * left / 1.5f) return Reach::kNone;
-		const float pull = kPullM * (1.0f + std::cos(angle)) / 2.0f;
+		if (m_ghost && std::abs(WrapPi((enemy - m_body.at).Heading() - m_heading)) > m_feel.turnRadS * left / 1.5f && m_feel.facesM <= 0.0f) return Reach::kNone;
+		if (m_feel.pullM <= 0.0f) return (way.at - enemy).Length() <= std::max(m_cut->stopM, m_feel.facesM) ? Reach::kRun : Reach::kNone;
+		const float pull = m_feel.pullM * (1.0f + std::cos(angle)) / 2.0f;
 		const float past = Past(enemy, way);
 		const float top = std::max(kTopMps, m_ghost ? m_topMps : m_body.velocity.Length() + kFasterMps) + 0.05f;
 		for (const float carry : kCarries) {
@@ -299,7 +313,14 @@ namespace OSF::Locomotion::Movement
 				if (fits) return Reach::kStep;
 			}
 		}
-		return past < 1.0f && Pushed() && (way.at - enemy).Length() <= m_cut->stopM ? Reach::kRun : Reach::kNone;
+		const float distance = (way.at - enemy).Length();
+		if (distance > m_feel.facesM) return past < 1.0f && Pushed() && distance <= m_cut->stopM ? Reach::kRun : Reach::kNone;
+		if (Pushed()) return Reach::kRun;
+		// As close as the pull goes.
+		shortM = std::max(0.0f, (m_body.at - enemy).Length() - m_cut->stopM - 0.98f * pull);
+		carryMps = 0.0f;
+		path = PathPast(enemy, way, past, m_cut->stopM + shortM, 0.0f, left);
+		return Reach::kStep;
 	}
 
 	// Whom the cut is for. One that began into the air still finds somebody on its way.
@@ -319,17 +340,17 @@ namespace OSF::Locomotion::Movement
 		Reach         reach = Reach::kNone;
 		StepPath      path{};
 		Vec2          at{};
-		float         carry = 0.0f, lowest = 1e3f;
+		float         carry = 0.0f, ends = 0.0f, lowest = 1e3f;
 		for (const auto& enemy : in.enemies) {
 			const Vec2 to = enemy.at - m_body.at;
-			if (to.Length() > m_cut->stopM + kPullM + kSeesBeyondM) continue;
+			if (to.Length() > m_cut->stopM + std::max(m_feel.pullM, m_feel.facesM - m_cut->stopM) + kSeesBeyondM) continue;
 			// At rest whoever the camera is on counts as much as whoever the stick led to.
 			const float angle = Pushed() ? Between(to, m_pointsTo) : std::min(Between(to, m_pointsTo), Between(to, Ahead(in.cameraYaw)));
-			if (!Pushed() && angle > kMeansRad) continue;
+			if (angle > (Pushed() ? m_feel.aimRad : std::min(kMeansRad, m_feel.aimRad))) continue;
 			StepPath    there{};
-			float       with = 0.0f;
+			float       with = 0.0f, shorter = 0.0f;
 			const Vec2  meets = Foreseen(enemy, m_body.at, left);
-			const auto  gets = ReachOf(meets, way, left, angle, there, with);
+			const auto  gets = ReachOf(meets, way, left, angle, there, with, shorter);
 			const float score = angle / kAngleRad + to.Length() / kDistanceM - (enemy.id == m_choice ? kStays : 0.0f) + (gets == Reach::kNone ? 1.0f : 0.0f);
 			if (score >= lowest) continue;
 			lowest = score;
@@ -338,6 +359,7 @@ namespace OSF::Locomotion::Movement
 			reach = gets;
 			path = there;
 			carry = with;
+			ends = shorter;
 		}
 		// On its way it only becomes a step at the one it was meant for.
 		const bool takes = reach != Reach::kNone && (starts || !m_choice || m_choice == best);
@@ -355,6 +377,7 @@ namespace OSF::Locomotion::Movement
 			m_plants = m_steps && Past(m_enemy, way) < 0.5f;
 			m_path = path;
 			m_carryMps = carry;
+			m_shortM = ends;
 			TurnTo((m_enemy - (m_steps ? path.to : way.at)).Heading() + m_cut->noseRad);
 		} else if (starts) {
 			Attempt(in);
@@ -376,8 +399,8 @@ namespace OSF::Locomotion::Movement
 			way = meant->at - m_body.at;
 			const float need = std::max(way.Length() - m_cut->stopM, 0.0f);
 			// As far as the limits allow, less and less so the further away they are.
-			const float longest = std::min(kPullM, kHardestMps2 * left * left / 5.8f);
-			const float shortest = std::min(kTryM, longest);
+			const float longest = std::min(m_feel.pullM, kHardestMps2 * left * left / 5.8f);
+			const float shortest = std::min(m_feel.triesM, longest);
 			length = std::min(need, std::lerp(longest, shortest, std::clamp(need - longest, 0.0f, 1.0f)));
 		}
 		way = way * (1.0f / std::max(way.Length(), 1e-3f));
@@ -393,21 +416,32 @@ namespace OSF::Locomotion::Movement
 		m_owedRad = WrapPi(m_heading - m_facing);
 		m_turnFromSec = m_sec;
 		const float usual = std::min(0.75f * m_cut->hitSec, 0.30f);
-		m_turnSec = std::min(std::clamp(1.5f * std::abs(m_owedRad) / kTurnRadS, usual, m_cut->hitSec), std::max(0.05f, m_cut->hitSec - m_sec));
+		m_turnSec = std::min(std::clamp(1.5f * std::abs(m_owedRad) / m_feel.turnRadS, usual, m_cut->hitSec), std::max(0.05f, m_cut->hitSec - m_sec));
 	}
 
-	float SaberAssist::Turn(Vec2 at, float dt)
+	float SaberAssist::Turn(const StepPath::State& to, float dt)
 	{
 		if (m_target && m_steps && m_sec < m_cut->hitSec) {
 			// What is left of the turn takes up a change of the goal, so that the body does not twitch.
 			const float before = std::exchange(m_facing, Wrap2Pi((m_enemy - m_path.to).Heading() + m_cut->noseRad));
 			m_owedRad -= WrapPi(m_facing - before);
+		} else if (!m_target && m_feel.byCamera) {
+			const float before = std::exchange(m_facing, Wrap2Pi(m_cameraYaw + m_cut->noseRad));
+			m_owedRad -= WrapPi(m_facing - before);
 		}
 		// Toward where the enemy will be, and in the end toward where they are.
-		const float now = m_target ? (m_enemy - at).Heading() + m_cut->noseRad : m_facing;
+		const float now = m_target ? (m_enemy - to.at).Heading() + m_cut->noseRad : m_facing;
 		const float done = Smoothstep(0.0f, m_turnSec, m_sec - m_turnFromSec);
-		const float wanted = m_facing + WrapPi(now - m_facing) * done + m_owedRad * (1.0f - done);
-		return Wrap2Pi(m_heading + std::clamp(WrapPi(wanted - m_heading), -kTurnMostRadS * dt, kTurnMostRadS * dt));
+		float       wanted = m_facing + WrapPi(now - m_facing) * done + m_owedRad * (1.0f - done);
+		if (Pushed() && !m_plants && !m_feel.byCamera && m_feel.twistRad < kPi) {
+			// Whoever falls behind is let go, or the body would flip as they cross its back.
+			const float way = to.velocity.Heading(), off = WrapPi(wanted - way);
+			const float share = Smoothstep(0.0f, kStandsMps, to.velocity.Length());
+			const float held = std::clamp(off, -m_feel.twistRad, m_feel.twistRad) * (1.0f - Smoothstep(kLetsGoRad, kLostRad, std::abs(off)));
+			wanted = way + std::lerp(off, held, share);
+		}
+		const float most = kTurnMost * m_feel.turnRadS * dt;
+		return Wrap2Pi(m_heading + std::clamp(WrapPi(wanted - m_heading), -most, most));
 	}
 
 	StepPath::State SaberAssist::TakeStep(float left, float dt)
@@ -417,7 +451,7 @@ namespace OSF::Locomotion::Movement
 		} else {
 			const auto  way = WayOfStick(m_ghost.value_or(Ghost{ m_body.at, m_run }), left);
 			const float past = Past(m_enemy, way);
-			m_path = PathPast(m_enemy, way, past, m_cut->stopM, m_carryMps, left);
+			m_path = PathPast(m_enemy, way, past, m_cut->stopM + m_shortM, m_carryMps, left);
 			// A step in the middle does not change its feet for a thumb that trembles.
 			if (left > kFreezeSec) m_plants = m_plants ? past < kRunOnAbove || m_path.velocity.Length() < kStandsMps : past < kPlantBelow;
 		}
@@ -522,7 +556,7 @@ namespace OSF::Locomotion::Movement
 		const Vec2 velocity = (next.at - m_body.at) * (1.0f / dt);
 		m_body = next;
 		m_sec += dt;
-		const Drive drive{ .velocity = velocity, .heading = Turn(next.at, dt), .walks = !(m_plants && slows) && velocity.Length() > kStepsMps };
+		const Drive drive{ .velocity = velocity, .heading = Turn(next, dt), .walks = !(m_plants && slows) && velocity.Length() > kStepsMps };
 		m_askedRad = WrapPi(drive.heading - m_heading);
 		if (m_sec >= m_cut->nextSec + kPlantedSec) Stop();
 		return drive;
