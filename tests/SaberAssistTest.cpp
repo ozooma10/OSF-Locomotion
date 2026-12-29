@@ -266,9 +266,10 @@ namespace
 		}
 	}
 
-	// Nobody ends up inside the enemy: not who runs at them, and not who already stood there.
+	// Nobody ends up inside the enemy: not who runs at them, not who they charge at, and not who already stood there.
 	void KeepsDistance()
 	{
+		constexpr float kChargeMps = 2.8f;  // Spacers in a recorded fight.
 		for (int cut = 0; cut < 5; ++cut) {
 			const float stopM = kSaberCuts[static_cast<std::size_t>(cut)].stopM;
 			const auto  check = [&](const Scene& scene, const char* what) {
@@ -281,6 +282,11 @@ namespace
 			for (const Vec2 stick : { Vec2{}, Vec2{ 0.0f, 1.0f } }) {
 				check({ .cut = cut, .enemies = { At(22, 0.0f, 0.70f) }, .stick = stick }, "Who stands in the enemy steps back");
 			}
+			// They walk until they touch.
+			const auto walks = [](Scene& scene, float) {
+				if (scene.enemies[0].at.Length() < 0.90f) scene.enemies[0].velocity = {};
+			};
+			check({ .cut = cut, .enemies = { At(22, 0.0f, 2.2f, { 0.0f, -kChargeMps }) }, .during = walks }, "Who is charged at keeps the enemy off");
 			for (const float aside : { 0.5f, 0.8f }) {
 				const auto r = check({ .cut = cut, .enemies = { { 22, { aside, 1.0f }, {} } }, .stick = { 0.0f, 1.0f }, .velocity = { 0.0f, 3.83f } }, "Who runs past close by keeps clear");
 				Check(r.speed > 0.70f * 3.83f, "They keep their pace", r.speed);

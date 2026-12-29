@@ -52,7 +52,19 @@ namespace OSF::Locomotion::Movement
 		constexpr float kHeldBackM = 0.15f;   // A larger one means that something is in the way.
 		constexpr float kHeldBackRate = 16.0f;
 
+		// Where an enemy who walks will be. Few keep going for long, and nobody walks through the player.
+		constexpr float kKeepsGoingSec = 0.25f, kTouchM = 0.70f;
+
 		[[nodiscard]] float NearestM(const SaberCut& cut) noexcept { return cut.stopM - kNearerM; }
+
+		[[nodiscard]] Vec2 Foreseen(const SaberAssist::Enemy& enemy, Vec2 player, float left) noexcept
+		{
+			const Vec2  way = enemy.velocity * (kKeepsGoingSec * (1.0f - std::exp(-std::max(left, 0.0f) / kKeepsGoingSec)));
+			const Vec2  to = player - enemy.at;
+			const float distance = std::max(to.Length(), 1e-3f);
+			const float closes = Dot(way, to) / distance, most = std::max(0.0f, distance - kTouchM);
+			return enemy.at + (closes > most ? way * (most / closes) : way);
+		}
 
 		// Which way from the enemy a speed may point without leading closer than `share` of the present distance.
 		[[nodiscard]] Vec2 ClearOf(Vec2 velocity, Vec2 out, float share) noexcept
@@ -314,12 +326,13 @@ namespace OSF::Locomotion::Movement
 			if (!Pushed() && angle > kMeansRad) continue;
 			StepPath    there{};
 			float       with = 0.0f;
-			const auto  gets = ReachOf(enemy.at, way, left, angle, there, with);
+			const Vec2  meets = Foreseen(enemy, m_body.at, left);
+			const auto  gets = ReachOf(meets, way, left, angle, there, with);
 			const float score = angle / kAngleRad + to.Length() / kDistanceM - (enemy.id == m_choice ? kStays : 0.0f) + (gets == Reach::kNone ? 1.0f : 0.0f);
 			if (score >= lowest) continue;
 			lowest = score;
 			best = enemy.id;
-			at = enemy.at;
+			at = meets;
 			reach = gets;
 			path = there;
 			carry = with;
@@ -474,7 +487,7 @@ namespace OSF::Locomotion::Movement
 			}
 		}
 		// After the hit nobody chases them as they reel.
-		if (target && left > (m_plants ? kFreezeSec : 0.0f)) m_enemy = target->at;
+		if (target && left > (m_plants ? kFreezeSec : 0.0f)) m_enemy = Foreseen(*target, m_body.at, left);
 
 		StepPath::State next{};
 		if (m_steps && left > 1e-4f) {
