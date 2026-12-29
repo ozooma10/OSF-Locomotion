@@ -153,7 +153,7 @@ namespace OSF::Locomotion::Telemetry
 		{
 			constexpr float kWalksBelowMps = 2.4f;
 			auto& [settings, motion, steering, camera] = ctx.movement;
-			if (!motion.steeredCut || !motion.hasVelocity) return;
+			if (!motion.cutHeading || !motion.hasVelocity) return;
 			camera.loweredWeapon360 = false;
 			ctx.cameraYawRad = ctx.headingRad;
 			ctx.isWeaponLowered = ctx.isSprinting = ctx.hasNativeSpeed = false;

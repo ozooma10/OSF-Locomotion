@@ -32,7 +32,7 @@ namespace OSF::Locomotion::Movement
 		std::uint16_t                releasedKey = 0;  // Single key or diagonal ahead of the UI queue for this tick.
 		bool                         hasMoverState = false;
 		SmoothMover::PredictionState moverState{};
-		bool                         steeredCut = false;  // SaberAssist turns and moves the body. The camera has no say.
+		std::optional<float>         cutHeading;          // SaberAssist turns the body to it and moves it. The camera has no say.
 		bool                         cutWalks = false;    // The feet follow the velocity then. Else they come to a stand.
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 		Telemetry::MovementTrace     trace{};
@@ -156,11 +156,13 @@ namespace OSF::Locomotion::Movement
 		// Movement hooks poll these on every call, so they stay readable without the lock.
 		[[nodiscard]] bool Smoothing() const noexcept { return m_smoothing; }
 		[[nodiscard]] bool HasStopHeading() const noexcept { return m_hasStopHeading; }
+		[[nodiscard]] bool HasCutHeading() const noexcept { return m_hasCutHeading; }
 
 		void StopSmoothing() noexcept
 		{
 			m_smoothing = false;
 			m_hasStopHeading = false;
+			m_hasCutHeading = false;
 		}
 
 		void ClearStopHeading() noexcept { m_hasStopHeading = false; }
@@ -230,6 +232,7 @@ namespace OSF::Locomotion::Movement
 			m_tickSettings = m_settings.Active();
 			m_tickTime = now;
 			m_hasStopHeading = m_motion.stopHeading.Active();
+			m_hasCutHeading = m_motion.cutHeading.has_value();
 		}
 
 		void ClearTickLocked()
@@ -238,6 +241,7 @@ namespace OSF::Locomotion::Movement
 			m_tickSettings = m_settings.Active();
 			m_tickTime.reset();
 			m_hasStopHeading = false;
+			m_hasCutHeading = false;
 		}
 
 		mutable std::mutex               m_lock;
@@ -249,5 +253,6 @@ namespace OSF::Locomotion::Movement
 		CameraState                      m_camera{};
 		std::atomic_bool                 m_smoothing{ false };
 		std::atomic_bool                 m_hasStopHeading{ false };
+		std::atomic_bool                 m_hasCutHeading{ false };
 	};
 }

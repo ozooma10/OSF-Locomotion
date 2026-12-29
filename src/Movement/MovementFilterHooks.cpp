@@ -213,9 +213,10 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 						? rt.movement.Camera().worldYaw
 						: std::nullopt;
 					const bool checkStop = !aiming && canTurn && rt.movement.HasStopHeading();
+					const bool checkCut = !aiming && canTurn && rt.movement.HasCutHeading();
 					bool appliedSmoothThisCall = false;
 					const bool ownsTravel = !handledExternalDrive && !move.seated;
-					if (ownsTravel && (!move.appliedDelta || checkStop || aimYaw)) {
+					if (ownsTravel && (!move.appliedDelta || checkStop || checkCut || aimYaw)) {
 						const bool holsteredActive = rt.active.load(std::memory_order_relaxed);
 						const bool combatSmoothActive = !holsteredActive && rt.combatSmoothActive.load(std::memory_order_relaxed);
 						if ((holsteredActive || combatSmoothActive) && IsInThirdPersonCameraNow()) {
@@ -233,6 +234,13 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 									if (aimYaw && holsteredActive && State::WeaponState(*player) == 0u) {
 										const auto turn = ComputeTargetCastAimYawVel(*aimYaw, player->data.angle.z, dt) * dt;
 										CommitHeadingDelta(turn, dRot[2], move.appliedDelta, dPos[0], dPos[1]);
+									} else if (checkCut && holsteredActive) {
+										// Without a stick the game drops the turn of the filter, and on the run it can slow it.
+										const auto motion = Directional::ReadMovement().motion;
+										if (motion.hasVelocity && motion.cutHeading) {
+											CommitHeadingDelta(WrapPi(*motion.cutHeading - player->data.angle.z), dRot[2],
+												move.appliedDelta, dPos[0], dPos[1]);
+										}
 									} else if (checkStop && holsteredActive) {
 										const auto motion = Directional::ReadMovement().motion;
 										if (motion.hasVelocity && motion.stopHeading.crouching == rt.sneaking.load(std::memory_order_relaxed)) {
@@ -691,7 +699,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 							smoothOut.yawVelRadS = WrapPi(cut->heading - actorHeading) / deltaTime;
 							rt.smoothMover.SyncFromActual(capX, capY, smoothOut.velX, smoothOut.velY);
 							gaitOut.movementLocked = false;
-							sample.steeredCut = true;
+							sample.cutHeading = cut->heading;
 							sample.cutWalks = cut->walks;
 						} else if (holsteredActive && powerTargetAim) {
 							smoothOut = rt.smoothMover.StepStrafe(
@@ -744,7 +752,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 						sample.velY = smoothOut.velY;
 						sample.stopHeading = smoothOut.stopHeading;
 						sample.releasedKey = earlyRelease ? key : 0;
-						if (holsteredActive && !powerTargetAim && !sample.steeredCut) {
+						if (holsteredActive && !powerTargetAim && !sample.cutHeading) {
 							sample.moverState = rt.smoothMover.CapturePredictionState();
 							sample.hasMoverState = sample.moverState.valid;
 						}

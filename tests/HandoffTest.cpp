@@ -110,6 +110,32 @@ namespace
 		Check(!movement.Read(false, start).motion.hasSimDt, "A hitch does not become a simulation step");
 	}
 
+	void TestCutHeading()
+	{
+		const MovementHandoff::Clock::time_point start{ 10s };
+		MovementHandoff movement;
+		movement.SelectSettings(MakeSettings());
+		const MotionSample cut{ .hasVelocity = true, .cutHeading = 0.0f };
+		const auto publish = [&] { movement.PublishTick(kTick, cut, {}, true, start); };
+		publish();
+		movement.ClearStopHeading();
+		Check(movement.HasCutHeading() && movement.Read(false, start).motion.cutHeading == 0.0f && !movement.HasStopHeading(),
+			"A steered cut keeps its heading, north too, when animation has no stop to turn");
+		Check(!movement.Read(true, start).motion.hasVelocity && !movement.Read(false, start + 66ms).motion.cutHeading,
+			"Native movement and an old tick turn nobody");
+		movement.PublishTick(kTick, Moving(3.0f), {}, true, start);
+		Check(!movement.HasCutHeading(), "The tick after a cut leaves the turn to the mover");
+		publish();
+		movement.PublishYieldedTick(kTick, start);
+		Check(!movement.HasCutHeading(), "A yielded tick drops the heading of a cut");
+		publish();
+		movement.StopSmoothing();
+		Check(!movement.HasCutHeading(), "So does the end of smoothing");
+		publish();
+		movement.OnWorldReset();
+		Check(!movement.HasCutHeading(), "And another world");
+	}
+
 	void TestSettingsStayPairedWithTheirTick()
 	{
 		const MovementHandoff::Clock::time_point start{ 10s };
@@ -309,6 +335,7 @@ int main()
 {
 	TestMotionExpiresButSteeringHolds();
 	TestYieldedAndExternalTicks();
+	TestCutHeading();
 	TestSettingsStayPairedWithTheirTick();
 	TestMovementWorldReset();
 	TestMovementFramesNeverMixTicks();
