@@ -1076,6 +1076,14 @@ namespace
 				q.actualSpeedXY = q.profileSprintSpeedMps;
 				Check(!MotionMatcher::IsClipAllowedForQuery(db.clips[tr.clipIndex], q),
 					"Reaching the Custom sprint speed closes the jog transition window");
+				q.profileWalkSpeedMps = 1.90f;
+				q.profileJogSpeedMps = 2.00f;
+				q.actualSpeedXY = q.profileJogSpeedMps;
+				Check(MotionMatcher::IsClipAllowedForQuery(db.clips[tr.clipIndex], q),
+					"A 2 m/s jog can transition to sprint");
+				q.actualSpeedXY = q.profileWalkSpeedMps;
+				Check(!MotionMatcher::IsClipAllowedForQuery(db.clips[tr.clipIndex], q),
+					"The fastest walk stays below the slow jog transition window");
 			}
 
 			// 7b. Steady sprint -> release Shift (still holding W) -> selects Transition_Sprint_to_Run:
@@ -6666,6 +6674,8 @@ namespace
 					lowPeak = z <= 0.145f ? std::max(lowPeak, y) : -1e6f;
 					brakeRetreat = std::max(brakeRetreat, lowPeak - y);
 				}
+				if (!walkMode && speedProfile == SpeedProfile::kCustom && step + 1 == cruiseFrames)
+					Check(actClip.gait == ClipGait::kRunLoop, "Custom jog reaches a running loop before release");
 				if (walkMode && camera == 0.0f && step + 1 == cruiseFrames) {
 					const int side = footLock.WalkSupport();
 					walkTrace.Begin(side, aw, curWL, curWR, WorldToe(aw, side == 0 ? postL : postR, disp[side == 0 ? left.toe : right.toe]));
@@ -6959,7 +6969,7 @@ namespace
 				}
 				prefs.movement = {};
 				for (float walk : { 0.70f, 1.30f, 1.90f })
-					for (float jog : { 3.50f, 4.45f, 5.40f })
+					for (float jog : { 2.00f, 3.70f, 5.40f })
 						for (float sprint : { 5.75f, 7.88f, 10.0f }) {
 							prefs.options.customSpeeds = { walk, jog, sprint };
 							replay("mixed-" + std::to_string(walk) + "-" + std::to_string(jog) + "-" + std::to_string(sprint));
@@ -7055,6 +7065,18 @@ namespace
 				"Settings replay loads custom tuning and bindings");
 			replay("tuned", tuned);
 			return;
+		}
+
+		// The shortest brake exposes a late foot plant at 30 Hz (Natural) and 60 Hz (Snappy).
+		Preferences slowJog{};
+		slowJog.options.speedProfile = SpeedProfile::kCustom;
+		slowJog.options.customSpeeds.jog = 2.00f;
+		slowJog.movement.stopDistance = 95;
+		for (auto style : { FeelPreset::kNatural, FeelPreset::kSnappy, FeelPreset::kWeighted }) {
+			slowJog.options.preset = style;
+			const auto profile = slowJog.Resolve();
+			for (int hz : { 30, 60, 120, 144 })
+				runFullStop("Slow jog", style, false, hz, false, hz, 0, 0, SpeedProfile::kCustom, &profile);
 		}
 
 		// Side-view repro and nearby releases, including the opposite support foot.

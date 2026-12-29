@@ -123,13 +123,15 @@ namespace OSF::Locomotion::Matching
 		if (clip.RefacingStop() && clip.gait == ClipGait::kRunStop) {
 			return !q.crispStops ? 0.39f : (q.springStops ? 0.34f : 0.38f);
 		}
-		if (IsSpringRunStop(clip, q)) return 0.30f;
-		const float lightJogMin = std::lerp(1.80f, 2.40f, Movement::JogSpeedFraction(q.profileJogSpeedMps));
+		// A short stride gives the incoming foot less time to take the load.
+		const float jogBlend = std::lerp(0.85f, 1.0f, Math::Smoothstep(2.0f, detail::kFullJogStopSpeedMps, q.profileJogSpeedMps));
+		if (IsSpringRunStop(clip, q)) return 0.30f * jogBlend;
+		const float lightJogMin = detail::LightJogStopMin(q.profileJogSpeedMps);
 		if (clip.gait == ClipGait::kWalk && !clip.isMicroStep && q.crispStops &&
 		    !q.walkMode && !q.brakingFromSprint && q.predictedStopTimeSec > 0.0f &&
 		    q.predictedStopTimeSec < 0.18f && q.actualSpeedXY >= lightJogMin * q.speedScale) {
 			const float descent = -q.hipsVel[2];
-			return 0.22f + 0.04f * Math::Smoothstep(0.0f, 0.9f, descent);
+			return (0.22f + 0.04f * Math::Smoothstep(0.0f, 0.9f, descent)) * jogBlend;
 		}
 		return 0.25f;
 	}

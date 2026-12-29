@@ -300,7 +300,7 @@ namespace OSF::Locomotion::Matching
 			}
 			const std::int8_t sustainedCurveDir = (m_curveHoldSec >= 0.20f) ? m_curveHoldSign : 0;
 
-			const float minRevSpd = (in.isCrouching || in.walkMode) ? 1.20f : 2.30f;
+			const float minRevSpd = (in.isCrouching || in.walkMode) ? 1.20f : std::min(2.30f, 0.8f * mover.jogSpeedMps);
 			const float revDotThresh = isCircling ? -0.78f : -0.45f;
 			const bool reversingNow = in.inReversalHint || (isMoving && m_speedXY > minRevSpd && velDot < revDotThresh);
 

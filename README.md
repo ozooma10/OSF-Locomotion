@@ -90,7 +90,7 @@ Choose **Custom** under **Movement speed** to adjust each speed in steps of 0.01
 | Control | INI key under `[General]` | Range (m/s) | Default |
 | --- | --- | --- | --- |
 | Walk speed | `CustomWalkMps` | 0.70–1.90 | 1.69 |
-| Jog speed | `CustomJogMps` | 3.50–5.40 | 3.83 |
+| Jog speed | `CustomJogMps` | 2.00–5.40 | 3.83 |
 | Sprint speed | `CustomSprintMps` | 5.75–10.00 | 5.98 |
 
 ### Advanced tuning

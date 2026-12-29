@@ -1490,6 +1490,7 @@ namespace
 		};
 		for (auto speed : { SpeedProfile::kMatched, SpeedProfile::kFastSprint, SpeedProfile::kVanilla })
 			compare(speed);
+		compare(SpeedProfile::kCustom, { 1.90f, 2.00f, 5.75f });
 		compare(SpeedProfile::kCustom, { .70f, 2.75f, 5.75f });
 		compare(SpeedProfile::kCustom, { 2.50f, 5.50f, 10.0f });
 		compare(SpeedProfile::kCustom, { 2.50f, 5.50f, 5.75f });

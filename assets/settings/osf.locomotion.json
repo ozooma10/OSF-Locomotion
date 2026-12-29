@@ -81,7 +81,7 @@
         "label": "Jog speed (m/s)",
         "hint": "Target jogging speed. Matched is 3.83 m/s and Vanilla is 5.00 m/s.",
         "default": 3.83,
-        "min": 3.50,
+        "min": 2.00,
         "max": 5.40,
         "step": 0.01,
         "visibleWhen": {
