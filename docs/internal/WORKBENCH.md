@@ -204,13 +204,26 @@ The upper left identifies the source. The launcher checks `C:\Star Wars Genesis\
 
 | Style | Light attacks |
 | --- | --- |
+| 1 · Off | The game with the lightsaber assist switched off. |
+| 2 · In game | `SaberAssist` as the plugin runs it, at the speeds of the Natural feel with Fast sprint. The arena notices a cut 35 ms late, about as Genesis reports it. |
+| 3 · Real steps | The same reach with a softer turn, shorter lunges, at most 60 degrees of twist while running and the planned steps of `SaberLegs`. |
+| 4 · Light touch | Up to 0.5 m of pull, only toward enemies within 60 degrees, and no lunge at anybody further away. |
+| 5 · Crosshair | The body faces the camera during a cut and nothing pulls it. |
+| 6 · Yours | Starts as Real steps. Any change under **Tune the feel** (G) lands here and stays in the browser. **Copy numbers** puts the values on the clipboard. |
+
+Styles 2 to 6 run the production `SaberAssist` with different values of `SaberAssist::Feel`. Its defaults are the values of the game. A new value counts from the next cut on. The planned steps exist only in the arena, so a style that uses them needs more than new values in the plugin. Power moves keep the arena's own travel. The arena knows no walls, stagger or game damage, and its enemies do not fight back.
+
+The styles that led to the assist are at [/?prototypes](http://127.0.0.1:18761/?prototypes):
+
+| Prototype | Light attacks |
+| --- | --- |
 | 1 · Freeform | Movement controls the legs and direction through the entire slash. No opponent selection. |
 | 2 · Adaptive | Same travel as Freeform. When standing, the legs brace in place. The upper body turns up to 22 degrees toward a nearby opponent and carries momentum through the cut, limited to 38 degrees of twist. Moving away drops the target. |
 | 3 · Assisted | The original arena picks a reachable target, turns and adjusts the last step. Running past a dummy can keep the run going. |
 | 4 · Dynamic | Keep steering while the hips and shoulders turn into a predicted encounter. The legs brace in place at rest. A light attack can add up to 18 cm while you approach. |
 | 5 · Duelist | The body faces the camera during a light attack while the legs keep the travel of the stick. The press picks the slash that fits where the enemy will be. |
 
-All five use the original committed standing, running and sprint power moves. Change styles in place by clicking a tab or pressing 1–5. During an attack the change waits for the next swing or idle. Tap **T** then **J** in each style without moving to compare the same angled approach. Try reversing as the slash lands, then running past a target and chaining attacks. **Contacts** counts distinct dummy touches per swing from the simulated blade sweep. It does not indicate game damage.
+All of them use the original committed standing, running and sprint power moves. Change styles in place by clicking a tab or pressing its number. During an attack the change waits for the next swing or idle. Tap **T** then **J** in each style without moving to compare the same angled approach. Try reversing as the slash lands, then running past a target and chaining attacks. **Contacts** counts distinct dummy touches per swing from the simulated blade sweep. It does not indicate game damage.
 
 The legs come from the mod, which expects a body that faces the view. Outside a slash the styles turn the body into its run and tell the mod that the view is there too. A stick pushed from rest therefore counts as moving at once, without the 10 ms the mod waits for a tap. Guarding hands the real camera back. If the run ended with the back to it, the hips come round at up to 8 rad/s, where the mod's own waist limit would throw them up to 52° within one frame. The plain camera-facing player keeps the mod's limit.
 
@@ -223,11 +236,12 @@ Duelist tries every light clip and several windups of 200 to 467 ms at the press
 | Move, look | WASD, click the arena to capture the mouse, Esc to release, Q/E to turn, wheel to zoom | Left and right sticks |
 | Light, power | J / L or left / right mouse while captured | X / Y |
 | Sprint, jump, guard pose | Shift, Space, F | Left stick press, A, LT |
-| Change style | 1 / 2 / 3 / 4 / 5 | LB / RB |
+| Change style | 1 to 6 | LB / RB |
+| Tune the feel | G | Use the on-screen button |
 | Reset, close start, pause | R, T, P | View, D-pad up, Menu |
 | Moving dummies, knockback | M, K | Use the on-screen buttons |
 
-For offline regression checks, run `python -B tools/arena/test_modes.py -v` after the build. This drives the native preview with local assets, including reversals at four frame rates, passing cuts on both sides, head-on turns, step cancellation, Duelist's facing, step limit, style switches and blade continuity, switching within a combo, power commitment, contact and resets. With the server running, install the browser test dependency using `npm.cmd install --prefix build/arena --ignore-scripts playwright@1.57.0` and run `node tools/arena/test_browser.cjs` with Edge installed. It saves screenshots in `build/arena` and exercises keyboard, pointer lock and simulated gamepad input.
+For offline regression checks, run `python -B tools/arena/test_modes.py -v` after the build. This drives the native preview with local assets, including reversals at four frame rates, passing cuts on both sides, head-on turns, step cancellation, Duelist's facing, step limit, style switches and blade continuity, switching within a combo, power commitment, contact and resets. The plugin's own assist is checked for its pull, its twist on the run and for keeping its feel until the next cut. With the server running, install the browser test dependency using `npm.cmd install --prefix build/arena --ignore-scripts playwright@1.57.0` and run `node tools/arena/test_browser.cjs` with Edge installed. It saves screenshots in `build/arena` and exercises keyboard, pointer lock and simulated gamepad input.
 
 ### Genesis swing onset
 

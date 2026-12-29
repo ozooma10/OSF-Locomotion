@@ -16,6 +16,22 @@ namespace OSF::Locomotion::Offline
 	{
 		constexpr float kTurnMostRadS = 8.0f;  // Of the body in the saber arena, outside of a slash.
 
+		// Star Wars Genesis reports a cut only this long after its first frame. See SaberSwing.h.
+		constexpr float kNoticedSec = 0.035f;
+
+		[[nodiscard]] Path AsPath(const Movement::StepPath& path) noexcept
+		{
+			return { .from = { path.from.at, path.from.velocity, path.from.acceleration }, .to = path.to, .velocity = path.velocity, .sec = path.sec };
+		}
+
+		[[nodiscard]] Config::FeelProfile SaberSettings()
+		{
+			Config::Preferences own{};
+			own.options.preset = Config::FeelPreset::kNatural;
+			own.options.speedProfile = Config::SpeedProfile::kFastSprint;
+			return own.ResolveForSaber();
+		}
+
 		[[nodiscard]] Config::FeelProfile Settings(bool starfieldSpeeds)
 		{
 			Config::Preferences defaults{};
@@ -68,6 +84,7 @@ namespace OSF::Locomotion::Offline
 			SaberHips(state.leftLegChain, state.rightLegChain, m_waist), m_body.feel.mover,
 			SaberLegs(assets.holstered.Clips(), state.leftLegChain, state.rightLegChain, m_armChain, state.targetPose));
 		m_saber->intoFlight.Resize(m_joints.size());
+		m_saber->feel = SaberSettings();
 	}
 
 	void PreviewPlayer::Step(const Input& in, std::vector<char>& out)
@@ -132,7 +149,7 @@ namespace OSF::Locomotion::Offline
 			.airborne = m_body.jump.inAir,
 		});
 		if (m_saber) {
-			const auto style = static_cast<SaberStyle>(in.flags & (kSteered | kFreeform | kAdaptive | kDynamic | kDuelist));
+			const auto style = static_cast<SaberStyle>(in.flags & (kSteered | kFreeform | kAdaptive | kDynamic | kDuelist | kInGame));
 			const bool paced = Aims() && hasInput && m_saber->fight.SecToHit() > 0.0f;
 			if (!paced) m_saber->tempo.Reset();
 			m_saber->aim.Watch(in.cameraYaw, in.dt);
@@ -156,8 +173,13 @@ namespace OSF::Locomotion::Offline
 					if (m_saber->legs.Active() || m_saber->flies) SwitchBank(m_body.Mode());
 					m_saber->legs.Release();
 					m_saber->flies = false;
+					if ((style == kInGame) != (m_saber->mode == kInGame)) std::swap(m_saber->feel, m_body.feel);
 					m_saber->mode = style;
+					m_saber->assist.Reset();
+					m_saber->steersCut = false;
 				}
+				m_saber->tuned = m_gameFeel;
+				m_saber->assist.Tune(m_gameFeel.assist);
 			}
 			constexpr float kStyleFadeSec = 0.15f;
 			auto& duels = m_saber->duels;
@@ -169,12 +191,15 @@ namespace OSF::Locomotion::Offline
 		m_starfieldFeet.Update(ownLegs ? m_body.Pose() : StarfieldJoints(), state.leftLegChain, state.rightLegChain, in.dt);
 
 		const auto weaponState = m_weapon->State();
+		const bool inGame = m_saber && m_saber->mode == kInGame;
+		const auto* swing = m_saber ? m_saber->fight.Current() : nullptr;
 		const auto lowered = m_lowered360.Update({
 			.nowSec = m_timeSec,
 			.featureEnabled = feel.enableDirectional && feel.enableLoweredWeapon360,
 			.inThirdPerson = true,
 			.weaponState = weaponState,
 			.isWeaponLowered = m_weapon->Lowered(),
+			.freeWhileRaised = inGame && !body.crouch && !(swing && swing->wholeBody),
 			.isAimingNative = m_weapon->Aimed(),
 			.aimHeld = m_weapon->Aimed(),
 		});
@@ -189,7 +214,7 @@ namespace OSF::Locomotion::Offline
 		body.nativeSpeedMps = m_weapon->SpeedMps(body.moveX, body.moveY, body.walk, body.sprint, body.crouch);
 
 		const auto grip = m_weapon->Grip();
-		const bool freeArms = m_weapon->Drawn() && (grip == WeaponGrip::kFists || (grip == WeaponGrip::kMelee && lowered.active));
+		const bool freeArms = m_weapon->Drawn() && (grip == WeaponGrip::kFists || (grip == WeaponGrip::kMelee && lowered.active && (m_weapon->Lowered() || !inGame)));
 		const bool armsBusy = weaponState != kWeaponDrawn || m_weapon->Aimed();
 		m_easeArms = freeArms && !armsBusy;
 		m_yield = m_yieldGuard.Update({
@@ -205,7 +230,7 @@ namespace OSF::Locomotion::Offline
 			.enableMotionMatching = feel.enableMotionMatching,
 			.enableCombatLocomotion = feel.enableCombatLocomotion,
 			.directionalEnabled = feel.enableDirectional,
-			.loweredWeapon360Active = lowered.active,
+			.loweredWeapon360Active = lowered.active && !(inGame && m_saber->steersCut),
 			.holsteredBankLoaded = true,
 			.combatBankLoaded = true,
 			.hasPlayer = true,
@@ -257,9 +282,13 @@ namespace OSF::Locomotion::Offline
 			.cameraYaw = body.cameraYaw,
 			.runMps = m_weapon->SpeedMps(0.0f, size, body.walk, body.sprint, body.crouch),
 			.inAir = body.jump || m_body.jump.inAir,
-			.style = power ? kSteered : m_saber->mode,
+			.style = power ? kSteered : m_saber->mode == kInGame ? kFreeform : m_saber->mode,
 		};
 		auto drive = step.Move(m_saber->hands);
+		if (m_saber->mode == kInGame) {
+			SteerInGame(body, facesTravel);
+			if (!power) return;
+		}
 		const bool aims = facesTravel && Aims();
 		if (m_saber->mode == kDuelist) {
 			const auto look = LookAhead(body);
@@ -297,6 +326,57 @@ namespace OSF::Locomotion::Offline
 		body.moveY = local.y;
 	}
 
+	void PreviewPlayer::SteerInGame(BodyInput& body, bool raised)
+	{
+		using Movement::SaberAssist;
+		auto& saber = *m_saber;
+		const auto& fight = saber.fight;
+		const auto* strike = fight.Current();
+		const bool light = strike && !strike->wholeBody;
+		saber.steersCut = saber.noticed = false;
+		if (fight.Started()) saber.begins = light && saber.tuned.steers ? &Movement::kSaberCuts[static_cast<std::size_t>(strike - fight.Lights().data())] : nullptr;
+		if (!raised || (strike && !light) || body.crouch || body.jump || m_body.jump.inAir) {
+			saber.begins = nullptr;
+			saber.assist.Stop();
+			return;
+		}
+		body.turnsHipsItself = false;
+		if (saber.begins && fight.Sec() >= kNoticedSec) {
+			saber.assist.Start(*std::exchange(saber.begins, nullptr), fight.Sec());
+			saber.noticed = true;
+		}
+
+		std::array<SaberAssist::Enemy, SaberFight::kDummies> enemies;
+		std::size_t near = 0;
+		const Vec2 at{ m_body.x, m_body.y };
+		for (std::uint32_t id = 1; const auto& dummy : fight.Dummies()) {
+			if ((dummy.at - at).Length() <= SaberAssist::kSeesM) enemies[near++] = { id, dummy.at, dummy.speed };
+			++id;
+		}
+		const auto& mover = m_body.feel.mover;
+		const auto drive = saber.assist.Step({
+			.dt = body.dt,
+			.at = at,
+			.velocity = { m_body.move.velX, m_body.move.velY },
+			.heading = m_body.heading,
+			.stick = Turned(Vec2{ body.moveX, body.moveY }, body.cameraYaw),
+			.cameraYaw = body.cameraYaw,
+			.runMps = body.walk ? mover.walkSpeedMps : body.sprint ? mover.sprintSpeedMps : mover.jogSpeedMps,
+			.enemies = std::span(enemies).first(near),
+		}, mover);
+		if (!drive) return;
+
+		saber.steersCut = true;
+		const auto legs = SaberAssist::LegsFor(drive->velocity, drive->heading, drive->walks);
+		body.velocity = { drive->velocity.x, drive->velocity.y };
+		body.heading = Movement::Wrap2Pi(drive->heading);
+		body.cameraYaw = *body.heading;
+		body.moveX = legs.stick.x;
+		body.moveY = legs.stick.y;
+		body.walk = legs.walk;
+		body.sprint = body.loweredWeapon = body.hasNativeSpeed = false;
+	}
+
 	// A slash that is struck from the ground gets its own steps and a heavy move the legs of its clip. The mod's legs go on
 	// unseen and take over from the pose on screen.
 	void PreviewPlayer::ChooseLegs()
@@ -316,7 +396,11 @@ namespace OSF::Locomotion::Offline
 			saber.legs.Release();
 			SwitchBank(m_body.Mode());
 		} else if (saber.legs.Active() && !saber.legs.Leaves() && strike && !saber.fight.Started() && !saber.step.Finds() && sec <= strike->hitSec) {
-			saber.legs.Follow(saber.step.WayAhead().to, saber.step.FacingAtHit());
+			if (saber.mode == kInGame) {
+				if (saber.assist.Plants()) saber.legs.Follow(saber.assist.WayAhead().to, saber.assist.FacingAtHit());
+			} else {
+				saber.legs.Follow(saber.step.WayAhead().to, saber.step.FacingAtHit());
+			}
 		} else if (saber.legs.Leaves()) {
 			const auto on = saber.step.Onward(saber.legs.LeftSec());
 			saber.legs.Follow(on.to, on.velocity.Length() > 0.1f ? on.velocity.Heading() : m_body.heading);
@@ -350,12 +434,16 @@ namespace OSF::Locomotion::Offline
 		const auto* strike = saber.fight.Current();
 		const float sec = saber.fight.Sec(), left = strike ? strike->hitSec - sec : -1.0f;
 		const bool  owned = legs.Active() && !legs.Leaves(), moves = m_body.move.speed > kMovesMps;
-		if (left >= 0.0f && !strike->wholeBody && saber.step.Plants()) {
-			const bool begins = saber.fight.Started() || saber.step.Finds();
+		const bool inGame = saber.mode == kInGame && !(strike && strike->wholeBody);
+		if (inGame && !saber.tuned.plansSteps && !saber.flies) return;
+		const bool plants = inGame ? saber.assist.Plants() : saber.step.Plants();
+		if (left >= 0.0f && !strike->wholeBody && plants) {
+			const bool begins = inGame ? saber.noticed : saber.fight.Started() || saber.step.Finds();
 			if (!begins && (owned || left < kShortestSec)) return;
 			saber.flies = false;
-			legs.Start(saber.step.WayAhead(), saber.step.FacingAtHit(), left, strike->nextSec - sec, strike->DurationSec() - sec);
-		} else if (saber.flies ? !strike || !strike->wholeBody || (moves && sec >= strike->freeSec) : owned && ((moves && !saber.step.Plants()) || left >= 0.0f)) {
+			legs.Start(inGame ? AsPath(saber.assist.WayAhead()) : saber.step.WayAhead(), inGame ? saber.assist.FacingAtHit() : saber.step.FacingAtHit(),
+				left, strike->nextSec - sec, strike->DurationSec() - sec);
+		} else if (saber.flies ? !strike || !strike->wholeBody || (moves && sec >= strike->freeSec) : owned && ((moves && !plants) || left >= 0.0f)) {
 			saber.flies = false;
 			legs.Leave(saber.step.Onward(kStepOutSec));
 		}
@@ -684,7 +772,7 @@ namespace OSF::Locomotion::Offline
 			.counted = fight.Counted(),
 			.cameraYaw = in.cameraYaw,
 			.cameraPitch = in.cameraPitch,
-			.target = !m_saber->mode || !fight.Current() ? -1 : m_saber->mode == kDuelist && !fight.Current()->wholeBody ? m_saber->aim.Target() : m_saber->step.Target(),
+			.target = !m_saber->mode || !fight.Current() ? -1 : m_saber->mode == kInGame && !fight.Current()->wholeBody ? static_cast<std::int32_t>(m_saber->assist.Target()) - 1 : m_saber->mode == kDuelist && !fight.Current()->wholeBody ? m_saber->aim.Target() : m_saber->step.Target(),
 		};
 		std::ranges::transform(fight.Dummies(), out.dummies, [](const Dummy& dummy) {
 			return std::remove_reference_t<decltype(out.dummies[0])>{ dummy.at.x, dummy.at.y, dummy.sinceHitSec, dummy.blowHeading };

@@ -17,26 +17,25 @@
     </svg>
     <div><h1>Saber Arena</h1><small id="source">OSF Locomotion</small></div>
   </div>
-  <div class="modes" role="group" aria-label="Light attack style">
-    <button aria-pressed="true" data-mode="0"><kbd>1</kbd>Freeform</button>
-    <button aria-pressed="false" data-mode="1"><kbd>2</kbd>Adaptive</button>
-    <button aria-pressed="false" data-mode="2"><kbd>3</kbd>Assisted</button>
-    <button aria-pressed="false" data-mode="3"><kbd>4</kbd>Dynamic</button>
-    <button aria-pressed="false" data-mode="4"><kbd>5</kbd>Duelist</button>
-  </div>
+  <div class="modes" role="group" aria-label="Light attack style"></div>
   <div class="actions">
     <button id="reset"><kbd>R</kbd>Reset</button>
     <button id="pause"><kbd>P</kbd><span>Pause</span></button>
   </div>
 </header>
-<div id="description" aria-live="polite">Light attacks follow your movement.</div>
+<div id="description" aria-live="polite"></div>
 <div id="status" role="status">Preparing the arena…</div>
 <aside>
   <div><small>Movement</small><strong id="speed">0.0 <em>m/s</em></strong></div>
   <div><small>Contacts</small><strong id="hits">0</strong></div>
   <div class="strike"><small>Attack</small><strong id="swing">Ready</strong><div id="phase"></div></div>
 </aside>
+<section id="tuning" aria-label="Feel of the assist" hidden>
+  <div id="sliders"></div>
+  <div class="tuned"><button id="copy">Copy numbers</button><small id="copied" role="status"></small></div>
+</section>
 <div class="options">
+  <button id="tune" aria-pressed="false"><kbd>G</kbd>Tune the feel</button>
   <button id="close"><kbd>T</kbd>Close start</button>
   <button id="motion" aria-pressed="false"><kbd>M</kbd>Moving targets</button>
   <button id="recoil" aria-pressed="true"><kbd>K</kbd>Knockback</button>

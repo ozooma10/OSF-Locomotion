@@ -16,6 +16,7 @@
 // blade as well.
 //
 // Writes one line of JSON that names the joints and clips. Then it answers commands from standard input:
+// 'F' and nine floats set PreviewPlayer::GameFeel, with angles in degrees. It outlasts a reset.
 // 'R' puts the player back at the start. 'S', a 32-bit count and as many Input records advance the player and
 // return one Frame and the actor-space pose of every joint (JointPose) for each, in the saber arena with an ArenaFrame
 // behind them. All numbers are little-endian.
@@ -77,7 +78,7 @@ namespace
 			text += "],\"dummies\":" + std::to_string(SaberFight::kDummies) +
 				",\"blade\":" + std::to_string(SaberFight::kBladeM) + ",\"combo\":" + std::to_string(assets.saber.ComboLength()) +
 				",\"modes\":[" + std::to_string(kFreeform) + "," + std::to_string(kAdaptive) + "," +
-				std::to_string(kSteered) + "," + std::to_string(kDynamic) + "," + std::to_string(kDuelist) + "],\"strikes\":[";
+				std::to_string(kSteered) + "," + std::to_string(kDynamic) + "," + std::to_string(kDuelist) + "," + std::to_string(kInGame) + "],\"strikes\":[";
 			for (const auto& strike : assets.saber.Strikes()) {
 				text += (text.ends_with('[') ? "{\"hit\":" : ",{\"hit\":") + std::to_string(strike.hitSec) + "}";
 			}
@@ -158,10 +159,31 @@ namespace
 
 		std::optional<PreviewPlayer> player;
 		player.emplace(assets);
+		PreviewPlayer::GameFeel feel;
 		std::vector<char> frames;
 		for (int command; (command = std::getchar()) != EOF;) {
 			if (command == 'R') {
 				player.emplace(assets);
+				player->Tune(feel);
+				continue;
+			}
+			if (command == 'F') {
+				std::vector<float> values(9);
+				if (!Read(values)) throw std::runtime_error("incomplete feel");
+				feel = {
+					.assist = {
+						.pullM = values[0],
+						.turnRadS = values[1] * Math::kDegToRad,
+						.aimRad = values[2] * Math::kDegToRad,
+						.twistRad = values[3] * Math::kDegToRad,
+						.triesM = values[4],
+						.facesM = values[5],
+						.byCamera = values[6] != 0.0f,
+					},
+					.steers = values[7] != 0.0f,
+					.plansSteps = values[8] != 0.0f,
+				};
+				player->Tune(feel);
 				continue;
 			}
 			std::vector<std::uint32_t> count(1);

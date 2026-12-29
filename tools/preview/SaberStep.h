@@ -21,6 +21,7 @@ namespace OSF::Locomotion::Offline
 		kAdaptive = 8192,
 		kDynamic = 16384,
 		kDuelist = 32768,
+		kInGame = 65536,  // The plugin's own SaberAssist. Unlike the others it has nothing of its own.
 	};
 
 	// The smoothest way to a place at a set moment, without acceleration left there.

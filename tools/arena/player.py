@@ -38,6 +38,7 @@ CLIPS = "Actors/Human/Animations/Melee/OneHanded/Player"
 VANILLA = ("MeleeAttack_A", "MeleeAttack_B", "MeleeAttack_C", "MeleeAttackPower_B",
            "MeleeAttackPower_A", "MeleeAttackSprint")
 INPUT = struct.Struct("<5fI")
+FEEL = struct.Struct("<9f")
 ARENA = struct.Struct("<ifIIffi")
 DUMMY = struct.Struct("<4f")
 DRAWN = 16 | 32
@@ -167,6 +168,10 @@ class Player:
         if len(frames) != self.size * count:
             raise RuntimeError("Preview stopped during a swing. See the arena console.")
         return frames
+
+    def tune(self, feel):
+        """How the plugin's own assist steers from the next cut on. See PreviewPlayer::GameFeel."""
+        self.process.stdin.write(b"F" + FEEL.pack(*feel))
 
     def close(self):
         self.process.stdin.close()

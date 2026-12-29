@@ -15,6 +15,7 @@
 #include "Animation/HipBounce.h"
 #include "Animation/LocomotionPack.h"
 #include "Animation/LowerBodyMask.h"
+#include "Movement/SaberAssist.h"
 
 #include <cstdint>
 #include <memory>
@@ -39,7 +40,7 @@ namespace OSF::Locomotion::Offline
 		kHeavyStrike = 256,
 		kDummiesMove = 512,
 		kDummiesGiveWay = 1024,
-		// SaberStyle occupies the next five bits.
+		// SaberStyle occupies the next six bits.
 	};
 
 	struct Input
@@ -119,12 +120,24 @@ namespace OSF::Locomotion::Offline
 	public:
 		explicit PreviewPlayer(const PlayerAssets& assets);
 
+		// For the style that shows the plugin.
+		struct GameFeel
+		{
+			Movement::SaberAssist::Feel assist{};
+			bool                        steers = true;       // The setting of the plugin.
+			bool                        plansSteps = false;  // SaberLegs instead of the clips, which the plugin does not have.
+		};
+		// From the next cut on.
+		void Tune(const GameFeel& feel) noexcept { m_gameFeel = feel; }
+
 		// Advances the player and appends a Frame and the actor-space pose of every joint. The weapon comes last.
 		void Step(const Input& in, std::vector<char>& out);
 
 	private:
 		[[nodiscard]] Animation::BankMode UseWeapon(const Input& in, BodyInput& body);
 		void Steer(BodyInput& body, bool facesTravel);
+		// As the plugin does with SaberAssist: MovementFilterHooks.cpp for the body and TelemetryObserver.cpp for its legs.
+		void SteerInGame(BodyInput& body, bool raised);
 		// During a light attack of Duelist. The body faces the camera until the slash lets go, so that the next one of a chain
 		// finds it turned already.
 		[[nodiscard]] bool Aims() const noexcept;
@@ -206,9 +219,16 @@ namespace OSF::Locomotion::Offline
 			float                  duels = 0.0f;  // Fades the hips and the grip of Duelist when the style changes.
 			SaberStyle             mode{};
 			bool                   flies = false; // A heavy move brings its own.
+			Movement::SaberAssist     assist;     // For the style that shows the plugin, like the next five.
+			const Movement::SaberCut* begins = nullptr;  // Not noticed yet.
+			bool                      noticed = false;           // In this frame.
+			bool                      steersCut = false;
+			Config::FeelProfile       feel{};
+			GameFeel                  tuned{};
 			Matching::Inertializer intoFlight;
 			std::vector<Math::PoseJoint> flight;
 		};
 		std::unique_ptr<Saber> m_saber;
+		GameFeel               m_gameFeel{};
 	};
 }

@@ -1,11 +1,12 @@
 """Serve one independent, fixed-step preview per local browser tab."""
 import argparse
 import asyncio
+import json
 import math
 from pathlib import Path
 import sys
 
-from player import Assets, BUILD, Player, INPUT, LIGHT, POWER, MOVING, RECOIL, DRAWN, STEP, start
+from player import Assets, BUILD, Player, INPUT, LIGHT, POWER, MOVING, RECOIL, DRAWN, FEEL, STEP, start
 
 sys.path.insert(0, str(BUILD / "packages"))
 from aiohttp import web, WSMsgType
@@ -25,6 +26,17 @@ def inputs(data, modes):
         if (flags & ~(DRAWN | LIGHT | POWER | MOVING | RECOIL | 15)) not in modes:
             return False
     return True
+
+
+def feel(text):
+    try:
+        values = json.loads(text)
+    except ValueError:
+        return None
+    count = FEEL.size // 4
+    if not isinstance(values, list) or len(values) != count:
+        return None
+    return values if all(type(value) in (int, float) and 0 <= value <= 1000 for value in values) else None
 
 
 def arena(assets, port):
@@ -55,8 +67,11 @@ def arena(assets, port):
             info = player.about
             await ws.send_json(dict(joints=len(info["joints"]), step=STEP, size=player.size,
                                     **{key: info[key] for key in ("modes", "strikes", "dummies", "source", "combo", "blade")}))
-            resets = {f"{key}{i}": (mode, key == "T") for i, mode in enumerate(player.modes) for key in "RT"}
+            resets = {f"{key}{mode}": (mode, key == "T") for mode in player.modes for key in "RT"}
             async for msg in ws:
+                if msg.type == WSMsgType.TEXT and msg.data[:1] == "F" and (values := feel(msg.data[1:])):
+                    player.tune(values)
+                    continue
                 reset = msg.type == WSMsgType.TEXT and msg.data in resets
                 if reset:
                     batch = start(*resets[msg.data])

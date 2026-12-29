@@ -119,6 +119,7 @@ namespace OSF::Locomotion::Offline
 		// With a weapon out. BankMode decides which clips play.
 		bool  strafing = false;  // Travel at Starfield's speed and face the view.
 		float nativeSpeedMps = 0.0f;
+		bool  hasNativeSpeed = true;  // Else the legs go by the velocity alone.
 		bool  drawCarry = false;
 		bool  snapAlign = false;
 		bool  loweredWeapon = false;
@@ -162,7 +163,7 @@ namespace OSF::Locomotion::Offline
 			return selection->ActiveBank().Motion().Database().clips[selection->currentClip];
 		}
 
-		const Config::FeelProfile                      feel;
+		Config::FeelProfile                            feel;
 		const Matching::PoseHistoryJoints              allJoints;
 		const Matching::PoseHistoryJoints              lowerJoints;
 		std::unique_ptr<Animation::ClipSelectionState> selection;

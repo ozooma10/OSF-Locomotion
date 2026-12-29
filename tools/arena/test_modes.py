@@ -6,6 +6,12 @@ import numpy as np
 from player import Assets, Player, INPUT, DRAWN, LIGHT, POWER, MOVING, RECOIL, STEP, start
 
 GUARD = 64
+# As in arena.js: pull, turn, aim, twist, lunge, faces, camera, steers, steps.
+GAME = (1.6, 802.14, 180, 180, .6, 0, 0, 1, 0)
+OFF = (*GAME[:7], 0, 0)
+STEPS = (1.6, 600, 180, 60, .3, 0, 0, 1, 1)
+LIGHT_TOUCH = (.5, 500, 60, 45, 0, 2.8, 0, 1, 1)
+CROSSHAIR = (0, 500, 35, 180, 0, 2.8, 1, 1, 1)
 
 
 class ArenaTests(unittest.TestCase):
@@ -13,7 +19,12 @@ class ArenaTests(unittest.TestCase):
     def setUpClass(cls):
         cls.player = Player(Assets())
         cls.addClassCleanup(cls.player.close)
-        cls.free, cls.adaptive, cls.assisted, cls.dynamic, cls.duelist = cls.player.modes
+        cls.free, cls.adaptive, cls.assisted, cls.dynamic, cls.duelist, cls.in_game = cls.player.modes
+        # These share one run and the hips of the arena. The plugin's style has its own speed and leaves both to the mod.
+        cls.prototypes = cls.player.modes[:-1]
+
+    def setUp(self):
+        self.player.tune(GAME)
 
     def play(self, *stages, dt=STEP):
         data = bytearray()
@@ -31,7 +42,7 @@ class ArenaTests(unittest.TestCase):
                                       (mode, 1., 0, 0, LIGHT))
             start = np.flatnonzero(arena[:, 0] >= 0)[0]
             distance = np.linalg.norm(frames[-1, 1:3] - frames[start, 1:3])
-            if mode == self.assisted:
+            if mode in (self.assisted, self.in_game):
                 self.assertGreater(distance, .25)
                 self.assertTrue(np.any(arena[:, 2] & 1), "no contact on the front dummy")
             else:
@@ -75,7 +86,7 @@ class ArenaTests(unittest.TestCase):
 
     def test_guard_does_not_throw_hips(self):
         # A run ends with the back to the camera and the guard goes up. The body comes round without a jump.
-        for mode in self.player.modes:
+        for mode in self.prototypes:
             for x, y in ((1, 0), (-1, 0), (0, -1), (.1, -1), (-.7, -.7)):
                 for seconds in (.2, .35, .6):
                     with self.subTest(mode=mode, stick=(x, y), run=seconds):
@@ -238,7 +249,7 @@ class ArenaTests(unittest.TestCase):
     def test_committed_power(self):
         for speed, flags, offset in ((0, 0, 0), (1, 0, 1), (1, 1, 2)):
             paths = []
-            for mode in self.player.modes:
+            for mode in self.prototypes:
                 frames, arena = self.play((mode, 1.3, 0, 0, 0), (mode, .37, 0, speed, flags),
                                           (mode, .04, 0, speed, POWER | flags), (mode, .32, 0, -1, 0),
                                           (mode, 2.5, 0, 0, 0))
@@ -249,6 +260,43 @@ class ArenaTests(unittest.TestCase):
                 self.assertEqual(arena[-1, 0], -1)
             for path in paths[1:]:
                 np.testing.assert_allclose(path, paths[0], atol=.002)
+
+    def cut(self, feel, *stages):
+        """How far a light attack takes the body off its own way, and the frames of it."""
+        self.player.tune(feel)
+        mode = self.in_game
+        before = (mode, 1.3, 0, 0, 0), (mode, .45, 0, 1, 0), (mode, .7, 0, 0, 0)
+        cut, arena = self.play(*before, *((mode, seconds, x, y, LIGHT) for seconds, x, y in stages))
+        own, _ = self.play(*before, *((mode, seconds, x, y, 0) for seconds, x, y in stages))
+        return np.linalg.norm(cut[:, 1:3] - own[:, 1:3], axis=1).max(), cut, arena
+
+    def test_feel(self):
+        pulls = [self.cut(feel, (1., 0, 0))[0] for feel in (OFF, CROSSHAIR, LIGHT_TOUCH, STEPS, GAME)]
+        self.assertLess(max(pulls[:2]), .001)
+        self.assertGreater(pulls[2], .3)
+        self.assertLessEqual(pulls[2], .5)
+        self.assertGreater(min(pulls[3:]), .8)
+
+    def test_twist_is_limited_on_the_run(self):
+        # The dummies pass by on the right. Without the limit the body follows them all the way back.
+        def twist(feel):
+            self.player.tune(feel)
+            x, y, mode = np.sin(np.deg2rad(13)), np.cos(np.deg2rad(13)), self.in_game
+            frames, _ = self.play((mode, 1.3, 0, 0, 0), (mode, .35, x, y, 0),
+                                  *((mode, .1, x, y, i % 2 * LIGHT) for i in range(20)))
+            return np.rad2deg(np.ptp(np.unwrap(frames[-240:, 4])))
+        self.assertGreater(twist(GAME), 120)
+        self.assertLess(twist(STEPS), 90)
+
+    def test_feel_waits_for_the_next_cut(self):
+        def run(later):
+            self.player.tune(GAME)
+            self.play((self.in_game, 1.3, 0, 0, 0), (self.in_game, .45, 0, 1, 0), (self.in_game, .7, 0, 0, 0),
+                      (self.in_game, .1, 0, 0, LIGHT))
+            self.player.tune(later)
+            rest = INPUT.pack(STEP, 0, 0, 0, 0, DRAWN | self.in_game) * 24
+            return np.frombuffer(self.player.step(rest), "<f4").reshape(-1, self.player.size // 4)[:, :7]
+        np.testing.assert_array_equal(run(OFF), run(GAME))
 
     def test_arena_edge_and_return(self):
         frames, _ = self.play((self.free, 1.3, 0, 0, 0), (self.free, 3., 0, -1, 1),
@@ -265,7 +313,7 @@ class ArenaTests(unittest.TestCase):
 
     def test_close_start(self):
         roots, contacts = [], []
-        for mode in self.player.modes:
+        for mode in self.prototypes:
             data = start(mode, close=True) + INPUT.pack(STEP, 0, 0, 0, 0, DRAWN | mode | LIGHT) * 120
             rows = np.frombuffer(self.player.step(data, reset=True), "<f4").reshape(-1, self.player.size // 4)
             roots.append(rows[-121, 1:3])

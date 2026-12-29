@@ -425,7 +425,7 @@ namespace OSF::Locomotion::Offline
 				.sprintHeld = sprinting,
 				.walkMode = walking,
 				.isCrouching = in.crouch,
-				.hasNativeSpeed = true,
+				.hasNativeSpeed = in.hasNativeSpeed,
 				.nativeSpeedMps = in.nativeSpeedMps,
 				.offsetRootYawCw = state.StrafeQueryOffsetCw(heading, false, standing),
 				.hasAuthVel = true,

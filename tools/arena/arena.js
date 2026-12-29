@@ -2,16 +2,56 @@ import {stage} from "./stage.js";
 
 const byId = id => document.getElementById(id);
 const canvas = byId("stage"), status = byId("status");
-const buttons = [...document.querySelectorAll("[data-mode]")];
-const descriptions = [
-  "Light attacks follow your movement. No targeting or step.",
-  "Your feet follow input. Your torso guides the cut.",
-  "The last step and turn line up the strike.",
-  "Turn into the cut as you pass. A short step helps only as you close in.",
-  "You face the camera during a cut. The cut fits where the enemy will be."
+const query = new URLSearchParams(location.search);
+
+// PreviewPlayer::GameFeel, in the order that the server takes it. The first is what the plugin does today.
+const game = {pull:1.6, turn:802.14, aim:180, twist:180, lunge:.6, faces:0, camera:0, steers:1, steps:0};
+const prototypes = [
+  {name:"Freeform", text:"Light attacks follow your movement. No targeting or step."},
+  {name:"Adaptive", text:"Your feet follow input. Your torso guides the cut."},
+  {name:"Assisted", text:"The last step and turn line up the strike."},
+  {name:"Dynamic", text:"Turn into the cut as you pass. A short step helps only as you close in."},
+  {name:"Duelist", text:"You face the camera during a cut. The cut fits where the enemy will be."}
 ];
+const variants = [
+  {name:"Off", text:"The game with the assist switched off.", feel:{...game, steers:0}},
+  {name:"In game", text:"The assist exactly as it is in the game now.", feel:game},
+  {name:"Real steps", text:"The same reach with planned footsteps, a softer turn and shorter lunges.",
+    feel:{...game, turn:600, twist:60, lunge:.3, steps:1}},
+  {name:"Light touch", text:"Helps by half a metre at most and never lunges at somebody far away.",
+    feel:{...game, pull:.5, turn:500, aim:60, twist:45, lunge:0, faces:2.8, steps:1}},
+  {name:"Crosshair", text:"You face the camera during a cut. Nothing pulls you, as in Jedi Academy.",
+    feel:{...game, pull:0, turn:500, aim:35, lunge:0, faces:2.8, camera:1, steps:1}},
+  {name:"Yours", text:"Your own mix. Any change under Tune the feel lands here."}
+];
+const styles = query.has("prototypes") ? prototypes : variants;
+const own = styles.findIndex(style => style.name === "Yours");
+const sliders = [
+  {key:"pull", name:"Longest pull toward the enemy", max:1.6, step:.05, unit:" m"},
+  {key:"turn", name:"Turn speed", min:200, max:900, step:10, unit:"°/s"},
+  {key:"aim", name:"Enemies count up to this far off", min:20, max:180, step:5, unit:"°"},
+  {key:"twist", name:"Furthest twist while running", min:20, max:180, step:5, unit:"°"},
+  {key:"lunge", name:"Lunge at somebody out of reach", max:1, step:.05, unit:" m"},
+  {key:"faces", name:"Turn to enemies up to", max:4, step:.1, unit:" m away"},
+  {key:"camera", name:"The camera picks the enemy"},
+  {key:"steps", name:"Planned footsteps (not in the game yet)"}
+];
+if (own >= 0) {
+  let saved = {};
+  try { saved = JSON.parse(localStorage.getItem("saber-feel")) || {}; } catch {}
+  const known = Object.keys(game).filter(key => Number.isFinite(saved[key]));
+  styles[own].feel = {...variants[2].feel, ...Object.fromEntries(known.map(key => [key, saved[key]]))};
+}
+const buttons = styles.map(({name}, i) => {
+  const button = document.createElement("button"), key = document.createElement("kbd");
+  key.textContent = i + 1;
+  button.dataset.mode = i;
+  button.append(key, name);
+  document.querySelector(".modes").append(button);
+  return button;
+});
 const keys = new Set(), taps = new Set();
-let requested = 0, active = 0, paused = false, reset = "R", waiting = false;
+let requested = 0, active = 0, sent = 0, sentFeel, strikeSec = 0, paused = false, reset = "R", waiting = false;
 let scene, info, yaw = 0, pitch = .34, zoom = 6.1, contacts = 0;
 let last = 0, debt = 0, padButtons = [], padActive = false;
 const ws = new WebSocket("ws://" + location.host + "/play");
@@ -27,9 +67,59 @@ function mode(index) {
     button.setAttribute("aria-pressed", i === active);
     button.classList.toggle("pending", requested !== active && i === requested);
   });
-  byId("description").textContent = requested === active ? descriptions[active] :
-    "Next swing · " + buttons[requested].lastChild.textContent;
+  byId("description").textContent = requested === active ? styles[active].text : "Next swing · " + styles[requested].name;
+  showFeel();
 }
+function showFeel() {
+  const feel = styles[requested].feel;
+  if (!feel) return;
+  for (const {key, input, output, unit, step} of sliders) {
+    if (unit) {
+      input.value = feel[key];
+      output.textContent = Number(feel[key].toFixed(step < 1 ? 2 : 0)) + unit;
+    } else {
+      input.checked = feel[key] > 0;
+    }
+    input.disabled = !feel.steers;
+  }
+}
+function change(key, value) {
+  styles[own].feel = {...styles[requested].feel, [key]:value};
+  localStorage.setItem("saber-feel", JSON.stringify(styles[own].feel));
+  mode(own);
+}
+for (const slider of sliders) {
+  const {key, name, min = 0, max, step, unit} = slider;
+  const label = document.createElement("label"), input = document.createElement("input"), output = document.createElement("output");
+  label.append(name, unit ? output : input);
+  if (unit) {
+    label.append(input);
+    Object.assign(input, {type:"range", min, max, step});
+    input.oninput = () => change(key, input.valueAsNumber);
+  } else {
+    input.type = "checkbox";
+    input.oninput = () => change(key, Number(input.checked));
+  }
+  // The keys belong to the player again.
+  input.onchange = () => input.blur();
+  Object.assign(slider, {input, output});
+  byId("sliders").append(label);
+}
+function tune() {
+  toggle("tune");
+  byId("tuning").hidden = byId("tune").getAttribute("aria-pressed") !== "true";
+  if (!byId("tuning").hidden) document.exitPointerLock();
+}
+byId("tune").hidden = own < 0;
+byId("tune").onclick = tune;
+byId("copy").onclick = async () => {
+  const text = styles[requested].name + ": " + Object.entries(styles[requested].feel).map(([key, value]) => key + " " + value).join(", ");
+  try {
+    await navigator.clipboard.writeText(text);
+    byId("copied").textContent = "Copied. Paste them to Claude.";
+  } catch { byId("copied").textContent = text; }
+  byId("copy").blur();
+};
 function clearInput() {
   keys.clear();
   taps.clear();
@@ -68,6 +158,7 @@ byId("pause").onclick = () => pause(!paused);
 for (const id of ["motion","recoil"]) byId(id).onclick = () => toggle(id);
 const actions = {KeyM:()=>toggle("motion"), KeyK:()=>toggle("recoil"), KeyR:restart, KeyT:()=>restart("T"),
   KeyP:()=>pause(!paused)};
+if (own >= 0) actions.KeyG = tune;
 buttons.forEach((button,i) => {
   const select = () => mode(i);
   actions["Digit"+(i+1)] = select;
@@ -113,6 +204,7 @@ addEventListener("mousemove", e => {
 });
 canvas.onwheel = e => { zoom = Math.min(9.2, Math.max(4.8, zoom+e.deltaY*.004)); };
 
+const bit = index => styles[index].feel ? info.modes.at(-1) : info.modes[index];
 const pressed = key => keys.has(key) || taps.has(key);
 function sample(dt) {
   const pad = Array.from(navigator.getGamepads?.() || []).find(p => p?.mapping === "standard");
@@ -138,7 +230,7 @@ function sample(dt) {
   let x = pressed("KeyD") - pressed("KeyA") + axis(0);
   let y = pressed("KeyW") - pressed("KeyS") - axis(1);
   const size = Math.max(1, Math.hypot(x,y));
-  let flags = 16 | 32 | info.modes[requested];
+  let flags = 16 | 32 | bit(requested);
   if (pressed("ShiftLeft") || pressed("ShiftRight") || down[10]) flags |= 1;
   if (pressed("ControlLeft")) flags |= 2;
   if (pressed("Space") || down[0]) flags |= 8;
@@ -157,8 +249,14 @@ function animate(now) {
   if (input) {
     debt = Math.min(.1, debt+dt);
     if (!waiting && ws.readyState === WebSocket.OPEN) {
+      const feel = styles[requested].feel;
+      if (feel && feel !== sentFeel) {
+        ws.send("F" + JSON.stringify(Object.keys(game).map(key => feel[key])));
+        sentFeel = feel;
+      }
       if (reset) {
-        ws.send(reset+requested);
+        ws.send(reset+bit(requested));
+        sent=requested;
         reset=false;
         waiting=true;
         debt=0;
@@ -170,6 +268,7 @@ function animate(now) {
           ints[i*6+5]=input.flags;
         }
         waiting=true;
+        sent=requested;
         debt-=count*info.step;
         taps.clear();
         ws.send(data);
@@ -188,12 +287,14 @@ function receive(bytes) {
     const f=new Float32Array(bytes,offset,info.size/4), ints=new Int32Array(bytes,offset,info.size/4);
     scene.tick(f,ints);
     for (let bits=ints[tail+2];bits;bits &= bits-1) contacts++;
+    // A swing ends with the style it began with.
+    const strike=ints[tail], sec=f[tail+1], changes=active !== sent && (strike<0 || sec<strikeSec);
+    strikeSec=strike<0 ? 0 : sec;
+    if (changes) { active=sent; mode(requested); }
     if (offset+info.size !== bytes.byteLength) continue;
-    const current=info.modes.findIndex(bit=>ints[15]&bit);
-    if (current !== active) { active=current; mode(requested); }
     byId("hits").textContent=contacts;
     byId("speed").firstChild.textContent=f[6].toFixed(1)+" ";
-    const strike=ints[tail], hit=info.strikes[strike]?.hit;
+    const hit=info.strikes[strike]?.hit;
     const name=strike<0 ? "Ready" : strike<info.combo ? "Light "+(strike+1) :
       ["Heavy","Running","Sprint"][strike-info.combo];
     byId("swing").textContent=name;
@@ -205,15 +306,12 @@ function receive(bytes) {
 ws.onmessage = async event => {
   if (typeof event.data !== "string") { receive(event.data); return; }
   info=JSON.parse(event.data);
-  if (info.modes.length !== buttons.length) {
-    message("Rebuild the arena preview and restart the server to load all styles.");
-    return;
-  }
   byId("source").textContent=info.source+"  ·  "+info.dummies+" targets";
   try {
     scene=await stage(canvas,info);
     message("");
-    mode(0);
+    active=requested=sent=Math.max(0, styles.findIndex(style => style.name === "In game"));
+    mode(active);
     requestAnimationFrame(animate);
   } catch (error) { message(error.message); console.error(error); }
 };

@@ -3,6 +3,44 @@ const {chromium} = require("../../build/arena/node_modules/playwright");
 const assert = require("node:assert/strict");
 const path = require("node:path");
 
+// The styles of the plugin's own assist and the sliders.
+async function variants(page, arena, errors) {
+  page.on("console", msg => { if (msg.type() === "error") errors.push(msg.text()); });
+  page.on("pageerror", error => errors.push(error.message));
+  await page.goto(arena);
+  await page.locator("#status").waitFor({state:"hidden",timeout:15000});
+  const active = name => page.locator(".modes [aria-pressed=true]").getByText(name).waitFor({timeout:10000});
+  await active("In game");
+  const cut = async () => {
+    await page.keyboard.press("t");
+    await page.getByText("Ready",{exact:true}).waitFor({timeout:10000});
+    await page.keyboard.press("j");
+    await page.getByText("Light 1",{exact:true}).waitFor({timeout:10000});
+  };
+  for (const [key, name] of [["1","Off"],["3","Real steps"],["4","Light touch"],["5","Crosshair"],["2","In game"]]) {
+    await page.keyboard.press(key);
+    await active(name);
+    await cut();
+  }
+  // A change waits for the next swing.
+  await page.keyboard.press("3");
+  assert.match(await page.locator("#description").innerText(), /Next swing/);
+  await active("Real steps");
+  await page.keyboard.press("g");
+  const pull = page.locator("#sliders input").first();
+  await pull.fill("0.8");
+  await active("Yours");
+  assert.match(await page.locator("#sliders output").first().innerText(), /^0.8 m$/);
+  assert.equal(await page.locator("#sliders input").last().isChecked(), true);
+  await cut();
+  await page.screenshot({path:path.resolve(__dirname,"../../build/arena/yours.png")});
+  await page.reload();
+  await page.locator("#status").waitFor({state:"hidden",timeout:15000});
+  await page.keyboard.press("6");
+  await active("Yours");
+  assert.match(await page.locator("#sliders output").first().textContent(), /^0.8 m$/);
+}
+
 async function run() {
   const browser = await chromium.launch({channel:"msedge", headless:true,
     args:["--enable-unsafe-swiftshader","--ignore-gpu-blocklist"]});
@@ -14,7 +52,8 @@ async function run() {
       if (msg.type() === "warning") console.warn(msg.text().slice(0,150));
     });
     page.on("pageerror", error => { errors.push(error.message); console.error(error); });
-    await page.goto("http://127.0.0.1:" + (process.argv[2] || "18761"));
+    const arena = "http://127.0.0.1:" + (process.argv[2] || "18761");
+    await page.goto(arena + "/?prototypes");
     const shot = name => page.screenshot({path:path.resolve(__dirname,"../../build/arena/"+name+".png")});
     await page.locator("#status").waitFor({state:"hidden",timeout:15000});
     const active = index => page.locator('[data-mode="'+index+'"][aria-pressed=true]').waitFor({timeout:10000});
@@ -92,6 +131,7 @@ async function run() {
       buttons[5].pressed = true;
     });
     await active(0);
+    await variants(await browser.newPage({viewport:{width:1366,height:768}}), arena, errors);
     assert.deepEqual(errors,[]);
     console.log("Arena browser checks passed");
   } finally {
