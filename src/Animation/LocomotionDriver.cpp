@@ -774,6 +774,7 @@ namespace OSF::Locomotion::Animation
 				.isClimbingLadder = ctx.isClimbingLadder,
 				.isInCover = ctx.isInCover,
 				.isSliding = ctx.isSliding,
+				.isEvading = ctx.isEvading,
 				.isGravDashing = ctx.isGravDashing,
 				.isExternalGlide = ctx.isExternalGlide,
 			};
@@ -999,6 +1000,7 @@ namespace OSF::Locomotion::Animation
 			airIn.isClimbingLadder = ctx.isClimbingLadder;
 			airIn.isInCover = ctx.isInCover;
 			airIn.isSliding = ctx.isSliding;
+			airIn.isEvading = ctx.isEvading;
 			airIn.isGravDashing = ctx.isGravDashing;
 			airIn.isExternalGlide = ctx.isExternalGlide;
 			airIn.externalYieldAirborne = bankGate.leaseYieldAirborne || bankGate.leaseYieldFullBody;
@@ -1045,6 +1047,7 @@ namespace OSF::Locomotion::Animation
 			feedback.nativeMovementOverride = gate.realNativeOverride;
 			feedback.powerTargetAimActive = gate.allowPowerTargetAim;
 			feedback.loweredWeapon360Blocked = gate.blockLowered360Special;
+			feedback.turnForEvade = gate.turnForEvade;
 			feedback.loweredArmsRun = m_impl->armsHeldStill != 0u && m_impl->primaryWeapon.category.type == WeaponType::Pistol;
 			feedback.facingBlockers = gate.facingBlockers;
 			if (!gate.allowDirectionalStops) {

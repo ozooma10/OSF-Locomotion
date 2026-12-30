@@ -197,6 +197,7 @@ namespace OSF::Locomotion::Telemetry
 				s.hasSyncJumpState && s.syncJumpState == 1);
 			s.isSliding = guarded.sliding;
 			s.isInCover = guarded.inCover;
+			s.isEvading = guarded.evading;
 			g_prevSliding.store(s.isSliding);
 			if (s.hasSyncJumpState && s.syncJumpState == 0 && !s.isInAir && Audio::Footsteps::IsExternalGlideActive()) {
 				Audio::Footsteps::ClearExternalGlide();

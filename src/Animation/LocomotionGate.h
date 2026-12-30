@@ -124,6 +124,7 @@ namespace OSF::Locomotion::Animation
 		bool         isClimbingLadder = false;
 		bool         isInCover = false;
 		bool         isSliding = false;
+		bool         isEvading = false;
 		bool         isGravDashing = false;
 		bool         isExternalGlide = false;
 	};
@@ -153,6 +154,7 @@ namespace OSF::Locomotion::Animation
 		bool               allowPowerTargetAim = false;
 		bool               blockLowered360Special = false;
 		std::uint32_t      facingBlockers = 0;  // Movement::FacingBlocker
+		bool               turnForEvade = false;
 		bool               allowDirectionalStops = false;
 		bool               additiveFlightEligible = false;
 		AerialDynamicsMode yieldAirMode = AerialDynamicsMode::kOff;
@@ -259,7 +261,7 @@ namespace OSF::Locomotion::Animation
 			(!in.hasSyncJumpState || in.syncJumpState == 0) &&
 			(!in.hasIsTouchingGround || in.isTouchingGround) &&
 			!in.isLandingGraph && !in.isMantling && !in.isZeroG && !in.isSwimming &&
-			!in.isClimbingLadder && !in.isInCover && !in.isSliding &&
+			!in.isClimbingLadder && !in.isInCover && !in.isSliding && !in.isEvading &&
 			!in.isGravDashing && !in.isExternalGlide;
 	}
 
@@ -341,7 +343,7 @@ namespace OSF::Locomotion::Animation
 			airStep.yieldReason == AirborneYieldReason::kExternalGlide;
 
 		out.blockLowered360Special =
-			in.isInCover || in.isSliding || in.isZeroG || in.isSwimming ||
+			in.isInCover || in.isSliding || in.isEvading || in.isZeroG || in.isSwimming ||
 			in.isClimbingLadder || in.isMantling || in.isGravDashing ||
 			isBoostOrGlide || in.isFurnitureExit || in.isPairedAnim ||
 			in.isStaggered || in.isBleedingOut || in.fullBodyActionHeld;
@@ -366,6 +368,12 @@ namespace OSF::Locomotion::Animation
 				BlockIf(in.isParalyzed, kBlockParalysis);
 			out.facingBlockers |= action != 0u ? action : kBlockInteractionEnd;
 		}
+
+		// A roll goes where the stick points from the camera. A body that was facing its 360 travel has to
+		// come round under it, or the roll sets off sideways.
+		out.turnForEvade =
+			airStep.yieldReason == AirborneYieldReason::kEvade && out.facingBlockers == 0u &&
+			!bank.externalMoveYield && !bank.leaseYieldFullBody && !in.osfBlocksLocomotion && !in.isSittingOrSleeping;
 
 		// Pre-authorize the paired weapon-drawn SmoothMover mode while grounded so
 		// 360 <-> combat-strafe carries velocity with zero 1-frame gap, also when a weapon is drawn.

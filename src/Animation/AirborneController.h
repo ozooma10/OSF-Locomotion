@@ -49,6 +49,7 @@ namespace OSF::Locomotion::Animation
 		kExternalLease,
 		kUnconfiguredAirborne,
 		kNativeJump,
+		kEvade,
 	};
 
 	// Capsule travel stays in world space until each transition. A 360-degree
@@ -130,6 +131,7 @@ namespace OSF::Locomotion::Animation
 		bool         isClimbingLadder = false;
 		bool         isInCover = false;
 		bool         isSliding = false;
+		bool         isEvading = false;
 		bool         isGravDashing = false;
 		bool         isExternalGlide = false;
 		bool         externalYieldAirborne = false;
@@ -235,6 +237,7 @@ namespace OSF::Locomotion::Animation
 			case AirborneYieldReason::kExternalLease:        return "externalAirLease";
 			case AirborneYieldReason::kUnconfiguredAirborne: return "airborneNoClips";
 			case AirborneYieldReason::kNativeJump:          return "nativeJump";
+			case AirborneYieldReason::kEvade:                return "evade";
 			default:                                         return "none";
 			}
 		}
@@ -588,6 +591,7 @@ namespace OSF::Locomotion::Animation
 			else if (in.isClimbingLadder)             yieldReason = AirborneYieldReason::kLadder;
 			else if (in.isMantling)                   yieldReason = AirborneYieldReason::kMantling;
 			else if (in.isInCover)                    yieldReason = AirborneYieldReason::kCover;
+			else if (in.isEvading)                    yieldReason = AirborneYieldReason::kEvade;
 			else if (in.isSliding && !ownsSlide)      yieldReason = AirborneYieldReason::kSlide;
 			else if (in.isGravDashing)                yieldReason = AirborneYieldReason::kGravDash;
 			else if (in.isExternalGlide)              yieldReason = AirborneYieldReason::kExternalGlide;

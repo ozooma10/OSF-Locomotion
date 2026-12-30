@@ -661,6 +661,8 @@ namespace
 		checkSimpleYield("isClimbingLadder yields as kLadder", [](AirborneInput& i) { i.isClimbingLadder = true; }, AirborneYieldReason::kLadder);
 		checkSimpleYield("isInCover yields as kCover", [](AirborneInput& i) { i.isInCover = true; }, AirborneYieldReason::kCover);
 		checkSimpleYield("isSliding yields as kSlide", [](AirborneInput& i) { i.isSliding = true; }, AirborneYieldReason::kSlide);
+		checkSimpleYield("isEvading yields as kEvade", [](AirborneInput& i) { i.isEvading = true; }, AirborneYieldReason::kEvade);
+		checkSimpleYield("Cover wins over the roll into it", [](AirborneInput& i) { i.isEvading = i.isInCover = true; }, AirborneYieldReason::kCover);
 	}
 
 	void TestLiveStarfieldSyncJumpStateAndDownhillRampRegression(const MotionDatabase& db)

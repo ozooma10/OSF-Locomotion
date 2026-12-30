@@ -677,6 +677,9 @@ namespace
 		EXPECT(!cache.Read(1, MsToNs(31), read));
 		cache.Publish(1, MsToNs(32), {});
 		EXPECT(cache.Read(1, MsToNs(32), read) && !read.BlocksFirstPerson());
+		sample = {};
+		sample.isEvading = true;
+		EXPECT(sample.BlocksFirstPerson() && !sample.Airborne());
 	}
 
 	void TestGraphEventListeners()

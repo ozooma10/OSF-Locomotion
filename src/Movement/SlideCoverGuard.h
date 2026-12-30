@@ -14,10 +14,15 @@ namespace OSF::Locomotion::Movement
 		{
 			bool sliding;
 			bool inCover;
+			bool evading;
 		};
 
 		void Reset() noexcept { *this = {}; }
 		void Pause() noexcept { m_lastNs = 0; }
+
+		// A roll has no graph variable, only events. The limit ends one whose end event never arrives.
+		void StartEvade(std::uint64_t limitNs) noexcept { m_evadeNs = limitNs; }
+		void EndEvade() noexcept { m_evadeNs = 0; }
 
 		[[nodiscard]] State Update(std::uint64_t nowNs, bool sliding, bool cover, Event event) noexcept
 		{
@@ -30,6 +35,7 @@ namespace OSF::Locomotion::Movement
 			};
 			decay(m_slideNs);
 			decay(m_coverNs);
+			decay(m_evadeNs);
 			if (cover) m_coverNs = kGraceNs;
 
 			// The event fallback covers graphs without bIsSliding. Once observed, the
@@ -43,7 +49,7 @@ namespace OSF::Locomotion::Movement
 			}
 			if (!sliding) m_ignoreSlideUntilClear = false;
 			if (sliding && !m_ignoreSlideUntilClear) m_slideNs = kGraceNs;
-			return { m_slideNs != 0, m_coverNs != 0 };
+			return { m_slideNs != 0, m_coverNs != 0, m_evadeNs != 0 };
 		}
 
 	private:
@@ -52,6 +58,7 @@ namespace OSF::Locomotion::Movement
 		std::uint64_t m_lastNs = 0;
 		std::uint64_t m_slideNs = 0;
 		std::uint64_t m_coverNs = 0;
+		std::uint64_t m_evadeNs = 0;
 		bool m_ignoreSlideUntilClear = false;
 	};
 }

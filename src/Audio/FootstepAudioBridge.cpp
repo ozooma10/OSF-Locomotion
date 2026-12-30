@@ -6,6 +6,8 @@
 #include "State/EntryPoints.h"
 #include "State/InterOp.h"
 
+#include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -75,6 +77,41 @@ namespace OSF::Locomotion::Audio
 			RE::BSFixedString gunReady{ "GunReady" };
 			RE::BSFixedString gunAlert{ "GunAlert" };
 			RE::BSFixedString empty{ "" };
+
+			struct Evade
+			{
+				RE::BSFixedString         start;
+				std::chrono::milliseconds limit;
+			};
+			// SHiFT's fast, slow and heavy rolls, and how long it waits itself when the end event is lost.
+			// Starfield only sends the first two to NPCs.
+			std::array<Evade, 3> evades{
+				Evade{ RE::BSFixedString{ "EvadeLeftStart" }, std::chrono::milliseconds{ 1650 } },
+				Evade{ RE::BSFixedString{ "EvadeRightStart" }, std::chrono::milliseconds{ 2950 } },
+				Evade{ RE::BSFixedString{ "to_PoseC" }, std::chrono::milliseconds{ 1350 } },
+			};
+			// ReactionEnd finishes a roll. The others take the graph out of one early.
+			std::array<RE::BSFixedString, 19> evadeEnds{
+				RE::BSFixedString{ "ReactionEnd" },
+				RE::BSFixedString{ "ActionInterrupt" },
+				RE::BSFixedString{ "CriticalHitStart" },
+				RE::BSFixedString{ "StaggerStart" },
+				RE::BSFixedString{ "StunStart" },
+				RE::BSFixedString{ "JumpStart" },
+				RE::BSFixedString{ "JumpLand" },
+				RE::BSFixedString{ "JumpBoost" },
+				RE::BSFixedString{ "JumpLandAdditive" },
+				RE::BSFixedString{ "JumpTraversal" },
+				RE::BSFixedString{ "MantleStart" },
+				RE::BSFixedString{ "SwimStart" },
+				RE::BSFixedString{ "SwimStart_Gun" },
+				RE::BSFixedString{ "SwimStart_Melee" },
+				RE::BSFixedString{ "GravityOff" },
+				RE::BSFixedString{ "LadderEnterClimbUp" },
+				RE::BSFixedString{ "LadderEnterClimbDown" },
+				RE::BSFixedString{ "Unequip" },
+				RE::BSFixedString{ "Equip" },
+			};
 
 			[[nodiscard]] bool IsCombatRaiseTag(const RE::BSFixedString& tag) const noexcept
 			{
@@ -198,20 +235,36 @@ namespace OSF::Locomotion::Audio
 			return true;
 		}
 
+		// Only pass events the player graph took. A refused roll plays nothing.
+		void ObserveEvade(const RE::BSFixedString& tag) noexcept
+		{
+			if (const auto evade = std::ranges::find(g_cachedTags->evades, tag, &CachedFootstepTags::Evade::start);
+				evade != g_cachedTags->evades.end()) {
+				std::scoped_lock lock{ g_slideCoverLock };
+				g_slideCover.StartEvade(std::chrono::nanoseconds{ evade->limit }.count());
+			} else if (std::ranges::contains(g_cachedTags->evadeEnds, tag)) {
+				std::scoped_lock lock{ g_slideCoverLock };
+				g_slideCover.EndEvade();
+			}
+		}
+
 		// Hook the concrete entry to preserve GravDashMomentumFix's holder vtable check.
 		struct NotifyAnimationGraph
 		{
 			static bool Modified(RE::IAnimationGraphManagerHolder* holder, const RE::BSFixedString& eventName, bool notifySinks)
 			{
-				if (!g_inSyntheticDispatch && holder && State::InterOp::GameplayReady() &&
-					holder == static_cast<const RE::IAnimationGraphManagerHolder*>(RE::PlayerCharacter::GetSingleton())) {
+				const bool observed = !g_inSyntheticDispatch && holder && State::InterOp::GameplayReady() &&
+					holder == static_cast<const RE::IAnimationGraphManagerHolder*>(RE::PlayerCharacter::GetSingleton());
+				if (observed) {
 					ObserveExternalTriggerTag(eventName);
 					auto& bus = API::CharacterBus::GetSingleton();
 					if ((bus.Core().GraphEventSourceMask() & kOSFGraphEvent_Notify) != 0u) {
 						bus.DispatchGraphEvent(kOSFGraphEvent_Notify, eventName.c_str(), "");
 					}
 				}
-				return Original(holder, eventName, notifySinks);
+				const bool accepted = Original(holder, eventName, notifySinks);
+				if (observed && accepted) ObserveEvade(eventName);
+				return accepted;
 			}
 
 			inline static REL::TEntryHook Original{ Entry::kNotifyAnimationGraph, Modified };
@@ -270,6 +323,7 @@ namespace OSF::Locomotion::Audio
 					if ((bus.Core().GraphEventSourceMask() & kOSFGraphEvent_Sink) != 0u) {
 						bus.DispatchGraphEvent(kOSFGraphEvent_Sink, tag.c_str(), event->payload.c_str());
 					}
+					ObserveEvade(tag);
 					if (tag == g_cachedTags->slideStart) {
 						std::scoped_lock lock{ g_slideCoverLock };
 						g_slideEvent = SlideEvent::kStart;

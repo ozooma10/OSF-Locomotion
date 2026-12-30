@@ -184,6 +184,7 @@ namespace OSF::Locomotion::Telemetry
 			ctx.isClimbingLadder = s.isClimbingLadder;
 			ctx.isInCover = s.isInCover;
 			ctx.isSliding = s.isSliding;
+			ctx.isEvading = s.isEvading;
 			ctx.isGravDashing = s.isGravDashing;
 			ctx.isExternalGlide = s.isExternalGlide;
 			ctx.externalLeaseMask = externalLeaseMask;

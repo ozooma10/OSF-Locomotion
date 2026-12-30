@@ -849,7 +849,8 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 				if (thirdPersonReady && !holsteredActive && !combatSmoothActive) {
 					rt.movement.PublishYieldedTick(deltaTime);
 					const auto animation = rt.animation.Read();
-					if (!scene.locksMovement && !scene.blocksLocomotion && !animation.nativeMovementOverride && !IsExternalMovementYielded()) {
+					if (!scene.locksMovement && !scene.blocksLocomotion &&
+					    (!animation.nativeMovementOverride || animation.turnForEvade) && !IsExternalMovementYielded()) {
 						const auto camera = rt.movement.Camera();
 						const auto input = Input::ReadSnapshot();
 						ApplyCombatAimCatchUp(outBytes, camera, camera.worldYaw.value_or(actorHeading), actorHeading, deltaTime,

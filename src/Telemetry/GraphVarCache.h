@@ -41,6 +41,7 @@ namespace OSF::Locomotion::Telemetry
 		bool isClimbingLadder = false;
 		bool isInCover = false;
 		bool isSliding = false;
+		bool isEvading = false;
 		bool isBleedingOut = false;
 		bool isStaggered = false;
 		bool isFurnitureExit = false;
@@ -68,7 +69,7 @@ namespace OSF::Locomotion::Telemetry
 		[[nodiscard]] bool BlocksFirstPerson() const noexcept
 		{
 			return Airborne() || isLandingGraph || isMantling || isZeroG || isSwimming ||
-				isClimbingLadder || isInCover || isSliding || isBleedingOut || isStaggered ||
+				isClimbingLadder || isInCover || isSliding || isEvading || isBleedingOut || isStaggered ||
 				isFurnitureExit || animObjActive || gvIsCasting;
 		}
 	};

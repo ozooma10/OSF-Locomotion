@@ -66,6 +66,7 @@ namespace OSF::Locomotion::Animation
 		bool              isClimbingLadder = false;// Movement::LadderClimb
 		bool              isInCover = false;       // bIsInCover
 		bool              isSliding = false;       // Guarded slide graph flag and event fallback
+		bool              isEvading = false;       // A roll another mod plays in the player graph
 		bool              isGravDashing = false;   // GravDashStart_Short/Medium/Long graph event
 		bool              isExternalGlide = false; // ORLFlightGlideOn -> ORLFlightGlideOff graph event
 		std::uint32_t     externalLeaseMask = 0u;  // OSFLocomotionLeaseFlags aggregate from CharacterBus

@@ -2357,6 +2357,40 @@ namespace
 			"Jump or cancellation releases a graphless slide immediately");
 	}
 
+	void TestEvadeHandoff()
+	{
+		SlideCoverGuard guard;
+		auto sample = [&](std::uint64_t ms, bool cover = false) {
+			return guard.Update(ms * 1'000'000, false, cover, SlideCoverGuard::Event::kNone);
+		};
+		Check(!sample(100).evading, "Nothing evades before the first roll");
+		guard.StartEvade(1650 * 1'000'000ull);
+		const auto start = sample(116);
+		Check(start.evading && !start.sliding && !start.inCover, "A roll yields from its first frame, as a roll only");
+		Check(sample(1000).evading, "A roll holds without any graph flag");
+		guard.EndEvade();
+		Check(!sample(1016).evading, "The end event hands control back at once");
+		Check(!sample(1100).evading, "An ended roll stays ended");
+
+		guard.StartEvade(1350 * 1'000'000ull);
+		Check(sample(2449).evading && !sample(2450).evading, "A roll whose end event is lost times out");
+
+		guard.StartEvade(1650 * 1'000'000ull);
+		Check(sample(2500).evading, "A second roll starts");
+		guard.Pause();
+		Check(sample(60000).evading && sample(61599).evading && !sample(61600).evading, "Paused time does not consume a roll");
+
+		guard.StartEvade(1650 * 1'000'000ull);
+		const auto intoCover = sample(61700, true);
+		guard.EndEvade();
+		Check(intoCover.evading && intoCover.inCover && sample(61716, true).inCover && !sample(61732, true).evading,
+			"Rolling into cover ends the roll and keeps the cover");
+
+		guard.StartEvade(1650 * 1'000'000ull);
+		guard.Reset();
+		Check(!sample(61800).evading, "World reset removes a roll");
+	}
+
 	void TestLadderClimb()
 	{
 		LadderClimb climb;
@@ -3351,6 +3385,32 @@ namespace
 			      gateSlide.facingBlockers == kBlockSlide && std::string_view(gateSlide.yieldReason) == "combatSlide",
 				"Native combat slide yields cleanly to Starfield");
 
+			// A roll from another mod owns the pose and the travel. Unlike a slide it still turns the body to the camera.
+			for (const bool lowered : { false, true }) {
+				auto evadeIn = makeBase();
+				evadeIn.weaponState = 3;
+				evadeIn.loweredWeapon360Active = lowered;
+				evadeIn.isEvading = true;
+				AirborneStepResult evadeAir{};
+				evadeAir.shouldYieldToVanilla = true;
+				evadeAir.yieldReason = AirborneYieldReason::kEvade;
+				const auto evade = [&] {
+					return EvaluateLocomotionGate(evadeIn, EvaluateBankGate(evadeIn), evadeAir, false, true);
+				};
+				const auto gateEvade = evade();
+				Check(!gateEvade.wantsActive && gateEvade.realNativeOverride && gateEvade.blockLowered360Special &&
+				      !gateEvade.allow360Smooth && std::string_view(gateEvade.yieldReason) == "evade",
+					"A roll hands the pose and the travel to Starfield");
+				Check(gateEvade.facingBlockers == 0u && gateEvade.turnForEvade, "A roll still turns the body to the camera");
+				Check(!EvaluateWallProbeAllowed(evadeIn, EvaluateBankGate(evadeIn), false), "A roll disables wall probe");
+				evadeIn.osfBlocksLocomotion = true;
+				Check(!evade().turnForEvade, "A scene keeps the heading during a roll");
+				evadeIn.osfBlocksLocomotion = false;
+				evadeIn.externalLeaseMask = kOSFLease_YieldFullBodyPose;
+				Check(!evade().turnForEvade, "A full-body lease keeps the heading during a roll");
+			}
+			Check(!gate.turnForEvade && !gateSlide.turnForEvade, "Only a roll turns the body while Starfield moves the player");
+
 			// Zero-G returns the camera and heading to Starfield, holstered or lowered, and 360 resumes on landing.
 			for (const std::uint8_t weaponState : { std::uint8_t{ 0 }, std::uint8_t{ 3 } }) {
 				auto floatIn = makeBase();
@@ -3922,6 +3982,7 @@ int main()
 	TestMovementRestrictions();
 	TestReversalReleaseTiming();
 	TestSlideAndCoverHandoff();
+	TestEvadeHandoff();
 	TestLadderClimb();
 	TestPowerHandoff();
 	TestInteractionYieldHysteresis();
