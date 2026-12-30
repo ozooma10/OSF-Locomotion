@@ -504,7 +504,7 @@ namespace OSF::Locomotion::Animation
 
 			{
 				OSF_PERF_SCOPE(Telemetry::PerfStage::kDriverWaistBridgeAndRelease);
-				self.TakeGrip(pass.localBuf, pass.deltaTime);
+				self.TakeGrip(ctx, pass.localBuf, pass.deltaTime);
 				if (!self.arms.Ours()) {
 					self.CaptureLivePose(pass.localBuf);
 					ApplyUpperBodyPreservation(self.displayedPose, self.livePose, self.waistBridge, 0.30f);

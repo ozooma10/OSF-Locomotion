@@ -326,6 +326,15 @@ namespace OSF::Locomotion::Offline
 			WeaponCarry::Rotations arms;
 			for (std::size_t i = 0; i < arms.size(); ++i) std::copy_n(starfield[m_carryJoints[i]].rot, 4, arms[i].begin());
 			m_weaponCarry.Apply(pose, m_carryJoints, arms, bothHands, dt);
+			m_weaponWeight.Apply(pose, m_armChain, {
+				.headingRad = m_body.heading,
+				.velX = state.trajectory.SmoothedVelX(),
+				.velY = state.trajectory.SmoothedVelY(),
+				.deltaTime = dt,
+				.bothArms = bothHands,
+			});
+		} else {
+			m_weaponWeight.Reset();
 		}
 		if (source == ArmSource::kStarfield) {
 			ApplyUpperBodyPreservation(pose, starfield, m_waist, 0.30f);

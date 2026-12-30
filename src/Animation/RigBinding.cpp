@@ -439,8 +439,8 @@ namespace OSF::Locomotion::Animation
 		}
 	}
 
-	// Our clips hold nothing, so the fingers come from Starfield. For a gun its arms do too, held still.
-	void LocomotionDriver::Impl::TakeGrip(const float* localBuf, float deltaTime) noexcept
+	// Our clips hold nothing, so the fingers come from Starfield. For a gun its arms do too, held still but not stiff.
+	void LocomotionDriver::Impl::TakeGrip(const FrameContext& ctx, const float* localBuf, float deltaTime) noexcept
 	{
 		const auto source = arms.Source();
 		const bool bothHands = source == ArmSource::kHeldBoth;
@@ -456,6 +456,15 @@ namespace OSF::Locomotion::Animation
 				RigMath::MatrixToUnitQuat(localBuf + static_cast<std::size_t>(bone.rigIndex) * 16u, starfield[i].data());
 			}
 			weaponCarry.Apply(displayedPose, joints, starfield, bothHands, deltaTime);
+			weaponWeight.Apply(displayedPose, armClearanceChain, {
+				.headingRad = ctx.headingRad,
+				.velX = trajectory.SmoothedVelX(),
+				.velY = trajectory.SmoothedVelY(),
+				.deltaTime = deltaTime,
+				.bothArms = bothHands,
+			});
+		} else {
+			weaponWeight.Reset();
 		}
 		if (source == ArmSource::kStarfield || source == ArmSource::kClip) return;
 		for (std::size_t i = binding.lowerWaistEnd; i < binding.bodyUpperEnd; ++i) {

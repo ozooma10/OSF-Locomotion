@@ -10,6 +10,7 @@
 #include "Animation/FootLockIK.h"
 #include "Animation/LowerBodyMask.h"
 #include "Animation/PoseWarping.h"
+#include "Animation/WeaponWeight.h"
 #include "Audio/FootstepController.h"
 #include "Matching/Inertializer.h"
 #include "Math/LocomotionMath.h"
@@ -253,12 +254,12 @@ namespace OSF::Locomotion::Bench
 	}
 
 	// =========================================================================
-	// Suite 6: Pose Warping (OffsetRootBone, OrientationWarper, Lean/AimOffset, ArmClearance)
+	// Suite 6: Pose Warping (OffsetRootBone, OrientationWarper, Lean/AimOffset, ArmClearance, WeaponWeight)
 	// =========================================================================
 	void RunSuitePoseWarping(BenchRunner& runner, const BenchFixture& fx)
 	{
 		if (!runner.ShouldRunSuite("pose_warping")) return;
-		runner.BeginSuite("pose_warping", "OffsetRootBone, OrientationWarper, AdditiveLean (.mmlp), AimOffset (.mmao) & ArmClearance");
+		runner.BeginSuite("pose_warping", "OffsetRootBone, OrientationWarper, AdditiveLean (.mmlp), AimOffset (.mmao), ArmClearance & WeaponWeight");
 
 		const float dt = 1.0f / 60.0f;
 		auto pose = fx.poseRunA;
@@ -359,6 +360,16 @@ namespace OSF::Locomotion::Bench
 			armCtrl.UpdateAndApply(pose, fx.armClearanceChain, /*wearingSpacesuit=*/true, dt, armCfg, 4.25f);
 			DoNotOptimize(pose[static_cast<std::size_t>(fx.armClearanceChain.lBiceps)].rot[3]);
 		}, 1.0, "frame", "chest FK + L/R clav+biceps");
+
+		// 7. WeaponWeight
+		WeaponWeight weight;
+		float        speed = 4.0f;
+		runner.Measure("pose_warping", "WeaponWeight::Apply(both arms)", [&]() {
+			pose = fx.poseRunA;
+			speed = 8.0f - speed * 0.99f;
+			weight.Apply(pose, fx.armClearanceChain, { .headingRad = 0.4f, .velY = speed, .deltaTime = dt, .bothArms = true });
+			DoNotOptimize(pose[static_cast<std::size_t>(fx.armClearanceChain.lBiceps)].rot[3]);
+		}, 1.0, "frame", "chest FK + two arms of IK");
 	}
 
 	// =========================================================================

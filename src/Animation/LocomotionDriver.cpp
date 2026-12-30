@@ -292,6 +292,7 @@ namespace OSF::Locomotion::Animation
 		const AirborneYieldReason airYieldReason = airStep.yieldReason;
 		stopRotation = {};
 		weaponCarry.Reset();
+		weaponWeight.Reset();
 		Audio::Footsteps::SetLocomotionActive(false);
 		footstepCtrl.Reset();
 		const bool preserveYieldedAir =
@@ -518,6 +519,7 @@ namespace OSF::Locomotion::Animation
 		m_impl->curInteractYield = {};
 		m_impl->primaryWeapon = {};
 		m_impl->weaponCarry.Reset();
+		m_impl->weaponWeight.Reset();
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 		m_impl->diag.Reset();
 #endif

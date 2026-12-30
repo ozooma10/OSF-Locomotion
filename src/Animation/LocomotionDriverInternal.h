@@ -24,6 +24,7 @@
 #include "Animation/WallResponse.h"
 #include "Animation/WallStep.h"
 #include "Animation/WeaponCarry.h"
+#include "Animation/WeaponWeight.h"
 #include "Audio/FootstepController.h"
 #include "Movement/DirectionalMath.h"
 
@@ -217,6 +218,7 @@ namespace OSF::Locomotion::Animation
 		Matching::PoseHistory          strides;  // Hips and legs before the feet meet the ground.
 		bool                           legsMovedLate = false;  // After `strides`, at a wall or as another mod gave the body back.
 		WeaponCarry                    weaponCarry;
+		WeaponWeight                   weaponWeight;
 		std::uint8_t                   armsHeldStill = 0;  // PackEquipment::Category::ArmsHeldStill while we carry the weapon.
 		AdditiveLeanLibrary            leanLib;
 		AdditiveAimOffsetLibrary       aimOffsetLib;
@@ -324,7 +326,7 @@ namespace OSF::Locomotion::Animation
 		void CaptureExternalHandbackSnapshot(const float* localBuf, double nowSec, float deltaTime) noexcept;
 		[[nodiscard]] bool CarriesWeapon(const FrameContext& ctx) const noexcept;
 		void HoldWeapon(const FrameContext& ctx, const float* localBuf, bool stampUpperBody) noexcept;
-		void TakeGrip(const float* localBuf, float deltaTime) noexcept;
+		void TakeGrip(const FrameContext& ctx, const float* localBuf, float deltaTime) noexcept;
 		bool StampDisplayedPose(const RE::BGSModelNode* model, float* localBuf,
 			bool stampUpperBody, bool stampHeadNeck,
 			const OSFLocomotionBlackboardV1* replay = nullptr) const noexcept;

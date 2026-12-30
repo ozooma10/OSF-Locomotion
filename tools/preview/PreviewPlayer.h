@@ -13,6 +13,7 @@
 #include "Animation/LocomotionPack.h"
 #include "Animation/LowerBodyMask.h"
 #include "Animation/WeaponCarry.h"
+#include "Animation/WeaponWeight.h"
 
 #include <cstdint>
 #include <memory>
@@ -139,6 +140,7 @@ namespace OSF::Locomotion::Offline
 		Animation::CrouchLift                          m_crouchLift;
 		Animation::HipBounce                           m_hipBounce;
 		Animation::WeaponCarry                         m_weaponCarry;
+		Animation::WeaponWeight                        m_weaponWeight;
 		Animation::WeaponCarry::Joints                 m_carryJoints{};
 		Movement::LoweredWeapon360Controller           m_lowered360;
 		Movement::DrawCarry                            m_drawCarry;
