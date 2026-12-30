@@ -68,7 +68,7 @@ namespace OSF::Locomotion::Audio::Footsteps
 	// Safety clear for passive Glide state on confirmed grounded touchdown.
 	void ClearExternalGlide() noexcept;
 
-	// The player graph aimed, fired, swung or threw within the last 450 ms.
+	// The player graph fired, swung or threw within the last 450 ms.
 	[[nodiscard]] bool IsAttackEventActive() noexcept;
 	// The same for raising the weapon without an attack, such as for a reload.
 	[[nodiscard]] bool IsWeaponHandlingEventActive() noexcept;

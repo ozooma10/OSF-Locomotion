@@ -106,7 +106,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 	{
 		bool isWeaponLowered = false;  // Never while attacking or handling.
 		bool isGunPoseRaised = false;  // The same.
-		bool attacking = false;        // Aims, attacks or throws.
+		bool attacking = false;        // Fires, swings or throws.
 		bool handling = false;         // Draws, swaps or reloads.
 	};
 

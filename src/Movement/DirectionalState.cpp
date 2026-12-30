@@ -198,7 +198,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 		    (g_postureVarCache.ReadInt(kPostureSightedRequested, *holder, vars.sightedRequested, iv, frame, weaponChanged, kAbsentSlowReprobePeriod) && iv != 0)) {
 			posture.isSighted = true;
 		}
-		out.attacking = posture.isSighted || Audio::Footsteps::IsAttackEventActive() ||
+		out.attacking = Audio::Footsteps::IsAttackEventActive() ||
 			(g_postureVarCache.ReadInt(kPostureAttackState, *holder, vars.attackState, iv, frame, weaponChanged, kAbsentSlowReprobePeriod) && iv != 0) ||
 			(g_postureVarCache.ReadInt(kPostureIsBlindFiring, *holder, vars.isBlindFiring, iv, frame, weaponChanged, kAbsentSlowReprobePeriod) && iv != 0);
 		out.handling = Audio::Footsteps::IsWeaponHandlingEventActive() ||

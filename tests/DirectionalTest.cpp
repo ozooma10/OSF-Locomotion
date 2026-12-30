@@ -2899,7 +2899,7 @@ namespace
 				"Completing holster (weaponState==0) clears Lowered-360 cleanly with zero spurious combat snap");
 
 			// Raised combat -> sheathing must NOT flicker into Lowered-360 mid-sheathe, and
-			// firing/aiming mid-sheathe from Lowered-360 still snaps immediately to combat.
+			// aiming mid-sheathe from Lowered-360 waits until the weapon is out again.
 			restart(true);
 			auto shRaised = makeBase(21.00); shRaised.weaponState = 4u; shRaised.isWeaponLowered = true;
 			(void)step(shRaised);
@@ -2912,8 +2912,12 @@ namespace
 			Check(step(makeBase(22.10)).active, "Active lowered-360 before mid-sheathe combat cancel");
 			auto shCancel = makeBase(22.20); shCancel.weaponState = 4u; shCancel.isWeaponLowered = false; shCancel.aimHeld = true;
 			const auto rCancel = step(shCancel);
-			Check(!rCancel.active && rCancel.justSnappedToCombat && rCancel.combatSnapAlignActive,
-				"Aiming/firing mid-sheathe cancels Lowered-360 on frame 0 and snaps to combat");
+			Check(rCancel.active && !rCancel.justSnappedToCombat, "An aim while the weapon goes away only brings it back");
+			for (const double t : { 22.30, 22.60 }) {
+				auto back = makeBase(t); back.aimHeld = true;
+				const auto rBack = step(back);
+				Check(rBack.active == (t < 22.5) && rBack.combatSnapAlignActive == (t > 22.5), "Held on, it aims once the weapon is back");
+			}
 
 			// A menu interrupts neither 360 movement nor a fight.
 			for (const bool inFight : { false, true }) {
@@ -2945,6 +2949,8 @@ namespace
 				bool attack = false;
 				bool melee = false;
 				bool attackEvent = false;
+				bool throwing = false;
+				bool nativeAim = false;
 			};
 			struct Seen
 			{
@@ -2961,12 +2967,12 @@ namespace
 				for (double t = -0.5; t < stages.back().until; t += 1.0 / 60.0) {
 					const auto stage = std::ranges::find_if(stages, [t](const Stage& s) { return t < s.until; });
 					const Buttons held = buttons(t);
-					if (held.aim || held.attack || held.melee) heldAt = t;
+					if (held.aim || held.attack || held.melee || held.throwing) heldAt = t;
 					const auto out = ctrl.Update({
 						.nowSec = 10.0 + t, .featureEnabled = true, .inThirdPerson = true, .weaponState = stage->weaponState,
-						.fighting = fighting, .isWeaponLowered = stage->lowered && !stage->handling, .aimHeld = held.aim, .attackHeld = held.attack,
-						.meleeHeld = held.melee, .recentCombatInput = t - heldAt <= 0.15, .attackEventActive = held.attackEvent,
-						.handlingWeapon = stage->handling,
+						.fighting = fighting, .isWeaponLowered = stage->lowered && !stage->handling, .isAimingNative = held.nativeAim,
+						.aimHeld = held.aim, .attackHeld = held.attack, .meleeHeld = held.melee, .altAttackHeld = held.throwing,
+						.recentCombatInput = t - heldAt <= 0.15, .attackEventActive = held.attackEvent, .handlingWeapon = stage->handling,
 					});
 					fighting = out.fighting;
 					seen.snapped |= out.justSnappedToCombat;
@@ -2986,25 +2992,38 @@ namespace
 				Check(drawn.facedCameraAt < 0.0 && !drawn.snapped, "A draw on the move never turns the body to the camera");
 				Check(drawn.atRestAt > 1.55 && drawn.atRestAt < 1.65, "A drawn weapon is at rest once Starfield has lowered it");
 
-				for (const double clickSec : { 0.02, 0.06, 0.1, 0.15, 0.3 }) {
-					for (const double clicksAt : { 0.0, 0.05 }) {  // Starfield can begin the draw in the same frame.
-						const auto clicked = play(draw, [&](double t) { return Buttons{ .attack = t >= clicksAt && t < clicksAt + clickSec }; });
-						Check(clicked.facedCameraAt < 0.0 && !clicked.snapped, "The click that draws the weapon does not turn the body");
+				// Every one of these buttons draws. A gun can begin to aim before the click ends, and takes a moment to stop.
+				const double keptFrom = std::max(outAt, 0.35);
+				for (const auto button : { &Buttons::attack, &Buttons::aim, &Buttons::melee, &Buttons::throwing }) {
+					const auto press = [&](double from, double until, double t) {
+						Buttons held{ .nativeAim = button == &Buttons::aim && t >= outAt && t < until + 0.04 };
+						held.*button = t >= from && t < until;
+						return held;
+					};
+					for (const double clickSec : { 0.02, 0.06, 0.1, 0.15, 0.25 }) {
+						for (const double clicksAt : { 0.0, 0.05 }) {  // Starfield can begin the draw in the same frame.
+							const auto clicked = play(draw, [&](double t) { return press(clicksAt, clicksAt + clickSec, t); });
+							Check(clicked.facedCameraAt < 0.0 && !clicked.snapped, "The click that draws the weapon does not turn the body");
+						}
 					}
+					const auto kept = play(draw, [&](double t) { return press(0.0, 1.0, t); });
+					Check(kept.facedCameraAt > keptFrom - 0.02 && kept.facedCameraAt < keptFrom + 0.03, "Holding the button turns the body once the weapon is out");
 				}
+				const auto toggled = play(draw, [&](double t) { return Buttons{ .aim = t >= 0.0 && t < 0.1, .nativeAim = t >= outAt }; });
+				Check(toggled.facedCameraAt > keptFrom - 0.02 && toggled.facedCameraAt < keptFrom + 0.03, "So does an aim that a click leaves on");
+				const auto aimedWhileDrawing = play(draw, [&](double t) { return Buttons{ .aim = t >= 0.12 && t < 1.0, .attack = t >= 0.0 && t < 0.1 }; });
+				Check(aimedWhileDrawing.facedCameraAt >= outAt - 0.02 && aimedWhileDrawing.facedCameraAt < outAt + 0.02,
+					"An aim after the click that draws turns the body as soon as the weapon is out");
+				const auto aimedWhileHeld = play(draw, [&](double t) { return Buttons{ .aim = t >= outAt + 0.05 && t < 1.0, .attack = t >= 0.0 && t < 1.0 }; });
+				const double aimedFrom = std::min(outAt + 0.05, keptFrom);
+				Check(aimedWhileHeld.facedCameraAt >= aimedFrom - 0.02 && aimedWhileHeld.facedCameraAt < aimedFrom + 0.03,
+					"So does an aim while the button that drew is still held");
 				const auto drawEvent = play(draw, [&](double t) { return Buttons{ .attackEvent = t >= 0.05 && t < outAt - 0.02 }; });
 				Check(drawEvent.facedCameraAt < 0.0 && !drawEvent.snapped, "An attack state that Starfield sets for the draw does not turn the body");
-				const auto kept = play(draw, [](double t) { return Buttons{ .attack = t >= 0.0 && t < 1.0 }; });
-				const double keptFrom = std::max(outAt, 0.35);
-				Check(kept.facedCameraAt > keptFrom - 0.02 && kept.facedCameraAt < keptFrom + 0.03, "Holding the click turns the body once the weapon is out");
 				const auto keptFiring = play(draw, [&](double t) { return Buttons{ .attack = t >= 0.0 && t < 1.0, .attackEvent = t >= outAt + 0.05 && t < 1.0 }; });
 				Check(keptFiring.facedCameraAt < outAt + 0.08, "A shot turns the body, however short the click");
-				const auto again = play(draw, [](double t) { return Buttons{ .attack = (t >= 0.0 && t < 0.1) || (t >= 0.2 && t < 0.3) }; });
-				Check(again.facedCameraAt >= 0.19 && again.facedCameraAt < 0.23 && again.facedTravelAt > 1.5, "A second click is an attack");
-				const auto aimed = play(draw, [](double t) { return Buttons{ .aim = t >= 0.0 && t < 1.0 }; });
-				Check(aimed.facedCameraAt >= 0.05 && aimed.facedCameraAt < 0.08, "Aiming turns the body at once, also during a draw");
-				const auto bashed = play(draw, [](double t) { return Buttons{ .melee = t >= 0.1 && t < 0.2 }; });
-				Check(bashed.facedCameraAt >= 0.09 && bashed.facedCameraAt < 0.13, "A swing turns the body at once, also during a draw");
+				const auto again = play(draw, [&](double t) { return Buttons{ .attack = (t >= 0.0 && t < 0.1) || (t >= outAt + 0.02 && t < outAt + 0.1) }; });
+				Check(again.facedCameraAt >= outAt && again.facedCameraAt < outAt + 0.05 && again.facedTravelAt > 1.5, "A second click is an attack");
 			}
 			// A click brings a weapon back that is just being put away. Starfield then goes straight from holstered to out.
 			const auto redrawn = play({ { 0.0, 3u }, { 0.2, 5u }, { 0.34, 0u }, { 1.5, 3u, false, false }, { 4.0, 3u } },
@@ -3042,11 +3061,14 @@ namespace
 			auto other = holstered;
 			other.weaponState = 3u;
 			Check(!keeps360(other), "Only a holstered weapon can still be drawn");
-			for (const auto member : { &LoweredWeapon360Controller::Input::aimHeld, &LoweredWeapon360Controller::Input::blockedBySpecialState,
-					 &LoweredWeapon360Controller::Input::powerTargetAim, &LoweredWeapon360Controller::Input::paused }) {
+			auto drawnByAim = holstered;
+			drawnByAim.aimHeld = true;
+			Check(keeps360(drawnByAim), "So does one with the aim button");
+			for (const auto member : { &LoweredWeapon360Controller::Input::blockedBySpecialState, &LoweredWeapon360Controller::Input::powerTargetAim,
+					 &LoweredWeapon360Controller::Input::paused }) {
 				other = holstered;
 				other.*member = true;
-				Check(!keeps360(other), "An aim, cover, a power or a menu keeps a draw out of 360 movement");
+				Check(!keeps360(other), "Cover, a power or a menu keeps a draw out of 360 movement");
 			}
 			other = holstered;
 			other.featureEnabled = false;

@@ -643,8 +643,7 @@ namespace OSF::Locomotion::Animation
 					diag.loggedWeaponRig, m_impl->binding.rigBoneCount, m_impl->binding.nodeCount);
 			}
 #endif
-			const bool loweredWeapon360 = ctx.weaponState != 0u && (camera.loweredWeapon360 ||
-				(camera.drawKeeps360 && !ctx.input.IsHeld(Input::Action::kSecondaryAttack)));
+			const bool loweredWeapon360 = ctx.weaponState != 0u && (camera.loweredWeapon360 || camera.drawKeeps360);
 			const bool freeArms = ctx.weaponState != 0u && !firstPersonPose && !ctx.isScannerOpen &&
 				m_impl->primaryWeapon.CanSwingArms(loweredWeapon360, m_impl->binding.CanHoldWeapon());
 			m_impl->armsHeldStill = freeArms ? m_impl->primaryWeapon.category.ArmsHeldStill() : 0u;

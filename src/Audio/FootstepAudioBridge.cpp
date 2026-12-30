@@ -57,7 +57,6 @@ namespace OSF::Locomotion::Audio
 			RE::BSFixedString initializeMovement{ "InitializeMTGraph" };
 			RE::BSFixedString orlGlideOn{ "ORLFlightGlideOn" };
 			RE::BSFixedString orlGlideOff{ "ORLFlightGlideOff" };
-			RE::BSFixedString sightedStart{ "SightedStart" };
 			RE::BSFixedString reloadStart{ "ReloadStart" };
 			RE::BSFixedString fireSingle{ "FireSingle" };
 			RE::BSFixedString fireAutoStart{ "FireAutoStart" };
@@ -115,8 +114,7 @@ namespace OSF::Locomotion::Audio
 
 			[[nodiscard]] bool IsAttackTag(const RE::BSFixedString& tag) const noexcept
 			{
-				return tag == sightedStart ||
-				       tag == fireSingle ||
+				return tag == fireSingle ||
 				       tag == fireAutoStart ||
 				       tag == weaponFire ||
 				       tag == weaponFireLower ||

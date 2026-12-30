@@ -631,7 +631,7 @@ namespace OSF::Locomotion::Movement
 	//     body on its travel, although Starfield raises the weapon for them. Turning to the camera for that second would
 	//     twist the body there and back.
 	//   - Snaps with 0-frame latency straight into 8-way combat strafe the moment the player aims,
-	//     fires, bashes/melees, throws a grenade, enters cover/slide/Zero-G/swim/ladder,
+	//     fires, bashes/melees or throws a grenade with the weapon out, enters cover/slide/Zero-G/swim/ladder,
 	//     or casts an aimed Starborn Power.
 	//   - Latches a brief raise hold (~450ms) on combat input/event taps so quick single-shot clicks
 	//     never flicker back to 360° before Starfield's Havok graph updates `iSyncRelaxedReadyAlert`.
@@ -650,13 +650,13 @@ namespace OSF::Locomotion::Movement
 			std::uint8_t weaponState = 0u;             // 0=holstered, 1/2=drawing, 3=drawn, 4/5=sheathing
 			bool         fighting = false;             // The last output, from either view.
 			bool         isWeaponLowered = false;      // Relaxed (iSyncRelaxedReadyAlert==0) or GunDown (>0), and !iIsSighted
-			bool         isAimingNative = false;       // middleHigh+0x518 != 0 or ThirdPersonState+0x290 != 0
+			bool         isAimingNative = false;       // iIsSighted
 			bool         aimHeld = false;              // SecondaryAttack (RMB / LT)
 			bool         attackHeld = false;           // PrimaryAttack (LMB / RT)
 			bool         meleeHeld = false;            // Melee (V / RThumb)
 			bool         altAttackHeld = false;        // AltAttack (G / RB throwable)
 			bool         recentCombatInput = false;    // 1-frame tap guard via lastCombatInputNs
-			bool         attackEventActive = false;    // SightedStart / WeaponFire / BashStart / ThrowStart, or an attack state in the graph
+			bool         attackEventActive = false;    // WeaponFire / BashStart / ThrowStart, or an attack state in the graph
 			bool         handlingWeapon = false;       // Drawing, swapping, reloading, or GunReady / GunAlert
 			bool         blockedBySpecialState = false;// cover, slide, Zero-G, swimming, ladder
 			bool         powerTargetAim = false;       // aimed Starborn Power cast window
@@ -702,32 +702,27 @@ namespace OSF::Locomotion::Movement
 			const double raiseHoldSec = std::clamp(in.combatRaiseHoldSec, 0.0, 1.50);
 			const double snapAlignSec = std::clamp(in.snapAlignWindowSec, 0.0, 1.50);
 
-			// The attack button also draws a weapon that is away, and the weapon is out before an ordinary click ends. So
-			// that press attacks only if it goes on for longer. Starfield tells when it fires or swings sooner.
+			// Aiming and attacking also draw a weapon that is away, and it is out before an ordinary click ends. So that
+			// press counts only if it goes on for longer. Starfield tells when it fires or swings sooner.
 			constexpr double kDrawClickSec = 0.35;
 			const bool drawing = in.weaponState == 1u || in.weaponState == 2u;
-			const bool away = !drawing && in.weaponState != 3u;
-			const bool attackPressed = in.attackHeld || in.recentCombatInput;
-			const bool newPress = in.attackHeld && !m_attackWasHeld;
-			if (!attackPressed) {
+			const bool out = in.weaponState == 3u;
+			const bool away = !drawing && !out;
+			const unsigned held = (in.aimHeld ? 1u : 0u) | (in.attackHeld ? 2u : 0u) | (in.meleeHeld ? 4u : 0u) | (in.altAttackHeld ? 8u : 0u);
+			const bool newPress = (held & ~m_held) != 0u;
+			const bool pressed = held != 0u || in.recentCombatInput;
+			if (!pressed && !in.isAimingNative) {
 				m_drawPressSec.reset();
 			} else if (away || m_wasAway) {
-				if (!m_drawPressSec || newPress) m_drawPressSec = in.nowSec;
+				if (newPress || !m_drawPressSec) m_drawPressSec = in.nowSec;
 			} else if (newPress) {
 				m_drawPressSec.reset();
 			}
-			m_attackWasHeld = in.attackHeld;
+			m_held = held;
 			m_wasAway = away;
-			const bool onlyDraws = m_drawPressSec &&
-				(!in.attackHeld || in.weaponState != 3u || in.nowSec - *m_drawPressSec < kDrawClickSec);
-
-			const bool engaged =
-				in.isAimingNative ||
-				in.aimHeld ||
-				in.meleeHeld ||
-				in.altAttackHeld ||
-				(in.attackEventActive && !drawing) ||
-				(attackPressed && !onlyDraws);
+			const bool goesOn = held != 0u || in.isAimingNative;
+			const bool onlyDraws = m_drawPressSec && (!goesOn || in.nowSec - *m_drawPressSec < kDrawClickSec);
+			const bool engaged = out && (in.attackEventActive || ((pressed || in.isAimingNative) && !onlyDraws));
 
 			if (engaged || drawing || in.handlingWeapon) {
 				m_hasRaiseHold = true;
@@ -754,7 +749,7 @@ namespace OSF::Locomotion::Movement
 					.combatRaiseHeld = combatRaiseHeld,
 					.fighting = fighting,
 					.atRest = atRest,
-					.drawKeeps360 = in.weaponState == 0u && in.featureEnabled && in.inThirdPerson && !in.paused && !engaged &&
+					.drawKeeps360 = in.weaponState == 0u && in.featureEnabled && in.inThirdPerson && !in.paused &&
 						!in.isSittingOrSleeping && !in.osfBlocksLocomotion && !in.blockedBySpecialState && !in.powerTargetAim,
 				};
 			}
@@ -783,13 +778,13 @@ namespace OSF::Locomotion::Movement
 	private:
 		bool   m_active = false;
 		bool   m_wasAway = false;
-		bool   m_attackWasHeld = false;
 		bool   m_hasRaiseHold = false;
 		double m_raiseHoldUntilSec = 0.0;
 		bool   m_hasSnapAlign = false;
 		double m_snapAlignUntilSec = 0.0;
 		bool   m_hasLastNow = false;
 		double m_lastNowSec = 0.0;
+		unsigned m_held = 0u;  // The buttons.
 		std::optional<double> m_drawPressSec;
 		std::optional<double> m_loweredSinceSec;
 	};
