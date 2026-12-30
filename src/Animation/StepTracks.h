@@ -344,14 +344,17 @@ namespace OSF::Locomotion::Animation
 			const auto& frames = m_clip->frames;
 			const float end = static_cast<float>(frames.size() - 1);
 			if (m_frame >= end) {
-				// Let the matcher resume immediately, but show the last plant
-				// while the underlying idle settles. Never replay a root delta.
+				// A short stop can land while a launch is still blending out
+				// underneath it. Cover that stride until the ready loop settles.
+				// A phase-matched brake already lands on the receiving pose.
 				const float after = m_frame - end;
-				if (m_matched && !next && after < 2.f) {
+				const float hold = m_matched ? 0.f : 4.f;
+				const float fade = m_matched ? 2.f : 3.f;
+				if (!next && after < hold + fade) {
 					m_frame += in.dt * StepTracks::kFps;
 					return { .a = &frames.back(), .b = &frames.back(),
-						.weight = 1.f - Math::QuinticSmoothstep(after * .5f),
-						.matchedBrake = true, .destination = StepTracks::kSlots[next], .settling = true };
+						.weight = 1.f - Math::QuinticSmoothstep(std::max(0.f, after - hold) / fade),
+						.matchedBrake = m_matched, .destination = StepTracks::kSlots[next], .settling = true };
 				}
 				m_clip = nullptr;
 				return {};
@@ -369,7 +372,8 @@ namespace OSF::Locomotion::Animation
 			// A matched brake already starts on the outgoing stride and
 			// ends on the receiving loop. Another pin or blended stride
 			// would pull its ankles off the baked ground path.
-			const float weight = m_matched ? 1.f : Math::QuinticSmoothstep(std::clamp(std::min(at * .5f, (end - at) / 3.f), 0.f, 1.f));
+			const float ramp = next ? std::min(at * .5f, (end - at) / 3.f) : at * .5f;
+			const float weight = m_matched ? 1.f : Math::QuinticSmoothstep(std::clamp(ramp, 0.f, 1.f));
 			const Math::Vec2 velocity{ speed(0), speed(1) };
 			const auto drive = m_matched ? m_brake.Drive(velocity, in.capsule, in.cameraYaw, in.dt) : velocity;
 			if (m_shortStop) {

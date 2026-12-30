@@ -166,7 +166,10 @@ When a second input interrupts a step, pick support from the outgoing body pose.
 history must stay separate because it continues evaluating the hidden gait. Blend the last step pose
 and both contact weights into the replacement over 150 ms, before the light attack and terrain passes.
 A launch cut short in its first 160 ms brakes toward the ready stance with travel scaled by the
-current momentum. An early reversal pushes off in the new direction. During a light attack, limit
+current momentum. An early reversal pushes off in the new direction. On a stop the matching ready
+loop takes over underneath the last plant. Unless the brake was phase matched, keep the final
+plant for four frames and ease into idle over three more at 30 fps. This adds no root travel and
+new input can interrupt the settle immediately. During a light attack, limit
 changes in the velocity used to select the directional pose to 38 m/s². This keeps opposite strides
 from swapping in a single tick. Controller travel and hit timing still follow their original clocks.
 While walking with a step-enabled weapon, keep the matching directional loop from the same provider
@@ -183,7 +186,7 @@ small, aligned differences carry into the next interval, at most 3 cm. The speed
 to 20 percent of the current sample and 0.8 m/s. A blocked or deflected interval clears the correction.
 Interruptions, long simulation gaps and the end of the track discard any remaining difference. The
 previewer shows the authored curve. Terrain IK and collision stay active in the game. On arrival at
-ready, the last plant blends out over two 30 Hz intervals while the idle resumes. This pose carries
+ready after a phase-matched brake, the last plant blends out over two 30 Hz intervals. This pose carries
 no movement request and a new input interrupts it immediately.
 
 OSFT is little-endian. Its header contains `OSFT`, then version, joint count and record count as three uint32

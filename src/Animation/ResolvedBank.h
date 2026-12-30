@@ -48,6 +48,11 @@ namespace OSF::Locomotion::Animation
 			return m_combatRunLoops[(sector + 8) % 8];
 		}
 
+		[[nodiscard]] int CombatIdleLoop(std::string_view provider) const noexcept
+		{
+			return m_combatIdle >= 0 && m_bindings[m_combatIdle].provider == provider ? m_combatIdle : -1;
+		}
+
 		[[nodiscard]] int CombatWalkLoop(float right, float forward) const noexcept
 		{
 			if (!std::isfinite(right) || !std::isfinite(forward) || (right == 0 && forward == 0)) return -1;
@@ -252,7 +257,9 @@ namespace OSF::Locomotion::Animation
 			};
 			m_combatRuns = {};
 			m_combatWalkLoops = {};
+			m_combatIdle = -1;
 			if (const auto idle = FindSlot("combat.idle.standing"); idle && m_bindings[*idle].provider != "base") {
+				m_combatIdle = static_cast<int>(*idle);
 				for (std::size_t i = 0; i < m_combatRuns.size(); ++i) {
 					const auto walk = FindSlot(StepTracks::kSlots[1 + i]);
 					if (walk && m_bindings[*walk].provider == m_bindings[*idle].provider) {
@@ -281,6 +288,7 @@ namespace OSF::Locomotion::Animation
 		std::vector<ClipBinding> m_bindings;
 		Matching::GaitClipSpeeds m_clipSpeeds{};
 		std::array<float, 8>     m_combatRuns{};
+		int                      m_combatIdle = -1;
 		std::array<int, 8>       m_combatRunLoops{};
 		std::array<std::optional<int>, 8> m_combatWalkLoops{};
 		std::optional<Matching::GaitClipSpeeds> m_forwardClips;

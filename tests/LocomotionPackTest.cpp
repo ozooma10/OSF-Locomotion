@@ -198,7 +198,10 @@ namespace
 							const auto step = player.Update(input(j, foot, dt));
 							if (!k) Require(step.entering && step.a == clip.data(), "wrong foot or direction");
 							if (!step.a) break;
-							if (step.weight == 1.f) {
+							if (step.settling) {
+								Require(!j && step.a == &clip.back() && step.velocity.Length() == 0.f &&
+									!step.LoopTime(step.destination, .7f, 1.f), "idle settle drove travel or sought the loop");
+							} else if (step.weight == 1.f) {
 								const auto time = step.LoopTime(StepTracks::kSlots[j], .7f, 1.1f);
 								// A loop landing at zero can round to just below its duration.
 								Require(time && std::abs(std::remainder(*time + 1.1f * step.remainingSec -
@@ -311,6 +314,30 @@ namespace
 				handoff.Apply(brake, dt, pose, joints, 0, left, right);
 				Require(std::abs(pose[0].pos[2] - before) < .03f, "interruption exposed hidden gait");
 			}
+			// The outgoing launch is still visible beneath the ready pose.
+			// Advance a complete forward tap through the last plant and fade.
+			for (int k = 0; k < hz / 10; ++k) (void)taps.Update(input(9, 0, dt));
+			float held = 0.f, previousWeight = 1.f;
+			bool faded = false;
+			for (int k = 0; k < hz; ++k) {
+				const auto stop = taps.Update(input(0, 0, dt));
+				if (!stop.a) break;
+				if (stop.settling) {
+					Require(stop.weight <= previousWeight && stop.velocity.Length() == 0.f, "settle bounced or moved");
+					previousWeight = stop.weight;
+					if (stop.weight == 1.f) held += dt;
+					else faded = true;
+				} else if (k * dt >= .075f) {
+					Require(stop.a == stop.b && stop.weight == 1.f, "short stop exposed the outgoing stride");
+				}
+			}
+			Require(held >= .12f && faded && !taps.Update(input(0, 0, dt)).a, "ready plant did not settle into idle");
+			StepPlayer restart;
+			(void)restart.Update(input(9, 0, dt));
+			for (int k = 0; k < hz; ++k) {
+				if (restart.Update(input(0, 0, dt)).settling) break;
+			}
+			Require(restart.Update(input(9, 0, dt)).entering, "settle blocked a new launch");
 			handoff.Reset();
 			auto fresh = input(9, 1, dt);
 			pose[0].pos[2] = .84f;
@@ -816,6 +843,8 @@ namespace
 			"light exit forced a loop from a different provider or a stationary input");
 		const auto* motions = packs.Select(state).melee;
 		Require(motions && motions->Find(1, 11) && !motions->Find(2, 11), "clips not resolved per audience");
+		Require(travel->CombatIdleLoop(motions->provider) == static_cast<int>(combat.FindSlot("combat.idle.standing").value()) &&
+			travel->CombatIdleLoop("other") == -1, "stop lost its matching ready pose");
 		state.spacesuit = true;
 		Require(!packs.Select(state).melee, "losing provider drove movement");
 		state.spacesuit = false;

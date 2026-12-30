@@ -1245,7 +1245,9 @@ namespace OSF::Locomotion::Animation
 				};
 				// Keep the walk loop while the stick stays held. A new search
 				// after a light can select a base turn and drop the saber carry.
-				if (useSteps && walkMode && rawHasMoveInput) {
+				if (useSteps && step.a && !rawHasMoveInput) {
+					pass.landingLoop = activeBank.Motion().CombatIdleLoop(motions->provider);
+				} else if (useSteps && walkMode && rawHasMoveInput) {
 					pass.landingLoop = activeBank.Motion().CombatWalkLoop(ctx.input.moveX, ctx.input.moveY);
 					query.loopsOnly |= pass.landingLoop >= 0;
 				} else if (directional && carry && !blocked && !gate.facingBlockers && combatRun > 0.f &&
