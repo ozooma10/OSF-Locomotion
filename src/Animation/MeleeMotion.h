@@ -257,6 +257,8 @@ namespace OSF::Locomotion::Animation
 	class MeleePlayback
 	{
 	public:
+		static constexpr float kLeadFrame = 1.5f;
+
 		// Advance once per simulation tick. AFX sets the lead on frame one and
 		// replaces it at contact. Two power attacks share tail 6, never start on a tail.
 		[[nodiscard]] MeleeSample Update(const MeleeMotions* motions, unsigned audience, unsigned weapon,
@@ -288,7 +290,7 @@ namespace OSF::Locomotion::Animation
 			if (entering) {
 				m_contact = false;
 				// The graph samples frame one between two pose updates.
-				m_frame = 1.5f;
+				m_frame = kLeadFrame;
 				// Genesis advances power animations at weapon speed, about 37.5 frames/sec.
 				m_rate = (clip.lead == 16 || clip.lead == 22) ? 1.25f : 1.0f;
 			} else {

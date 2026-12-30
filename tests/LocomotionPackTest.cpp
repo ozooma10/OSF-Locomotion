@@ -87,6 +87,32 @@ namespace
 				}
 			}
 		}
+		// At 60 Hz a delayed B used to replace 74% of the visible pose
+		// on its first tick, even if A was nearly back in locomotion.
+		for (const float hz : { 30.f, 60.f, 120.f, 144.f }) {
+			const Math::Vec2 velocity{ -3.5f, 0.f };
+			const auto& a = motions.lights[0];
+			const auto& b = motions.lights[1];
+			MeleePlayback chain;
+			(void)chain.Update(&motions, 1, 77, 11, 0, 1.f/hz);
+			(void)chain.Update(&motions, 1, 77, 1, 0, 1.f/hz);
+			for (int tick = 0; tick < 100; ++tick) {
+				if (chain.Update(&motions, 1, 77, 0, 0, 1.f/hz).frame >= 28.f) break;
+			}
+			const auto first = chain.Update(&motions, 1, 77, 12, 0, 1.f/hz);
+			Require(first.previous == &a, "late B lost A's release");
+			StepFrame outgoing{};
+			const auto from = a.Sample(velocity, first.previousFrame, outgoing);
+			const auto into = b.Sample(velocity, first.frame, out, first.previous, first.previousFrame);
+			const float limit = hz == 30.f ? .20f : .06f;
+			Require(from.weight > 0.f && from.weight <= .501f && into.weight > from.weight &&
+				into.weight <= from.weight + (1.f - from.weight) * limit, "late B snapped out of recovery");
+			Require(b.Sample(velocity, first.frame, out).weight <= limit, "B snapped from free movement");
+			Require(b.Sample(velocity, 5.f, out).weight == 1.f, "B entry changed the left foot plant");
+			const auto hit = chain.Update(&motions, 1, 77, 2, 0, 1.f/hz);
+			Require(hit.frame == 7.f && b.Sample(velocity, hit.frame, out, hit.previous, hit.previousFrame).weight == 1.f,
+				"B entry changed contact");
+		}
 		Require(motions.guard.frames.size() == 21, "missing guard transition");
 		std::array<int, kDrivenLocomotionBones.size()> indices{};
 		std::vector<Math::PoseJoint> pose(indices.size());

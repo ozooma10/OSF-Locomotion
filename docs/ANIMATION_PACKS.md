@@ -129,9 +129,10 @@ The graph still owns the actual attack and its hit events.
 OSFM v4 uses full-body poses for the complete light chain (11–13). The travel step supplies camera-local velocity during
 starts, turns and stops. At steady pace the mover supplies it. The sampler interpolates between
 adjacent sectors, then between ready, walk and run at their authored speeds. It blends the complete
-pose and both foot contacts before ground IK. The opener takes five frames to blend in. The return
-cut and finisher take three, carrying the outgoing pose across the handoff so the run never shows
-between cuts. Each takes four frames to release into the loop aligned to the landing foot.
+pose and both foot contacts before ground IK. The opener blends through frame 5. The return cut starts
+its blend at the graph entry (frame 1.5), reaching full weight at the left plant on frame 5 ahead of contact at 7.
+The finisher blends through frame 3. Each handoff carries the outgoing pose and retains any
+gait already visible in a late recovery. Each cut releases over four frames into the loop aligned to the landing foot.
 The spin belongs to the authored skeleton. The camera and travel axes stay independent.
 The mover supplies all XY
 travel during the strike, even while the hit marker holds. During the last 50 ms of a moving step

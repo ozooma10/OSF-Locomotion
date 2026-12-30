@@ -11,7 +11,8 @@ namespace OSF::Locomotion::Animation
 	{
 		static constexpr unsigned kTracks = 17;
 		unsigned end = 0;
-		float entryFrames = 3.f;
+		float entryStart = 0.f;
+		float entryEnd = 3.f;
 		std::vector<StepTracks::Clip> tracks;
 
 		struct Selection
@@ -75,15 +76,18 @@ namespace OSF::Locomotion::Animation
 					Mix(result, other, s.gait, result);
 				}
 			}
-			float weight = Math::Smoothstep(0.f, entryFrames, frame) *
+			float weight = Math::Smoothstep(entryStart, entryEnd, frame) *
 				(1.f - Math::Smoothstep(end - 4.f, static_cast<float>(end), frame));
 			// Stay on the outgoing full body through a buffered combo, even
 			// when the next marker falls between two steps of a turn.
-			if (previous && frame < entryFrames) {
+			if (previous && frame < entryEnd) {
 				StepFrame outgoing;
 				if (const auto from = previous->Sample(velocity, previousFrame, outgoing); from.a) {
-					Mix(outgoing, result, weight, result);
-					weight = std::lerp(from.weight, 1.f, weight);
+					// A late input can arrive while the outgoing cut is already
+					// fading into gait. Preserve that gait share through the mix.
+					const float total = std::lerp(from.weight, 1.f, weight);
+					if (total > 0.f) Mix(outgoing, result, weight / total, result);
+					weight = total;
 				}
 			}
 			return {
