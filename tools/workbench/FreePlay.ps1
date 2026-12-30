@@ -1,4 +1,4 @@
-# The player tests the installed mod on the disposable save. Nothing here moves the player or takes the focus.
+# The player tests the installed mod or a release on the disposable save. Nothing here moves the player or takes the focus.
 
 function Test-FreePlayRecording {
     $log = Get-Content -LiteralPath (Join-Path $script:Run.logs 'OSF Locomotion.log') -Raw
@@ -34,11 +34,11 @@ function Sync-FreePlayRecording {
     if (-not (Test-FreePlayRecording)) { Switch-FreePlayRecording }
 }
 
-function Invoke-FreePlay([string]$InstalledDll) {
+function Invoke-FreePlay([string]$Dll, [switch]$Release) {
     $game = Get-OwnedGame
     $loaded = @($game.Modules | Where-Object ModuleName -eq 'OSF Locomotion.dll')
-    $script:Run.deployedSha256 = (Get-FileHash -LiteralPath $InstalledDll).Hash
-    Assert-Test ($loaded.Count -eq 1 -and (Get-FileHash -LiteralPath $loaded[0].FileName).Hash -eq $script:Run.deployedSha256) 'The game runs the installed Locomotion'
+    $script:Run.deployedSha256 = (Get-FileHash -LiteralPath $Dll).Hash
+    Assert-Test ($loaded.Count -eq 1 -and (Get-FileHash -LiteralPath $loaded[0].FileName).Hash -eq $script:Run.deployedSha256) 'The game runs the Locomotion under test'
 
     # The player may already be running, so where they end up is not checked.
     # The follower gets in the way. Grenades go in the pack, where the player can equip them.
@@ -50,6 +50,11 @@ function Invoke-FreePlay([string]$InstalledDll) {
     $dir = Join-Path $script:GameDocuments 'SFSE\Logs\OSF Locomotion'
     $started = [DateTime]::UtcNow
     Write-JsonFile (Join-Path $script:Run.path 'ready.json') (Get-ProcessIdentity $game)
+    if ($Release) {
+        Write-Host '[FreePlay] Ready. The release records nothing. Exit Starfield from the menu to finish.'
+        $game.WaitForExit()
+        return "Played the release for $([Math]::Round(([DateTime]::UtcNow - $started).TotalMinutes, 1)) minutes."
+    }
     Write-Host '[FreePlay] Ready. F8 marks a moment. Exit Starfield from the menu to finish.'
     $warned = $false
     while (-not $game.WaitForExit(500)) {

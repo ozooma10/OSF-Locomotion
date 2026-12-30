@@ -20,7 +20,8 @@
     sets that slider. -Idle without -Packed films the installed mod standing still.
     -Guns without -Packed films it with a pistol, a rifle and a heavy weapon.
     -FreePlay hands the installed mod to the player with those guns and records until
-    Starfield closes. -Wall checks four side-on contacts from the pinned
+    Starfield closes. Add -Packed to play the staged release, or a ZIP named with
+    -FeelArchive. The release records nothing. -Wall checks four side-on contacts from the pinned
     fixture. See docs/internal/WORKBENCH.md.
 
     -MeasureFeel Vanilla|Natural|Snappy|Weighted uses an independent
@@ -79,9 +80,9 @@ if ($Handoffs -and (!$SkipBuild -or $Packed -or $Workbench -or $Stress -or $Spri
     $Wall -or $AttachDevSession -or $KeepGame -or $WithAnimation -or $MeasureFeel -or $Powers)) {
     throw 'Use -Handoffs with -Interactive -SkipBuild alone for the deployed DLL and private step probe.'
 }
-if ($FreePlay -and (!$SkipBuild -or $Handoffs -or $Packed -or $Workbench -or $Stress -or $SprintCurves -or $Combat -or $Walk -or $Idle -or
+if ($FreePlay -and (!$SkipBuild -or $Handoffs -or $Workbench -or $Stress -or $SprintCurves -or $Combat -or $Walk -or $Idle -or
     $Guns -or $Wall -or $AttachDevSession -or $KeepGame -or $WithAnimation -or $MeasureFeel -or $Powers -or $CaptureId)) {
-    throw 'Use -FreePlay with -Interactive -SkipBuild alone.'
+    throw 'Use -FreePlay with -Interactive -SkipBuild, alone or with -Packed.'
 }
 if ($Powers -and (!$Packed -or $Workbench -or $Stress -or $Combat -or $Wall -or $SprintCurves -or $WithAnimation -or $MeasureFeel -or $FeelArchive)) {
     throw 'Use -Powers with the standalone packed release.'
@@ -161,7 +162,7 @@ if ($SpeedProfile -and -not ($Workbench -or ($MeasureFeel -and -not $vanilla))) 
     throw 'Use -SpeedProfile with a workbench route or a Locomotion feel preset.'
 }
 if ($TravelSpeeds -and -not $MeasureFeel) { throw 'Use -TravelSpeeds only with -MeasureFeel.' }
-if ($FeelArchive -and -not $MeasureFeel) { throw 'Use -FeelArchive only with -MeasureFeel.' }
+if ($FeelArchive -and -not ($MeasureFeel -or ($FreePlay -and $Packed))) { throw 'Use -FeelArchive only with -MeasureFeel or -FreePlay -Packed.' }
 if ($MeasureFeel -and (-not $Packed -or -not $SkipBuild -or $Workbench -or $WithAnimation)) {
     throw 'Use -MeasureFeel with -Interactive -Packed -SkipBuild alone.'
 }
@@ -294,6 +295,7 @@ if ($FreePlay) {
     $scenarioName = 'LocomotionFreePlay'
     . (Join-Path $PSScriptRoot 'workbench\RunLive.ps1')
     . (Join-Path $PSScriptRoot 'workbench\FreePlay.ps1')
+    if ($FeelArchive) { $FeelArchive = (Resolve-Path -LiteralPath $FeelArchive).Path }
 }
 if ($Powers) {
     $scenarioName = "LocomotionPowers$Powers"
@@ -812,7 +814,7 @@ try {
         $outcome = 'passed'
         $message = 'Deployed movement handoffs passed. See handoffs.json.'
     } elseif ($FreePlay) {
-        $message = Invoke-FreePlay (Join-Path $PayloadSource 'SFSE\Plugins\OSF Locomotion.dll')
+        $message = Invoke-FreePlay (Join-Path $PayloadSource 'SFSE\Plugins\OSF Locomotion.dll') -Release:$Packed
         $outcome = 'passed'
     } elseif ($Powers) {
         Invoke-PowerCourse
