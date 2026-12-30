@@ -25,9 +25,10 @@ function Close-InterruptionMenu {
 }
 
 # A scheduled task flashes a console window even with a hidden style. Let any that is due pass before filming.
+$script:DesktopTasks = $null
 function Wait-QuietDesktop([int]$Seconds) {
     $script:DesktopTasks ??= @(Get-ScheduledTask | Where-Object {
-        $_.State -ne 'Disabled' -and "$($_.Principal.LogonType)" -like 'Interactive*' -and $_.Actions.Execute -and $_.TaskPath -notlike '\Microsoft\*'
+        $_.State -ne 'Disabled' -and "$($_.Principal.LogonType)" -like 'Interactive*' -and $_.TaskPath -notlike '\Microsoft\*'
     })
     while ($due = $script:DesktopTasks | Get-ScheduledTaskInfo | Where-Object {
             $_.NextRunTime -and $_.NextRunTime -gt (Get-Date).AddSeconds(-3) -and $_.NextRunTime -lt (Get-Date).AddSeconds($Seconds) } |
@@ -132,6 +133,7 @@ function Invoke-LocomotionWorkbench {
         $probe = @($game.Modules | Where-Object ModuleName -eq 'OSFFeelProbe.dll')
         Assert-Test ($probe.Count -eq 1 -and (Get-FileHash -LiteralPath $probe[0].FileName).Hash -eq
             (Get-FileHash -LiteralPath $observer).Hash) 'Camera observer matches selected build'
+        if ($CaptureId) { Wait-QuietDesktop 12 }
         $map = [IO.MemoryMappedFiles.MemoryMappedFile]::OpenExisting("Local\OSFFeelProbe-$($game.Id)")
         try {
             $view = $map.CreateViewAccessor()
@@ -294,20 +296,24 @@ function Invoke-LocomotionWorkbench {
         }
         Start-Sleep -Milliseconds 650
     }
-    # A menu opened by the interruption can swallow F4, so report the interruption and not the missing capture.
-    trap { if ($captureError) { throw $captureError }; break }
-    Wait-WorkbenchCaptureFocus
-    if ($captureError) { Close-InterruptionMenu }
-    Send-Key 115 80
-    $csv = Wait-Observed 'new workbench CSV and profiler dump' {
-        $files = @(Get-ChildItem -LiteralPath $dir -Filter 'locomotion_*.csv' -File |
-            Where-Object { $_.Name -notin $seen -and $_.LastWriteTimeUtc -ge $started -and $_.Length -gt 0 })
-        if ($files.Count -gt 1) { throw '[blocked] Multiple new captures, refusing ambiguous evidence.' }
-        if ($files.Count -eq 1) {
-            $perf = Join-Path $dir ($files[0].Name.Replace('locomotion_', 'perf_').Replace('.csv','.json'))
-            if (Test-Path -LiteralPath $perf) { return $files[0].FullName }
-        }
-    } { param($path) [bool]$path } 12
+    try {
+        Wait-WorkbenchCaptureFocus
+        if ($captureError) { Close-InterruptionMenu }
+        Send-Key 115 80
+        $csv = Wait-Observed 'new workbench CSV and profiler dump' {
+            $files = @(Get-ChildItem -LiteralPath $dir -Filter 'locomotion_*.csv' -File |
+                Where-Object { $_.Name -notin $seen -and $_.LastWriteTimeUtc -ge $started -and $_.Length -gt 0 })
+            if ($files.Count -gt 1) { throw '[blocked] Multiple new captures, refusing ambiguous evidence.' }
+            if ($files.Count -eq 1) {
+                $perf = Join-Path $dir ($files[0].Name.Replace('locomotion_', 'perf_').Replace('.csv','.json'))
+                if (Test-Path -LiteralPath $perf) { return $files[0].FullName }
+            }
+        } { param($path) [bool]$path } 12
+    } catch {
+        # The interruption explains a capture that never came.
+        if ($captureError) { throw $captureError }
+        throw
+    }
     $perfPath = Join-Path $dir ([IO.Path]::GetFileName($csv).Replace('locomotion_', 'perf_').Replace('.csv','.json'))
     Copy-Item -LiteralPath $csv, $perfPath -Destination $script:Run.path
     $csvPath = Join-Path $script:Run.path ([IO.Path]::GetFileName($csv))

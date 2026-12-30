@@ -720,6 +720,7 @@ try {
     Assert-Test ($state.loaded -and -not $state.snapshotStale) 'Loaded baseline gameplay in isolated profile' $state
 
     # Ensure full-body 3rd-person camera (scroll wheel down repeatedly to max zoom-out so feet & ground are visible).
+    if ($CaptureId -and $Workbench) { Wait-QuietDesktop 15 }
     Write-Host '[LocomotionTest] Ensuring full-body 3rd-person camera...'
     if ($TravelSpeeds) { Start-Sleep -Milliseconds 1200 }
     $null = Invoke-Input 'focus'
