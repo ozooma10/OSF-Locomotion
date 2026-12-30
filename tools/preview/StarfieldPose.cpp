@@ -1,5 +1,7 @@
 #include "StarfieldPose.h"
 
+#include "JointMath.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -66,14 +68,25 @@ namespace OSF::Locomotion::Offline
 			return false;
 		}
 		m_grip = static_cast<WeaponGrip>(header[1]);
-		m_joints = header[2];
-		for (std::size_t i = 0; i < m_joints; ++i) {
+		const std::size_t stored = header[2];
+		m_joints = stored + m_arms.size();
+		for (std::size_t i = 0; i < stored; ++i) {
 			std::uint8_t length = 0;
 			if (!in.Read(&length, 1)) return false;
 			std::string name(length, '\0');
 			if (!in.Read(name.data(), length)) return false;
 			const auto found = joints.find(Math::ToLower(name));
-			if (i + 1 < m_joints && (found == joints.end() || found->second != static_cast<int>(i))) return false;
+			if (i + 1 < stored && (found == joints.end() || found->second != static_cast<int>(i))) return false;
+		}
+		for (std::size_t i = 0; i < m_arms.size(); ++i) {
+			const auto joint = [&](const char* name) {
+				const auto found = joints.find((i == 0 ? "r_" : "l_") + std::string(name));
+				return found == joints.end() ? -1 : found->second;
+			};
+			const auto chest = joints.find("c_chest");
+			m_arms[i] = { .com = chest == joints.end() ? -1 : chest->second, .hips = joint("clavicle"), .thigh = joint("biceps"),
+				.calf = joint("forearm"), .foot = joint("wrist") };
+			if (!m_arms[i].Valid()) return false;
 		}
 		std::size_t poses = 0;
 		m_clips.resize(header[3]);
@@ -91,7 +104,15 @@ namespace OSF::Locomotion::Offline
 			poses += clip.frames * m_joints;
 		}
 		m_poses.resize(poses);
-		if (!in.Read(m_poses.data(), poses) || !in.AtEnd() || !Find(WeaponStance::kReady, Kind::kIdle)) return false;
+		for (auto pose = m_poses.begin(); pose != m_poses.end(); pose += static_cast<std::ptrdiff_t>(m_joints)) {
+			if (!in.Read(&*pose, stored)) return false;
+			for (std::size_t i = 0; i < m_arms.size(); ++i) {
+				Math::PoseJoint wrist;
+				for (const int joint : { m_arms[i].hips, m_arms[i].thigh, m_arms[i].calf, m_arms[i].foot }) wrist = Compose(wrist, pose[joint]);
+				pose[static_cast<std::ptrdiff_t>(stored + i)] = Relative(pose[static_cast<std::ptrdiff_t>(stored - 1)], wrist);
+			}
+		}
+		if (!in.AtEnd() || !Find(WeaponStance::kReady, Kind::kIdle)) return false;
 		error.clear();
 		return true;
 	}
@@ -107,7 +128,7 @@ namespace OSF::Locomotion::Offline
 		, m_bodyJoints(std::move(bodyJoints))
 		, m_weights(clips.Clips().size())
 		, m_sum(clips.JointCount())
-		, m_pose(clips.JointCount() - 1)
+		, m_pose(clips.WeaponJoint())
 	{}
 
 	float StarfieldPose::Play(Kind kind, WeaponStance stance)
@@ -283,7 +304,23 @@ namespace OSF::Locomotion::Offline
 			Overlay(action);
 		}
 		std::erase_if(m_actions, [](const auto& action) { return action.cut && action.share <= 0.0f; });
+		// Only the graphs for guns do this. A blade and the hand blend apart.
+		if (m_clips.Grip() <= WeaponGrip::kHeavy) HoldWeapon();
 		std::copy_n(m_sum.begin(), m_pose.size(), m_pose.begin());
-		m_weapon = m_sum.back();
+		m_weapon = m_sum[m_clips.WeaponJoint()];
+	}
+
+	// Bends both arms until the wrists are where the weapon has them. A blend of clips would leave it in the air.
+	void StarfieldPose::HoldWeapon()
+	{
+		const auto weapon = m_clips.WeaponJoint();
+		for (std::size_t i = 0; i < m_clips.Arms().size(); ++i) {
+			const auto& arm = m_clips.Arms()[i];
+			const auto wrist = Compose(Compose(m_sum[arm.com], m_sum[weapon]), m_sum[weapon + 1 + i]);
+			Animation::SolveTwoBoneLeg(m_sum, arm, { wrist.pos[0], wrist.pos[1], wrist.pos[2] });
+			Math::PoseJoint forearm;
+			for (const int joint : { arm.com, arm.hips, arm.thigh, arm.calf }) forearm = Compose(forearm, m_sum[joint]);
+			std::copy_n(Relative(forearm, wrist).rot, 4, m_sum[arm.foot].rot);
+		}
 	}
 }

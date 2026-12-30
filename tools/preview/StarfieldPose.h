@@ -2,9 +2,10 @@
 
 // Stands in for the pose Starfield gives an armed player. It picks among the game's own clips by stance, speed and
 // direction and blends them in step. The clips come from a file that OSF Animation Tools writes from the installed
-// game. Blend times and curves are those of its animation graphs. Missing are starting and stopping clips, aiming up
-// and down, firing, reloading and the arms of an unarmed player.
+// game. Stances and actions blend with the times and curves of its animation graphs, and paces with about their time.
+// Missing are starting and stopping clips, aiming up and down, firing, reloading and the arms of an unarmed player.
 
+#include "Animation/TwoBoneLegIK.h"
 #include "Math/LocomotionMath.h"
 
 #include <algorithm>
@@ -41,7 +42,7 @@ namespace OSF::Locomotion::Offline
 		static constexpr float kFps = 30.0f;
 	};
 
-	// Local poses in the joint order of the packs, with the weapon as an extra joint at the end.
+	// Local poses in the joint order of the packs. The weapon follows, and then where it has the right and left wrist.
 	class StarfieldClips
 	{
 	public:
@@ -49,6 +50,9 @@ namespace OSF::Locomotion::Offline
 
 		[[nodiscard]] WeaponGrip Grip() const noexcept { return m_grip; }
 		[[nodiscard]] std::size_t JointCount() const noexcept { return m_joints; }
+		[[nodiscard]] std::size_t WeaponJoint() const noexcept { return m_joints - 1 - m_arms.size(); }
+		// The right arm from the chest to the wrist, then the left one.
+		[[nodiscard]] const std::array<Animation::LegChainIndices, 2>& Arms() const noexcept { return m_arms; }
 		[[nodiscard]] const std::vector<StarfieldClip>& Clips() const noexcept { return m_clips; }
 		[[nodiscard]] const StarfieldClip* Find(WeaponStance stance, StarfieldClip::Kind kind) const noexcept;
 		[[nodiscard]] const Math::PoseJoint* Pose(const StarfieldClip& clip, std::uint32_t frame) const noexcept
@@ -61,6 +65,7 @@ namespace OSF::Locomotion::Offline
 		std::size_t                  m_joints = 0;
 		std::vector<StarfieldClip>   m_clips;
 		std::vector<Math::PoseJoint> m_poses;
+		std::array<Animation::LegChainIndices, 2> m_arms;
 	};
 
 	// A switch in the game's animation graphs. The share of a new input grows evenly and the others shrink to make room.
@@ -130,6 +135,7 @@ namespace OSF::Locomotion::Offline
 		void Choose(WeaponStance stance, Motion motion, float share);
 		void Add(const StarfieldClip& clip, float frame, float weight);
 		void Overlay(const Action& action);
+		void HoldWeapon();
 
 		const StarfieldClips&             m_clips;
 		const std::vector<std::uint16_t>  m_bodyJoints;
