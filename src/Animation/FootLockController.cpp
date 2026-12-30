@@ -242,6 +242,35 @@ namespace OSF::Locomotion::Animation
 		}
 	}
 
+	// Estimate touchdown from the incoming FK rather than the last corrected
+	// boot. Lead the swing a little while it is high, then brake into the
+	// landing. A stationary tap or a rising boot needs no anticipation.
+	RigMath::Vec3 FootLockController::Approach::Lead(const RigMath::Transform& actor,
+		const RigMath::Vec3& toe, float dt, bool free) noexcept
+	{
+		if (dt <= .0001f) return {};
+		const auto world = RigMath::TransformPoint(actor, toe);
+		const auto last = std::exchange(previousWorld, world);
+		const float descent = (std::exchange(previousHeight, toe.z) - toe.z) / dt;
+		if (!std::exchange(valid, true)) return {};
+		const RigMath::Vec3 step{ world.x - last.x, world.y - last.y, 0.f };
+		const auto prior = std::exchange(previousStep, step);
+		if (!free || descent < .25f || toe.z > .30f) return {};
+		const float time = (toe.z - .021f) / descent;
+		const float envelope = Math::Smoothstep(.012f, .033f, time) * (1.f - Math::Smoothstep(.032f, .065f, time)) *
+			(1.f - Math::Smoothstep(.16f, .30f, toe.z));
+		if (envelope <= 0.f) return {};
+		auto travel = toe - RigMath::InversePoint(actor, last);
+		travel.z = 0.f;
+		const float distance = RigMath::LengthXY(travel);
+		if (distance < .001f || distance > .60f) return {};
+		// A pivot can reverse the incoming tangent in a single tick. Do
+		// not project across the change of direction or a quiet landing.
+		const float align = RigMath::Dot(step, prior) / std::max(.00001f, RigMath::LengthXY(step) * RigMath::LengthXY(prior));
+		const float fast = Math::Smoothstep(4.f, 9.f, distance / dt) * Math::Smoothstep(.55f, .93f, align);
+		return travel * (envelope * fast * std::min(.010f / dt, .070f / distance));
+	}
+
 	// Use the change in the actual root, never the mouse or a cut's animated
 	// spin. A quick reversal can span several changes of support.
 	void FootLockController::SelectPivot(const RigMath::Transform& actorWorld,
@@ -265,7 +294,7 @@ namespace OSF::Locomotion::Animation
 		const float rate = continuous ? std::atan2(RigMath::Dot(actorWorld.row0, m_prevActor->row1),
 			RigMath::Dot(actorWorld.row0, m_prevActor->row0)) / dt : 0.f;
 		const float amount = Math::Smoothstep(1.5f, 5.5f, std::abs(rate));
-		m_pivot.amount = std::max(amount, m_pivot.amount * Math::ExpDecay(dt, .035f));
+		m_pivot.amount += (amount - m_pivot.amount) * Math::ExpAlpha(dt, amount > m_pivot.amount ? .016f : .046f);
 		if (m_pivot.amount < .12f) {
 			m_pivot.support = -1;
 			return;
@@ -279,7 +308,7 @@ namespace OSF::Locomotion::Animation
 				// Leave room to set the other boot down before this leg
 				// reaches its tether, even with two solid contact curves.
 				const auto pin = RigMath::InversePoint(actorWorld, foot.worldPin);
-				if (RigMath::LengthXY(pin - ankle) > .70f * cfg.maxHorizontalDriftM) return .1f;
+				if (RigMath::LengthXY(pin - ankle) > .14f) return .1f;
 				return 2.f;
 			}
 			if (contact < cfg.acquireThreshold || z > cfg.liftUnlockHeightZ) return -1.f;
@@ -894,8 +923,14 @@ namespace OSF::Locomotion::Animation
 				roll = std::clamp(needed, 0.0f, std::max(0.6f * (pitch + kSteepestSoleRad), 0.0f)) * low * trails;
 			}
 			if (roll > 0.0f) st.heelRollDir = signedMoveDir;
-			if (m_pivot.support == static_cast<int>(idx) && st.locked && st.hasToePin) {
-				const float turnRoll = .18f * m_pivot.amount * st.weight;
+			if (cfg.turnOnBall && st.locked && st.hasToePin) {
+				// When the body keeps moving through a held hit, spend the last
+				// part of the stance rolling the heel, not dragging the sole.
+				const float turn = m_pivot.support == static_cast<int>(idx) ? .18f * m_pivot.amount : 0.f;
+				const float loaded = Math::Smoothstep(.07f, .20f, RigMath::LengthXY(st.pinOffset));
+				const float push = .25f * loaded * Math::Smoothstep(.3f, 1.8f, actualSpeedMps);
+				const float turnRoll = std::max(turn, push) * st.weight *
+					(1.f - Math::Smoothstep(.14f, .185f, fk.footPos.z));
 				const float lengthXY = RigMath::LengthXY(arm);
 				if (turnRoll > roll && lengthXY > .02f) {
 					roll = turnRoll;
@@ -1185,6 +1220,10 @@ namespace OSF::Locomotion::Animation
 		if (mayLift && m_pivot.support >= 0 && m_pivot.support != static_cast<int>(idx)) {
 			raise = std::max(raise, .06f * m_pivot.amount - height);
 		}
+		if (mayLift && frame.cfg.turnOnBall && st.hasReleaseOffset && !st.locked) {
+			const float lift = Math::Smoothstep(.03f, .14f, RigMath::LengthXY(st.releaseLocalOffset));
+			raise = std::max(raise, .080f * lift - height);
+		}
 		st.prevToeHeight = height;
 		st.hasPrevToe = true;
 		if (raise <= 0.f && st.swingLift <= 0.f) {
@@ -1241,6 +1280,13 @@ namespace OSF::Locomotion::Animation
 			baseLocal.y += strideDirLocal.y * warpDelta;
 		}
 
+		bool approaching = false;
+		if (cfg.turnOnBall) {
+			const auto lead = m_pivot.approach[idx].Lead(actorWorld, baseLocal + toeOffset, deltaTime,
+				!st.locked && !st.awaitingLift && RigMath::LengthXY(toeOffset) > .02f);
+			baseLocal = baseLocal + lead;
+			approaching = RigMath::LengthXY(lead) > .0001f;
+		}
 		// Boost partial contact when stationary with foot near ground so idle/stop stance feet stay solid.
 		float effContact = contact;
 		if (fk.footPos.z <= .13f)
@@ -1375,7 +1421,11 @@ namespace OSF::Locomotion::Animation
 				pushOffPreFade = 1.0f - 0.45f * Math::Smoothstep(cfg.liftUnlockHeightZ, std::max(cfg.liftUnlockHeightZ + 0.012f, lockedLiftUnlockZ), fk.footPos.z) *
 				                 Math::Smoothstep(0.06f, 0.13f, errXY);
 			}
-			const float targetLockW = maxLockW * reachFade * driftFade * pushOffPreFade;
+			// A toe pivot has a hard spatial/reach release and an airborne
+			// recovery below. Fading the pin while it is still loaded lets a
+			// small change of heading pull it away and back in the same step.
+			const float targetLockW = cfg.turnOnBall && st.hasToePin ? maxLockW :
+				maxLockW * reachFade * driftFade * pushOffPreFade;
 
 			float boundedScale = 1.0f;
 			auto boundOffset = [&](RigMath::Vec3 off, float reachFraction) noexcept -> RigMath::Vec3 {
@@ -1417,15 +1467,24 @@ namespace OSF::Locomotion::Animation
 
 			constexpr float kHeldReach = 0.962f;
 			constexpr float kReleasedReach = 0.972f;
-			const auto pinnedOffset = [&] { return boundOffset((pinLocal - baseLocal) * st.weight, kHeldReach); };
+			const auto pinnedOffset = [&] {
+				const auto delta = (pinLocal - baseLocal) * st.weight;
+				if (cfg.turnOnBall && st.hasToePin) return RigMath::Vec3{ delta.x, delta.y, 0.f };
+				return boundOffset(delta, kHeldReach);
+			};
 			const auto release = [&](bool setAwaitingLift, bool returning = false) {
-				if ((swing || (lockedLifted && maxLockW >= 0.05f)) && !returning && !st.softReleasePending) {
+				if ((cfg.turnOnBall || (lockedLifted && maxLockW >= 0.05f)) && !returning && !st.softReleasePending) {
 					// A lifting foot keeps the pin's last offset and velocity. Let go from rest, it jerks the knee.
-					st.releaseLocalOffset = boundOffset(st.pinOffset, kReleasedReach);
+					st.releaseLocalOffset = cfg.turnOnBall ? st.pinOffset : boundOffset(st.pinOffset, kReleasedReach);
 					st.releaseLocalVel = st.pinOffsetVel;
-					if (cfg.turnOnBall) {
+					if (cfg.turnOnBall && deltaTime > .0001f) {
+						// The first free sample can already be well into the
+						// swing. Match its new tangent to the last planted
+						// position so the step and offset do not add two kicks.
+						st.releaseLocalVel = (pinLocal - baseLocal - st.pinOffset) * (1.f / deltaTime);
+						st.releaseLocalVel.z = 0.f;
 						const float speed = RigMath::LengthXY(st.releaseLocalVel);
-						if (speed > 1.f) st.releaseLocalVel = st.releaseLocalVel * (1.f / speed);
+						if (speed > 3.5f) st.releaseLocalVel = st.releaseLocalVel * (3.5f / speed);
 					}
 				} else {
 					// A boot still on the ground eases off, wherever a clip switch has put the clip's own foot.
@@ -1435,7 +1494,8 @@ namespace OSF::Locomotion::Animation
 				const float distance = RigMath::LengthXY(st.releaseLocalOffset);
 				st.pivotReleaseHalfLife = cfg.pivotProjection > .20f ? .07f * Math::Smoothstep(.20f, .50f, distance) : 0.f;
 				// The weight still has to fade. It also holds the boot down against the swing clearance.
-				st.hasReleaseOffset = distance > 0.002f;
+				st.hasReleaseOffset = distance > .002f ||
+					(cfg.turnOnBall && RigMath::LengthXY(st.releaseLocalVel) > .5f);
 				if (!st.hasReleaseOffset) st.releaseLocalOffset = st.releaseLocalVel = {};
 				st.locked = false;
 				st.hasWorldPin = false;
@@ -1505,7 +1565,7 @@ namespace OSF::Locomotion::Animation
 		}
 
 		if (st.weight > 0.0f || st.hasReleaseOffset) {
-			const float releaseHalfLife = swing ? cfg.runReleaseHalfLife : (!lifted && st.awaitingLift)
+			const float releaseHalfLife = cfg.turnOnBall ? .040f : (!lifted && st.awaitingLift)
 				? cfg.groundedTetherHalfLife
 				: ((actualSpeedMps > 0.80f)
 					? cfg.runReleaseHalfLife
@@ -1539,7 +1599,7 @@ namespace OSF::Locomotion::Animation
 		return {
 			.target = st.hasReleaseOffset ? (baseLocal + st.releaseLocalOffset) : baseLocal,
 			.effWeight = st.weight,
-			.shouldSolve = st.hasReleaseOffset || adjustedStride || pushOffKneeGuard,
+			.shouldSolve = st.hasReleaseOffset || approaching || adjustedStride || pushOffKneeGuard,
 		};
 	}
 }

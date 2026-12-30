@@ -81,7 +81,7 @@ namespace OSF::Locomotion::Animation
 				lockStrength = 1.f;
 				acquireThreshold = .65f;
 				releaseThreshold = .35f;
-				maxHorizontalDriftM = .20f;
+				maxHorizontalDriftM = .25f;
 				lockAcquireRate = 40.f;
 			}
 		};
@@ -267,6 +267,16 @@ namespace OSF::Locomotion::Animation
 			bool                      strideWarpActive = false;
 		};
 
+		struct Approach
+		{
+			RigMath::Vec3 previousWorld{};
+			RigMath::Vec3 previousStep{};
+			float previousHeight = 0.f;
+			bool valid = false;
+
+			RigMath::Vec3 Lead(const RigMath::Transform& actor, const RigMath::Vec3& toe, float dt, bool free) noexcept;
+		};
+
 		struct Pivot
 		{
 			bool active = false;
@@ -275,6 +285,7 @@ namespace OSF::Locomotion::Animation
 			float shift = 0.f;
 			float shiftVel = 0.f;
 			float soleOffset[2]{};
+			Approach approach[2]{};
 		};
 
 		void SelectPivot(const RigMath::Transform& actorWorld, const LegFkSnapshot& left, const LegFkSnapshot& right,

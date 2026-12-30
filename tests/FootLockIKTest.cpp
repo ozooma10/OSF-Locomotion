@@ -10,6 +10,7 @@
 #include "Config/LocomotionConfig.h"
 #include "Matching/MotionDatabase.h"
 #include "Matching/MotionMatcher.h"
+#include "SaberFootReplay.h"
 
 #include "ozz/animation/runtime/blending_job.h"
 #include "ozz/animation/runtime/sampling_job.h"
@@ -5484,8 +5485,12 @@ namespace
 	}
 }
 
-int main()
+int main(int argc, char** argv)
 {
+	if (argc > 1 && std::string_view(argv[1]) == "--replay-saber") {
+		if (argc != 3) return 2;
+		return OSF::Locomotion::SaberFootReplay::Run(argv[2]);
+	}
 	TestAimHemisphereOnReload();
 	TestJointRotation();
 	TestLegPairFk();
