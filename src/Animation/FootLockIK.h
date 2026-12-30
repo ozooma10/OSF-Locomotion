@@ -69,10 +69,21 @@ namespace OSF::Locomotion::Animation
 			float maxDynamicPelvisDipM = 0.095f; // max secondary downward pelvis compression at 1.0x (9.5 cm ceiling)
 			bool  enableToeArticulation = true;  // ground-plane heel-to-toe roll & slope toe conformance when toe chain is bound
 			bool  holdStance = false;            // a pinned boot keeps its direction too, and one that loses its pin steps
+			bool  turnOnBall = false;            // travel-facing full-body steps can turn on a single forefoot
 			bool  followToeRoll = false;         // straight walking and running loops can roll onto the forefoot
 			bool  keepShorterPin = false;        // a lateral plant that bends the knee needs no reach fade
 			float maxToeDorsiflexRad = 0.62f;    // ~35.5 deg realistic max upward boot-toe flex during push-off / uphill ramps
 			float maxToePlantarFlexRad = 0.22f;  // ~12.6 deg max downward toe bend to conform to downhill slopes
+
+			void EnableBallPivots() noexcept
+			{
+				turnOnBall = holdStance = keepShorterPin = true;
+				lockStrength = 1.f;
+				acquireThreshold = .65f;
+				releaseThreshold = .35f;
+				maxHorizontalDriftM = .20f;
+				lockAcquireRate = 40.f;
+			}
 		};
 
 		struct DebugState
@@ -129,6 +140,10 @@ namespace OSF::Locomotion::Animation
 		[[nodiscard]] float HipsM() const noexcept { return m_pelvisLift - m_pelvisDrop; }
 
 		[[nodiscard]] int WalkSupport() const noexcept { return m_walk.support; }
+		[[nodiscard]] bool HasBallStance() const noexcept
+		{
+			return m_pivot.active && (m_feet[0].locked || m_feet[1].locked);
+		}
 
 		// Releases active ground locks smoothly (e.g. on clip switch) so the old clip's world pin
 		// decays cleanly to FK and the incoming clip's planted foot can acquire a fresh world pin.
@@ -252,6 +267,19 @@ namespace OSF::Locomotion::Animation
 			bool                      strideWarpActive = false;
 		};
 
+		struct Pivot
+		{
+			bool active = false;
+			int support = -1;
+			float amount = 0.f;
+			float shift = 0.f;
+			float shiftVel = 0.f;
+			float soleOffset[2]{};
+		};
+
+		void SelectPivot(const RigMath::Transform& actorWorld, const LegFkSnapshot& left, const LegFkSnapshot& right,
+		                 float contactL, float contactR, const Config& cfg, float dt) noexcept;
+
 		struct FootTargetResult
 		{
 			RigMath::Vec3 target{};
@@ -298,6 +326,7 @@ namespace OSF::Locomotion::Animation
 		[[nodiscard]] std::optional<float> FollowActor(const RigMath::Transform& actorWorld) noexcept;
 
 		StrideRestart            m_restart{};
+		Pivot                    m_pivot{};
 		WalkPlant                m_walk{};
 		PelvisDynamicsSpring     m_pelvisDyn{};
 		std::array<FootState, 2> m_feet{};

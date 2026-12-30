@@ -344,6 +344,7 @@ namespace OSF::Locomotion::Animation
 			float                      bodyBulk = 0.0f;
 			MeleeSample                light{};
 			bool                       fullBodyLight = false;
+			bool                       turnOnBall = false;
 			const MeleeClip*           guard = nullptr;
 			int                        landingLoop = -1;
 			SaberFootwork::Body        saberBody{};

@@ -1264,7 +1264,8 @@ namespace OSF::Locomotion::Animation
 			} else {
 				if (out.SwitchedClip()) {
 					// Armed legs change clips in mid-step, and the body carries on over the boot that stands.
-					if (pass.combatMode && !query.loopsOnly ? pass.airStep.ownsPose :
+					const bool keepStance = pass.combatMode && (!query.loopsOnly || self.footLock.HasBallStance());
+					if (keepStance ? pass.airStep.ownsPose :
 					    ReleasesFeet(out.switchReason) || activeClip.isTurn || activeClip.isStart ||
 					    activeClip.isPivot || activeClip.isBoxCut || activeClip.isStandTurn ||
 					    activeClip.isStop || activeClip.isMicroStep ||

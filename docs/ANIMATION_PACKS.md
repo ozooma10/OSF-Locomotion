@@ -137,6 +137,15 @@ the combat mover brake and redirect the stride. The direction shown by a light c
 relative to the turning body. Guard uses the camera-facing combat strides. With 360 movement off or the
 screen-space hook unavailable, the pack plays with v4 facing.
 
+During a v5 travel-facing carry the last blended contacts drive the same ground solver through
+starts, tap-stops, light attacks and their exits. A low boot can plant at 65% contact and release
+below 35%, on lift or at its reach limit. A world-space forefoot anchor lets the heel rise.
+The solver seats the sole before fitting the terrain and shifts the hips laterally by up to 2 cm.
+During a fast change of body heading it keeps one support, favoring the inside foot on a tie,
+rolls the heel and clears the free boot. A 20 cm horizontal limit prevents dragging a plant
+through a reversal. The pivot reads the actual actor turn, independently of the camera and
+animated spins. The mover and attack clocks keep their existing authority.
+
 OSFM v4 and v5 use full-body poses for the complete light chain (11–13). The travel step supplies local velocity during
 starts, turns and stops. At steady pace the mover supplies it. The sampler interpolates between
 adjacent sectors, then between ready, walk and run at their authored speeds. It blends the complete
@@ -152,7 +161,7 @@ again after the push-off. Movement locks, external exit velocity and teleport ca
 A dodge's new block lock discards the light. Guard cancels the strike immediately. The displayed
 pose eases toward the authored guard for 150 ms and gives the arms back to the native block over
 the next 120 ms. This keeps the graph's outgoing swing out of the transition. In a large stance change
-the higher foot steps first. The second cut uses its left ankle as support at contact and the third
+the higher foot steps first. With camera-facing footwork the second cut uses its left ankle as support at contact and the third
 lands on the right. Each ankle stays pinned in world space through a held hit marker and releases
 as the boot lifts.
 

@@ -736,6 +736,128 @@ namespace
 		Check(armed < 0.8f * usual, "An armed boot that loses its pin steps");
 	}
 
+	// A fast quarter turn in two steps. Observe the ball through FK after
+	// the solve: a stationary ankle alone can still sweep the toe sideways.
+	void TestBallPivot(const std::vector<InertialPoseJoint>& base, const LegChainIndices& left, const LegChainIndices& right)
+	{
+		FootLockController::Config cfg{};
+		cfg.EnableBallPivots();
+		cfg.swingClearance = .06f;
+		struct Boot { Vec3 ball; float heel; };
+		const auto boot = [&](const auto& pose, const LegChainIndices& leg, const Transform& root) {
+			const auto fk = ComputeLegFk(pose, leg);
+			const auto& toe = pose[leg.toe].pos;
+			const auto arm = QuatRotate(fk.footRot, { toe[0], toe[1], toe[2] });
+			return Boot{ TransformPoint(root, fk.footPos + arm), -arm.z };
+		};
+		for (const int hz : { 30, 60, 144 }) {
+			const float dt = 1.f / hz;
+			const int ticks = static_cast<int>(std::lround(.13f * hz));
+			{
+				FootLockController stance;
+				Transform root{};
+				const auto first = boot(base, left, root);
+				float drift = 0.f;
+				for (int i = 0; i <= ticks; ++i) {
+					root.pos.y = .06f * i / ticks;
+					auto pose = base;
+					Check(SolveTwoBoneLeg(pose, right, { .11f, 0.f, .173f }), "A raised boot is within reach");
+					const auto result = stance.Apply(pose, left, right, root,
+						{ .contactL = 1.f, .contactR = 1.f, .actualSpeedMps = .46f, .deltaTime = dt, .cfg = &cfg });
+					Check(result.lockedL && !result.lockedR, "A high toe in a blend cannot steal the plant");
+					drift = std::max(drift, LengthXY(boot(pose, left, root).ball - first.ball));
+				}
+				Check(drift < .005f, "The planted boot holds as the body travels over it");
+			}
+			for (const float sign : { -1.f, 1.f }) {
+				FootLockController feet;
+				Transform root{};
+				auto pose = base;
+				const auto step = [&](float contactL, float contactR) {
+					pose = base;
+					return feet.Apply(pose, left, right, root,
+						{ .contactL = contactL, .contactR = contactR, .deltaTime = dt, .cfg = &cfg });
+				};
+				for (int i = 0; i < hz / 3; ++i) step(1.f, 1.f);
+				for (int phase = 0; phase < 2; ++phase) {
+					const bool onRight = (sign > 0.f) == (phase == 0);
+					const auto& support = onRight ? right : left;
+					const auto rest = boot(base, support, root);
+					float drift = 0.f, lift = 0.f;
+					Vec3 planted{};
+					for (int i = 1; i <= ticks; ++i) {
+						const float yaw = sign * (phase + static_cast<float>(i) / ticks) * OSF::Locomotion::Math::kPi * .25f;
+						root.row0 = { std::cos(yaw), -std::sin(yaw), 0.f };
+						root.row1 = { std::sin(yaw), std::cos(yaw), 0.f };
+						// Both boots touch on entry. Transfer on lift, then let
+						// the planted contact dip into the hysteresis band.
+						const float stance = i == ticks ? .55f : 1.f;
+						const float swing = !phase && i == 1 ? 1.f : 0.f;
+						step(onRight ? swing : stance, onRight ? stance : swing);
+						const auto now = boot(pose, support, root);
+						if (i == 1) planted = now.ball;
+						drift = std::max(drift, LengthXY(now.ball - planted));
+						lift = std::max(lift, now.heel - rest.heel);
+					}
+					const float shift = (pose[left.com].pos[0] - base[left.com].pos[0]) * (onRight ? 1.f : -1.f);
+					std::printf("  Pivot %d Hz, %c support: ball drift %.1f mm, heel lift %.1f mm, weight shift %.1f mm\n",
+						hz, onRight ? 'R' : 'L', drift * 1000.f, lift * 1000.f, shift * 1000.f);
+					Check(feet.HasBallStance() && drift < .005f, "The ball stays over its plant during a quick turn");
+					Check(lift > .006f && lift < .05f, "The heel rises to turn over the ball");
+					Check(shift > .003f && shift < .03f, "The hips transfer toward the new support foot");
+				}
+
+				// A displacement discontinuity must not tether the next stance
+				// to the old floor, even when the contact curves stay high.
+				auto warped = feet;
+				auto moved = root;
+				moved.pos.x += 4.f;
+				auto next = base;
+				warped.Apply(next, left, right, moved, { .contactL = 1.f, .contactR = 1.f, .deltaTime = dt, .cfg = &cfg });
+				for (const auto& leg : { left, right }) {
+					Check(LengthXY(boot(next, leg, moved).ball - boot(base, leg, moved).ball) < .05f,
+						"A teleport discards the old ball anchor");
+				}
+				for (int i = 0; i < hz; ++i) step(0.f, 0.f);
+				const auto released = step(0.f, 0.f);
+				Check(!feet.HasBallStance() && !released.lockedL && !released.lockedR &&
+					std::abs(pose[left.com].pos[0] - base[left.com].pos[0]) < .001f,
+					"Both feet and the lateral weight shift release after the turn");
+
+				// Reverse at the steering limit from double support. Without a
+				// new contact key the solver itself must step off a spent pin.
+				for (int i = 0; i < hz / 3; ++i) step(1.f, 1.f);
+				const int reverseTicks = static_cast<int>(std::ceil(.25f * hz));
+				int supported = 0;
+				bool both = false;
+				float peakStep = 0.f;
+				auto knee = ComputeLegFk(pose, left).calfPos;
+				for (int i = 1; i <= reverseTicks; ++i) {
+					const float yaw = sign * (.5f - static_cast<float>(i) / reverseTicks) * OSF::Locomotion::Math::kPi;
+					root.row0 = { std::cos(yaw), -std::sin(yaw), 0.f };
+					root.row1 = { std::sin(yaw), std::cos(yaw), 0.f };
+					const auto current = step(1.f, 1.f);
+					both |= current.lockedL && current.lockedR;
+					supported += current.lockedL || current.lockedR;
+					const auto nextKnee = ComputeLegFk(pose, left).calfPos;
+					peakStep = std::max(peakStep, Length(nextKnee - knee));
+					knee = nextKnee;
+				}
+				std::printf("  Reversal %d Hz: %d/%d supported, peak knee travel %.1f mm\n",
+					hz, supported, reverseTicks, peakStep * 1000.f);
+				Check(!both && supported >= reverseTicks - 1, "A reversal transfers the pivot without tying the feet together");
+				Check(peakStep < .12f, "Changing pivot legs keeps knee travel continuous");
+				for (int i = 0; i < hz; ++i) step(1.f, 1.f);
+				const auto settled = step(1.f, 1.f);
+				Check(settled.lockedL && settled.lockedR, "Stopping after a reversal re-establishes double support");
+				cfg.turnOnBall = false;
+				step(1.f, 1.f);
+				Check(!feet.HasBallStance(), "Giving up travel facing releases pivot ownership");
+				cfg.turnOnBall = true;
+			}
+		}
+	}
+
 	void TestCrouchLift()
 	{
 		constexpr float dt = 1.0f / 60.0f;
@@ -1987,6 +2109,7 @@ namespace
 				TestLandingBoot(basePose, withToe(left, "l_toe"), withToe(right, "r_toe"));
 				TestSwingLiftOnSlopes(basePose, withToe(left, "l_toe"), withToe(right, "r_toe"));
 				TestArmedStance(basePose, withToe(left, "l_toe"), withToe(right, "r_toe"));
+				TestBallPivot(walkPose, withToe(left, "l_toe"), withToe(right, "r_toe"));
 
 				for (float user : { -6.0f, 0.0f, 6.0f }) {
 					float first = 0, last = 0, clothing = 0;

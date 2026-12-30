@@ -442,7 +442,9 @@ namespace OSF::Locomotion::Animation
 			}
 
 			const auto contact = GroundContactFor(self, pass);
-			const auto ikCfg = MakeFootLockConfig(self, contact, query, activeClip, sampled);
+			auto ikCfg = MakeFootLockConfig(self, contact, query, activeClip, sampled);
+			// The final carry, step or whole-body cut supplies the contacts.
+			if (pass.turnOnBall) ikCfg.EnableBallPivots();
 
 			// Match Starfield's live crouched COM height in lower-body combat crouch to avoid vertical bob.
 			const float crouchLift = self.crouchLift.Update(
@@ -526,7 +528,7 @@ namespace OSF::Locomotion::Animation
 			bool&                                         outExternalHeadNeckYield) noexcept
 		{
 			const auto& ctx = pass.ctx;
-			if (pass.airStep.isAirbornePose || !ctx.hasPreRoot || pass.lowerBodyOnly) {
+			if (pass.airStep.isAirbornePose || !ctx.hasPreRoot || pass.lowerBodyOnly || pass.turnOnBall) {
 				self.handbackFeet.Begin(0.0f);
 			} else {
 				self.handbackFeet.Apply(self.displayedPose, self.leftLegChain, self.rightLegChain, ctx.preRoot, pass.deltaTime);
@@ -666,7 +668,7 @@ namespace OSF::Locomotion::Animation
 			offsetRootCw, appliedPenCompM);
 		MatchHipBounce(*this, pass, sampled.entering);
 		PoseSaberSteps(*this, pass);
-		if (pass.fullBodyLight && pass.light.clip->lead != 11 && pass.ctx.hasPreRoot) {
+		if (!pass.turnOnBall && pass.fullBodyLight && pass.light.clip->lead != 11 && pass.ctx.hasPreRoot) {
 			const bool right = pass.light.clip->lead == 13;
 			const float contact = right ? sampled.contactR : sampled.contactL;
 			const float hit = static_cast<float>(pass.light.clip->hit);

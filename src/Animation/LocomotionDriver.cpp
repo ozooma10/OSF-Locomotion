@@ -1288,6 +1288,7 @@ namespace OSF::Locomotion::Animation
 						const auto index = static_cast<std::size_t>(m_impl->currentClip);
 						if (index < bindings.size() && bindings[index].provider == motions->provider) {
 							pass.lowerBodyOnly = false;
+							pass.turnOnBall = independent && !committed && !firstPersonPose;
 							if (attack.freeLight) pass.light = attack;
 							StepFrame footwork;
 							StepSample strike;
@@ -1301,10 +1302,10 @@ namespace OSF::Locomotion::Animation
 								strike = directional->Sample(stride, attack.frame, footwork,
 									attack.previous, attack.previousFrame);
 								pass.fullBodyLight = strike.a != nullptr;
-								if (attack.entering) m_impl->footLock.SoftReleasePins();
+								if (attack.entering && !pass.turnOnBall) m_impl->footLock.SoftReleasePins();
 							}
 							if (step.a || strike.a) {
-								if (step.entering) {
+								if (step.entering && !pass.turnOnBall) {
 									m_impl->handbackFeet.CancelStep();
 									if (step.matchedBrake) {
 										m_impl->footLock.Restart(m_impl->footLock.HipsM());
