@@ -702,24 +702,24 @@ namespace OSF::Locomotion::Movement
 			const double raiseHoldSec = std::clamp(in.combatRaiseHoldSec, 0.0, 1.50);
 			const double snapAlignSec = std::clamp(in.snapAlignWindowSec, 0.0, 1.50);
 
-			// Aiming and attacking also draw a weapon that is away, and it is out before an ordinary click ends. So that
-			// press counts only if it goes on for longer. Starfield tells when it fires or swings sooner.
+			// Aiming and attacking also draw a weapon that is away, and it is out before an ordinary click ends. So a press
+			// from before it is out counts only if it goes on for longer. Starfield can begin the draw before we see the
+			// press, and tells when it fires or swings sooner.
 			constexpr double kDrawClickSec = 0.35;
 			const bool drawing = in.weaponState == 1u || in.weaponState == 2u;
 			const bool out = in.weaponState == 3u;
-			const bool away = !drawing && !out;
 			const unsigned held = (in.aimHeld ? 1u : 0u) | (in.attackHeld ? 2u : 0u) | (in.meleeHeld ? 4u : 0u) | (in.altAttackHeld ? 8u : 0u);
 			const bool newPress = (held & ~m_held) != 0u;
 			const bool pressed = held != 0u || in.recentCombatInput;
 			if (!pressed && !in.isAimingNative) {
 				m_drawPressSec.reset();
-			} else if (away || m_wasAway) {
-				if (newPress || !m_drawPressSec) m_drawPressSec = in.nowSec;
+			} else if (!out || !m_wasOut) {
+				if (pressed && (newPress || !m_drawPressSec)) m_drawPressSec = in.nowSec;
 			} else if (newPress) {
 				m_drawPressSec.reset();
 			}
 			m_held = held;
-			m_wasAway = away;
+			m_wasOut = out;
 			const bool goesOn = held != 0u || in.isAimingNative;
 			const bool onlyDraws = m_drawPressSec && (!goesOn || in.nowSec - *m_drawPressSec < kDrawClickSec);
 			const bool engaged = out && (in.attackEventActive || ((pressed || in.isAimingNative) && !onlyDraws));
@@ -777,7 +777,7 @@ namespace OSF::Locomotion::Movement
 
 	private:
 		bool   m_active = false;
-		bool   m_wasAway = false;
+		bool   m_wasOut = true;
 		bool   m_hasRaiseHold = false;
 		double m_raiseHoldUntilSec = 0.0;
 		bool   m_hasSnapAlign = false;

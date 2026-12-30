@@ -388,10 +388,11 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 				if (rt.was360ActiveIn3P && !out.activeNow && out.inThirdPersonNow && !out.paused) {
 					REX::INFO("[Directional] The body turns to the camera. Weapon state {}, fighting {}, native aim {}, attack event {}, handling {}, "
-						"aim/attack/melee/throw held {:d}{:d}{:d}{:d}, special state {}, blockers: {}",
+						"aim/attack/melee/throw held {:d}{:d}{:d}{:d}, last press {} ms ago, special state {}, blockers: {}",
 						out.weaponState, out.lowered360Out.fighting, preIsAiming, weaponPosture.attacking, weaponPosture.handling,
 						input.IsHeld(Input::Action::kSecondaryAttack), input.IsHeld(Input::Action::kPrimaryAttack),
 						input.IsHeld(Input::Action::kMelee), input.IsHeld(Input::Action::kAltAttack),
+						nowNs > input.lastCombatInputNs ? (nowNs - input.lastCombatInputNs) / 1'000'000ull : 0ull,
 						animation.loweredWeapon360Blocked, FacingBlockerNames(facing.Blockers()));
 				}
 #endif

@@ -3001,7 +3001,7 @@ namespace
 						return held;
 					};
 					for (const double clickSec : { 0.02, 0.06, 0.1, 0.15, 0.25 }) {
-						for (const double clicksAt : { 0.0, 0.05 }) {  // Starfield can begin the draw in the same frame.
+						for (const double clicksAt : { 0.0, 0.05, 0.07, 0.1, outAt }) {  // We can see the click only after Starfield began the draw.
 							const auto clicked = play(draw, [&](double t) { return press(clicksAt, clicksAt + clickSec, t); });
 							Check(clicked.facedCameraAt < 0.0 && !clicked.snapped, "The click that draws the weapon does not turn the body");
 						}
@@ -3012,8 +3012,9 @@ namespace
 				const auto toggled = play(draw, [&](double t) { return Buttons{ .aim = t >= 0.0 && t < 0.1, .nativeAim = t >= outAt }; });
 				Check(toggled.facedCameraAt > keptFrom - 0.02 && toggled.facedCameraAt < keptFrom + 0.03, "So does an aim that a click leaves on");
 				const auto aimedWhileDrawing = play(draw, [&](double t) { return Buttons{ .aim = t >= 0.12 && t < 1.0, .attack = t >= 0.0 && t < 0.1 }; });
-				Check(aimedWhileDrawing.facedCameraAt >= outAt - 0.02 && aimedWhileDrawing.facedCameraAt < outAt + 0.02,
-					"An aim after the click that draws turns the body as soon as the weapon is out");
+				const double aimsFrom = std::max(outAt, 0.12 + 0.35);
+				Check(aimedWhileDrawing.facedCameraAt >= aimsFrom - 0.02 && aimedWhileDrawing.facedCameraAt < aimsFrom + 0.03,
+					"So does an aim that begins during the draw");
 				const auto aimedWhileHeld = play(draw, [&](double t) { return Buttons{ .aim = t >= outAt + 0.05 && t < 1.0, .attack = t >= 0.0 && t < 1.0 }; });
 				const double aimedFrom = std::min(outAt + 0.05, keptFrom);
 				Check(aimedWhileHeld.facedCameraAt >= aimedFrom - 0.02 && aimedWhileHeld.facedCameraAt < aimedFrom + 0.03,
