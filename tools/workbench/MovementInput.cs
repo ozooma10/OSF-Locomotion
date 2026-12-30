@@ -654,6 +654,7 @@ public sealed class MovementInput
                 Leg('W', 1600); Leg('S', 1600); Leg('D', 1000);
                 Aim(() => Wait(500));
                 Leg('W', 2400); Leg('S', 2400); Leg('D', 1100); Leg('A', 1100);
+                Wait(200); Shoot(500); Wait(700);  // It has to come up again.
                 break;
             case "Raised":
                 Shoot(500); ShootLeg('W', 1100); Shoot(500);

@@ -24,7 +24,8 @@ function Close-InterruptionMenu {
     if (@((Get-GameState).menus).Count) { throw '[blocked] A menu stays open over the game.' }
 }
 
-# A scheduled task flashes a console window even with a hidden style. Let any that is due pass before filming.
+# A scheduled task flashes a console window even with a hidden style, and closing it can bring any other window to the
+# front. Let one that is due start and finish before filming.
 $script:DesktopTasks = $null
 function Wait-QuietDesktop([int]$Seconds) {
     $script:DesktopTasks ??= @(Get-ScheduledTask | Where-Object {
@@ -35,6 +36,10 @@ function Wait-QuietDesktop([int]$Seconds) {
             Sort-Object NextRunTime | Select-Object -Last 1) {
         Write-Host "[Workbench] Waiting for $($due.TaskName) at $($due.NextRunTime.ToString('HH:mm:ss'))"
         Start-Sleep -Milliseconds ([Math]::Max(500, ($due.NextRunTime.AddSeconds(4) - (Get-Date)).TotalMilliseconds))
+        for ($i = 0; $i -lt 60 -and ($script:DesktopTasks | Get-ScheduledTask | Where-Object State -eq 'Running'); $i++) {
+            Start-Sleep -Milliseconds 500
+        }
+        Start-Sleep -Milliseconds 1500
     }
     Wait-WorkbenchCaptureFocus
     Close-InterruptionMenu
@@ -52,7 +57,7 @@ $script:ArmedRoutes = [ordered]@{
 # The gun, then the route in MovementInput.GunReview. Marker order.
 $script:GunForms = @{ Pistol = '000476C4'; Rifle = '00028A02'; Heavy = '000546CD' }
 $script:GunRoutes = @(
-    foreach ($gun in 'Pistol','Rifle','Heavy') {
+    foreach ($gun in 'Pistol','Heavy','Rifle') {
         foreach ($route in 'Lowered','Raised','Reload','Wall','View','Holster') { "$gun $route" }
     }
 )
@@ -184,15 +189,20 @@ function Invoke-LocomotionWorkbench {
             Send-Key 117 80
             Start-Sleep -Milliseconds 500
         }
-        if ($CaptureId -and $Combat) { $equipped = Initialize-ArmedRoute $name $equipped }
-        if ($Idle) { $equipped = Initialize-IdleRoute $name $equipped }
-        if ($Guns) {
-            $gun, $route = $name -split ' '
-            $equipped = Initialize-GunRoute $gun $equipped
-        }
-        if ($Walk) {
-            $x, $y = $script:WalkRoutes[$name]
-            Move-ToStart $x $y
+        try {
+            if ($CaptureId -and $Combat) { $equipped = Initialize-ArmedRoute $name $equipped }
+            if ($Idle) { $equipped = Initialize-IdleRoute $name $equipped }
+            if ($Guns) {
+                $gun, $route = $name -split ' '
+                $equipped = Initialize-GunRoute $gun $equipped
+            }
+            if ($Walk) {
+                $x, $y = $script:WalkRoutes[$name]
+                Move-ToStart $x $y
+            }
+        } catch {
+            $captureError = $_
+            break
         }
         Drop-Marker
         if ($CaptureId) {

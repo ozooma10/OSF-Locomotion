@@ -53,6 +53,7 @@ class GunChecks(unittest.TestCase):
             return result
         self.assertTrue(all(v[0] == 'passed' for v in gun_checks(rows()).values()))
         for name, outcome, wrong in (('Pistol Lowered', 'failed', dict(mm_upper_owner='weapon_vanilla')),
+                                     ('Heavy Lowered', 'failed', dict(gv_gun_pose=1)),
                                      ('Rifle Lowered', 'failed', dict(mm_upper_owner='gasp_360')),
                                      ('Rifle Raised', 'blocked', dict(mm_lower_owner='gasp_360_lowered')),
                                      ('Heavy Reload', 'blocked', dict(speed_xy=0)), ('Heavy Wall', 'blocked', dict(speed_xy=3)),

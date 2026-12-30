@@ -8,7 +8,7 @@ from statistics import median
 ARMED_DRAWS = {1: ('Fists', True, True), 3: ('Pistol', True, False), 5: ('Rifle', False, True), 7: ('Knife', True, True)}
 
 # Marker order of the filmed guns, and whether a lowered one moves with our arms.
-GUNS = {'Pistol': True, 'Rifle': False, 'Heavy': True}
+GUNS = {'Pistol': True, 'Heavy': True, 'Rifle': False}
 GUN_ROUTES = 'Lowered', 'Raised', 'Reload', 'Wall', 'View', 'Holster'
 
 # Marker order of the filmed idle.
@@ -42,8 +42,11 @@ def gun_checks(rows):
         if route == 'Lowered':
             jog = [r for r in moving if r['mm_lower_owner'] in ('gasp_360', 'gasp_360_lowered')]
             share = sum(r['mm_upper_owner'].startswith('gasp') for r in jog) / max(len(jog), 1)
-            seen, detail = len(jog), f'Our arms in {share:.0%} of {len(jog)} lowered moving samples'
-            good = share > .6 if ours else not share
+            # Starfield's gun pose is 1 or 3 while the gun is up. Our arms would stretch it out in front.
+            stretched = sum(r['mm_upper_owner'].startswith('gasp') and r.get('gv_gun_pose') in (1, 3) for r in jog)
+            seen = len(jog)
+            detail = f'Our arms in {share:.0%} of {len(jog)} lowered moving samples, {stretched} of them with the gun up'
+            good = share > .6 and stretched < 6 if ours else not share
         elif route == 'Wall':
             seen = sum(math.hypot(r['move_x'], r['move_y']) > .5 and r['speed_xy'] < .3 and r['weapon_state'] == 3 for r in part)
             detail, good = f'{seen} samples walking into the wall with the gun drawn', True
