@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Animation/StepTracks.h"
+#include "Telemetry/RigMath.h"
 
 namespace OSF::Locomotion::Animation
 {
@@ -17,11 +18,32 @@ namespace OSF::Locomotion::Animation
 		unsigned end = 0;
 		unsigned secondHit = 0;
 		unsigned releaseMask = 0;
+		float spinSign = 0.f;
 		float entryStart = 0.f;
 		float entryEnd = 3.f;
 		Entry chainEntry = Entry::kNormal;
 		Support support = Support::kContact;
 		std::vector<StepTracks::Clip> tracks;
+
+		// The lateral axis of the pelvis is local Z on both rigs. Integrate
+		// it once on the ready track, in clockwise actor heading space.
+		void MeasureSpin(unsigned hit) noexcept
+		{
+			const auto& keys = tracks.front().frames;
+			float previous = 0.f;
+			float sweep = 0.f;
+			for (unsigned frame = 0; frame <= hit; ++frame) {
+				const auto& q = keys[frame].rotations;
+				float hips[4];
+				Math::QuatMul(q[0], q[1], hips);
+				const auto axis = RigMath::QuatRotate(hips, { 0.f, 0.f, 1.f });
+				if (axis.x * axis.x + axis.y * axis.y < .25f) return;
+				const float angle = std::atan2(axis.x, axis.y);
+				if (frame) sweep += Math::WrapPi(angle - previous);
+				previous = angle;
+			}
+			if (std::abs(sweep) >= 1.5f * Math::kPi) spinSign = std::copysign(1.f, sweep);
+		}
 
 		// Without the 360 foot solver, hold the loaded foot through either
 		// strike. Older packs prescribed a support side for the return and spin.

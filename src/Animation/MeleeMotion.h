@@ -53,6 +53,7 @@ namespace OSF::Locomotion::Animation
 		MeleeClip guard;
 		bool freeformLights = false;
 		bool faceTravel = false;
+		bool timedLights = false;
 
 		[[nodiscard]] const DirectionalLight* Directional(unsigned lead) const noexcept
 		{
@@ -95,6 +96,16 @@ namespace OSF::Locomotion::Animation
 		bool freeLight = false;
 		const DirectionalLight* previous = nullptr;
 		float previousFrame = 0.f;
+		bool groundedSprint = false;
+
+		[[nodiscard]] float NativeBlend() const noexcept
+		{
+			// The native sprint can still be airborne when the authored
+			// landing is planted. Return directly to the matcher at free.
+			if (groundedSprint) return 0.f;
+			const auto start = clip->free - std::min(clip->free - clip->hit, 4u);
+			return Math::Smoothstep(static_cast<float>(start), static_cast<float>(clip->free), frame);
+		}
 
 		[[nodiscard]] RigMath::Transform Grip() const noexcept
 		{
@@ -158,7 +169,13 @@ namespace OSF::Locomotion::Animation
 	class MeleePlant
 	{
 	public:
-		static constexpr float kBlendSec = 0.085f;
+		[[nodiscard]] static float BlendSec(const MeleeSample& sample) noexcept
+		{
+			// A long vault has room to finish the outgoing stride. A short
+			// lunge must already be on the authored pose by its early hit.
+			return sample.groundedSprint && sample.clip->hit - kMeleeLeadFrame >= .2f * sample.clip->fps * sample.rate ?
+				.15f : .085f;
+		}
 
 		void Begin(const FootPositions& from, const FootPositions& to) noexcept
 		{
@@ -173,10 +190,11 @@ namespace OSF::Locomotion::Animation
 
 		void Apply(MeleeSample& sample, float dt) noexcept
 		{
-			if (m_elapsed >= kBlendSec || dt <= 0.0001f) return;
-			const float start = Math::QuinticSmoothstep(m_elapsed / kBlendSec);
-			m_elapsed = std::min(m_elapsed + dt, kBlendSec);
-			const float velocity = (Math::QuinticSmoothstep(m_elapsed / kBlendSec) - start) / dt;
+			const float duration = BlendSec(sample);
+			if (m_elapsed >= duration || dt <= 0.0001f) return;
+			const float start = Math::QuinticSmoothstep(m_elapsed / duration);
+			m_elapsed = std::min(m_elapsed + dt, duration);
+			const float velocity = (Math::QuinticSmoothstep(m_elapsed / duration) - start) / dt;
 			sample.rightMps += m_offset.x * velocity;
 			sample.forwardMps += m_offset.y * velocity;
 		}
@@ -268,6 +286,9 @@ namespace OSF::Locomotion::Animation
 	{
 	public:
 		static constexpr float kLeadFrame = kMeleeLeadFrame;
+		static constexpr float kSprintReturnSec = .16f;
+
+		[[nodiscard]] bool ReturningFromSprint() const noexcept { return m_returnSec > 0.f; }
 
 		// Advance once per simulation tick. AFX sets the lead on frame one and
 		// replaces it at contact. Two power attacks share tail 6, never start on a tail.
@@ -289,6 +310,8 @@ namespace OSF::Locomotion::Animation
 				m_previousFrame = m_frame;
 			}
 			const bool entering = lead && (m_clip = motions->Find(audience, marker));
+			if (entering || locked || !(dt >= 0.f && dt <= .1f)) m_returnSec = 0.f;
+			else m_returnSec = std::max(0.f, m_returnSec - dt);
 			if (!m_clip) return {};
 			const auto& clip = *m_clip;
 			const bool freeLight = motions->IsFreeLight(clip.lead);
@@ -313,7 +336,9 @@ namespace OSF::Locomotion::Animation
 			}
 			// A cleared wind-up was cancelled. Recovery can outlast both the
 			// tail event and the lock; return movement at the authored free frame.
+			const bool groundedSprint = motions->timedLights && clip.lead == 17;
 			if ((!m_contact && ((!locked && !freeLight) || marker == 0 || m_frame > clip.hit + 3)) || m_frame >= clip.free) {
+				if (groundedSprint && m_contact) m_returnSec = kSprintReturnSec;
 				m_clip = nullptr;
 				return {};
 			}
@@ -329,7 +354,8 @@ namespace OSF::Locomotion::Animation
 			const auto speed = [&](unsigned axis) {
 				return dt > 0.0001f ? (clip.Root(next, axis) - clip.Root(pose, axis)) / dt : 0.0f;
 			};
-			return { &clip, pose, m_rate, speed(0), speed(1), entering };
+			return { .clip = &clip, .frame = pose, .rate = m_rate, .rightMps = speed(0), .forwardMps = speed(1),
+				.entering = entering, .groundedSprint = groundedSprint };
 		}
 
 	private:
@@ -343,5 +369,6 @@ namespace OSF::Locomotion::Animation
 		bool m_contact = false;
 		float m_rate = 1.0f;
 		float m_frame = 0.0f;
+		float m_returnSec = 0.f;
 	};
 }

@@ -114,7 +114,7 @@ new attack. The graph's hit marker synchronizes contact. A follow-up can take ov
 The movement controller uses the local step from the displayed pose to the next pose and preserves height,
 turning and collision. Travel pauses with the pose at the hit marker and resumes as the graph starts recovery.
 If consecutive cuts share exactly one planted foot, the controller aligns the two clips over
-the 85 ms pose blend. Both poses must put that ankle below 15 cm with at most 24 cm between its horizontal
+the entry blend. Both poses must put that ankle below 15 cm with at most 24 cm between its horizontal
 positions. Blocked travel is never repaid. Guard, scene, external movement and pose owners take precedence.
 An absent or invalid track falls back to the native attack.
 
@@ -197,6 +197,14 @@ generates an extra strike. The graph dispatches both hits. If 360 movement is of
 weights pick the supporting foot around each impact. The dedicated single-saber handoff timing
 remains confined to the earlier format.
 
+For v6, integrate the clockwise heading of the hip axis on the ready track up to the first hit.
+A net turn of at least 270° identifies a spin. Distribute steering over the remaining windup.
+If the initial aim error would add over 108° in the spin direction, take the equivalent path around
+the other side. Track changes to the endpoint across the angle wrap. Movement still uses the
+camera-relative stick. A native dodge taking over a full-body carry or light gets a 110 ms
+release of the displayed arms and legs, even if the matching bank normally owns only the legs.
+The graph can move the actor immediately. An external pose owner retains its own handoff rules.
+
 Run `osf-locomotion-pack-test <path.melee>` from this checkout with the combat rig available.
 It checks the moving A-to-B handoff through foot IK at 60 Hz, the direct spin at four frame rates,
 the ordinary chain, its cancels and the landing phases. The synthetic forward run assumes level ground
@@ -209,8 +217,12 @@ For B and C in v3, and all lights in v2, the regular combat matcher and travel s
 After foot IK, compensate C_Spine and C_Waist for the difference between the moving COM and the attack COM.
 The arm pose carries the wrist-relative grip. No light stride or plant correction enters the controller.
 Standing power, moving power and sprint attacks (16, 22 and 17) retain the full-body path above.
-All three advance at the weapon rate of 1.25×. The sprint reaches contact on frame 15 and
-releases on frame 32. Enter from the displayed stride. If a graph interruption gives control
+All three advance at the weapon rate of 1.25×. The sprint uses the hit and release keys from its
+own clip. Entry takes 85 ms, extended to 150 ms for v6 sprints with at least 200 ms from lead to
+contact. A v6 sprint retains its authored pose through the last recovery key. The next gait takes
+over directly from the displayed landing with the grounded ankle and toe clearance guards for
+160 ms. Mixing the vanilla sprint into those last keys can pull a planted boot through the floor.
+If a graph interruption gives control
 back to Starfield before the matcher resumes, blend out from the last attack pose over 140 ms.
 OSFM v1 continues to use it for all six.
 

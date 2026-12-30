@@ -74,7 +74,13 @@ namespace OSF::Locomotion::Animation
 		}
 
 		std::optional<float> entryBlendSec;
-		if (useExternalHandback) {
+		if (mode == DriveMode::kMelee && meleePlayback.ReturningFromSprint()) {
+			// Start from the displayed landing with no inherited airborne
+			// velocity. Let the new gait pick up from that exact stance.
+			inertializer.SeedDisplayed(displayedPose);
+			entryBlendSec = MeleePlayback::kSprintReturnSec;
+			if (pass.lowerBodyOnly) upperBodyRelease.Start(displayedPose, *entryBlendSec);
+		} else if (useExternalHandback) {
 			float hintSec = -1.0f;
 			if (API::CharacterBus::GetSingleton().ConsumeExitBlendSec(hintSec)) {
 				entryBlendSec = hintSec;

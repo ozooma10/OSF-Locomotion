@@ -379,6 +379,7 @@ namespace OSF::Locomotion::Animation
 		float                         deltaTime,
 		const AirborneStepResult&     airStep,
 		const LocomotionGateDecision& gate,
+		bool                          releaseCombatPose,
 		Matching::QueryFeatures&      query,
 		DriverStatus&                 status) noexcept
 	{
@@ -441,7 +442,9 @@ namespace OSF::Locomotion::Animation
 
 		const bool externalFullBodyLease = (ctx.externalLeaseMask & kOSFLease_YieldFullBodyPose) != 0u;
 		if (mode == DriveMode::kActive || mode == DriveMode::kMelee) {
-			float releaseDurSec = 0.14f;
+			const auto release = SelectPoseRelease(activeBankMode, mode == DriveMode::kMelee,
+				releaseCombatPose, lastStampedUpperBody, externalFullBodyLease);
+			float releaseDurSec = release.duration;
 			if (externalFullBodyLease) {
 				float hintSec = -1.0f;
 				if (API::CharacterBus::GetSingleton().ConsumeEntryBlendSec(hintSec)) {
@@ -450,7 +453,7 @@ namespace OSF::Locomotion::Animation
 			}
 			// A graph interruption can end a full-body attack before the
 			// matcher can resume. Start a real release from the last strike.
-			releaseBankMode = mode == DriveMode::kMelee ? FullBodyBankMode(activeBankMode) : activeBankMode;
+			releaseBankMode = release.bank;
 			CaptureLivePose(localBuf);
 			ResetPosePipeline(/*resetUpperBodyRelease=*/true, /*resetDynamics=*/false, /*resetArmClearance=*/false, /*softReleaseFeet=*/false);
 			offsetRoot.SyncCapsuleHeading(ctx.headingRad);
@@ -886,6 +889,7 @@ namespace OSF::Locomotion::Animation
 			// A v2 light has no block lock. Leave the matcher and the step player
 			// running even between combo markers and on the input tick before lead.
 			const bool committed = attack.clip && !attack.freeLight;
+			const auto* directional = attack.freeLight ? motions->Directional(attack.clip->lead) : nullptr;
 			const bool faceTravel = meleeAllowed && motions->faceTravel && camera.directionalEnabled &&
 				!ctx.isSneaking && !ctx.isPowerTargetAim && !ctx.isPowerCasting && !ctx.animObjActive;
 			const Math::Vec2 stick{ ctx.input.moveX, ctx.input.moveY };
@@ -895,7 +899,9 @@ namespace OSF::Locomotion::Animation
 				.moving = rawHasMoveInput, .guarding = guardHeld || blocking,
 				.light = attack.freeLight, .atContact = attack.freeLight && attack.frame >= attack.clip->hit,
 				.committed = committed,
-				.sprintAttack = committed && attack.clip->lead == 17, .entering = attack.entering });
+				.sprintAttack = committed && attack.clip->lead == 17, .entering = attack.entering,
+				.spinSign = directional ? directional->spinSign : 0.f,
+				.windupSec = directional ? (attack.clip->hit - attack.frame) / attack.clip->fps : 0.f });
 			// Keep the original camera-relative controls until free orbit is
 			// actually armed. The filter always consumes the unmodified stick.
 			const bool independent = facing.active && camera.meleeOrbit;
@@ -1233,7 +1239,6 @@ namespace OSF::Locomotion::Animation
 			m_impl->stepFeet.valid = false;
 			if (!step.a) m_impl->stepHandoff.Reset();
 			if (!step.a) m_impl->handbackFeet.CancelStep();
-			const auto* directional = attack.freeLight ? motions->Directional(attack.clip->lead) : nullptr;
 			query.loopsOnly |= directional || (step.a && !step.settling);
 			const bool allowGuard = motions && !motions->guard.frames.empty() && gate.wantsActive &&
 				combatMode && !firstPersonPose && !committed && !blocked && blockLock == 0 && !airStep.ownsPose &&
@@ -1406,7 +1411,13 @@ namespace OSF::Locomotion::Animation
 					feedback.smoothMoverAllowed = false;
 					feedback.combatSmoothAllowed = false;
 				}
-				m_impl->HandleYieldAndRelease(modelNode, localBuf, ctx, clampedDt, airStep, gate, query, status);
+				// The saber carry and lights stamp the whole body even when
+				// the underlying combat bank normally drives only the legs.
+				// Carry the shoulders into a native dodge on the same clock.
+				const bool releaseCombatPose = meleeAllowed && motions->timedLights &&
+					nativeAttack && !committed && !freeTravel;
+				m_impl->HandleYieldAndRelease(modelNode, localBuf, ctx, clampedDt, airStep, gate,
+					releaseCombatPose, query, status);
 				if (furniturePose == FurniturePose::kHold) {
 					status.active = m_impl->HoldFurniturePose(modelNode, localBuf, ctx.externalLeaseMask);
 				}

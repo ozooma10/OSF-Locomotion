@@ -488,10 +488,7 @@ namespace OSF::Locomotion::Animation
 		const float t = sample.frame - frame;
 		const auto& a = clip.frames[frame];
 		const auto& b = clip.frames[frame + 1];
-		// Ease the last few frames back into the live follow-through. The
-		// regular bank inertializes from these legs when free movement resumes.
-		const float release = Math::Smoothstep(static_cast<float>(clip.free - std::min(clip.free - clip.hit, 4u)),
-			static_cast<float>(clip.free), sample.frame);
+		const float release = sample.NativeBlend();
 		CaptureLivePose(localBuf);
 		targetPose = livePose;
 		for (std::size_t i = 0; i < meleeJoints.size(); ++i) {
@@ -520,7 +517,7 @@ namespace OSF::Locomotion::Animation
 				meleePlant.Begin(ComputeFootPositions(displayedPose, leftLegChain, rightLegChain),
 					ComputeFootPositions(targetPose, leftLegChain, rightLegChain));
 			}
-			inertializer.TriggerTransition(targetPose, MeleePlant::kBlendSec);
+			inertializer.TriggerTransition(targetPose, MeleePlant::BlendSec(sample));
 		}
 		meleePlant.Apply(sample, deltaTime);
 		inertializer.Update(targetPose, deltaTime, displayedPose);

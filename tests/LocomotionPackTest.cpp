@@ -9,6 +9,8 @@
 #include "Animation/StopFootLock.h"
 #include "Animation/WallReach.h"
 #include "Matching/MotionMatcher.h"
+#include "Matching/Inertializer.h"
+#include "Movement/MeleeFacing.h"
 #include "PackBuilder.h"
 
 #include <nlohmann/json.hpp>
@@ -177,6 +179,8 @@ namespace
 			MeleePlayback attack;
 			auto pose = attack.Update(&motions, audience, 77, lead, 1, dt, true);
 			Require(pose.entering && pose.clip == clip && pose.rate == 1.25f && !pose.freeLight, "wrong power clock");
+			const bool longEntry = motions.timedLights && lead == 17 && clip->hit >= 9;
+			Require(MeleePlant::BlendSec(pose) == (longEntry ? .15f : .085f), "wrong sprint launch blend");
 			const float start = pose.frame;
 			Math::Vec2 travel{};
 			int remaining = static_cast<int>(3.f / dt);
@@ -190,12 +194,93 @@ namespace
 			Require(pose.clip == clip && pose.frame == clip->hit, "wrong committed contact");
 			while (pose.clip) {
 				Require(--remaining > 0, "power recovery stalled");
+				if (lead == 17 && motions.timedLights)
+					Require(pose.NativeBlend() == 0.f, "introduced the native jump into the sprint landing");
 				travel = travel + Math::Vec2{ pose.rightMps, pose.forwardMps } * dt;
 				pose = attack.Update(&motions, audience, 77, 0, 0, dt, true);
 			}
 			const auto& end = clip->frames[clip->free].root;
 			const Math::Vec2 expected{ end[0] - clip->Root(start, 0), end[1] - clip->Root(start, 1) };
 			Require((travel - expected).Length() < .0001f, "committed travel changed through recovery");
+			const bool landing = motions.timedLights && lead == 17;
+			Require(attack.ReturningFromSprint() == landing, "wrong recovery ownership");
+			for (int n = 1; n * dt < .2f; ++n) {
+				(void)attack.Update(&motions, audience, 77, 0, 0, dt);
+				if (std::abs(n * dt - MeleePlayback::kSprintReturnSec) > .0001f)
+					Require(attack.ReturningFromSprint() == (landing && n * dt < MeleePlayback::kSprintReturnSec),
+						"sprint clearance outlived its handback");
+			}
+		}
+	}
+
+	void CheckDodgeRelease()
+	{
+		constexpr auto bank = BankMode::kCombatLowerBody;
+		const auto release = SelectPoseRelease(bank, false, true, true, false);
+		Require(IsFullBodyBankMode(release.bank) && release.duration == .11f, "dodge dropped the outgoing arms");
+		Require(SelectPoseRelease(bank, false, true, false, false).bank == bank &&
+			SelectPoseRelease(bank, false, true, true, true).bank == bank &&
+			SelectPoseRelease(bank, false, false, true, false).bank == bank, "dodge overrode native ownership");
+		// Reproduce the 80 degree shoulder discontinuity on native entry.
+		Matching::Inertializer blend;
+		blend.Resize(1);
+		std::vector<Math::PoseJoint> pose(1), native(1);
+		pose[0].rot[3] = 1.f;
+		const float yaw[]{ 0.f, 0.f, 80.f * Math::kDegToRad };
+		Math::ScaledAngleAxisToQuat(yaw, native[0].rot);
+		blend.SeedDisplayed(pose);
+		blend.TriggerTransition(native, release.duration);
+		float angle = 0.f;
+		float peak = 0.f;
+		for (int i = 0; i < 9; ++i) {
+			blend.Update(native, 1.f / 60.f, pose);
+			float axis[3];
+			Math::QuatToScaledAngleAxis(pose[0].rot, axis);
+			const float next = axis[2] * Math::kRadToDeg;
+			peak = std::max(peak, std::abs(next - angle));
+			angle = next;
+		}
+		Require(peak < 25.f && std::abs(angle - 80.f) < .01f, "dodge snapped or failed to release");
+		std::cout << "Dodge 80 degree shoulder change, peak at 60 Hz " << peak << " deg\n";
+	}
+
+	void CheckSpinSteering(const MeleeMotions& motions)
+	{
+		const auto& last = motions.lights[2];
+		Require(!motions.lights[0].spinSign && !motions.lights[1].spinSign, "ordinary cut treated as spin");
+		if (!last.spinSign) return;
+		const auto& clip = *motions.Find(1, 13);
+		for (float hz : { 30.f, 60.f, 120.f, 144.f }) {
+			const float dt = 1.f / hz;
+			for (float angle : { 0.f, 45.f, -45.f, -167.f, 167.f, 180.f }) {
+				Movement::MeleeSteering steering;
+				const float camera = Math::Wrap2Pi(.05f + last.spinSign * angle * Math::kDegToRad);
+				Movement::MeleeSteering::Input in{ .weapon = 77, .stick = { 1.f, 0.f }, .camera = camera,
+					.heading = .05f, .moving = true, .light = true, .entering = true, .spinSign = last.spinSign };
+				float turn = 0.f;
+				for (float f = kMeleeLeadFrame + dt * clip.fps; f < clip.hit; f += dt * clip.fps) {
+					in.windupSec = (clip.hit - f) / clip.fps;
+					const auto facing = steering.Update(in);
+					const float change = facing.Turn(in.heading, dt);
+					Require(std::abs(change) <= 6.001f * Math::kPi * dt, "spin steered too quickly");
+					Require(std::abs(Math::WrapPi(steering.TravelYaw() - camera - Math::kPi * .5f)) < .001f,
+						"spin redirected the stick");
+					in.heading = Math::Wrap2Pi(in.heading + change);
+					turn += change;
+					in.entering = false;
+				}
+				Require(std::abs(Math::WrapPi(in.heading - camera)) < .001f, "missed the camera at spin contact");
+				Require(turn * last.spinSign <= .601f * Math::kPi, "added another half-turn to a spin");
+				in.atContact = true;
+				(void)steering.Update(in);
+				in.camera = 1.2f;
+				Require(steering.Update(in).target == camera, "spin retargeted on the follow-up hit");
+				in.guarding = true;
+				const auto cancel = steering.Update(in);
+				Require(cancel.guarding && cancel.target == in.camera && !cancel.windupSec, "spin locked a cancel");
+				if (hz == 60.f && angle == 167.f)
+					std::cout << "Spin direction " << last.spinSign << ", 167 degree aim via " << turn * Math::kRadToDeg << " degrees\n";
+			}
 		}
 	}
 
@@ -332,6 +417,8 @@ namespace
 		} else {
 			CheckLightHeader(motions, path, scratch);
 			CheckTimedHandoffs(motions);
+			CheckSpinSteering(motions);
+			CheckDodgeRelease();
 		}
 		CheckGuard(motions);
 		if (motions.faceTravel) CheckLightReleases(motions);

@@ -445,6 +445,10 @@ namespace OSF::Locomotion::Animation
 			auto ikCfg = MakeFootLockConfig(self, contact, query, activeClip, sampled);
 			// The final carry, step or whole-body cut supplies the contacts.
 			if (pass.turnOnBall) ikCfg.EnableBallPivots();
+			if (self.meleePlayback.ReturningFromSprint()) {
+				ikCfg.minAnkleFloorZ = std::max(ikCfg.minAnkleFloorZ, .115f);
+				ikCfg.pivotToeClearance = std::max(ikCfg.pivotToeClearance, .014f);
+			}
 
 			// Match Starfield's live crouched COM height in lower-body combat crouch to avoid vertical bob.
 			const float crouchLift = self.crouchLift.Update(

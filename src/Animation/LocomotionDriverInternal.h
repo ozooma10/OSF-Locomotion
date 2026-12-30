@@ -422,6 +422,7 @@ namespace OSF::Locomotion::Animation
 			float                         deltaTime,
 			const AirborneStepResult&     airStep,
 			const LocomotionGateDecision& gate,
+			bool                          releaseCombatPose,
 			Matching::QueryFeatures&      query,
 			DriverStatus&                 status) noexcept;
 

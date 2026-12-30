@@ -334,6 +334,7 @@ namespace OSF::Locomotion::Animation
 		MeleeMotions next;
 		next.freeformLights = reader.version >= 2;
 		next.faceTravel = reader.version >= 5;
+		next.timedLights = reader.version >= 6;
 		for (unsigned i = 0; i < reader.count; ++i) {
 			MeleeClip clip;
 			unsigned frames;
@@ -363,6 +364,7 @@ namespace OSF::Locomotion::Animation
 				if (i == 0 ? speed != 0.f : i <= 8 ? (speed < .1f || speed > 2.f) : speed < 2.1f) return false;
 				++i;
 			}
+			if (next.timedLights) light.MeasureSpin(male->hit);
 		}
 		if (reader.version >= 4) {
 			next.guard.fps = StepTracks::kFps;

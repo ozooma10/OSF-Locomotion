@@ -18,11 +18,19 @@ namespace OSF::Locomotion::Movement
 		bool committed = false;
 		std::optional<float> target;
 		float previousTurn = 0.f;
+		float spinError = 0.f;
+		float windupSec = 0.f;
 
 		[[nodiscard]] float Turn(float heading, float dt) const noexcept
 		{
 			if (!active || !target || !(dt > 0.f && dt <= .1f) || !std::isfinite(heading)) return 0.f;
 			float error = Math::WrapPi(*target - heading);
+			if (windupSec > 0.f) {
+				// The movement consumer can read a more recent heading.
+				const float remaining = spinError + Math::WrapPi(error - spinError);
+				const float limit = 6.f * Math::kPi * dt;
+				return std::clamp(remaining * std::min(1.f, dt / windupSec), -limit, limit);
+			}
 			// Exact reversals must choose the same side on either side of north.
 			if (std::abs(error) >= Math::kPi - .0001f) error = Math::kPi;
 			if (guarding || committed) return std::clamp(error, -6.f * Math::kPi * dt, 6.f * Math::kPi * dt);
@@ -58,6 +66,8 @@ namespace OSF::Locomotion::Movement
 			bool committed = false;
 			bool sprintAttack = false;
 			bool entering = false;
+			float spinSign = 0.f;
+			float windupSec = 0.f;
 		};
 
 		[[nodiscard]] MeleeFacing Update(const Input& in) noexcept
@@ -78,6 +88,7 @@ namespace OSF::Locomotion::Movement
 			// Each cut follows the camera until its first displayed hit pose.
 			// A held marker, key release or orbit cannot drag contact around.
 			if (in.entering || !in.light || in.guarding || in.committed) m_contactYaw.reset();
+			if (in.entering || !in.light || in.guarding || in.committed || in.atContact || !in.spinSign) m_spinError.reset();
 			if (in.committed) {
 				// Sprint can consume the movement input a tick before its lead.
 				if (in.entering || !m_lock) m_lock = in.moving || in.sprintAttack ? m_travelYaw : in.camera;
@@ -88,6 +99,17 @@ namespace OSF::Locomotion::Movement
 			if (in.light) {
 				if (in.atContact && !m_contactYaw) m_contactYaw = in.camera;
 				m_previousHeading = in.heading;
+				if (!m_contactYaw && in.spinSign && in.windupSec > 0.f) {
+					// A long turn into an authored revolution would add nearly
+					// another half-turn. Wind the root the other way over the
+					// remaining windup, following camera changes across north.
+					float error = Math::WrapPi(in.camera - in.heading);
+					if (m_spinError) error = *m_spinError + Math::WrapPi(error - *m_spinError);
+					else if (error * in.spinSign > .6f * Math::kPi) error -= in.spinSign * 2.f * Math::kPi;
+					m_spinError = error;
+					return { .active = true, .light = true, .target = in.camera, .previousTurn = turn,
+						.spinError = error, .windupSec = in.windupSec };
+				}
 				return { .active = true, .light = true, .target = m_contactYaw.value_or(in.camera), .previousTurn = turn };
 			}
 			if (in.moving) {
@@ -118,5 +140,6 @@ namespace OSF::Locomotion::Movement
 		std::optional<float> m_launchYaw;
 		std::optional<float> m_previousHeading;
 		std::optional<float> m_contactYaw;
+		std::optional<float> m_spinError;
 	};
 }

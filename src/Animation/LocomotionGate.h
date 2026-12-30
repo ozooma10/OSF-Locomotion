@@ -72,6 +72,21 @@ namespace OSF::Locomotion::Animation
 		}
 	}
 
+	struct PoseRelease
+	{
+		BankMode bank;
+		float duration;
+	};
+
+	// A directional attack and the carry between cuts can own the arms
+	// even though the matching bank is labelled lower body only.
+	[[nodiscard]] inline PoseRelease SelectPoseRelease(BankMode bank, bool melee, bool nativeCancel,
+		bool stampedUpper, bool externalFullBody) noexcept
+	{
+		if (nativeCancel && stampedUpper && !externalFullBody) return { FullBodyBankMode(bank), .11f };
+		return { melee ? FullBodyBankMode(bank) : bank, .14f };
+	}
+
 	[[nodiscard]] inline std::uint8_t ToPublicBankMode(BankMode mode) noexcept
 	{
 		switch (mode) {
