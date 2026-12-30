@@ -112,6 +112,8 @@ A cached first-person pose needs a live first-person pose lease on replay. The [
 
 Starfield's auto-move holds forward without any key or stick input. Locomotion replaces player movement from its own reading of the controls, so [ReadSnapshot](../../src/Input/InputObserver.cpp) has to ask the engine. While auto-move is on, forward is full and sideways input still steers, as in Starfield. Movement, camera steering and clip selection all use that snapshot, so auto-move travels at the chosen speeds in both views. The setting stays on through scenes that take the controls away. `State::IsAutoMoving` therefore also checks that the controls are live, which leaves scripted walks to Starfield. See the OSF RE module `engine.player_controls`.
 
+On a gamepad, Starfield builds any push below half tilt up to a full walk, then leaps from about 1.5 to 3.05 m/s at 56% tilt. `GaitSpeedResolver` in [DirectionalMath](../../src/Movement/DirectionalMath.h) sets the speed from the tilt instead: a creep at 8%, a full walk at 65% and a full jog at 100%, with no gap in between. It still reads Starfield's speed to notice a forced walk, as when over-encumbered. Below 56% a forced walk looks the same as a light push, so both follow one curve and a forced walk only stops at the full walk. See the OSF RE module `engine.player_controls`.
+
 ### Stops and turns
 
 In first person, [the movement filter](../../src/Movement/MovementFilterHooks.cpp) applies the final zero-speed command even if Starfield still requests movement. [FirstPersonControl](../../src/Movement/FirstPersonMover.h) keeps the mover at rest so the capsule's smoothed velocity cannot restart a stop. A scripted walk takes over immediately from idle or on the third consecutive native movement request after release.

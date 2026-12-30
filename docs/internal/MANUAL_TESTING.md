@@ -15,7 +15,7 @@ Use the same save, camera settings, bindings and route for each comparison. Star
 
 | Area | Try | Watch for |
 | --- | --- | --- |
-| Keyboard and gamepad | Remap movement, swap jump and interact, reconnect the pad, then sweep the stick slowly. | Old bindings still firing, duplicate actions or a missing walk range. |
+| Keyboard and gamepad | Remap movement, swap jump and interact, reconnect the pad, then sweep the stick slowly. | Old bindings still firing, duplicate actions, a missing walk range, or a dip or leap in speed around half tilt. |
 | Slow stick and crouch | With a gamepad, start from standing and walk with the stick barely pushed for ten seconds, on level ground, uphill and on stairs. Repeat sneaking and with a weapon raised. Then crouch and stand up on the move at a slow walk, a full walk and a jog. | A limp or a new first step about once a second, feet that step the wrong way, or hips that snap down or up. |
 | Auto-move | Turn auto-move on from standing in third person, with the weapon holstered, lowered and raised, then in first person. Pan the camera, steer with the sideways keys and the stick, sprint, toggle walking and switch views. End it with the auto-move key, then with forward and with back. Leave it on while opening a menu and talking to someone. | The player standing still, drifting off the camera direction, a hitch on release, or walking off during a scene. |
 | Game speed rules | Hold sprint during forced walking. Repeat with a speed modifier, moving forward, backward and sideways. | Sprint bypassing the restriction, unexpected stalls or different speeds by heading. |

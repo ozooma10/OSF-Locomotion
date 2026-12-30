@@ -43,6 +43,19 @@ namespace
 		return std::abs(a - b) <= eps;
 	}
 
+	// Starfield's own speed for a held stick. It asks for twice the tilt, where 1 is a walk, 1.5 a jog and 2 a run, then
+	// builds a partial walk or jog up to a full one. See the OSF RE module engine.player_controls.
+	float StarfieldStickSpeed(float tilt, bool settled)
+	{
+		constexpr float kStarfieldJogMps = 3.05f;
+		float gait = std::max(0.35f, 2.0f * tilt);
+		if (settled && gait < 1.0f) gait = 1.0f;
+		if (settled && gait > 1.114f && gait < 1.5f) gait = 1.5f;
+		if (gait <= 1.0f) return kVanillaWalkSpeedMps * gait;
+		if (gait <= 1.5f) return std::lerp(kVanillaWalkSpeedMps, kStarfieldJogMps, 2.0f * (gait - 1.0f));
+		return std::lerp(kStarfieldJogMps, kVanillaJogSpeedMps, 2.0f * (gait - 1.5f));
+	}
+
 	void TestWrapParity()
 	{
 		namespace M = OSF::Locomotion::Math;
@@ -1625,37 +1638,29 @@ namespace
 		Check(!enterJog.walkMode && Near(enterJog.targetSpeedMps, kWalkSpeedMps + (kJogSpeedMps - kWalkSpeedMps) * (9.0f / 35.0f)),
 			"Gamepad 74% stick enters Jog smoothly with zero step cliff across 0.72 latch");
 
-		// Sweep upward (0.09 -> 1.00) and downward (1.00 -> 0.09) in 0.01 steps: strictly monotonic & C0 continuous!
-		GaitSpeedResolver grSweep;
-		float prevSpd = 0.0f;
-		float maxJumpUp = 0.0f;
-		for (int i = 9; i <= 100; ++i) {
-			const float m = static_cast<float>(i) * 0.01f;
-			const auto s = grSweep.Resolve({
-				.inputMag = m, .usingGamepadStick = true, .sprinting = false, .sneaking = false,
-				.holstered = true, .vanillaOutSpeed = 4.25f * m, .speedScale = 1.0f
-			});
-			if (i > 9) {
-				Check(s.targetSpeedMps >= prevSpd - 1e-5f, "Gamepad analog speed is strictly non-decreasing upward");
-				maxJumpUp = std::max(maxJumpUp, std::abs(s.targetSpeedMps - prevSpd));
+		// Once it has settled, Starfield's own speed leaps at about 56% tilt. Ours must not, then or while Starfield's builds up.
+		for (bool settled : { false, true }) {
+			GaitSpeedResolver sweep;
+			const auto speedAt = [&](int percent) {
+				const float tilt = static_cast<float>(percent) * 0.01f;
+				return sweep.Resolve({ .inputMag = tilt, .usingGamepadStick = true,
+					.vanillaOutSpeed = StarfieldStickSpeed(tilt, settled) }).targetSpeedMps;
+			};
+			constexpr float kSteepest = (kJogSpeedMps - kWalkSpeedMps) / 35;
+			float previous = speedAt(9);
+			for (int percent = 10; percent <= 100; ++percent) {
+				const float speed = speedAt(percent);
+				Check(speed > previous && speed - previous <= kSteepest + 1e-4f, "Pushing the stick further speeds up without a dip or a jump");
+				previous = speed;
 			}
-			prevSpd = s.targetSpeedMps;
+			Check(Near(previous, kJogSpeedMps), "A full push of the stick jogs");
+			for (int percent = 99; percent >= 9; --percent) {
+				const float speed = speedAt(percent);
+				Check(speed < previous && previous - speed <= kSteepest + 1e-4f, "Easing off the stick slows down without a bump or a jump");
+				previous = speed;
+			}
+			Check(Near(previous, .3614f * kWalkSpeedMps), "A slight push of the stick creeps through tight interiors");
 		}
-		float maxJumpDown = 0.0f;
-		for (int i = 99; i >= 9; --i) {
-			const float m = static_cast<float>(i) * 0.01f;
-			const auto s = grSweep.Resolve({
-				.inputMag = m, .usingGamepadStick = true, .sprinting = false, .sneaking = false,
-				.holstered = true, .vanillaOutSpeed = 4.25f * m, .speedScale = 1.0f
-			});
-			Check(s.targetSpeedMps <= prevSpd + 1e-5f, "Gamepad analog speed is strictly non-increasing downward");
-			maxJumpDown = std::max(maxJumpDown, std::abs(s.targetSpeedMps - prevSpd));
-			prevSpd = s.targetSpeedMps;
-		}
-		Check(Near(maxJumpUp, (kJogSpeedMps - kWalkSpeedMps) / 35) && Near(maxJumpDown, maxJumpUp),
-			"Gamepad analog speed curve has zero cliff across 0.58/0.72 gait hysteresis (C0 continuous)");
-		Check(Near(prevSpd, .3614f * kWalkSpeedMps),
-			"Gamepad subtle stick tilt (0.09) provides fine creep speed for tight interiors");
 
 		// Dip back to 0.64 -> hysteresis holds Jog without flickering back to Walk!
 		const auto hystHold = gr.Resolve({
@@ -1679,15 +1684,21 @@ namespace
 		Check(encumberedPad.walkMode && Near(encumberedPad.targetSpeedMps, kWalkSpeedMps, 0.05f),
 			"Over-encumbered full stick honors Starfield walk cap cleanly");
 
+		// Starfield walks on a light push anyway, so a forced walk may only show once the stick asks for more than a walk.
 		for (float scale : { 0.5f, 1.0f, 1.35f }) {
-			float prev = 0.0f;
-			for (int i = 9; i <= 100; ++i) {
-				const float mag = i * 0.01f;
-				const auto walk = gr.Resolve({ .inputMag = mag, .usingGamepadStick = true,
-					.vanillaOutSpeed = 1.70f * scale * mag, .speedScale = scale });
-				Check(walk.walkMode && walk.targetSpeedMps >= prev && walk.targetSpeedMps <= kWalkSpeedMps * scale + 1e-5f,
-					"Forced walk stays monotonic and bounded across the entire stick range");
-				prev = walk.targetSpeedMps;
+			for (bool sneaking : { false, true }) {
+				GaitSpeedResolver free;
+				const float fullWalk = (sneaking ? GaitSpeedResolver::Input{}.crouchWalkSpeedMps : kWalkSpeedMps) * scale;
+				for (int i = 9; i <= 100; ++i) {
+					const float mag = i * 0.01f;
+					const auto walk = gr.Resolve({ .inputMag = mag, .usingGamepadStick = true, .sneaking = sneaking,
+						.vanillaOutSpeed = 1.09f * scale * mag, .speedScale = scale });
+					const auto unforced = free.Resolve({ .inputMag = mag, .usingGamepadStick = true, .sneaking = sneaking,
+						.vanillaOutSpeed = 5.0f * scale * mag, .speedScale = scale });
+					Check(walk.walkMode && walk.walking && !unforced.walking &&
+					      Near(walk.targetSpeedMps, std::min(unforced.targetSpeedMps, fullWalk)),
+						"A forced walk follows the stick like any other and stops at a full walk");
+				}
 			}
 		}
 		const auto smallLock = gr.Resolve({ .inputMag = 0.10f, .usingGamepadStick = true, .vanillaOutSpeed = 0.0f });

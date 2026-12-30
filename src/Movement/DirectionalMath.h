@@ -507,24 +507,16 @@ namespace OSF::Locomotion::Movement
 
 			out.walkMode = !m_analogJogLatched;
 			out.effectiveSpeedScale = out.walkMode ? walkScale : jogScale;
-			if (out.walking) {
-				// Over-encumbered / forced-walk cap: continuous fine crawl-to-walk speed across full stick travel.
-				const float t = std::clamp((mag - 0.08f) / (1.00f - 0.08f), 0.0f, 1.0f);
-				out.targetSpeedMps = baseWalk * walkScale * (0.35f + 0.65f * t);
+			// The speed rises without a gap from a creep to a full walk at the knee, then to a full jog.
+			// Starfield walks below about 56% tilt whether it has to or not, so a forced walk looks the same as a light push
+			// there. Both use one curve, and a forced walk only stops at the knee.
+			constexpr float kWalkKnee = 0.65f;
+			const float jogMax = baseJog * jogScale;
+			const float walkMax = std::min(baseWalk * walkScale, jogMax);
+			if (mag <= kWalkKnee) {
+				out.targetSpeedMps = walkMax * std::lerp(0.35f, 1.0f, (mag - kMoveInputDeadzone) / (kWalkKnee - kMoveInputDeadzone));
 			} else {
-				// Strictly C0-continuous monotonic speed curve across mag in [0.08, 1.00]:
-				//   [0.08, 0.65] -> 0.35*walk .. 1.00*walk (generous, stepless creep-to-NPC-walk range)
-				//   [0.65, 1.00] -> 1.00*walk .. 1.00*jog  (zero velocity jump across 0.58/0.72 gait hysteresis)
-				constexpr float kWalkKnee = 0.65f;
-				const float jogMax = baseJog * jogScale;
-				const float walkMax = std::min(baseWalk * walkScale, jogMax);
-				if (mag <= kWalkKnee) {
-					const float t = std::clamp((mag - 0.08f) / (kWalkKnee - 0.08f), 0.0f, 1.0f);
-					out.targetSpeedMps = walkMax * (0.35f + 0.65f * t);
-				} else {
-					const float t = std::clamp((mag - kWalkKnee) / (1.00f - kWalkKnee), 0.0f, 1.0f);
-					out.targetSpeedMps = walkMax + (jogMax - walkMax) * t;
-				}
+				out.targetSpeedMps = std::lerp(walkMax, out.walking ? walkMax : jogMax, (mag - kWalkKnee) / (1.0f - kWalkKnee));
 			}
 			return out;
 		}
