@@ -17,6 +17,7 @@
 
 #include <chrono>
 #include <iostream>
+#include <limits>
 #include <sstream>
 #include <stdexcept>
 
@@ -31,8 +32,8 @@ namespace
 		if (!ok) throw std::runtime_error(message);
 	}
 
-	// Recreate the quick left lift into B and right push-off from B17 on
-	// the game skeleton. Measure changes in horizontal ankle travel after IK.
+	// Run full-body poses through the actual ground solver on the combat
+	// skeleton. Measure ankle travel on the first tick after each pin releases.
 	void CheckLightReleases(const MeleeMotions& motions)
 	{
 		Matching::MotionDatabase db;
@@ -57,24 +58,63 @@ namespace
 		cfg.minAnkleFloorZ = .095f;
 		cfg.swingClearance = kMovingBootClearanceM;
 		const TerrainInput ground{ { .valid = true }, { .valid = true } };
+		constexpr float dt = 1.f / 60.f;
+		auto pose = rig.restPose;
+		const auto advance = [&](FootLockController& feet, RigMath::Transform& root, const StepSample& strike) {
+			pose = rig.restPose;
+			float l{}, r{};
+			strike.Blend(pose, indices, indices[0], l, r);
+			root.pos.x += strike.velocity.x * dt;
+			root.pos.y += strike.velocity.y * dt;
+			const float speed = strike.velocity.Length();
+			return feet.Apply(pose, left, right, root, { .contactL = l, .contactR = r,
+				.actualSpeedMps = speed, .effectiveClipSpeedMps = speed, .deltaTime = dt, .cfg = &cfg, .terrain = &ground });
+		};
+		for (unsigned lead : { 11u, 12u, 13u }) {
+			const auto& light = *motions.Directional(lead);
+			unsigned releases = 0;
+			float peak = 0.f;
+			for (const auto& track : light.tracks) {
+				FootLockController feet;
+				RigMath::Transform root{};
+				const auto& distance = track.frames.back().root;
+				const Math::Vec2 velocity{ distance[0] * 30.f / light.end, distance[1] * 30.f / light.end };
+				RigMath::Vec3 ankle[2]{};
+				bool locked[2]{};
+				for (float frame = light.entryEnd; frame <= light.end - 4.f; frame += .5f) {
+					StepFrame body;
+					const auto result = advance(feet, root, light.Sample(velocity, frame, body));
+					const auto fk = ComputeLegPairFk(pose, left, right);
+					for (unsigned j : { 0u, 1u }) {
+						const auto position = RigMath::TransformPoint(root, fk[j].footPos);
+						Require(position.IsFinite(), "invalid solved ankle");
+						const bool planted = j ? result.lockedR : result.lockedL;
+						if (locked[j] && !planted) {
+							++releases;
+							peak = std::max(peak, RigMath::LengthXY(position - ankle[j]));
+						}
+						ankle[j] = position;
+						locked[j] = planted;
+					}
+				}
+			}
+			std::cout << "Lead " << lead << " releases " << releases << " peak first step " << peak*100 << " cm\n";
+			Require(releases > 0 && peak < .10f, "missing or abrupt lift-off on directional cut");
+		}
+		if (motions.lights[2].chainEntry != DirectionalLight::Entry::kChainSpin) return;
+		// Single's recorded quick left lift into B and right push-off from B17.
 		for (const float last : { 22.f, 23.f, 24.f, 25.f }) {
 			FootLockController feet;
 			RigMath::Transform root{};
 			RigMath::Vec3 ankle[2]{}, previousStep[2]{};
 			constexpr float speed = 3.83f;
-			constexpr float dt = 1.f / 60.f;
 			float peak[2]{};
 			for (float frame = 1.5f - (last - 12.f); frame <= 19.f; frame += .5f) {
 				StepFrame body;
 				const Math::Vec2 travel{ 0.f, speed };
 				const auto strike = frame <= 1.5f ? a.Sample(travel, last + frame - 1.5f, body) :
 					b.Sample(travel, frame, body, &a, last, motions.LightEntry(12, &a));
-				auto pose = rig.restPose;
-				float l{}, r{};
-				strike.Blend(pose, indices, indices[0], l, r);
-				root.pos.y += speed * dt;
-				(void)feet.Apply(pose, left, right, root, { .contactL = l, .contactR = r,
-					.actualSpeedMps = speed, .effectiveClipSpeedMps = speed, .deltaTime = dt, .cfg = &cfg, .terrain = &ground });
+				(void)advance(feet, root, strike);
 				const auto fk = ComputeLegPairFk(pose, left, right);
 				for (unsigned j : { 0u, 1u }) {
 					const auto position = RigMath::TransformPoint(root, fk[j].footPos);
@@ -92,7 +132,125 @@ namespace
 		}
 	}
 
-	void CheckLights(const fs::path& path)
+	void CheckSingleTiming(const MeleeMotions& motions);
+	void CheckGuard(const MeleeMotions& motions);
+
+	void CheckLightHeader(const MeleeMotions& motions, const fs::path& path, const fs::path& scratch)
+	{
+		// Exercise the real reader on the supplied variable-length records.
+		std::vector<char> bytes(fs::file_size(path));
+		std::ifstream in(path, std::ios::binary);
+		Require(static_cast<bool>(in.read(bytes.data(), bytes.size())), "could not read test pack");
+		const auto reject = [&](std::size_t offset, auto invalid) {
+			Require(offset + sizeof(invalid) <= bytes.size(), "test record missing");
+			std::ofstream out(scratch, std::ios::binary | std::ios::trunc);
+			out.write(bytes.data(), bytes.size());
+			out.seekp(offset);
+			out.write(reinterpret_cast<const char*>(&invalid), sizeof(invalid));
+			out.close();
+			MeleeMotions rejected;
+			Require(out.good() && !rejected.Load(scratch), "accepted invalid light timing or guard");
+		};
+		std::size_t offset = 16 + 32 * kDrivenLocomotionBones.size();
+		for (const auto& clip : motions.clips) {
+			if (clip.audience == 2 && clip.lead == 11) reject(offset + 12, clip.hit + 1);
+			offset += 24 + clip.frames.size() * sizeof(MeleeFrame);
+		}
+		for (const auto& light : motions.lights) {
+			reject(offset, std::numeric_limits<float>::quiet_NaN());
+			reject(offset + 4, light.entryStart);
+			reject(offset + 8, 4u);
+			reject(offset + 12, light.end - 1);
+			reject(offset + 20 + sizeof(StepFrame), std::numeric_limits<float>::infinity());
+			reject(offset + 20 + sizeof(StepFrame), .5f);
+			offset += 16 + light.tracks.size() * (4 + (light.end + 1) * sizeof(StepFrame));
+		}
+		reject(offset, 9u);
+		reject(offset, 91u);
+	}
+
+	void CheckCommittedCuts(const MeleeMotions& motions, unsigned audience, float dt)
+	{
+		for (const int lead : { 16, 17, 22 }) {
+			const auto* clip = motions.Find(audience, lead);
+			Require(clip, "missing committed strike");
+			MeleePlayback attack;
+			auto pose = attack.Update(&motions, audience, 77, lead, 1, dt, true);
+			Require(pose.entering && pose.clip == clip && pose.rate == 1.25f && !pose.freeLight, "wrong power clock");
+			const float start = pose.frame;
+			Math::Vec2 travel{};
+			int remaining = static_cast<int>(3.f / dt);
+			while (pose.frame < clip->hit) {
+				Require(--remaining > 0, "power windup stalled");
+				travel = travel + Math::Vec2{ pose.rightMps, pose.forwardMps } * dt;
+				pose = attack.Update(&motions, audience, 77, lead, 1, dt, true);
+				Require(pose.clip == clip, "power interrupted by light cancel");
+			}
+			pose = attack.Update(&motions, audience, 77, clip->Tail(), 1, dt, true);
+			Require(pose.clip == clip && pose.frame == clip->hit, "wrong committed contact");
+			while (pose.clip) {
+				Require(--remaining > 0, "power recovery stalled");
+				travel = travel + Math::Vec2{ pose.rightMps, pose.forwardMps } * dt;
+				pose = attack.Update(&motions, audience, 77, 0, 0, dt, true);
+			}
+			const auto& end = clip->frames[clip->free].root;
+			const Math::Vec2 expected{ end[0] - clip->Root(start, 0), end[1] - clip->Root(start, 1) };
+			Require((travel - expected).Length() < .0001f, "committed travel changed through recovery");
+		}
+	}
+
+	// A late chain can begin on either side of a half-turn. Verify the
+	// actual quaternion path across both normal joins and a skipped middle cut.
+	void CheckTimedHandoffs(const MeleeMotions& motions)
+	{
+		using Support = DirectionalLight::Support;
+		for (unsigned lead : { 12u, 13u }) {
+			const auto& light = *motions.Directional(lead);
+			const auto hit = motions.Find(1, lead)->hit;
+			Require(light.StrikeFoot(static_cast<float>(hit), hit, 1.f, .2f) == Support::kLeft &&
+				light.StrikeFoot(static_cast<float>(hit), hit, .2f, .2f) == Support::kNone,
+				"non-orbit strike did not honor the loaded foot");
+			if (light.secondHit)
+				Require(light.StrikeFoot(static_cast<float>(light.secondHit), hit, .1f, .95f) == Support::kRight,
+					"second strike did not change supporting feet");
+			for (unsigned prior = 11; prior < lead; ++prior) {
+				const auto* from = motions.Directional(prior);
+				const auto entry = motions.LightEntry(lead, from);
+				Require(entry == (light.releaseMask && prior + 1 == lead ?
+					DirectionalLight::Entry::kTransfer : DirectionalLight::Entry::kNormal), "wrong transfer policy");
+				float peak = 0.f;
+				for (const auto& track : light.tracks) {
+					const auto& root = track.frames.back().root;
+					const Math::Vec2 travel{ root[0] * 30.f / light.end, root[1] * 30.f / light.end };
+					for (float last = static_cast<float>(from->end) - 10.f; last <= from->end - 4.f; last += .5f) {
+						StepFrame previous{};
+						(void)from->Sample(travel, last, previous);
+						for (float frame = kMeleeLeadFrame + .5f; frame <= hit; frame += .5f) {
+							StepFrame pose{};
+							const auto step = light.Sample(travel, frame, pose, from, last, entry);
+							Require(step.a && step.weight == 1.f, "gait interrupted a timed chain");
+							if (travel.Length() > .5f && prior + 1 == lead && frame > light.entryStart && frame < light.entryEnd) {
+								for (unsigned foot : { 0u, 1u }) {
+									if (light.releaseMask & (1u << foot))
+										Require(pose.contact[foot] == 0.f, "transfer locked the passing foot");
+								}
+							}
+							for (unsigned bone : { 1u, 2u, 3u }) {
+								float dot = 0.f;
+								for (unsigned i = 0; i < 4; ++i) dot += previous.rotations[bone][i] * pose.rotations[bone][i];
+								peak = std::max(peak, 2.f * std::acos(std::min(1.f, std::abs(dot))));
+							}
+							previous = pose;
+						}
+					}
+				}
+				std::cout << "Leads " << prior << " to " << lead << " peak torso turn at 60 Hz " << peak * 180.f / Math::kPi << " deg\n";
+				Require(peak < Math::kPi * .25f, "sudden rotation during a timed chain");
+			}
+		}
+	}
+
+	void CheckLights(const fs::path& path, const fs::path& scratch)
 	{
 		MeleeMotions motions;
 		Require(motions.Load(path) && motions.freeformLights, "could not read the directional attack pack");
@@ -116,7 +274,13 @@ namespace
 							"direction or whole-body sample differs at contact");
 					}
 				}
-				for (float hz : { 30.f, 60.f, 144.f }) {
+				if (light.secondHit) {
+					const auto second = light.Sample(velocity, static_cast<float>(light.secondHit), out);
+					Require(second.weight == 1.f && second.destination == hit.destination &&
+						std::abs(out.com[2] - clip.frames[light.secondHit].com[2]) < .0001f,
+						"lost second strike or its landing");
+				}
+				for (float hz : { 30.f, 60.f, 120.f, 144.f }) {
 					for (unsigned n = 0; n < hz; ++n) {
 						const float t = n / hz;
 						const auto strike = light.Sample(Math::Turned(velocity, t * 6.283185f) * std::abs(1.f - 2*t), light.end*t, out);
@@ -131,17 +295,30 @@ namespace
 			}
 			count += static_cast<unsigned>(light.tracks.size());
 		}
-		for (const float hz : { 30.f, 60.f, 144.f }) {
+		for (const float hz : { 30.f, 60.f, 120.f, 144.f }) {
+			for (unsigned rig : { 1u, 2u }) CheckCommittedCuts(motions, rig, 1.f / hz);
 			MeleePlayback chain;
 			for (int lead : { 11, 12, 13 }) {
 				const auto first = chain.Update(&motions, 1, 77, lead, 0, 1.f/hz);
 				Require(first.entering && first.freeLight && first.previous == motions.Directional(lead-1),
 					"combo entry lost the last cut");
 				const auto* light = motions.Directional(lead);
-				const auto strike = light->Sample({ 0.f, 3.83f }, first.frame, out, first.previous, first.previousFrame);
+				const auto entry = motions.LightEntry(lead, first.previous);
+				const auto strike = light->Sample({ 0.f, 3.83f }, first.frame, out, first.previous, first.previousFrame, entry);
 				Require(strike.a && (lead == 11 || strike.weight == 1.f), "locomotion leaked through a combo transition");
 				const auto hit = chain.Update(&motions, 1, 77, lead - 10, 0, 1.f/hz);
 				Require(hit.freeLight && hit.frame == hit.clip->hit, "missed directional contact");
+				if (light->secondHit) {
+					// A second native hit uses the same tail. It must not
+					// restart the clip, re-aim the cut or generate a stride.
+					float frame = hit.frame;
+					while (frame < light->secondHit) {
+						const auto next = chain.Update(&motions, 1, 77, lead - 10, 0, 1.f/hz);
+						Require(next.clip == hit.clip && !next.entering && next.frame > frame &&
+							next.forwardMps == 0 && next.rightMps == 0, "second hit restarted the cut");
+						frame = next.frame;
+					}
+				}
 				for (const bool guard : { true, false }) {
 					MeleePlayback cancel;
 					(void)cancel.Update(&motions, 1, 77, lead, 0, 1.f/hz);
@@ -150,6 +327,20 @@ namespace
 				}
 			}
 		}
+		if (motions.lights[2].chainEntry == DirectionalLight::Entry::kChainSpin) {
+			CheckSingleTiming(motions);
+		} else {
+			CheckLightHeader(motions, path, scratch);
+			CheckTimedHandoffs(motions);
+		}
+		CheckGuard(motions);
+		if (motions.faceTravel) CheckLightReleases(motions);
+		std::cout << count << " full-body lights, contacts, steering, chain, cancels and exits matched at 30, 60, 120 and 144 Hz\n";
+	}
+
+	void CheckSingleTiming(const MeleeMotions& motions)
+	{
+		StepFrame out{};
 		// The manual sprint slashes had 22–23 wind-up ticks at 60 Hz.
 		// They must already show contact when the graph dispatches the hit.
 		for (const int hz : { 30, 60, 120, 144 }) {
@@ -229,7 +420,6 @@ namespace
 		}
 		Require(motions.guard.frames.size() == 21, "missing guard transition");
 		if (motions.faceTravel) {
-			CheckLightReleases(motions);
 			const auto& a = motions.lights[0];
 			const auto& b = motions.lights[1];
 			const auto& c = motions.lights[2];
@@ -282,6 +472,10 @@ namespace
 				}
 			}
 		}
+	}
+
+	void CheckGuard(const MeleeMotions& motions)
+	{
 		std::array<int, kDrivenLocomotionBones.size()> indices{};
 		std::vector<Math::PoseJoint> pose(indices.size());
 		for (unsigned i = 0; i < indices.size(); ++i) {
@@ -303,11 +497,12 @@ namespace
 		Require(step(true, .5f).x > step(false, .5f).x && step(false, .5f).z > .19f &&
 			step(true, .9f).z == .12f && step(false, .1f).z == .12f, "guard feet did not step in turn");
 		Require(pose[0].pos[2] > .8f && pose[0].pos[2] < .9f, "guard dropped the outgoing hips");
-		for (int i = 0; i < 20; ++i) (void)update(1, false, true);
+		for (int i = 0; i < 20; ++i) {
+			if (update(1, false, true)) guard.Apply(motions.guard, pose, indices, 0, {}, {});
+		}
 		Require(!update(1, false, true), "guard bridge failed to yield");
 		Require(!update(1, true, false) && !update(2, false, true), "guard crossed a weapon change");
 		Require(!update(2, true, false) && update(2, false, true) && !update(2, true, false), "guard blocked next swing");
-		std::cout << count << " full-body lights, contacts, steering, chain, cancels and exits matched at 30, 60 and 144 Hz\n";
 	}
 
 	void CheckTransitions(const fs::path& path, bool supplied)
@@ -1874,7 +2069,7 @@ int main(int argc, char** argv) try
 	LocomotionPack pack;
 	Require(!pack.Load(path, error), "missing pack accepted");
 	if (argc == 2) {
-		if (fs::path(argv[1]).extension() == ".melee") CheckLights(argv[1]);
+		if (fs::path(argv[1]).extension() == ".melee") CheckLights(argv[1], path);
 		else CheckTransitions(argv[1], true);
 		return 0;
 	}

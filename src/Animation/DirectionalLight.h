@@ -12,11 +12,27 @@ namespace OSF::Locomotion::Animation
 	struct DirectionalLight
 	{
 		static constexpr unsigned kTracks = 17;
-		enum class Entry { kNormal, kReturnStep, kChainSpin, kDirectSpin };
+		enum class Entry { kNormal, kTransfer, kChainSpin, kDirectSpin };
+		enum class Support { kContact, kNone, kLeft, kRight };
 		unsigned end = 0;
+		unsigned secondHit = 0;
+		unsigned releaseMask = 0;
 		float entryStart = 0.f;
 		float entryEnd = 3.f;
+		Entry chainEntry = Entry::kNormal;
+		Support support = Support::kContact;
 		std::vector<StepTracks::Clip> tracks;
+
+		// Without the 360 foot solver, hold the loaded foot through either
+		// strike. Older packs prescribed a support side for the return and spin.
+		[[nodiscard]] Support StrikeFoot(float frame, unsigned hit, float left, float right) const noexcept
+		{
+			if (support == Support::kNone ||
+				(std::abs(frame - hit) > 3.f && (!secondHit || std::abs(frame - secondHit) > 3.f))) return Support::kNone;
+			const bool useRight = support == Support::kRight || (support == Support::kContact && right > left);
+			if ((useRight ? right : left) <= .8f) return Support::kNone;
+			return useRight ? Support::kRight : Support::kLeft;
+		}
 
 		struct Selection
 		{
@@ -125,11 +141,13 @@ namespace OSF::Locomotion::Animation
 					// fading into gait. Preserve that gait share through the mix.
 					const float total = std::lerp(from.weight, 1.f, weight);
 					if (total > 0.f) Mix(outgoing, result, weight / total, result);
-					// A's late left support and B5 are different footprints.
-					// Let the foot pass between them without pinning it midair.
-					if (entry == Entry::kReturnStep && frame > start) {
+					// The two cuts can have different footprints for the same
+					// foot. Let it pass between them without pinning it midair.
+					if (entry == Entry::kTransfer && frame > start) {
 						const float planted = 1.f - Math::Smoothstep(.10f, .50f, velocity.Length());
-						result.contact[0] = std::min(result.contact[0], planted);
+						for (unsigned foot : { 0u, 1u }) {
+							if (releaseMask & (1u << foot)) result.contact[foot] = std::min(result.contact[foot], planted);
+						}
 					}
 					weight = total;
 				}

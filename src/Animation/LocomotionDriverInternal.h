@@ -343,7 +343,7 @@ namespace OSF::Locomotion::Animation
 			bool                       isFemalePlayer = false;
 			float                      bodyBulk = 0.0f;
 			MeleeSample                light{};
-			bool                       fullBodyLight = false;
+			const DirectionalLight*    fullBodyLight = nullptr;
 			bool                       turnOnBall = false;
 			const MeleeClip*           guard = nullptr;
 			int                        landingLoop = -1;

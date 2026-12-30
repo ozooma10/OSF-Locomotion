@@ -31,7 +31,7 @@ namespace OSF::Locomotion::Animation
 		// and ease out during the boot's lift, even if the marker is late.
 		void TrackStrike(bool supporting, bool right) noexcept
 		{
-			if (supporting && !m_step) {
+			if (supporting && (!m_step || right != m_rightSupport)) {
 				BeginStep(right);
 				m_strike = true;
 				m_duration = .25f;

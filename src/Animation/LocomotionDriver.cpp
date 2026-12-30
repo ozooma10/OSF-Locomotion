@@ -1312,7 +1312,7 @@ namespace OSF::Locomotion::Animation
 									attack.previous, attack.previousFrame, entry);
 								// The wrist-relative grip follows the same phase as the hand.
 								pass.light.frame = DirectionalLight::PoseFrame(entry, attack.frame, attack.previousFrame);
-								pass.fullBodyLight = strike.a != nullptr;
+								if (strike.a) pass.fullBodyLight = directional;
 								if (attack.entering && !pass.turnOnBall) m_impl->footLock.SoftReleasePins();
 							}
 							if (step.a || strike.a) {

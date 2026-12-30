@@ -231,6 +231,47 @@ namespace OSF::Locomotion::Animation
 			return std::ranges::all_of(v, [](float x) { return std::abs(x) <= 4.0f; });
 		}
 
+		bool ReadAttackFrames(TrackReader& reader, MeleeClip& clip, unsigned frames)
+		{
+			clip.frames.resize(frames);
+			for (auto& f : clip.frames) {
+				if (!reader.Read(f) || !BoundedPosition(f.root) || !BoundedPosition(f.com) || !BoundedPosition(f.gripPos) ||
+					!UnitRotation(f.gripRot) || !std::ranges::all_of(f.rotations, UnitRotation)) return false;
+			}
+			return true;
+		}
+
+		bool ReadLightTiming(TrackReader& reader, DirectionalLight& light, unsigned cut, const MeleeClip& clip)
+		{
+			using Entry = DirectionalLight::Entry;
+			light.end = clip.free;
+			if (reader.version < 6) {
+				// Original packs have no timing record. Preserve their exact
+				// layout and the shared B12 to C0 spin only for those packs.
+				constexpr unsigned kHits[] = { 12, 7, 11 };
+				constexpr unsigned kEnds[] = { 30, 24, 29 };
+				if (clip.hit != kHits[cut] || clip.free != kEnds[cut]) return false;
+				using Support = DirectionalLight::Support;
+				constexpr Support kSupport[] = { Support::kNone, Support::kLeft, Support::kRight };
+				light.support = kSupport[cut];
+				light.entryStart = cut == 1 ? kMeleeLeadFrame : cut == 0 ? .75f : 0.f;
+				light.entryEnd = cut == 2 ? 3.f : cut == 0 ? 6.f : 5.f;
+				if (cut == 1) light.releaseMask = 1;
+				if (cut == 2) light.chainEntry = Entry::kChainSpin;
+			} else {
+				if (!reader.Read(light.entryStart) || !reader.Read(light.entryEnd) ||
+					!reader.Read(light.releaseMask) || !reader.Read(light.secondHit)) return false;
+				if (!(light.entryStart >= 0.f && light.entryStart < light.entryEnd && light.entryEnd <= clip.hit) ||
+					light.releaseMask > 3 || (!cut && light.releaseMask) ||
+					(light.secondHit && light.secondHit <= clip.hit)) return false;
+				// Never start the four-frame fade before the last authored hit.
+				const auto lastHit = std::max(clip.hit, light.secondHit);
+				if (lastHit > clip.free || clip.free - lastHit < 4) return false;
+			}
+			if (light.releaseMask) light.chainEntry = Entry::kTransfer;
+			return true;
+		}
+
 		bool ReadFootwork(TrackReader& reader, StepTracks::Clip& clip, unsigned frames)
 		{
 			auto& track = clip.frames;
@@ -238,11 +279,13 @@ namespace OSF::Locomotion::Animation
 			track.resize(frames);
 			Math::Vec2 previous{};
 			for (auto& f : track) {
-				if (!reader.Read(f) || !BoundedPosition(f.root) || !BoundedPosition(f.com) ||
+				// A long v6 run travels farther than the four-metre pose bound.
+				// Its cumulative path is bounded by the frame count and speed.
+				if (!reader.Read(f) || (reader.version < 6 && !BoundedPosition(f.root)) || !BoundedPosition(f.com) ||
 				    !std::ranges::all_of(f.contact, [](float x) { return x >= 0.f && x <= 1.f; }) ||
 				    !std::ranges::all_of(f.rotations, UnitRotation)) return false;
 				const Math::Vec2 root{ f.root[0], f.root[1] };
-				if ((root - previous).Length() * StepTracks::kFps > 8.f) return false;
+				if (!((root - previous).Length() * StepTracks::kFps <= 8.f)) return false;
 				previous = root;
 			}
 			return track.front().root[0] == 0.f && track.front().root[1] == 0.f;
@@ -287,7 +330,7 @@ namespace OSF::Locomotion::Animation
 	bool MeleeMotions::Load(const std::filesystem::path& path)
 	{
 		TrackReader reader;
-		if (!reader.Open(path, "OSFM", 8u * 1024u * 1024u, 5) || !reader.count || reader.count > 12) return false;
+		if (!reader.Open(path, "OSFM", 8u * 1024u * 1024u, 6) || !reader.count || reader.count > 12) return false;
 		MeleeMotions next;
 		next.freeformLights = reader.version >= 2;
 		next.faceTravel = reader.version >= 5;
@@ -299,29 +342,18 @@ namespace OSF::Locomotion::Animation
 				next.Find(clip.audience, clip.lead) || !reader.Read(frames) || frames > 300 ||
 				!reader.Read(clip.hit) || !reader.Read(clip.free) || clip.hit < 2 || clip.hit >= clip.free || clip.free >= frames ||
 				!reader.Read(clip.fps) || clip.fps != 30.0f || clip.free > 90) return false;
-			clip.frames.resize(frames);
-			for (auto& f : clip.frames) {
-				if (!reader.Read(f) || !BoundedPosition(f.root) || !BoundedPosition(f.com) || !BoundedPosition(f.gripPos) ||
-					!UnitRotation(f.gripRot) || !std::ranges::all_of(f.rotations, UnitRotation)) return false;
-			}
+			if (!ReadAttackFrames(reader, clip, frames)) return false;
 			next.clips.push_back(std::move(clip));
 		}
 		// v3 only appended A. v4 stores A, B and C in graph order. The
 		// shared tracks must match both rigs' hit and release markers.
 		const unsigned sets = reader.version >= 4 ? 3u : reader.version == 3 ? 1u : 0u;
-		constexpr unsigned kHits[] = { 12, 7, 11 };
-		constexpr unsigned kEnds[] = { 30, 24, 29 };
 		for (unsigned cut = 0; cut < sets; ++cut) {
 			auto& light = next.lights[cut];
-			light.end = kEnds[cut];
-			// The graph enters B partway through its wind-up. Starting the
-			// blend at zero would apply 74% of B on the first 60 Hz tick.
-			light.entryStart = cut == 1 ? MeleePlayback::kLeadFrame : cut == 0 ? .75f : 0.f;
-			light.entryEnd = cut == 2 ? 3.f : cut == 0 ? 6.f : 5.f;
-			for (unsigned audience : { 1u, 2u }) {
-				const auto* clip = next.Find(audience, 11 + cut);
-				if (!clip || clip->free != light.end || clip->hit != kHits[cut]) return false;
-			}
+			const auto* male = next.Find(1, 11 + cut);
+			const auto* female = next.Find(2, 11 + cut);
+			if (!male || !female || male->hit != female->hit || male->free != female->free ||
+				!ReadLightTiming(reader, light, cut, *male)) return false;
 			light.tracks.resize(DirectionalLight::kTracks);
 			for (unsigned i = 0; auto& clip : light.tracks) {
 				if (!reader.Read(clip.landingPhase) || !(clip.landingPhase >= 0.f && clip.landingPhase < 1.f) ||
@@ -334,11 +366,11 @@ namespace OSF::Locomotion::Animation
 		}
 		if (reader.version >= 4) {
 			next.guard.fps = StepTracks::kFps;
-			next.guard.frames.resize(21);
-			for (auto& f : next.guard.frames) {
-				if (!reader.Read(f) || !BoundedPosition(f.root) || !BoundedPosition(f.com) || !BoundedPosition(f.gripPos) ||
-					!UnitRotation(f.gripRot) || !std::ranges::all_of(f.rotations, UnitRotation)) return false;
-			}
+			// The guard bridge samples through 270 ms and interpolates
+			// against the next key. At 30 Hz it needs at least ten keys.
+			unsigned frames = 21;
+			if (reader.version >= 6 && (!reader.Read(frames) || frames < 10 || frames > 90)) return false;
+			if (!ReadAttackFrames(reader, next.guard, frames)) return false;
 		}
 		if (!reader.data.empty()) return false;
 		*this = std::move(next);

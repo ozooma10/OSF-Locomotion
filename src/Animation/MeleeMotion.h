@@ -68,9 +68,10 @@ namespace OSF::Locomotion::Animation
 		[[nodiscard]] DirectionalLight::Entry LightEntry(unsigned lead, const DirectionalLight* previous) const noexcept
 		{
 			using enum DirectionalLight::Entry;
-			if (lead == 12 && previous == &lights[0]) return kReturnStep;
-			if (lead == 13) return previous == &lights[1] ? kChainSpin : kDirectSpin;
-			return kNormal;
+			const auto* light = Directional(lead);
+			if (!light) return kNormal;
+			if (previous && previous == Directional(lead - 1)) return light->chainEntry;
+			return light->chainEntry == kChainSpin ? kDirectSpin : kNormal;
 		}
 
 		[[nodiscard]] bool Load(const std::filesystem::path& path);

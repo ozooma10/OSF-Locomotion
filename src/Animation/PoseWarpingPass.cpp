@@ -668,11 +668,10 @@ namespace OSF::Locomotion::Animation
 			offsetRootCw, appliedPenCompM);
 		MatchHipBounce(*this, pass, sampled.entering);
 		PoseSaberSteps(*this, pass);
-		if (!pass.turnOnBall && pass.fullBodyLight && pass.light.clip->lead != 11 && pass.ctx.hasPreRoot) {
-			const bool right = pass.light.clip->lead == 13;
-			const float contact = right ? sampled.contactR : sampled.contactL;
-			const float hit = static_cast<float>(pass.light.clip->hit);
-			strikeSupport.TrackStrike(contact > .8f && std::abs(pass.light.frame - hit) <= 3.f, right);
+		if (!pass.turnOnBall && pass.fullBodyLight && pass.ctx.hasPreRoot) {
+			const auto foot = pass.fullBodyLight->StrikeFoot(pass.light.frame, pass.light.clip->hit,
+				sampled.contactL, sampled.contactR);
+			strikeSupport.TrackStrike(foot != DirectionalLight::Support::kNone, foot == DirectionalLight::Support::kRight);
 			strikeSupport.Apply(displayedPose, leftLegChain, rightLegChain, pass.ctx.preRoot, pass.deltaTime);
 		}
 
