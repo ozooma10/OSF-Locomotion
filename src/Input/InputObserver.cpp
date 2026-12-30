@@ -351,6 +351,13 @@ namespace OSF::Locomotion::Input
 			}
 
 			if (const auto* main = RE::Main::GetSingleton(); main && main->quitGame) {
+#if OSF_LOCOMOTION_DEV_TELEMETRY
+				try {
+					Telemetry::Observer::StopAndFlush("quit");
+				} catch (const std::exception& error) {
+					REX::ERROR("[Telemetry] Could not save the recording on quitting: {}", error.what());
+				}
+#endif
 				Config::SettingsBridge::Shutdown();
 				return Original()(self, queueHead);
 			}
