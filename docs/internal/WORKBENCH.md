@@ -277,7 +277,7 @@ python -m unittest discover -s tools/workbench/feel -v
 Use the game queue with foreground permission. Start with an idle desktop and no running game. Select one release ZIP and keep it unchanged across the four launches.
 
 ```powershell
-$archive = (Resolve-Path 'build/release/OSF Locomotion-1.3.0.zip').Path
+$archive = (Resolve-Path 'build/release/OSF Locomotion-1.4.0.zip').Path
 foreach ($mode in 'Vanilla','Natural','Snappy','Weighted') {
     & $submit -Script 'OSF Locomotion\tools\Test-Locomotion.ps1' -ScriptArgs '-Interactive','-Packed','-SkipBuild','-MeasureFeel',$mode,'-FeelArchive',$archive -Purpose "Measure $mode" -Wait
     if ($LASTEXITCODE) { break }
