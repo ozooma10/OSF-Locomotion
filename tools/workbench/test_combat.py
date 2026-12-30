@@ -48,15 +48,16 @@ class GunChecks(unittest.TestCase):
                 row = dict(marker=m, weapon_state=3, speed_xy=0 if route == 'Wall' else 3, move_x=0, move_y=1, cam_state=2,
                            mm_lower_owner='gasp_360' if lowered else 'gasp_combat',
                            mm_upper_owner='gasp_360' if lowered and GUNS[gun] else 'weapon_vanilla')
-                views = [0, 2] if route == 'View' else [2]
-                result += [row | dict(cam_state=view) | (wrong if name == f'{gun} {route}' else {}) for view in views for _ in range(80)]
+                views = [dict(cam_state=v) for v in (0, 2)] if route == 'View' else [dict(weapon_state=w) for w in (0, 3)] if route == 'Holster' else [{}]
+                result += [row | view | (wrong if name == f'{gun} {route}' else {}) for view in views for _ in range(80)]
             return result
         self.assertTrue(all(v[0] == 'passed' for v in gun_checks(rows()).values()))
         for name, outcome, wrong in (('Pistol Lowered', 'failed', dict(mm_upper_owner='weapon_vanilla')),
                                      ('Rifle Lowered', 'failed', dict(mm_upper_owner='gasp_360')),
                                      ('Rifle Raised', 'blocked', dict(mm_lower_owner='gasp_360_lowered')),
                                      ('Heavy Reload', 'blocked', dict(speed_xy=0)), ('Heavy Wall', 'blocked', dict(speed_xy=3)),
-                                     ('Pistol View', 'blocked', dict(cam_state=2)), ('Rifle View', 'blocked', dict(cam_state=0))):
+                                     ('Pistol View', 'blocked', dict(cam_state=2)), ('Rifle View', 'blocked', dict(cam_state=0)),
+                                     ('Heavy Holster', 'blocked', dict(weapon_state=3))):
             checks = gun_checks(rows(name, **wrong))
             bad = {key: value[0] for key, value in checks.items() if value[0] != 'passed'}
             self.assertEqual(bad, {name.capitalize(): outcome})

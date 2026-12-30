@@ -9,7 +9,7 @@ ARMED_DRAWS = {1: ('Fists', True, True), 3: ('Pistol', True, False), 5: ('Rifle'
 
 # Marker order of the filmed guns, and whether a lowered one moves with our arms.
 GUNS = {'Pistol': True, 'Rifle': False, 'Heavy': True}
-GUN_ROUTES = 'Lowered', 'Raised', 'Reload', 'Wall', 'View'
+GUN_ROUTES = 'Lowered', 'Raised', 'Reload', 'Wall', 'View', 'Holster'
 
 # Marker order of the filmed idle.
 IDLE_ROUTES = 'Clothes, front', 'Clothes, angle', 'Clothes, side', 'Clothes, stops', 'Suit, front', 'Suit, angle', 'Starfield'
@@ -50,6 +50,10 @@ def gun_checks(rows):
         elif route == 'View':
             first = sum(r['cam_state'] == 0 for r in part)
             seen, detail, good = min(first, len(part) - first), f'{first} of {len(part)} samples in first person', True
+        elif route == 'Holster':
+            jog = [r['weapon_state'] for r in part if r['speed_xy'] > 1]
+            seen = min(jog.count(0), jog.count(3))
+            detail, good = f'{jog.count(3)} moving samples with the gun drawn and {jog.count(0)} without', True
         else:
             seen, detail, good = len(raised), f'{len(raised)} moving samples with the gun raised', True
         checks[f'{gun} {route.lower()}'] = ['blocked' if seen < 60 else 'passed' if good else 'failed', detail]

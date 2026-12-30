@@ -615,7 +615,7 @@ public sealed class MovementInput
     }
 
     // Guns lowered and raised. A recording has room for about 14 seconds of
-    // input. Lowered starts holstered and every other route with the gun drawn.
+    // input. Lowered starts holstered, Holster ends that way and the others keep the gun drawn.
     public long GunReview(string name, bool heavy)
     {
         long trigger = 0;
@@ -649,11 +649,11 @@ public sealed class MovementInput
             trigger = Stopwatch.GetTimestamp();
             switch (name) {
             case "Lowered":
-                // Holster and draw again on the move, then come back, cross over, raise it and let it drop.
-                Leg('R', 80); Wait(1400);
-                Press('W'); Wait(600); Leg('R', 850); Wait(900); Leg('R', 80); Wait(1400); Release('W');
-                Leg('S', 2200); Leg('D', 1500); Leg('A', 1500); Wait(500);
-                Aim(() => Wait(800)); Wait(1500);
+                // A raised gun takes several seconds to drop, so it does that on the move.
+                Leg('R', 80); Wait(1200);
+                Leg('W', 1600); Leg('S', 1600); Leg('D', 1000);
+                Aim(() => Wait(500));
+                Leg('W', 2400); Leg('S', 2400); Leg('D', 1100); Leg('A', 1100);
                 break;
             case "Raised":
                 Shoot(500); ShootLeg('W', 1100); Shoot(500);
@@ -688,6 +688,11 @@ public sealed class MovementInput
                 Press('D'); Shoot(700); Zoom(-1); Shoot(700); Release('D'); Shoot(400);
                 Leg('A', 1200); Wait(1300);
                 Zoom(1); Wait(800); Zoom(-1);
+                break;
+            case "Holster":
+                Press('W'); Wait(600); Leg('R', 850); Wait(1000); Leg('R', 80); Wait(1400); Release('W'); Wait(500);
+                Leg('R', 850); Wait(1200); Leg('R', 80); Wait(1300);
+                Press('S'); Wait(500); Leg('R', 850); Wait(700); Release('S');
                 break;
             default:
                 throw new ArgumentException("Unknown gun route", nameof(name));

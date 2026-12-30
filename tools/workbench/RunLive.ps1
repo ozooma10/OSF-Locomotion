@@ -28,7 +28,7 @@ $script:ArmedRoutes = [ordered]@{
 $script:GunForms = @{ Pistol = '000476C4'; Rifle = '00028A02'; Heavy = '000546CD' }
 $script:GunRoutes = @(
     foreach ($gun in 'Pistol','Rifle','Heavy') {
-        foreach ($route in 'Lowered','Raised','Reload','Wall','View') { "$gun $route" }
+        foreach ($route in 'Lowered','Raised','Reload','Wall','View','Holster') { "$gun $route" }
     }
 )
 
@@ -51,11 +51,7 @@ function Move-ToStart([double]$X, [double]$Y) {
     }
 }
 
-function Set-Weapon([string]$Weapon, [bool]$Drawn) {
-    if ($Drawn) {
-        $null = Send-Key 82 850  # Holster.
-        Start-Sleep -Milliseconds 1300
-    }
+function Set-Weapon([string]$Weapon) {
     foreach ($command in "player.additem $Weapon 1", 'player.additem 0004AD3E 1000', "player.equipitem $Weapon") {
         $null = Invoke-ConsoleCommand $command
         Start-Sleep -Milliseconds 550
@@ -64,13 +60,17 @@ function Set-Weapon([string]$Weapon, [bool]$Drawn) {
 
 function Initialize-ArmedRoute([string]$Name, [string]$Equipped) {
     $weapon = $script:ArmedRoutes[$Name]
-    if ($weapon -ne $Equipped) { Set-Weapon $weapon $true }
+    if ($weapon -ne $Equipped) {
+        $null = Send-Key 82 850  # Holster.
+        Start-Sleep -Milliseconds 1300
+        Set-Weapon $weapon
+    }
     Move-ToStart -9 8
     return $weapon
 }
 
 function Initialize-GunRoute([string]$Gun, [string]$Equipped) {
-    if ($Gun -ne $Equipped) { Set-Weapon $script:GunForms[$Gun] ([bool]$Equipped) }
+    if ($Gun -ne $Equipped) { Set-Weapon $script:GunForms[$Gun] }
     Move-ToStart -9 8
     return $Gun
 }
@@ -269,6 +269,8 @@ function Invoke-LocomotionWorkbench {
         }
         Start-Sleep -Milliseconds 650
     }
+    # A menu opened by the interruption can swallow F4, so report the interruption and not the missing capture.
+    trap { if ($captureError) { throw $captureError }; break }
     Wait-WorkbenchCaptureFocus
     Send-Key 115 80
     $csv = Wait-Observed 'new workbench CSV and profiler dump' {
