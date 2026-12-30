@@ -890,6 +890,9 @@ namespace OSF::Locomotion::Animation
 			// running even between combo markers and on the input tick before lead.
 			const bool committed = attack.clip && !attack.freeLight;
 			const auto* directional = attack.freeLight ? motions->Directional(attack.clip->lead) : nullptr;
+#if OSF_LOCOMOTION_DEV_TELEMETRY
+			if (!motions) m_impl->diag.loggedLightWeapon = 0;
+#endif
 			const bool faceTravel = meleeAllowed && motions->faceTravel && camera.directionalEnabled &&
 				!ctx.isSneaking && !ctx.isPowerTargetAim && !ctx.isPowerCasting && !ctx.animObjActive;
 			const Math::Vec2 stick{ ctx.input.moveX, ctx.input.moveY };
@@ -1323,6 +1326,15 @@ namespace OSF::Locomotion::Animation
 								pass.light.frame = DirectionalLight::PoseFrame(entry, attack.frame, attack.previousFrame);
 								if (strike.a) {
 									pass.fullBodyLight = directional;
+#if OSF_LOCOMOTION_DEV_TELEMETRY
+									// Verify the first actual full-body cut after each
+									// equipment change, including switches while drawn.
+									if (m_impl->diag.loggedLightWeapon != packState.weapon) {
+										m_impl->diag.loggedLightWeapon = packState.weapon;
+										REX::INFO("[Locomotion] Light pose weapon={:08X} pack={} lead={} hit={} second={}",
+											packState.weapon, motions->provider, attack.clip->lead, attack.clip->hit, directional->secondHit);
+									}
+#endif
 									if (rawHasMoveInput && !firstPersonPose && !effectiveSprint && !steering.sprinting &&
 										!step.matchedBrake && !step.settling && gate.allowCombatSmooth && !blocked) {
 										feedback.lightPace = directional->TravelPace(attack.frame, stepDt);

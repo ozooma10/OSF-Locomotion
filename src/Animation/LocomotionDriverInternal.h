@@ -181,6 +181,7 @@ namespace OSF::Locomotion::Animation
 	struct DiagLogState
 	{
 		bool          loggedCombatEntry = false;
+		std::uint32_t loggedLightWeapon = 0;
 		std::uint32_t yieldCount = 0;
 		std::uint32_t stanceCount = 0;
 		std::uint32_t airborneCount = 0;
