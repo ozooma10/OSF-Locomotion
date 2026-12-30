@@ -47,6 +47,7 @@ namespace OSF::Locomotion::Telemetry::CaptureRecorder
 		std::atomic_bool           g_recording{ false };
 		std::atomic_bool           g_historyEnabled{ false };
 		std::atomic_bool           g_savingRecent{ false };
+		std::atomic_bool           g_autosaving{ false };
 		std::atomic_uint64_t       g_captureWorld{ 0 };
 		std::atomic<std::uint32_t> g_pendingReplayCount{ 0u };
 
@@ -70,6 +71,7 @@ namespace OSF::Locomotion::Telemetry::CaptureRecorder
 			std::optional<RecentCapture>       history;
 			std::vector<RigMath::TelemetryRow> rows;
 			std::vector<BoneTraceFrame>        boneFrames;
+			std::size_t                        autosavedRows = 0;
 			RigMath::FootSlipTracker           slipTracker{};
 			std::uint64_t                      startNs = 0;
 			std::uint64_t                      prevFrameNs = 0;
@@ -141,6 +143,34 @@ namespace OSF::Locomotion::Telemetry::CaptureRecorder
 					"OSF Locomotion: Capture failed, check log");
 			}
 			g_savingRecent.store(false);
+		}
+
+		std::filesystem::path AutosavePath() { return ResolveCaptureDirectory() / "autosave.csv"; }
+
+		void CALLBACK WriteAutosave(PTP_CALLBACK_INSTANCE, void* context) noexcept
+		{
+			const std::unique_ptr<std::vector<RigMath::TelemetryRow>> rows{ static_cast<std::vector<RigMath::TelemetryRow>*>(context) };
+			try {
+				if (!WriteCaptureCsv(AutosavePath(), *rows)) REX::WARN("[Telemetry] Could not autosave the recording");
+			} catch (const std::exception& e) {
+				REX::WARN("[Telemetry] Could not autosave the recording: {}", e.what());
+			}
+			g_autosaving.store(false);
+			g_autosaving.notify_all();
+		}
+
+		// The game can close without telling us, so a recording also goes to disk once a second. Needs the session lock.
+		void AutosaveLocked()
+		{
+			const auto first = g_session.rows.begin() + static_cast<std::ptrdiff_t>(g_session.autosavedRows);
+			if (first == g_session.rows.end() || g_session.rows.back().timeSec - first->timeSec < 1.0 || g_autosaving.exchange(true)) return;
+			auto rows = std::make_unique<std::vector<RigMath::TelemetryRow>>(first, g_session.rows.end());
+			if (!TrySubmitThreadpoolCallback(WriteAutosave, rows.get(), nullptr)) {
+				g_autosaving.store(false);
+				return;
+			}
+			(void)rows.release();
+			g_session.autosavedRows = g_session.rows.size();
 		}
 
 		void EnsureBonesBound(BoneCache& cache, const RE::BGSModelNode* model) noexcept
@@ -441,6 +471,7 @@ namespace OSF::Locomotion::Telemetry::CaptureRecorder
 					row.dt, row.speedXY, row.capsulePos.z,
 					row.lFootWorld, row.rFootWorld, row.preFkErrL, row.preFkErrR);
 				g_session.rows.push_back(row);
+				AutosaveLocked();
 				autoStop = g_session.rows.size() >= kMaxRecordedRows;
 			}
 			if (scratch.boneTrace) {
@@ -488,6 +519,7 @@ namespace OSF::Locomotion::Telemetry::CaptureRecorder
 			g_session.rows.reserve(kInitialRowReserve);
 			g_session.boneFrames.clear();
 			g_session.boneFrames.reserve(kInitialBoneReserve);
+			g_session.autosavedRows = 0;
 			g_session.slipTracker.Reset();
 			g_session.hasPrev = false;
 			g_pendingReplayCount.store(0u, std::memory_order_relaxed);
@@ -533,6 +565,9 @@ namespace OSF::Locomotion::Telemetry::CaptureRecorder
 			REX::ERROR("[Telemetry] Capture write failed for '{}'", path.string());
 			return;
 		}
+		g_autosaving.wait(true);
+		std::error_code ignored;
+		std::filesystem::remove(AutosavePath(), ignored);
 
 		if (!capturedBones.empty()) {
 			auto bonesPath = path;

@@ -130,6 +130,9 @@ namespace
 		const auto csv = std::filesystem::temp_directory_path() / "osf_locomotion_recent_test.csv";
 		const auto bin = std::filesystem::temp_directory_path() / "osf_locomotion_recent_test.bin";
 		Check(WriteCaptureCsv(csv, saved.rows) && WriteBoneTraceFile(bin, saved.bones), "Write recent capture pair");
+		// An autosave starts the file again and continues it.
+		const auto middle = saved.rows.begin() + 300;
+		Check(WriteCaptureCsv(csv, { saved.rows.begin(), middle }) && WriteCaptureCsv(csv, { middle, saved.rows.end() }), "Write a recording in parts");
 		{
 			std::ifstream in(csv);
 			std::string line;

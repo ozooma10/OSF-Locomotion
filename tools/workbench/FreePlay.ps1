@@ -62,7 +62,8 @@ function Invoke-FreePlay([string]$InstalledDll) {
     }
     $files = @(Get-ChildItem -LiteralPath $dir -File -ErrorAction SilentlyContinue | Where-Object LastWriteTimeUtc -ge $started)
     if ($files.Count) { Copy-Item -LiteralPath $files.FullName -Destination $script:Run.path }
-    $captures = @($files | Where-Object Name -like 'locomotion_*.csv').Count
+    # The game leaves an autosave when it closes during a recording.
+    $captures = @($files | Where-Object Name -match '^(locomotion_.*|autosave)\.csv$').Count
     if (-not $captures) { throw '[blocked] The game closed without a saved recording.' }
     return "Played $([Math]::Round(([DateTime]::UtcNow - $started).TotalMinutes, 1)) minutes with $captures saved recordings."
 }

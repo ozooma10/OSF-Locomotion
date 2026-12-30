@@ -66,7 +66,7 @@ Check that opening a paused menu hides the drawing and loading a save clears the
 
 Use the [standard development build](DEVELOPMENT.md#generate-the-motion-libraries) with both rebuilt motion libraries. Run `xmake` with Starfield closed. Check the plugin log for 252 holstered and 316 combat clips. The development DLL reads loose banks and ignores any older base `Locomotion.ozzpack` beside them. The release uses the matching packed banks.
 
-F11 saves the previous three seconds of movement and bone poses, including the wall and footstep columns. F4 starts and stops a longer recording, also in a paused menu. Quitting the game saves it too. Both shortcuts are development features.
+F11 saves the previous three seconds of movement and bone poses, including the wall and footstep columns. F4 starts and stops a longer recording, also in a paused menu. While it runs, its rows also go to `autosave.csv` once a second, which stays behind if the game closes first. Both shortcuts are development features.
 
 F7 compares two sets of animation packs with each other and with Starfield in the development build. Put the new version in `SFSE/Plugins/OSF/Locomotion/Packs` and the earlier one in `ComparePacks` beside it, then restart. Each press steps from **NEW** to **EARLIER** to **VANILLA** and shows the Playing view, which also opens by itself when `ComparePacks` holds a pack. An empty folder plays the built-in animations. **VANILLA** hands movement and animation to Starfield as F6 does, without changing the saved setting. If F6 is off as well, the other sets stay off and the view says so. Every launch starts on **NEW**. The release ignores `ComparePacks`.
 

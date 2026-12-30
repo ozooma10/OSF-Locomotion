@@ -72,11 +72,13 @@ namespace OSF::Locomotion::Telemetry
 		std::size_t m_count = 0;
 	};
 
+	// Rows from after the first frame continue the file.
 	inline bool WriteCaptureCsv(const std::filesystem::path& path, const std::vector<RigMath::TelemetryRow>& rows)
 	{
-		std::ofstream out(path, std::ios::binary | std::ios::trunc);
+		const bool continues = !rows.empty() && rows.front().frame != 0u;
+		std::ofstream out(path, std::ios::binary | (continues ? std::ios::app : std::ios::trunc));
 		if (!out) return false;
-		out << RigMath::kCsvHeader;
+		if (!continues) out << RigMath::kCsvHeader;
 		RigMath::CsvRowBuffer buffer;
 		for (const auto& row : rows) {
 			const auto line = RigMath::FormatCsvRow(row, buffer);
