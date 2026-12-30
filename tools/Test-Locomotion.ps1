@@ -17,7 +17,8 @@
     and a -CaptureId to film fists, a pistol, a rifle and a knife. -ReviewDll
     films another workbench build on the same route for comparison. Use -Walk
     instead of -Combat to film holstered walks, a jog and a sprint. -TurnLean
-    sets that slider. -Idle without -Packed films the installed mod standing still. -Wall checks four side-on contacts from the pinned
+    sets that slider. -Idle without -Packed films the installed mod standing still.
+    -Guns without -Packed films it with a pistol, a rifle and a heavy weapon. -Wall checks four side-on contacts from the pinned
     fixture. See docs/internal/WORKBENCH.md.
 
     -MeasureFeel Vanilla|Natural|Snappy|Weighted uses an independent
@@ -47,6 +48,7 @@ param(
     [switch]$Combat,
     [switch]$Walk,
     [switch]$Idle,
+    [switch]$Guns,
     [ValidateRange(0,125)][int]$TurnLean = 100,
     [switch]$WithAnimation,
     [switch]$BundledFixtures,
@@ -91,17 +93,21 @@ if ($ReviewRoute -eq 'Settings') {
         throw 'Settings review requires a disposable Natural release with a capture ID and Visual or Precision video.'
     }
 } elseif ($CaptureId) {
-    if ($Packed -eq $Idle -or !$SkipBuild -or !($Wall -or $Combat -or $Walk -or $Idle) -or $WithAnimation -or $AttachDevSession -or $KeepGame -or $MeasureFeel) {
-        throw 'Visual review requires -SkipBuild and either the installed mod with -Idle or the packed workbench with one of -Wall, -Combat or -Walk.'
+    if ($Packed -eq ($Idle -or $Guns) -or !$SkipBuild -or !($Wall -or $Combat -or $Walk -or $Idle -or $Guns) -or $WithAnimation -or $AttachDevSession -or $KeepGame -or $MeasureFeel) {
+        throw 'Visual review requires -SkipBuild and either the installed mod with -Idle or -Guns, or the packed workbench with one of -Wall, -Combat or -Walk.'
     }
 } elseif ($CaptureMode -ne 'Standard') { throw 'A visual test needs a unique capture ID.' }
-if ($ReviewDll -and (!$CaptureId -or !($Combat -or $Walk))) { throw 'Use -ReviewDll with a filmed -Combat or -Walk run.' }
+if ($ReviewDll -and (!$CaptureId -or !($Combat -or $Walk -or $Guns))) { throw 'Use -ReviewDll with a filmed -Combat, -Walk or -Guns run.' }
 if ($Walk) {
     if (!$CaptureId -or $CaptureMode -eq 'Standard' -or $Combat -or $Wall -or $Stress -or $SprintCurves) { throw 'Use -Walk alone, with -CaptureMode Visual and a capture ID.' }
     $Workbench = $true
 } elseif ($PSBoundParameters.ContainsKey('TurnLean')) { throw 'Use -TurnLean with -Walk.' }
 if ($Idle) {
     if (!$CaptureId -or $CaptureMode -eq 'Standard' -or $Walk -or $Combat -or $Wall -or $Stress -or $SprintCurves) { throw 'Use -Idle alone, with -CaptureMode Visual and a capture ID.' }
+    $Workbench = $true
+}
+if ($Guns) {
+    if (!$CaptureId -or $CaptureMode -eq 'Standard' -or $Idle -or $Walk -or $Combat -or $Wall -or $Stress -or $SprintCurves) { throw 'Use -Guns alone, with -CaptureMode Visual and a capture ID.' }
     $Workbench = $true
 }
 if ($Wall) {
@@ -197,8 +203,8 @@ if ($Workbench) {
     $workbenchTarget = if ($Packed) { 'OSF Locomotion Packed Workbench' } else { 'OSF Locomotion Workbench' }
     $folder = if ($Packed) { 'packed-workbench' } else { 'workbench' }
     $workbenchSource = Join-Path $ProjectRoot "build\$folder\bin\OSF Locomotion.dll"
+    if ($Idle -or $Guns) { $workbenchSource = Join-Path $PayloadSource 'SFSE\Plugins\OSF Locomotion.dll' }
     if ($ReviewDll) { $workbenchSource = (Resolve-Path -LiteralPath $ReviewDll).Path }
-    if ($Idle) { $workbenchSource = Join-Path $PayloadSource 'SFSE\Plugins\OSF Locomotion.dll' }
     Add-Type -Path (Join-Path $PSScriptRoot 'workbench\MovementInput.cs')
     . (Join-Path $PSScriptRoot 'workbench\RunLive.ps1')
 }
@@ -645,7 +651,7 @@ try {
     if ($WithAnimation -and !$BundledFixtures) { $enabledMods += 'OSF Animation' }
     $sourceLines = @(Get-Content -LiteralPath (Join-Path $sourceProfileDir 'modlist.txt'))
     $standalone = $Packed -and -not $WithAnimation
-    $isolated = $standalone -or $BundledFixtures -or $Handoffs -or $Idle
+    $isolated = $standalone -or $BundledFixtures -or $Handoffs -or $Idle -or $Guns
     if ($isolated) {
         # MO2 folder names vary by archive version. Keep the enabled runtime provider.
         $libraries = @(foreach ($line in $sourceLines) {
@@ -822,13 +828,15 @@ try {
         $outcome = 'passed'
         $message = "Release pack loaded in $($script:Run.packLoadMs) ms. Both banks, rig and movement checks passed."
     } elseif ($Workbench) {
-        Invoke-LocomotionWorkbench -AlignLane:$AlignLane -Stress:$Stress -Wall:$Wall -SprintCurves:$SprintCurves -Combat:$Combat -Walk:$Walk -Idle:$Idle -WithAnimation:$WithAnimation
+        Invoke-LocomotionWorkbench -AlignLane:$AlignLane -Stress:$Stress -Wall:$Wall -SprintCurves:$SprintCurves -Combat:$Combat -Walk:$Walk -Idle:$Idle -Guns:$Guns -WithAnimation:$WithAnimation
         $outcome = 'passed'
         $message = 'Input assertions passed. See workbench.md for coverage and observations.'
         if ($Walk) {
             $message = "Recorded the walks and the run with Turn lean at $TurnLean%. Visual review pending."
         } elseif ($Idle) {
             $message = 'Recorded the idle of the installed mod. Visual review pending.'
+        } elseif ($Guns) {
+            $message = 'Recorded the guns. Every route reached what it films. Visual review pending.'
         } elseif ($CaptureId -and $Combat) {
             $message = 'Recorded the armed routes. Arm ownership and speed passed. Visual review pending.'
         } else {

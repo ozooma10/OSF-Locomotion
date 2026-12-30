@@ -24,6 +24,14 @@ $script:ArmedRoutes = [ordered]@{
     KnifeDraw = '00035A48'; KnifeFight = '00035A48'
 }
 
+# The gun, then the route in MovementInput.GunReview. Marker order.
+$script:GunForms = @{ Pistol = '000476C4'; Rifle = '00028A02'; Heavy = '000546CD' }
+$script:GunRoutes = @(
+    foreach ($gun in 'Pistol','Rifle','Heavy') {
+        foreach ($route in 'Lowered','Raised','Reload','Wall','View') { "$gun $route" }
+    }
+)
+
 # Start of each filmed walk and the run, clear of the west wall and the cargo.
 $script:WalkRoutes = [ordered]@{ WalkArms = -9,14; WalkCurves = -6,8; WalkTurns = -6,8; RunArms = -9,8 }
 
@@ -43,18 +51,28 @@ function Move-ToStart([double]$X, [double]$Y) {
     }
 }
 
-function Initialize-ArmedRoute([string]$Name, [string]$Equipped) {
-    $weapon = $script:ArmedRoutes[$Name]
-    if ($weapon -ne $Equipped) {
+function Set-Weapon([string]$Weapon, [bool]$Drawn) {
+    if ($Drawn) {
         $null = Send-Key 82 850  # Holster.
         Start-Sleep -Milliseconds 1300
-        foreach ($command in "player.additem $weapon 1", 'player.additem 0004AD3E 100', "player.equipitem $weapon") {
-            $null = Invoke-ConsoleCommand $command
-            Start-Sleep -Milliseconds 550
-        }
     }
+    foreach ($command in "player.additem $Weapon 1", 'player.additem 0004AD3E 1000', "player.equipitem $Weapon") {
+        $null = Invoke-ConsoleCommand $command
+        Start-Sleep -Milliseconds 550
+    }
+}
+
+function Initialize-ArmedRoute([string]$Name, [string]$Equipped) {
+    $weapon = $script:ArmedRoutes[$Name]
+    if ($weapon -ne $Equipped) { Set-Weapon $weapon $true }
     Move-ToStart -9 8
     return $weapon
+}
+
+function Initialize-GunRoute([string]$Gun, [string]$Equipped) {
+    if ($Gun -ne $Equipped) { Set-Weapon $script:GunForms[$Gun] ([bool]$Equipped) }
+    Move-ToStart -9 8
+    return $Gun
 }
 
 function Initialize-IdleRoute([string]$Name, [string]$Worn) {
@@ -75,7 +93,7 @@ function Initialize-IdleRoute([string]$Name, [string]$Worn) {
 
 # Called only by Test-Locomotion.ps1 after the fixture and native handshake.
 function Invoke-LocomotionWorkbench {
-    param([switch]$Stress, [switch]$AlignLane, [switch]$Wall, [switch]$SprintCurves, [switch]$Combat, [switch]$Walk, [switch]$Idle, [switch]$WithAnimation)
+    param([switch]$Stress, [switch]$AlignLane, [switch]$Wall, [switch]$SprintCurves, [switch]$Combat, [switch]$Walk, [switch]$Idle, [switch]$Guns, [switch]$WithAnimation)
     $game = Get-OwnedGame
     $state = Get-GameState
     $status = Invoke-Input 'status'
@@ -120,11 +138,11 @@ function Invoke-LocomotionWorkbench {
         if ($WithAnimation) { $scenarios += 'Playback' }
     }
     if ($CaptureId) {
-        $scenarios = if ($Combat) { @($script:ArmedRoutes.Keys) } elseif ($Walk) { @($script:WalkRoutes.Keys) } elseif ($Idle) { @($script:IdleRoutes.Keys) } else { 'AD','DA','JumpLeft','JumpRight','WallStop' }
+        $scenarios = if ($Combat) { @($script:ArmedRoutes.Keys) } elseif ($Walk) { @($script:WalkRoutes.Keys) } elseif ($Idle) { @($script:IdleRoutes.Keys) } elseif ($Guns) { $script:GunRoutes } else { 'AD','DA','JumpLeft','JumpRight','WallStop' }
         $marker = 0
         $equipped = ''
         # The follower otherwise walks through the picture.
-        if ($Combat -or $Walk -or $Idle) { $null = Invoke-ConsoleCommand '00005986.tai' }
+        if ($Combat -or $Walk -or $Idle -or $Guns) { $null = Invoke-ConsoleCommand '00005986.tai' }
         if ($Idle) { $null = Invoke-ConsoleCommand 'fov 70 70' }
     }
     $captureError = $null
@@ -141,6 +159,10 @@ function Invoke-LocomotionWorkbench {
         }
         if ($CaptureId -and $Combat) { $equipped = Initialize-ArmedRoute $name $equipped }
         if ($Idle) { $equipped = Initialize-IdleRoute $name $equipped }
+        if ($Guns) {
+            $gun, $route = $name -split ' '
+            $equipped = Initialize-GunRoute $gun $equipped
+        }
         if ($Walk) {
             $x, $y = $script:WalkRoutes[$name]
             Move-ToStart $x $y
@@ -149,7 +171,8 @@ function Invoke-LocomotionWorkbench {
         if ($CaptureId) {
             $marker++
             $action = if ($Combat) { { $driver.ArmedReview(($name -creplace '^.*(?=Draw|Fight)')) } }
-                elseif ($Walk) { { $driver.WalkReview($name) } } elseif ($Idle) { { $driver.IdleReview($name -eq 'ClothesStops') } } else { { $driver.ReviewAction($name) } }
+                elseif ($Walk) { { $driver.WalkReview($name) } } elseif ($Idle) { { $driver.IdleReview($name -eq 'ClothesStops') } }
+                elseif ($Guns) { { $driver.GunReview($route, $gun -eq 'Heavy') } } else { { $driver.ReviewAction($name) } }
             if ($CaptureMode -eq 'Standard') {
                 Start-Sleep -Milliseconds 1800
                 $null = & $action
@@ -268,7 +291,8 @@ function Invoke-LocomotionWorkbench {
     if ($Combat) { $analysisArgs += $(if ($CaptureId) { '--armed' } elseif ($WithAnimation) { '--combat-animation' } else { '--combat' }) }
     if ($Walk) { $analysisArgs += '--walk' }
     if ($Idle) { $analysisArgs += '--idle' }
-    if ($CaptureId -and -not ($Combat -or $Walk -or $Idle)) {
+    if ($Guns) { $analysisArgs += '--guns' }
+    if ($CaptureId -and -not ($Combat -or $Walk -or $Idle -or $Guns)) {
         & python -B (Join-Path $PSScriptRoot 'review_motion.py') $csvPath $script:WorkbenchDll $CaptureMode | Out-Host
     } else {
         & python (Join-Path $PSScriptRoot 'analyze.py') @analysisArgs | Out-Host

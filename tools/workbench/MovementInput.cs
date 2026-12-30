@@ -13,6 +13,7 @@ public sealed class MovementInput
     {
         [FieldOffset(0)] public uint type;
         [FieldOffset(8)] public int dx;
+        [FieldOffset(16)] public int wheel;
         [FieldOffset(20)] public uint mouseFlags;
         [FieldOffset(10)] public ushort scan;
         [FieldOffset(12)] public uint keyFlags;
@@ -88,6 +89,30 @@ public sealed class MovementInput
             if (ms - watch.ElapsedMilliseconds > 2) Thread.Sleep(1);
             else Thread.SpinWait(100);
         } while (watch.Elapsed.TotalMilliseconds < ms);
+    }
+
+    void Leg(int key, int ms) { Press(key); Wait(ms); Release(key); }
+
+    void Hold(uint down, uint up, int ms)
+    {
+        Ready();
+        Emit(new Input { mouseFlags = down });
+        try { Wait(ms); } finally { Emit(new Input { mouseFlags = up }); }
+    }
+
+    void Attack() => Hold(0x02, 0x04, 80);
+
+    void Sweep(int counts, int ms)
+    {
+        // Absolute deadlines keep the turn rate steady. One count turns the camera about 0.0019 rad.
+        var timer = Stopwatch.StartNew();
+        for (int sent = 0; sent < counts * Math.Sign(counts);) {
+            Wait(8);
+            int due = (int)Math.Min(Math.Abs(counts), Math.Abs(counts) * timer.Elapsed.TotalMilliseconds / ms);
+            if (due == sent) continue;
+            Emit(new Input { dx = (due - sent) * Math.Sign(counts), mouseFlags = 1 });
+            sent = due;
+        }
     }
 
     void Owned(Action run)
@@ -569,14 +594,6 @@ public sealed class MovementInput
         if (name != "Draw" && name != "Fight")
             throw new ArgumentException("Unknown armed route", nameof(name));
         long trigger = 0;
-        void Leg(int key, int ms) { Press(key); Wait(ms); Release(key); }
-        void Hold(uint down, uint up, int ms)
-        {
-            Ready();
-            Emit(new Input { mouseFlags = down });
-            try { Wait(ms); } finally { Emit(new Input { mouseFlags = up }); }
-        }
-        void Attack() => Hold(0x02, 0x04, 80);
         void Block(int ms) => Hold(0x08, 0x10, ms);
         Owned(() => {
             if (Down(1) || Down(2)) throw new InvalidOperationException("Unowned mouse button");
@@ -597,6 +614,89 @@ public sealed class MovementInput
         return trigger;
     }
 
+    // Guns lowered and raised. A recording has room for about 14 seconds of
+    // input. Lowered starts holstered and every other route with the gun drawn.
+    public long GunReview(string name, bool heavy)
+    {
+        long trigger = 0;
+        void Aim(Action run)
+        {
+            Ready();
+            Emit(new Input { mouseFlags = 0x08 });
+            try { run(); } finally { Emit(new Input { mouseFlags = 0x10 }); }
+        }
+        void Shoot(int ms)
+        {
+            // Shots half a second apart keep the gun raised. The heavy one has to spin up.
+            var timer = Stopwatch.StartNew();
+            int Left(int most) => (int)Math.Clamp(ms - timer.ElapsedMilliseconds, 0, most);
+            while (timer.ElapsedMilliseconds < ms) {
+                Hold(0x02, 0x04, Left(heavy ? 300 : 80));
+                Wait(Left(420));
+            }
+        }
+        void ShootLeg(int key, int ms) { Press(key); Shoot(ms); Release(key); }
+        void Zoom(int direction)
+        {
+            for (int i = 0; i < 18; i++) {
+                Ready();
+                Emit(new Input { wheel = 120 * direction, mouseFlags = 0x800 });
+                Wait(35);
+            }
+        }
+        Owned(() => {
+            if (Down(1) || Down(2)) throw new InvalidOperationException("Unowned mouse button");
+            trigger = Stopwatch.GetTimestamp();
+            switch (name) {
+            case "Lowered":
+                // Holster and draw again on the move, then come back, cross over, raise it and let it drop.
+                Leg('R', 80); Wait(1400);
+                Press('W'); Wait(600); Leg('R', 850); Wait(900); Leg('R', 80); Wait(1400); Release('W');
+                Leg('S', 2200); Leg('D', 1500); Leg('A', 1500); Wait(500);
+                Aim(() => Wait(800)); Wait(1500);
+                break;
+            case "Raised":
+                Shoot(500); ShootLeg('W', 1100); Shoot(500);
+                ShootLeg('D', 1000); ShootLeg('A', 1200); Shoot(500);
+                ShootLeg('S', 900); Shoot(400);
+                Aim(() => {
+                    Wait(500); Leg('W', 900); Wait(400);
+                    Leg('D', 900); Leg('A', 900); Wait(400);
+                    Leg('S', 800); Wait(400);
+                });
+                Wait(1500);
+                break;
+            case "Reload": {
+                int reload = heavy ? 4600 : 2800;
+                Shoot(700); Leg('R', 80); Wait(reload);
+                Press('W'); Shoot(600); Leg('R', 80); Wait(1200); Release('W');
+                Leg('D', (reload - 1200) / 2); Leg('A', (reload - 1200) / 2); Wait(400);
+                ShootLeg('S', 1500);
+                break;
+            }
+            case "Wall":
+                // The wall is on the left of the lane. Aim into it, meet it lowered, then shoot along it.
+                Sweep(-825, 600);
+                Aim(() => { Wait(400); Leg('W', 2000); Wait(300); });
+                Leg('S', 700); Wait(1300);
+                Leg('W', 1300); Wait(300); Shoot(900);
+                ShootLeg('D', 800); ShootLeg('A', 800); Leg('S', 700);
+                Sweep(825, 600);
+                break;
+            case "View":
+                Press('W'); Wait(900); Zoom(1); Wait(900); Shoot(900); Release('W'); Wait(500);
+                Press('D'); Shoot(700); Zoom(-1); Shoot(700); Release('D'); Shoot(400);
+                Leg('A', 1200); Wait(1300);
+                Zoom(1); Wait(800); Zoom(-1);
+                break;
+            default:
+                throw new ArgumentException("Unknown gun route", nameof(name));
+            }
+            Wait(700);
+        });
+        return trigger;
+    }
+
     // Holstered walks for judging arms and lean, then a jog and a sprint. The
     // walks stay within about 6 m of their start and the run within about 11 m.
     public long WalkReview(string name)
@@ -606,19 +706,6 @@ public sealed class MovementInput
         const int WalkToggle = 0x14;
         bool walk = name != "RunArms";
         long trigger = 0;
-        void Leg(int key, int ms) { Press(key); Wait(ms); Release(key); }
-        void Sweep(int counts, int ms)
-        {
-            // Absolute deadlines keep the turn rate steady. One count turns the camera about 0.0019 rad.
-            var timer = Stopwatch.StartNew();
-            for (int sent = 0; sent < counts * Math.Sign(counts);) {
-                Wait(8);
-                int due = (int)Math.Min(Math.Abs(counts), Math.Abs(counts) * timer.Elapsed.TotalMilliseconds / ms);
-                if (due == sent) continue;
-                Emit(new Input { dx = (due - sent) * Math.Sign(counts), mouseFlags = 1 });
-                sent = due;
-            }
-        }
         Owned(() => {
             if (walk) { Leg(WalkToggle, 85); Wait(200); }
             try {

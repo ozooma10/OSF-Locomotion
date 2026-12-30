@@ -1,10 +1,15 @@
 """Packed movement transitions, filmed weapons and optional OSF Animation playback handback."""
 
+import math
 from statistics import median
 
 # Marker of each filmed draw, and whether our clips pose its arms on the move.
 # Weapon, whether our arms swing, and whether Starfield animates at our speed. Our pistol hold comes from its calmer run.
 ARMED_DRAWS = {1: ('Fists', True, True), 3: ('Pistol', True, False), 5: ('Rifle', False, True), 7: ('Knife', True, True)}
+
+# Marker order of the filmed guns, and whether a lowered one moves with our arms.
+GUNS = {'Pistol': True, 'Rifle': False, 'Heavy': True}
+GUN_ROUTES = 'Lowered', 'Raised', 'Reload', 'Wall', 'View'
 
 # Marker order of the filmed idle.
 IDLE_ROUTES = 'Clothes, front', 'Clothes, angle', 'Clothes, side', 'Clothes, stops', 'Suit, front', 'Suit, angle', 'Starfield'
@@ -23,6 +28,31 @@ def armed_checks(rows):
         good = (share > .8 if ours else not share) and (abs(extra) < .5) == matched
         checks[f'{name} arms'] = ['passed' if good else 'failed',
                                   f'Our arms in {share:.0%} of {len(jog)} jogging samples, Starfield animates {extra:+.2f} m/s off our speed']
+    return checks
+
+
+def gun_checks(rows):
+    """Whether each filmed route reached what it is meant to show. The look is judged in the videos."""
+    checks = {}
+    order = [(gun, ours, route) for gun, ours in GUNS.items() for route in GUN_ROUTES]
+    for marker, (gun, ours, route) in enumerate(order, 1):
+        part = [r for r in rows if r['marker'] == marker]
+        moving = [r for r in part if r['speed_xy'] > 1 and r['weapon_state'] == 3]
+        raised = [r for r in moving if r['mm_lower_owner'] == 'gasp_combat' and r['mm_upper_owner'] == 'weapon_vanilla']
+        if route == 'Lowered':
+            jog = [r for r in moving if r['mm_lower_owner'] in ('gasp_360', 'gasp_360_lowered')]
+            share = sum(r['mm_upper_owner'].startswith('gasp') for r in jog) / max(len(jog), 1)
+            seen, detail = len(jog), f'Our arms in {share:.0%} of {len(jog)} lowered moving samples'
+            good = share > .6 if ours else not share
+        elif route == 'Wall':
+            seen = sum(math.hypot(r['move_x'], r['move_y']) > .5 and r['speed_xy'] < .3 and r['weapon_state'] == 3 for r in part)
+            detail, good = f'{seen} samples walking into the wall with the gun drawn', True
+        elif route == 'View':
+            first = sum(r['cam_state'] == 0 for r in part)
+            seen, detail, good = min(first, len(part) - first), f'{first} of {len(part)} samples in first person', True
+        else:
+            seen, detail, good = len(raised), f'{len(raised)} moving samples with the gun raised', True
+        checks[f'{gun} {route.lower()}'] = ['blocked' if seen < 60 else 'passed' if good else 'failed', detail]
     return checks
 
 

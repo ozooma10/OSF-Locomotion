@@ -127,20 +127,17 @@ The [verifier](../../tools/workbench/verify_hooks.py) reads the plugin's hook de
 
 Run locally on this desktop only, with explicit permission for foreground input. Validate the disposable save and profile first. Use one fresh session per run. Never use a personal save.
 
-### Local desktop watcher
+### Local game queue
 
 Start with Starfield closed when running locally. Use PowerShell 7.2+, a configured MO2 installation and the OSF Test Harness with a validated save, `OSFTestHarness.dll` and `OSFTestInput.exe`. The runner looks for `../OSF Test Harness`. Use `-HarnessRoot` for another location.
 
 **Leave Starfield in the foreground on an unlocked desktop.** The runner closes idle MO2, creates a temporary profile and drives the game with standard key and mouse bindings. Losing focus during a sequence stops input. On exit the harness closes its game, removes temporary mods and restores the previous profile selection.
 
-Use the script-capable desktop watcher on the unlocked desktop. Select its matching submission script. Some harness checkouts support only Papyrus requests. In this workspace the script queue is in the separate `OSF Test Harness - DefeatWatcher` checkout. The game binaries and save still come from the regular harness. With the watcher running and idle, this command tests the existing release stage and leaves the ZIP untouched.
+Submit to the PC's [game queue](../../../OSF%20Test%20Harness/GAME_QUEUE.md), which plays one run at a time and waits while a game it did not start is open. This command tests the existing release stage and leaves the ZIP untouched.
 
 ```powershell
-$submit = '../OSF Test Harness/Submit-StarfieldTest.ps1'
-if (!(Get-Command $submit).Parameters.ContainsKey('ScriptPath')) {
-    $submit = '../OSF Test Harness - DefeatWatcher/Submit-StarfieldTest.ps1'
-}
-& $submit -Action script -ScriptPath 'OSF Locomotion\tools\Test-Locomotion.ps1' -ScriptArgs @('-Interactive','-Packed','-SkipBuild')
+$submit = '../OSF Test Harness/Submit-GameRun.ps1'
+& $submit -Script 'OSF Locomotion\tools\Test-Locomotion.ps1' -ScriptArgs '-Interactive','-Packed','-SkipBuild' -Purpose 'Check the release stage' -Wait
 ```
 
 Omit `-SkipBuild` to build the selected targets and run tests first. In packed mode this also runs `xmake release`. With `-SkipBuild`, the stage and all required test binaries must already exist.
@@ -158,13 +155,14 @@ Omit `-SkipBuild` to build the selected targets and run tests first. In packed m
 | `-Packed -Combat -SkipBuild -CaptureMode Visual -CaptureId <32 hex digits>` | Packed workbench | Eight videos of fists, a pistol, a rifle and a knife. Each is filmed once from the draw and once while attacking and blocking. Build the packed workbench and `OSFFeelProbe` first. `workbench.md` reports whose arms were used and how fast Starfield animated them. Judge the grip, clipping and handovers by eye |
 | `-Packed -Walk -SkipBuild -CaptureMode Visual -CaptureId <32 hex digits>` | Packed workbench | Four holstered videos for judging arms, hands and lean. Three are walks: one toward the camera and side-on, one circling each way at about 90° per second and one with 90° and 180° turns. The fourth jogs each way, then sprints away and back. Add `-TurnLean 0` to film with that slider off |
 | `-Idle -SkipBuild -CaptureMode Visual -CaptureId <32 hex digits>` | Installed development mod | Seven holstered videos for judging the idle. He stands in clothes and in a suit, seen from several sides, and stops from a walk and two jogs. The last video shows Starfield's own idle with Locomotion off |
+| `-Guns -SkipBuild -CaptureMode Visual -CaptureId <32 hex digits>` | Installed development mod | Fifteen videos, five each with a pistol, a rifle and a microgun. Lowered draws, holsters and draws again on the move. Raised shoots and aims through starts, stops and reversals. Reload does it standing and on the move. Wall meets the west wall aiming, lowered and shooting. View changes to first person and back, moving and standing. `workbench.md` reports whether each route reached what it films. Judge the arms, torso and handovers by eye |
 | `-Packed -Combat -WithAnimation` | Packed workbench | Adds playback at marker 5 and checks which plugin controls the lower body before, during and after the clip |
 
 The release has no F7 telemetry. Its movement checks use the external harness. Packed workbench runs substitute a private DLL and development INI in the temporary profile while keeping the same pack. For loose assets, drop `-Packed` from `-Workbench`, `-Stress`, `-Wall` or `-SprintCurves` and install the development mod first.
 
 The wall and travel routes need the [independent recorder](#compare-vanilla-movement-and-presets) built in advance. They use fresh camera samples to face the fixture's +Y axis within 0.01 radians after loading. Travel then moves left to the clear lane between the wall and the cargo. In the pinned test cell, travel also requests a pause for Sarah Morgan's AI so she cannot follow the return legs into the last turn. This applies only to that disposable game. Check `companionPauseRequested` under `feel` in the run result and inspect the measured turns. A command receipt alone cannot verify a clear lane. The wall route uses Natural with Matched or FastSprint jog speed for the timed crossover to the cargo. Other jog speeds can miss the fixture. Review the wall and cargo PNGs when available. The position and clip checks alone cannot establish hand, helmet or camera clearance.
 
-The armed videos and their timing index are saved under `OSF Test Harness/artifacts/media/<CaptureId>`, with the CSV in the run folder. To compare builds, repeat the run with a new ID and `-ReviewDll` set to the other packed workbench DLL.
+The armed videos and their timing index are saved under `OSF Test Harness/artifacts/media/<CaptureId>`, with the CSV in the run folder. To compare builds, repeat the run with a new ID and `-ReviewDll` set to the other DLL, with its PDB beside it. That is a packed workbench DLL for `-Combat` and `-Walk`, and a development DLL for `-Guns`.
 
 Standalone packed runs keep only the staged test mods and Address Library enabled in the temporary profile. Use `-WithAnimation` for integration checks. Workbench routes use Natural and the development INI's speed profile. Add `-SpeedProfile Matched`, `-SpeedProfile FastSprint` or `-SpeedProfile Vanilla` to override it in the temporary mod. The runner saves the INI and the startup configuration line before sending the first scenario input.
 
@@ -198,13 +196,13 @@ Each run saves `handoffs.bin`, `handoffs.json` and the scorer with the ordinary 
 
 Use the standalone packed release, the pinned third-person test save in cell `2876329`, default keyboard bindings (Z for powers) and explicit permission for foreground input on the selected machine. These tests grant powers and change ranks, position and gravity only in disposable sessions. The incoming tests also move Sarah, increase player health and use a temporary Papyrus script. Never run the course on a personal save.
 
-Submit one suite at a time using the [watcher](#local-desktop-watcher). Replace `Movement` with the desired suite.
+Submit one suite at a time to the [game queue](#local-game-queue). Replace `Movement` with the desired suite.
 
 ```powershell
-& $submit -Action script -ScriptPath 'OSF Locomotion\tools\Test-Locomotion.ps1' -ScriptArgs @('-Interactive','-Packed','-Powers','Movement')
+& $submit -Script 'OSF Locomotion\tools\Test-Locomotion.ps1' -ScriptArgs '-Interactive','-Packed','-Powers','Movement' -Purpose 'Check movement powers' -Wait
 ```
 
-The runner builds the packed release and `OSFPowerProbe`. Impacts also needs the private Papyrus fixture. Use `-SkipBuild` only with a matching stage, probe and any required fixture. Set `$runDirectory` to the artifact path printed by the watcher before rescoring.
+The runner builds the packed release and `OSFPowerProbe`. Impacts also needs the private Papyrus fixture. Use `-SkipBuild` only with a matching stage, probe and any required fixture. Set `$runDirectory` to the artifact path printed by the queue before rescoring.
 
 | Suite | What it measures |
 | --- | --- |
@@ -226,11 +224,11 @@ Missing markers, discontinuous traces, absent casts or unconfirmed impacts block
 
 ### Release review captures
 
-Run one route per disposable session. Use the same watcher and independent recorder as the travel course. The release must already use Natural in its staged INI. The review leaves the file unchanged. Set `$runDirectory` to the artifact path printed by the watcher. For a no-plugin control, use `-MeasureFeel Vanilla`. Parkour needs Locomotion.
+Run one route per disposable session. Use the same queue and independent recorder as the travel course. The release must already use Natural in its staged INI. The review leaves the file unchanged. Set `$runDirectory` to the artifact path printed by the queue. For a no-plugin control, use `-MeasureFeel Vanilla`. Parkour needs Locomotion.
 
 ```powershell
 $options = @('-Interactive','-Packed','-SkipBuild','-MeasureFeel','Natural','-ReviewRoute','Lateral')
-& $submit -Action script -ScriptPath 'OSF Locomotion\tools\Test-Locomotion.ps1' -ScriptArgs $options -TimeoutSeconds 480
+& $submit -Script 'OSF Locomotion\tools\Test-Locomotion.ps1' -ScriptArgs $options -Purpose 'Film the lateral route' -Wait
 python tools/workbench/feel/review_capture.py $runDirectory
 ```
 
@@ -273,12 +271,12 @@ xmake build -P tools/workbench/feel OSFFeelProbe
 python -m unittest discover -s tools/workbench/feel -v
 ```
 
-Use the desktop watcher with foreground permission. Start with an idle desktop and no running game. Select one release ZIP and keep it unchanged across the four launches.
+Use the game queue with foreground permission. Start with an idle desktop and no running game. Select one release ZIP and keep it unchanged across the four launches.
 
 ```powershell
 $archive = (Resolve-Path 'build/release/OSF Locomotion-1.3.0.zip').Path
 foreach ($mode in 'Vanilla','Natural','Snappy','Weighted') {
-    & $submit -Action script -ScriptPath 'OSF Locomotion\tools\Test-Locomotion.ps1' -ScriptArgs @('-Interactive','-Packed','-SkipBuild','-MeasureFeel',$mode,'-FeelArchive',$archive)
+    & $submit -Script 'OSF Locomotion\tools\Test-Locomotion.ps1' -ScriptArgs '-Interactive','-Packed','-SkipBuild','-MeasureFeel',$mode,'-FeelArchive',$archive -Purpose "Measure $mode" -Wait
     if ($LASTEXITCODE) { break }
 }
 ```
@@ -299,16 +297,16 @@ The report lists medians and observed ranges. The JSON also retains individual m
 
 ### Compare steady travel speeds
 
-Use the same probe build, fixture, watcher and foreground permission as above. Add `-TravelSpeeds` to each `-MeasureFeel` launch. Omit `-FeelArchive` to use an unchanged `xmake release --no-zip` staging tree. The route assumes the fixture's default walk toggle (Caps Lock), sprint (Shift) and WASD bindings. Let each run finish and clean up before the next.
+Use the same probe build, fixture, queue and foreground permission as above. Add `-TravelSpeeds` to each `-MeasureFeel` launch. Omit `-FeelArchive` to use an unchanged `xmake release --no-zip` staging tree. The route assumes the fixture's default walk toggle (Caps Lock), sprint (Shift) and WASD bindings. Let each run finish and clean up before the next.
 
 ```powershell
 $course = @('-Interactive','-Packed','-SkipBuild','-TravelSpeeds','-FeelArchive',$archive)
 $scriptPath = 'OSF Locomotion\tools\Test-Locomotion.ps1'
-& $submit -Action script -ScriptPath $scriptPath -ScriptArgs ($course + @('-MeasureFeel','Vanilla')) -TimeoutSeconds 360
+& $submit -Script $scriptPath -ScriptArgs ($course + @('-MeasureFeel','Vanilla')) -Purpose 'Measure Starfield travel speeds' -Wait
 if ($LASTEXITCODE) { throw 'Baseline capture failed' }
 foreach ($speed in 'Matched','FastSprint','Vanilla') {
     foreach ($mode in 'Natural','Snappy','Weighted') {
-        & $submit -Action script -ScriptPath $scriptPath -ScriptArgs ($course + @('-MeasureFeel',$mode,'-SpeedProfile',$speed)) -TimeoutSeconds 360
+        & $submit -Script $scriptPath -ScriptArgs ($course + @('-MeasureFeel',$mode,'-SpeedProfile',$speed)) -Purpose "Measure $mode at $speed" -Wait
         if ($LASTEXITCODE) { throw "Capture failed for $speed $mode" }
     }
 }

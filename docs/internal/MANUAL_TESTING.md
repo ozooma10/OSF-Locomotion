@@ -1,6 +1,6 @@
 # Manual testing
 
-Run live checks only when requested, with permission for desktop input. Use a disposable local save and the [desktop watcher](WORKBENCH.md#local-desktop-watcher). See [player compatibility](../../README.md#compatibility) for setup advice.
+Run live checks only when requested, with permission for desktop input. Use a disposable local save and the [game queue](WORKBENCH.md#local-game-queue). See [player compatibility](../../README.md#compatibility) for setup advice.
 
 Use the same save, camera settings, bindings and route for each comparison. Start with the other mod alone, then enable the OSF Locomotion release. Record both versions, the preset and the first action that produces a difference. The [workbench](WORKBENCH.md) covers repeatable input sequences. These checks cover behavior that needs a person, physical hardware or another mod.
 

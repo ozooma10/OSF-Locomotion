@@ -1,6 +1,6 @@
 import unittest
 
-from combat import ARMED_DRAWS, IDLE_ROUTES, armed_checks, combat_checks, idle_checks, walk_checks
+from combat import ARMED_DRAWS, GUN_ROUTES, GUNS, IDLE_ROUTES, armed_checks, combat_checks, gun_checks, idle_checks, walk_checks
 
 
 def sample(marker, owner='gasp_360', x=0, y=0, playing=False):
@@ -36,6 +36,30 @@ class ArmedChecks(unittest.TestCase):
         self.assertEqual(armed_checks(rows(speed_xy=0))['Knife arms'][0], 'blocked')
         for wrong in (dict(mm_upper_owner='weapon_vanilla'), dict(gv_speed=3.8)):
             self.assertEqual(armed_checks(rows(3, **wrong))['Pistol arms'][0], 'failed')
+
+
+class GunChecks(unittest.TestCase):
+    def test_requires_what_each_route_films(self):
+        def rows(name='', **wrong):
+            result = []
+            order = [(gun, route) for gun in GUNS for route in GUN_ROUTES]
+            for m, (gun, route) in enumerate(order, 1):
+                lowered = route == 'Lowered'
+                row = dict(marker=m, weapon_state=3, speed_xy=0 if route == 'Wall' else 3, move_x=0, move_y=1, cam_state=2,
+                           mm_lower_owner='gasp_360' if lowered else 'gasp_combat',
+                           mm_upper_owner='gasp_360' if lowered and GUNS[gun] else 'weapon_vanilla')
+                views = [0, 2] if route == 'View' else [2]
+                result += [row | dict(cam_state=view) | (wrong if name == f'{gun} {route}' else {}) for view in views for _ in range(80)]
+            return result
+        self.assertTrue(all(v[0] == 'passed' for v in gun_checks(rows()).values()))
+        for name, outcome, wrong in (('Pistol Lowered', 'failed', dict(mm_upper_owner='weapon_vanilla')),
+                                     ('Rifle Lowered', 'failed', dict(mm_upper_owner='gasp_360')),
+                                     ('Rifle Raised', 'blocked', dict(mm_lower_owner='gasp_360_lowered')),
+                                     ('Heavy Reload', 'blocked', dict(speed_xy=0)), ('Heavy Wall', 'blocked', dict(speed_xy=3)),
+                                     ('Pistol View', 'blocked', dict(cam_state=2)), ('Rifle View', 'blocked', dict(cam_state=0))):
+            checks = gun_checks(rows(name, **wrong))
+            bad = {key: value[0] for key, value in checks.items() if value[0] != 'passed'}
+            self.assertEqual(bad, {name.capitalize(): outcome})
 
 
 class WalkChecks(unittest.TestCase):
