@@ -461,8 +461,57 @@ namespace
 		in.driverEnabled = false;
 		Require(step(false) == BankMode::kNone, "attack recovery reactivated a disabled driver");
 		in.driverEnabled = true;
+		const auto track = dir / "style.melee";
+		{
+			std::ofstream out(track, std::ios::binary);
+			const auto write = [&](const auto& value) { out.write(reinterpret_cast<const char*>(&value), sizeof(value)); };
+			out.write("OSFM", 4);
+			write(1u);
+			write(static_cast<unsigned>(kDrivenLocomotionBones.size()));
+			write(2u);
+			for (const auto bone : kDrivenLocomotionBones) {
+				char name[32]{};
+				std::memcpy(name, bone.data(), bone.size());
+				write(name);
+			}
+			for (unsigned lead : { 11u, 12u }) {
+				for (unsigned field : { 1u, lead, 31u, 12u, 30u }) write(field);
+				write(30.0f);
+				MeleeFrame pose{};
+				pose.gripRot[3] = 1.0f;
+				for (auto& q : pose.rotations) q[3] = 1.0f;
+				for (unsigned i = 0; i < 31; ++i) {
+					pose.root[1] = i / 30.0f;
+					write(pose);
+				}
+			}
+		}
+		reload();
+		const auto* motions = packs.Select(state).melee;
+		Require(motions && motions->Find(1, 11) && !motions->Find(2, 11), "clips not resolved per audience");
+		state.spacesuit = true;
+		Require(!packs.Select(state).melee, "losing provider drove movement");
+		state.spacesuit = false;
+		MeleePlayback playback;
+		auto sample = [&](int code, int lock) { return playback.Update(motions, 1u, state.weapon, code, lock, 1.0f / 60); };
+		Require(!sample(1, 1).clip && !sample(0, 2).clip, "guessed attack from tail or lock");
+		const auto start = sample(11, 2);
+		Require(start.entering && start.frame == 2 && std::abs(start.forwardMps - 1.0f) < 0.001f &&
+			start.rightMps == 0, "pose and travel did not share the opening step");
+		Require(sample(11, 1).frame == 2.5f && sample(1, 1).frame == 12 && sample(1, 0).frame == 12.5f,
+			"failed to lock to contact or continue into recovery");
+		Require(sample(12, 1).entering && !sample(0, 0).clip, "missed chained attack or cancellation");
+		Require(sample(11, 1).clip && sample(1, 1).clip, "attack did not restart");
+		for (int i = 0; i < 35; ++i) Require(sample(0, 0).clip, "lost recovery before free movement");
+		Require(!sample(0, 0).clip, "root still owned after free movement");
+		std::ofstream(track, std::ios::app).put('x');
+		MeleeMotions malformed;
+		Require(!malformed.Load(track), "accepted trailing melee data");
+		fs::resize_file(track, 32);
+		Require(!malformed.Load(track), "accepted truncated melee data");
 		fs::remove(marker);
 		reload();
+		Require(!packs.Select(state).melee, "missing marker still selected attack tracks");
 		Require(step(true) == BankMode::kCombatLowerBody, "removed marker survived reload");
 	}
 

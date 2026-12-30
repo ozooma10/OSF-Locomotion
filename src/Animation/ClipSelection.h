@@ -113,6 +113,7 @@ namespace OSF::Locomotion::Animation
 		kInactive = 0,
 		kActive = 1,
 		kReleasing = 2,
+		kMelee = 4,
 		kHoldingFurniturePose = 3,  // For one update. The next one decides again.
 	};
 

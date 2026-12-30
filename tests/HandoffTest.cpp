@@ -289,6 +289,7 @@ namespace
 		AnimationFeedback attack{
 			.combatSmoothAllowed = true,
 			.meleeStep = { true, -12.0f, 16.0f },
+			.combatRunMps = 3.4f,
 		};
 		(void)animation.Publish(attack, start);
 		animation.ClearRootMotion();
@@ -296,9 +297,11 @@ namespace
 		Check(held.meleeStep.active && held.meleeStep.rightMps == -6.0f && held.meleeStep.forwardMps == 8.0f,
 			"Clearing turn steering preserves a speed-limited attack in its original direction");
 		Check(!held.AllowsSmoothing(), "A full-body step owns travel even if the combat mover was active");
+		Check(held.CombatPace(4.8f, true) == 3.4f && held.CombatPace(2.1f, true) == 2.1f &&
+			held.CombatPace(6.0f, false) == 6.0f, "The run loop only limits faster strafes");
 		for (const auto now : { start + 121ms, start - 11ms }) {
 			const auto expired = animation.Read(now);
-			Check(!expired.meleeStep.active && expired.AllowsSmoothing(), "An expired step releases travel");
+			Check(!expired.meleeStep.active && expired.AllowsSmoothing() && expired.combatRunMps == 0, "An expired step releases travel");
 		}
 		animation.EndSteering();
 		Check(!animation.Read(start).meleeStep.active, "Leaving third person clears attack travel");

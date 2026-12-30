@@ -1,0 +1,138 @@
+#pragma once
+
+#include "Animation/ClipLoader.h"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <filesystem>
+#include <vector>
+
+namespace OSF::Locomotion::Animation
+{
+	// OSFM v1. The graph still owns attack selection, buffering, damage and cancellation.
+	// Only the pose and the local planar stride are sampled here.
+	struct MeleeFrame
+	{
+		float root[2]{};
+		float com[3]{};
+		float gripPos[3]{};
+		float gripRot[4]{};
+		float rotations[kDrivenLocomotionBones.size()][4]{};
+	};
+	static_assert(sizeof(MeleeFrame) == 296 * sizeof(float));
+
+	struct MeleeClip
+	{
+		std::uint32_t audience{};
+		std::uint32_t lead{};
+		std::uint32_t hit{};
+		std::uint32_t free{};
+		float fps{};
+		std::vector<MeleeFrame> frames;
+
+		[[nodiscard]] unsigned Tail() const noexcept { return lead == 22 ? 6 : lead - 10; }
+
+		[[nodiscard]] float Root(float frame, unsigned axis) const noexcept
+		{
+			const auto f = std::clamp(frame, 0.0f, static_cast<float>(free));
+			const auto i = static_cast<unsigned>(f);
+			return std::lerp(frames[i].root[axis], frames[std::min(i + 1, free)].root[axis], f - i);
+		}
+	};
+
+	struct MeleeMotions
+	{
+		std::string provider;
+		std::vector<MeleeClip> clips;
+
+		[[nodiscard]] bool Load(const std::filesystem::path& path);
+		[[nodiscard]] const MeleeClip* Find(unsigned audience, unsigned lead) const noexcept
+		{
+			for (const auto& clip : clips) {
+				if (clip.audience == audience && clip.lead == lead) return &clip;
+			}
+			return nullptr;
+		}
+	};
+
+	struct MeleeSample
+	{
+		const MeleeClip* clip = nullptr;
+		float frame = 0.0f;
+		float rate = 1.0f;
+		float rightMps = 0.0f;
+		float forwardMps = 0.0f;
+		bool entering = false;
+	};
+
+	class MeleePlayback
+	{
+	public:
+		// Advance once per simulation tick. AFX sets the lead on frame one and
+		// replaces it at contact. Two power attacks share tail 6, never start on a tail.
+		[[nodiscard]] MeleeSample Update(const MeleeMotions* motions, unsigned audience, unsigned weapon,
+			int marker, int lock, float dt) noexcept
+		{
+			if (motions != m_motions || audience != m_audience || weapon != m_weapon) {
+				*this = {};
+				m_motions = motions;
+				m_audience = audience;
+				m_weapon = weapon;
+			}
+			if (!motions || !weapon) return {};
+			const bool locked = lock > 0 && lock <= 2;
+			const bool lead = marker > 10 && locked && marker != m_lastMarker;
+			m_lastMarker = marker;
+			const bool entering = lead && (m_clip = motions->Find(audience, marker));
+			if (!m_clip) return {};
+			const auto& clip = *m_clip;
+			if (!std::isfinite(dt) || dt < 0 || dt > 0.1f || marker < 0 ||
+				(marker != 0 && marker != static_cast<int>(clip.lead) && marker != static_cast<int>(clip.Tail()))) {
+				m_clip = nullptr;
+				return {};
+			}
+			if (entering) {
+				m_contact = false;
+				// The graph samples frame one between two pose updates.
+				m_frame = 1.5f;
+				// Genesis advances power animations at weapon speed, about 37.5 frames/sec.
+				m_rate = (clip.lead == 16 || clip.lead == 22) ? 1.25f : 1.0f;
+			} else {
+				m_frame += dt * clip.fps * m_rate;
+			}
+			if (!m_contact && marker == static_cast<int>(clip.Tail())) {
+				m_contact = true;
+				m_frame = static_cast<float>(clip.hit);
+			}
+			// A cleared wind-up was cancelled. Recovery can outlast both the
+			// tail event and the lock; return movement at the authored free frame.
+			if ((!m_contact && (!locked || marker == 0 || m_frame > clip.hit + 3)) || m_frame >= clip.free) {
+				m_clip = nullptr;
+				return {};
+			}
+			const float step = dt * clip.fps * m_rate;
+			// The strike is dispatched before the following compose can see
+			// the new tail. Show contact on the last wind-up tick as well.
+			const float pose = m_contact ? m_frame : std::min(m_frame + step, static_cast<float>(clip.hit));
+			const float previous = entering ? std::max(0.0f, pose - step) : m_previousPose;
+			m_previousPose = pose;
+			auto speed = [&](unsigned axis) {
+				return dt > 0.0001f ? (clip.Root(pose, axis) - clip.Root(previous, axis)) / dt : 0.0f;
+			};
+			return { &clip, pose, m_rate, speed(0), speed(1), entering };
+		}
+
+	private:
+		const MeleeMotions* m_motions = nullptr;
+		const MeleeClip* m_clip = nullptr;
+		unsigned m_audience = 0;
+		unsigned m_weapon = 0;
+		int m_lastMarker = 0;
+		bool m_contact = false;
+		float m_rate = 1.0f;
+		float m_frame = 0.0f;
+		float m_previousPose = 0.0f;
+	};
+}

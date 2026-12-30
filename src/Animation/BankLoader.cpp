@@ -244,6 +244,10 @@ namespace OSF::Locomotion::Animation
 			const auto it = m_impl->ozzJointByLower.find(name);
 			return it != m_impl->ozzJointByLower.end() ? static_cast<int>(it->second) : -1;
 		};
+		for (std::size_t i = 0; i < kDrivenLocomotionBones.size(); ++i) {
+			m_impl->meleeJoints[i] = findJoint(kDrivenLocomotionBones[i].data());
+		}
+		m_impl->meleePlayback = {};
 		m_impl->waistBridge = {
 			.com = findJoint("com"),
 			.hips = findJoint("c_hips"),

@@ -99,3 +99,19 @@ A `rifle/` set can play with a rifle holstered. For a rifle strafe set, use slot
 ### Full-body melee attacks
 
 For third-person attacks that turn the hips with the swing, place an empty file named `MyPack.fullbody` beside `MyPack.ozzpack` and restart the game. This applies only when the pack supplies `combat.idle.standing` for the drawn melee weapon. Starfield poses the whole body while `iAttackState0` is active or the clip sets the integer `bDontAllowBlock` above zero. The latter covers Genesis attacks that leave the attack state at zero. Locomotion waits 200 ms after the last signal to bridge gaps between cuts. Changing weapon or leaving third person cancels that delay. The steering assist for the five original Genesis cuts stays off for these packs.
+
+To drive the swing and its stride together, install `MyPack.melee` alongside the marker. This is an opt-in for the
+Genesis player graph. The matching provider uses camera-relative combat travel and can pose the arms on its own
+travel clips. Its directional run speed limits faster native strafes when that pack also supplies the run loop. The attack starts on a new `bTailAttack` lead with the block lock held. The lead selects the light
+chain (11, 12, 13), standing power (16), forward power (22) or sprint (17). A shared power tail of 6 never starts a
+new attack. The graph's hit marker synchronizes contact. A follow-up can take over before the outgoing free frame.
+The movement controller replaces the native planar delta with the local clip step and preserves height, turning
+and collision. Blocked travel is never repaid. Guard, scene, external movement and pose owners take precedence.
+An absent or invalid track falls back to the native attack.
+
+The private exporter in OSF Melee reads the final AF and AFX aliases and both player rigs. OSFM v1 is little-endian.
+The header contains the four bytes `OSFM`, version 1, bone count and clip count (three uint32 values), followed by
+32-byte NUL-padded names in `kDrivenLocomotionBones` order. Each clip has five uint32 values (audience 1 male or
+2 female, lead, sample count, hit frame, free frame) and a float32 rate of 30. Each sample has 296 float32 values
+in order, root XY, COM XYZ, wrist-relative grip XYZ and xyzw, then 71 local xyzw rotations. Distances use metres,
++Y forward. Regenerate with the graph files. Do not combine tracks from different moveset revisions.

@@ -4,7 +4,9 @@
 #include "Animation/ClipLoader.h"
 #include "Matching/MotionDatabase.h"
 
+#include <array>
 #include <cmath>
+#include <numbers>
 #include <optional>
 
 namespace OSF::Locomotion::Animation
@@ -27,6 +29,15 @@ namespace OSF::Locomotion::Animation
 		[[nodiscard]] const ClipLibrary& Clips() const noexcept { return m_clips; }
 		[[nodiscard]] std::span<const ClipBinding> Bindings() const noexcept { return m_bindings; }
 		[[nodiscard]] Matching::GaitClipSpeeds ClipSpeeds() const noexcept { return m_clipSpeeds; }
+		// Use the authored run speed only where the same style supplied both
+		// the movement loop and the combat idle. A missing direction stays native.
+		[[nodiscard]] float CombatRunSpeed(float right, float forward) const noexcept
+		{
+			if (!std::isfinite(right) || !std::isfinite(forward) || (right == 0 && forward == 0)) return 0.0f;
+			const auto sector = std::lround(std::atan2(right, forward) * (4.0f / std::numbers::pi_v<float>));
+			return m_combatRuns[(sector + 8) % 8];
+		}
+
 		// Only a first-person bank has these. Its other directions keep the pace in ClipSpeeds().
 		[[nodiscard]] const std::optional<Matching::GaitClipSpeeds>& ForwardClips() const noexcept { return m_forwardClips; }
 
@@ -222,6 +233,18 @@ namespace OSF::Locomotion::Animation
 				const float avg = static_cast<float>(sum / static_cast<double>(c.frameCount));
 				return (std::isfinite(avg) && avg > 0.25f) ? avg : fallback;
 			};
+			m_combatRuns = {};
+			if (const auto idle = FindSlot("combat.idle.standing"); idle && m_bindings[*idle].provider != "base") {
+				constexpr std::array<std::string_view, 8> slots{
+					"combat.run.forward", "combat.run.forward_right", "combat.run.right", "combat.run.back_right",
+					"combat.run.back", "combat.run.back_left", "combat.run.left", "combat.run.forward_left"
+				};
+				for (std::size_t i = 0; i < slots.size(); ++i) {
+					if (const auto index = FindSlot(slots[i]); index && m_bindings[*index].provider == m_bindings[*idle].provider) {
+						m_combatRuns[i] = meanSpeed(slots[i], {}, 0.0f);
+					}
+				}
+			}
 			m_clipSpeeds.walk = meanSpeed("walk.forward", "combat.walk.forward", 1.69f);
 			m_clipSpeeds.jog = meanSpeed("run.forward", "combat.run.forward", 3.83f);
 			m_clipSpeeds.sprint = meanSpeed("sprint.forward", "combat.sprint.forward", 5.98f);
@@ -237,6 +260,7 @@ namespace OSF::Locomotion::Animation
 		ClipLibrary              m_clips;
 		std::vector<ClipBinding> m_bindings;
 		Matching::GaitClipSpeeds m_clipSpeeds{};
+		std::array<float, 8>     m_combatRuns{};
 		std::optional<Matching::GaitClipSpeeds> m_forwardClips;
 	};
 }

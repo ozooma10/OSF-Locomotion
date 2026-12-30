@@ -37,6 +37,12 @@ namespace OSF::Locomotion::Movement
 		float           capsuleVelY = 0.0f;
 		RootMotionDrive rootMotion{};        // Live clip speed, apex and yaw for turns and stops.
 		MeleeStep       meleeStep{};
+		float           combatRunMps = 0.0f;
+
+		[[nodiscard]] float CombatPace(float native, bool running) const noexcept
+		{
+			return running && combatRunMps > 0.0f ? std::min(native, combatRunMps) : native;
+		}
 
 		[[nodiscard]] bool BlocksSteering() const noexcept
 		{
@@ -76,6 +82,7 @@ namespace OSF::Locomotion::Movement
 			if (now - m_publishTime < -kClockTolerance || now - m_publishTime > kRootMotionLifetime) {
 				out.rootMotion = {};
 				out.meleeStep = {};
+				out.combatRunMps = 0.0f;
 			}
 			return out;
 		}
@@ -94,6 +101,7 @@ namespace OSF::Locomotion::Movement
 			m_feedback.powerTargetAimActive = false;
 			m_feedback.rootMotion = {};
 			m_feedback.meleeStep = {};
+			m_feedback.combatRunMps = 0.0f;
 		}
 
 		void Reset()

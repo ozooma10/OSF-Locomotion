@@ -615,6 +615,7 @@ namespace OSF::Locomotion::Animation
 		m_impl->rigIncompatible = false;
 		m_impl->interactionGuard.Reset();
 		m_impl->meleeAttack = {};
+		m_impl->meleePlayback = {};
 		m_impl->curInteractYield = {};
 		m_impl->primaryWeapon = {};
 #if OSF_LOCOMOTION_DEV_TELEMETRY
@@ -700,6 +701,8 @@ namespace OSF::Locomotion::Animation
 			if (!status.loaded || !ctx.movement.settings || !modelNode || !m_impl->EnsureBound(modelNode, thirdPerson)) {
 				Telemetry::DiagLog::Count(Telemetry::DiagLog::kPoseWithoutRig);
 				Movement::Directional::ResetSettingsPose();
+				m_impl->meleeAttack = {};
+				m_impl->meleePlayback = {};
 				m_impl->wall.Reset();
 				m_impl->jumpHandoff = {};
 				m_impl->wallReach.Reset();
@@ -793,20 +796,27 @@ namespace OSF::Locomotion::Animation
 			const auto selected = status.enabled && feelCfg.enableMotionMatching ? packs.Select(packState) : AnimPacks::Selection{};
 			const bool nativeMelee = feelCfg.enableCombatLocomotion && ctx.weaponState == kWeaponDrawn &&
 				selected.UsesNativeMelee(packState, thirdPerson);
+			const auto* motions = nativeMelee && m_impl->binding.CanHoldWeapon() &&
+				m_impl->playerAudience != Audience::Universal ? selected.melee : nullptr;
 			std::int32_t blockLock = 0;
-			if (nativeMelee && ctx.player && !ctx.isAttacking) {
+			std::int32_t marker = 0;
+			if (nativeMelee && ctx.player) {
 				static const RE::BSFixedString lockName{ "bDontAllowBlock" };
 				if (!ctx.player->GetGraphVariableImplInt(lockName, blockLock)) blockLock = 0;
+				if (motions) {
+					static const RE::BSFixedString markerName{ "bTailAttack" };
+					if (!ctx.player->GetGraphVariableImplInt(markerName, marker)) marker = 0;
+				}
 			}
 			const bool nativeAttack = m_impl->meleeAttack.Update(
 				nativeMelee ? packState.weapon : 0u, ctx.nowSec, ctx.isAttacking, blockLock);
 
-			const LocomotionGateInput gateIn{
+			LocomotionGateInput gateIn{
 				.driverEnabled = status.enabled,
 				.enableMotionMatching = feelCfg.enableMotionMatching,
 				.enableCombatLocomotion = feelCfg.enableCombatLocomotion,
 				.directionalEnabled = camera.directionalEnabled,
-				.loweredWeapon360Active = loweredWeapon360,
+				.loweredWeapon360Active = loweredWeapon360 && !motions,
 				.holsteredBankLoaded = m_impl->holsteredBank.loaded,
 				.combatBankLoaded = m_impl->combatBank.loaded,
 				.hasPlayer = (ctx.player != nullptr),
@@ -815,7 +825,7 @@ namespace OSF::Locomotion::Animation
 				.isFirstPerson = ctx.isFirstPerson,
 				.firstPersonPose = firstPersonPose,
 				.weaponState = ctx.weaponState,
-				.freeArms = freeArms,
+				.freeArms = freeArms && !motions,
 				.isSittingOrSleeping = ctx.isSittingOrSleeping,
 				.furnitureStage = ctx.furnitureStage,
 				.starfieldShowsBody = camera.starfieldShowsBody,
@@ -854,6 +864,23 @@ namespace OSF::Locomotion::Animation
 				.isGravDashing = ctx.isGravDashing,
 				.isExternalGlide = ctx.isExternalGlide,
 			};
+			const bool attackAllowed = motions && !interactYield.fullBodyActionHeld &&
+				!interactYield.animObjHeld && !interactYield.powerCastHeld && !(ctx.isAttackingOrBlocking && !ctx.isAttacking) &&
+				!ctx.isScannerOpen && !ctx.isCarryingObject && !ctx.isSittingOrSleeping &&
+				!gateIn.jumpKeyHeld && !ctx.inJumpState && !ctx.isInAir && !ctx.isLandingGraph &&
+				!ctx.isZeroG && !ctx.isSwimming && !ctx.isMantling && !ctx.isClimbingLadder &&
+				!ctx.isSliding && !ctx.isInCover && !ctx.isGravDashing && !ctx.isExternalGlide &&
+				!ctx.osfBlocksLocomotion && !extDriveActive &&
+				!(ctx.externalLeaseMask & (kOSFLease_YieldMovement | kOSFLease_YieldFullBodyPose |
+					kOSFLease_YieldUpperBody | kOSFLease_YieldHeadNeck | kOSFLease_YieldAirbornePose));
+			const auto attack = m_impl->meleePlayback.Update(attackAllowed ? motions : nullptr,
+				static_cast<unsigned>(packState.player), packState.weapon, marker, blockLock,
+				authMotion.hasSimDt ? authMotion.simDt : clampedDt);
+			gateIn.fullBodyActionHeld |= attack.clip != nullptr;
+			if (!attack.clip && m_impl->mode == DriveMode::kMelee) {
+				m_impl->mode = DriveMode::kReleasing;
+				m_impl->heldWeapon.reset();
+			}
 			const BankGateDecision bankGate = EvaluateBankGate(gateIn);
 			const BankMode targetBankMode = bankGate.targetBankMode;
 			const bool combatMode = bankGate.combatMode;
@@ -956,6 +983,8 @@ namespace OSF::Locomotion::Animation
 
 			const auto& activeDb = activeBank.Motion().Database();
 			const auto bankClipSpeeds = activeBank.Motion().ClipSpeeds();
+			const float combatRun = motions && combatMode && !ctx.isSneaking && !effectiveSprint && !walkMode &&
+				rawHasMoveInput ? activeBank.Motion().CombatRunSpeed(ctx.input.moveX, ctx.input.moveY) : 0.0f;
 			auto trajCfg = feelCfg.trajectory;
 			surface.motion.ApplyTo(trajCfg.mover);
 			trajCfg.walkClipSpeedMps = bankClipSpeeds.walk;
@@ -980,7 +1009,7 @@ namespace OSF::Locomotion::Animation
 							.walkMode = walkMode,
 							.isCrouching = ctx.isSneaking,
 							.hasNativeSpeed = ctx.hasNativeSpeed,
-							.nativeSpeedMps = ctx.nativeSpeed,
+							.nativeSpeedMps = combatRun > 0.0f ? std::min(ctx.nativeSpeed, combatRun) : ctx.nativeSpeed,
 							.offsetRootYawCw = m_impl->StrafeQueryOffsetCw(ctx.headingRad, firstPersonPose, likelyStationaryCombat),
 							.hasAuthVel = authMotion.hasVelocity,
 							.authVelX = authMotion.velX,
@@ -1100,7 +1129,9 @@ namespace OSF::Locomotion::Animation
 			const std::int8_t rawSlopeState = m_impl->UpdateSlopeGrade(
 				ctx, clampedDt, airStep.phase != AirbornePhase::kSlide && (airStep.isAirbornePose || airStep.isLandingPose));
 			query.slopeState = combatMode ? 0 : rawSlopeState;
-			query.loopsOnly = firstPersonPose;
+			// Side and back runs without matching starts would spend most of
+			// a short strafe in an unrelated start animation.
+			query.loopsOnly = firstPersonPose || (combatRun > 0.0f && ctx.input.moveY < 0.5f * rawMoveMag);
 
 			const LocomotionGateDecision gate = EvaluateLocomotionGate(
 				gateIn, bankGate, airStep, blocked, activeDb.hasDirectionalStops);
@@ -1111,9 +1142,10 @@ namespace OSF::Locomotion::Animation
 
 			feedback.smoothMoverAllowed = gate.allow360Smooth;
 			feedback.combatSmoothAllowed = gate.allowCombatSmooth;
+			if (gate.allowCombatSmooth) feedback.combatRunMps = combatRun;
 			feedback.nativeMovementOverride = gate.realNativeOverride;
 			feedback.powerTargetAimActive = gate.allowPowerTargetAim;
-			feedback.loweredWeapon360Blocked = gate.blockLowered360Special;
+			feedback.loweredWeapon360Blocked = gate.blockLowered360Special || motions;
 			feedback.loweredArmsRun = m_impl->primaryWeapon.category.type == WeaponType::Pistol;
 			// The assist steers the five stock Genesis cuts using their own timing and stride.
 			feedback.oneHandedMelee = !nativeMelee && packState.weaponType == WeaponType::Melee && m_impl->primaryWeapon.category.swings;
@@ -1126,7 +1158,7 @@ namespace OSF::Locomotion::Animation
 
 			const Matching::ClipEntry* sampledClip = nullptr;
 			if (gate.wantsActive) {
-				const Impl::PosePassInput pass{
+				Impl::PosePassInput pass{
 					.modelNode = modelNode,
 					.localBuf = localBuf,
 					.ctx = ctx,
@@ -1152,6 +1184,16 @@ namespace OSF::Locomotion::Animation
 				SampledFrame sampled{};
 				sampledClip = m_impl->SelectClip(pass, query, sampled);
 				if (sampledClip) {
+					// The pack supplies its own saber carry on travel loops. Preserve
+					// the native grip, guard and any replacement owned by another set.
+					if (motions && attackAllowed && !ctx.isSneaking && !armsBusy && !airStep.ownsPose &&
+						combatMode && m_impl->primaryWeapon.category.swings) {
+						const auto bindings = activeBank.Motion().Bindings();
+						const auto index = static_cast<std::size_t>(m_impl->currentClip);
+						if (index < bindings.size() && bindings[index].provider == motions->provider) {
+							pass.lowerBodyOnly = false;
+						}
+					}
 					pendingFootstep = m_impl->ApplyPoseWarpingAndIK(pass, query, *sampledClip, sampled);
 					if (!firstPersonPose) feedback.rootMotion = sampled.rootMotion;  // Starfield still owns first-person travel.
 
@@ -1178,7 +1220,20 @@ namespace OSF::Locomotion::Animation
 #endif
 				}
 			}
-			if (!sampledClip) {
+			if (attack.clip && m_impl->StampAttack(modelNode, localBuf, ctx, attack, clampedDt)) {
+				feedback.meleeStep = { true, attack.rightMps, attack.forwardMps };
+				Audio::Footsteps::SetLocomotionActive(false);
+				m_impl->footstepCtrl.Reset();
+				status.active = true;
+				status.localFrame = attack.frame;
+				status.localTimeSec = attack.frame / attack.clip->fps;
+				status.playRate = attack.rate;
+				status.bankMode = ToPublicBankMode(BankMode::kCombatLowerBody);
+#if OSF_LOCOMOTION_DEV_TELEMETRY
+				status.lowerOwner = status.upperOwner = "melee";
+				status.yieldReason = "none";
+#endif
+			} else if (!sampledClip) {
 				if (gate.wantsActive) {
 					if (m_impl->mode != DriveMode::kActive) {
 						m_impl->blendStack.Reset();

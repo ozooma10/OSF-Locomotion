@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Animation/MeleeMotion.h"
 #include "Animation/ResolvedBank.h"
 #include "Surface.h"
 
@@ -125,6 +126,7 @@ namespace OSF::Locomotion::Animation
 			const ResolvedBank* combat = nullptr;
 			const ResolvedBank* firstPerson = nullptr;  // Also without any pack. Null if the combat bank is missing.
 			bool fullBodyMelee = false;  // The provider of combat.idle.standing requests native attack footwork.
+			const MeleeMotions* melee = nullptr;
 			bool operator==(const Selection&) const = default;
 
 			[[nodiscard]] bool UsesNativeMelee(const PackState& state, bool thirdPerson) const noexcept
@@ -165,6 +167,7 @@ namespace OSF::Locomotion::Animation
 			std::map<std::string, Table, std::less<>> surfaces;
 		};
 		std::map<EquipmentKey, Tables> m_states;
+		std::map<std::string, MeleeMotions, std::less<>> m_melee;
 		std::vector<std::unique_ptr<ResolvedBank>> m_variants;
 	};
 }

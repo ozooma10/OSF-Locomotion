@@ -744,10 +744,12 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 								gaitOut.effectiveSpeedScale, gaitOut.SpeedOverride());
 						} else {
 							const float strafeSurf = NativeSurfaceScale(surface, vanillaOutSpeed);
+							const float strafeSpeed = animation.CombatPace(vanillaOutSpeed * strafeSurf,
+								weaponDrawnNow && !sneaking && !gaitOut.walkMode && !gaitOut.sprinting);
 							smoothOut = rt.smoothMover.StepStrafe(
 								input.moveX, input.moveY,
 								gaitOut.movementLocked ? 0.0f :
-									DrawnStrafeSpeed(vanillaOutSpeed * strafeSurf, gaitOut.targetSpeedMps, weaponDrawnNow && camera.drawCarry),
+									DrawnStrafeSpeed(strafeSpeed, gaitOut.targetSpeedMps, weaponDrawnNow && camera.drawCarry),
 								camWorldYaw, deltaTime, moverCfg, sneaking, rmDrive);
 						}
 						rt.wasSmoothDriving = true;

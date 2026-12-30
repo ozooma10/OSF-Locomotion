@@ -436,13 +436,14 @@ namespace OSF::Locomotion::Animation
 		readOne(waistBridge.chest, binding.chestRig);
 	}
 
-	// Starfield hangs the weapon from the chest and animates the hand to meet it, and our clips hold nothing.
-	// Keep its fingers, and move the weapon with the hand on screen. Call before every new stamp.
-	void LocomotionDriver::Impl::HoldWeapon(const FrameContext& ctx, const float* localBuf, bool stampUpperBody) noexcept
+	// The engine parents Weapon to the chest. Solve it from the displayed arm using
+	// the clip's animated wrist grip, or retain the live grip and fingers during travel.
+	void LocomotionDriver::Impl::HoldWeapon(const FrameContext& ctx, const float* localBuf, bool stampUpperBody,
+		const RigMath::Transform* grip) noexcept
 	{
 		heldWeapon.reset();
-		if (!stampUpperBody || ctx.weaponState == 0u || !primaryWeapon.category.swings || !binding.CanHoldWeapon()) return;
-		for (std::size_t i = binding.lowerWaistEnd; i < binding.bodyUpperEnd; ++i) {
+		if (!stampUpperBody || ctx.weaponState == 0u || (!grip && !primaryWeapon.category.swings) || !binding.CanHoldWeapon()) return;
+		for (std::size_t i = binding.lowerWaistEnd; !grip && i < binding.bodyUpperEnd; ++i) {
 			const auto& b = binding.bones[i];
 			if (!b.isWeaponFinger || b.ozzIndex >= displayedPose.size()) continue;
 			RigMath::MatrixToUnitQuat(localBuf + static_cast<std::size_t>(b.rigIndex) * 16u, displayedPose[b.ozzIndex].rot);
@@ -465,9 +466,67 @@ namespace OSF::Locomotion::Animation
 			nativeHand = RigMath::Compose(*native, nativeHand);
 			shownHand = RigMath::Compose(shown, shownHand);
 		}
-		if (const auto weapon = readLocal(binding.weaponRig)) {
+		if (grip) {
+			heldWeapon = RigMath::Compose(shownHand, *grip);
+		} else if (const auto weapon = readLocal(binding.weaponRig)) {
 			heldWeapon = RigMath::Compose(shownHand, RigMath::Relative(nativeHand, *weapon));
 		}
+	}
+
+	bool LocomotionDriver::Impl::StampAttack(const RE::BGSModelNode* model, float* localBuf, const FrameContext& ctx,
+		const MeleeSample& sample, float deltaTime) noexcept
+	{
+		const auto& clip = *sample.clip;
+		const auto frame = static_cast<unsigned>(sample.frame);
+		const float t = sample.frame - frame;
+		const auto& a = clip.frames[frame];
+		const auto& b = clip.frames[frame + 1];
+		// Ease the last few frames back into the live follow-through. The
+		// regular bank inertializes from these legs when free movement resumes.
+		const float release = Math::Smoothstep(static_cast<float>(clip.free - std::min(clip.free - clip.hit, 4u)),
+			static_cast<float>(clip.free), sample.frame);
+		CaptureLivePose(localBuf);
+		targetPose = livePose;
+		for (std::size_t i = 0; i < meleeJoints.size(); ++i) {
+			const auto index = meleeJoints[i];
+			if (index < 0) continue;
+			auto& joint = targetPose[index];
+			Math::QuatSlerp(a.rotations[i], b.rotations[i], t, joint.rot);
+			if (release > 0.0f) Math::QuatSlerp(joint.rot, livePose[index].rot, release, joint.rot);
+			if (index == comOzzIndex) {
+				for (unsigned j = 0; j < 3; ++j) {
+					joint.pos[j] = std::lerp(std::lerp(a.com[j], b.com[j], t), livePose[index].pos[j], release);
+				}
+			}
+		}
+		if (sample.entering) {
+			if (mode != DriveMode::kMelee) {
+				ResetTransientBankState(ctx.headingRad, ctx.capsulePos, true);
+				inertializer.SeedDisplayed(livePose);
+			}
+			inertializer.TriggerTransition(targetPose, 0.085f);
+		}
+		inertializer.Update(targetPose, deltaTime, displayedPose);
+		float q[4], rows[12];
+		Math::QuatSlerp(a.gripRot, b.gripRot, t, q);
+		RigMath::QuatToMatrix3x3(q, rows);
+		const RigMath::Transform grip{
+			.row0 = { rows[0], rows[1], rows[2] },
+			.row1 = { rows[4], rows[5], rows[6] },
+			.row2 = { rows[8], rows[9], rows[10] },
+			.pos = { std::lerp(a.gripPos[0], b.gripPos[0], t), std::lerp(a.gripPos[1], b.gripPos[1], t),
+				std::lerp(a.gripPos[2], b.gripPos[2], t) },
+		};
+		HoldWeapon(ctx, localBuf, true, &grip);
+		if (!heldWeapon || !StampDisplayedPose(model, localBuf, true, true)) return false;
+		lastStampedUpperBody = true;
+		lastStampedHeadNeck = true;
+		mode = DriveMode::kMelee;
+		wasActiveLastFrame = false;
+		poseHistory.valid = false;
+		offsetRoot.SyncCapsuleHeading(ctx.headingRad);
+		offsetRoot.SyncCapsulePosition(ctx.capsulePos.x, ctx.capsulePos.y);
+		return true;
 	}
 
 	bool LocomotionDriver::Impl::StampDisplayedPose(

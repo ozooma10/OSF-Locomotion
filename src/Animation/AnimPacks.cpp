@@ -187,6 +187,53 @@ namespace OSF::Locomotion::Animation
 		};
 	}
 
+	bool MeleeMotions::Load(const std::filesystem::path& path)
+	{
+		MappedReadOnlyFile file;
+		if (!file.Open(path, 16, 8u * 1024u * 1024u)) return false;
+		auto data = std::span{ file.Data(), file.Size() };
+		auto read = [&](auto& value) {
+			if (data.size() < sizeof(value)) return false;
+			std::memcpy(&value, data.data(), sizeof(value));
+			data = data.subspan(sizeof(value));
+			return true;
+		};
+		char magic[4];
+		unsigned version, bones, count;
+		if (!read(magic) || std::memcmp(magic, "OSFM", 4) || !read(version) || version != 1 ||
+			!read(bones) || bones != kDrivenLocomotionBones.size() || !read(count) || !count || count > 12) return false;
+		for (const auto expected : kDrivenLocomotionBones) {
+			char name[32];
+			if (!read(name) || name[31] || expected != name) return false;
+		}
+		auto unit = [](const float* q) {
+			const auto norm = q[0]*q[0] + q[1]*q[1] + q[2]*q[2] + q[3]*q[3];
+			return std::abs(norm - 1.0f) < 0.002f;
+		};
+		auto bounded = [](const auto& v) {
+			return std::ranges::all_of(v, [](float x) { return std::abs(x) <= 4.0f; });
+		};
+		MeleeMotions next;
+		for (unsigned i = 0; i < count; ++i) {
+			MeleeClip clip;
+			unsigned frames;
+			if (!read(clip.audience) || clip.audience < 1 || clip.audience > 2 ||
+				!read(clip.lead) || !((clip.lead >= 11 && clip.lead <= 13) || clip.lead == 16 || clip.lead == 17 || clip.lead == 22) ||
+				next.Find(clip.audience, clip.lead) || !read(frames) || frames > 300 ||
+				!read(clip.hit) || !read(clip.free) || clip.hit < 2 || clip.hit >= clip.free || clip.free >= frames ||
+				!read(clip.fps) || clip.fps != 30.0f || clip.free > 90) return false;
+			clip.frames.resize(frames);
+			for (auto& f : clip.frames) {
+				if (!read(f) || !bounded(f.root) || !bounded(f.com) || !bounded(f.gripPos) ||
+					!unit(f.gripRot) || !std::ranges::all_of(f.rotations, unit)) return false;
+			}
+			next.clips.push_back(std::move(clip));
+		}
+		if (!data.empty()) return false;
+		*this = std::move(next);
+		return true;
+	}
+
 	bool AnimPack::Load(const std::filesystem::path& path, std::string& error)
 	{
 		MappedReadOnlyFile file;
@@ -317,7 +364,21 @@ namespace OSF::Locomotion::Animation
 					if (error.empty()) {
 						auto marker = path;
 						marker.replace_extension(".fullbody");
-						if (std::filesystem::is_regular_file(marker, ec)) fullBodyMelee.insert(pack.id);
+						if (std::filesystem::is_regular_file(marker, ec)) {
+							fullBodyMelee.insert(pack.id);
+							marker.replace_extension(".melee");
+							if (std::filesystem::is_regular_file(marker, ec)) {
+								const auto motionSize = std::filesystem::file_size(marker, ec);
+								MeleeMotions motions;
+								if (!ec && motionSize <= kMaxTotalBytes - bytes - size && motions.Load(marker)) {
+									motions.provider = pack.id;
+									m_melee.emplace(pack.id, std::move(motions));
+									bytes += motionSize;
+								} else {
+									report.warnings.push_back(marker.filename().string() + ": invalid attack tracks, using native attacks");
+								}
+							}
+						}
 						bytes += size;
 						++counts[pack.id];
 						packs.push_back(std::move(pack));
@@ -389,7 +450,10 @@ namespace OSF::Locomotion::Animation
 			selection.firstPerson = builder.ResolveFirstPerson(selection.holstered ? *selection.holstered : holstered,
 				selection.combat ? *selection.combat : combat, fallback.firstPerson);
 			if (standing && selection.combat) {
-				selection.fullBodyMelee = fullBodyMelee.contains(selection.combat->Bindings()[*standing].provider);
+				const auto& provider = selection.combat->Bindings()[*standing].provider;
+				selection.fullBodyMelee = fullBodyMelee.contains(provider);
+				const auto it = m_melee.find(provider);
+				if (it != m_melee.end()) selection.melee = &it->second;
 			}
 			return selection;
 		};
