@@ -46,9 +46,11 @@ namespace OSF::Locomotion::Animation
 			ioAnkle = ioAnkle + arm - RigMath::QuatRotate(ioTilt, toeOffset);
 		}
 
-		void ReleaseHeading(float& offset, float& velocity, float deltaTime) noexcept
+		constexpr float kPivotReleaseHalfLife = .09f;
+
+		void ReleaseHeading(float& offset, float& velocity, float deltaTime, bool turnOnBall = false) noexcept
 		{
-			Math::DecayCriticallyDamped(offset, velocity, 0.06f, deltaTime);
+			Math::DecayCriticallyDamped(offset, velocity, turnOnBall ? kPivotReleaseHalfLife : .06f, deltaTime);
 			if (std::abs(offset) < 0.002f && std::abs(velocity) < 0.02f) offset = velocity = 0.0f;
 		}
 	}
@@ -1167,22 +1169,38 @@ namespace OSF::Locomotion::Animation
 		const Config&             cfg,
 		float                     deltaTime) noexcept
 	{
-		const float limit = cfg.turnOnBall ? .30f : .90f;
 		auto& st = m_feet[idx];
 		if (!cfg.holdStance || !st.locked || RigMath::LengthXY(toeOffset) < 0.02f) {
 			st.hasPinYaw = false;
-			ReleaseHeading(st.headingOffset, st.headingOffsetVel, deltaTime);
+			ReleaseHeading(st.headingOffset, st.headingOffsetVel, deltaTime, cfg.turnOnBall);
 			return;
 		}
-		const auto toe = RigMath::TransformPoint(actorWorld, toeOffset) - actorWorld.pos;
+		const auto toe = RigMath::RotateRowVec(actorWorld, toeOffset);
 		const float clipYaw = std::atan2(toe.y, toe.x);
 		if (!st.hasPinYaw) {
 			st.hasPinYaw = true;
 			st.pinYaw = clipYaw + st.headingOffset;
 		}
-		const float previous = std::exchange(st.headingOffset, std::clamp(Math::WrapPi(st.pinYaw - clipYaw), -limit, limit));
-		if (cfg.turnOnBall) st.pinYaw = clipYaw + st.headingOffset;
+		float error = Math::WrapPi(st.pinYaw - clipYaw);
+		if (cfg.turnOnBall) {
+			// A flat sole resists twisting. Let the toe steer progressively
+			// as the heel rises, but do not wind the ankle through a reversal.
+			const float unloaded = Math::Smoothstep(.025f, .115f, st.heelRoll);
+			const float step = (8.f + 3.f * Math::Smoothstep(.40f, .65f, std::abs(error))) * deltaTime;
+			error -= unloaded * std::clamp(error * Math::ExpAlpha(deltaTime, .035f), -step, step);
+			error = std::clamp(error, -.70f, .70f);
+			st.pinYaw = clipYaw + error;
+		} else {
+			error = std::clamp(error, -.90f, .90f);
+		}
+		const float previous = std::exchange(st.headingOffset, error);
 		if (deltaTime > 1e-4f) st.headingOffsetVel = (st.headingOffset - previous) / deltaTime;
+		if (cfg.turnOnBall) {
+			// Only carry momentum back toward the authored heading. Bound the
+			// damped derivative so the free boot cannot overshoot that heading.
+			const float unwind = std::clamp(-error * (2.f * Math::kLn2 / kPivotReleaseHalfLife), -4.f, 4.f);
+			st.headingOffsetVel = std::clamp(st.headingOffsetVel, std::min(0.f, unwind), std::max(0.f, unwind));
+		}
 	}
 
 	// Blending two strides, losing a pin or following a slope can carry a boot along the ground. Measure
@@ -1339,6 +1357,13 @@ namespace OSF::Locomotion::Animation
 			if (stopSupport || cfg.turnOnBall) st.weight = maxLockW;
 			st.hasToePin = (cfg.turnOnBall || (stopSupport && cfg.pinForefoot)) && RigMath::LengthXY(toeOffset) > .02f;
 			if (st.hasToePin) st.toePinWorld = RigMath::TransformPoint(actorWorld, plant + toeOffset);
+			if (cfg.turnOnBall && st.hasToePin) {
+				// Catch the heading on the same tick as the ball. toeOffset
+				// already includes any correction carried through the swing.
+				const auto arm = RigMath::RotateRowVec(actorWorld, toeOffset);
+				st.pinYaw = std::atan2(arm.y, arm.x);
+				st.hasPinYaw = true;
+			}
 			st.pinnedToeReach = cfg.followToeRoll ? std::min(toeOffset.y, 0.125f) : 0.0f;
 			st.rollForward = 0.0f;
 			st.pinOffset = {};

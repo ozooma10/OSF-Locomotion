@@ -147,7 +147,11 @@ that prediction. The solver seats the sole before fitting the terrain and shifts
 During a fast change of body heading it keeps one support, favoring the inside foot on a tie,
 rolls the heel and clears the free boot. It favors a new support beyond 14 cm of correction.
 During hit holds the ball stays put until lift, loss of contact, reach or a 25 cm limit.
-The departing boot inherits the correction velocity needed to leave that plant smoothly.
+The boot catches its world heading on the same tick as the ball. A flat heel resists
+turning. As it lifts, the boot pivots toward the clip with up to 0.70 radians of correction.
+On release the heading correction eases back to zero with a 90 ms damping half-life.
+Only angular velocity toward the clip can carry over, up to 4 radians per second.
+The departing boot also inherits the position correction velocity needed to leave the plant smoothly.
 The pivot reads the actual actor turn, independently of the camera and
 animated spins. The mover and attack clocks keep their existing authority.
 

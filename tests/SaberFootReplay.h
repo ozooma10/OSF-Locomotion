@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace OSF::Locomotion::SaberFootReplay
@@ -64,6 +65,7 @@ namespace OSF::Locomotion::SaberFootReplay
 		constexpr LegChainIndices legs[]{ { 0, 1, 8, 9, 10, 11 }, { 0, 1, 12, 13, 14, 15 } };
 		const auto point = [](const BonePose& p) { return Vec3{ p.pos[0], p.pos[1], p.pos[2] }; };
 		std::vector<Toes> recorded(frames.size()), replay(frames.size());
+		std::vector<float> recordedYaw(frames.size()), replayYaw(frames.size());
 		std::vector<Math::PoseJoint> pose(kBoneTraceBoneCount);
 		FootLockController controller;
 		FootLockController::Config cfg{};
@@ -124,6 +126,12 @@ namespace OSF::Locomotion::SaberFootReplay
 				const auto arm = RigMath::QuatRotate(fk.footRot, { t[0], t[1], t[2] });
 				replay[i][side] = TransformPoint(*root, fk.footPos + arm);
 				recorded[i][side] = point(frame.stages[world][toe]);
+				if (side == 1) {
+					const auto before = recorded[i][side] - point(frame.stages[world][legs[side].foot]);
+					const auto after = RigMath::RotateRowVec(*root, arm);
+					recordedYaw[i] = std::atan2(before.y, before.x);
+					replayYaw[i] = std::atan2(after.y, after.x);
+				}
 				if (!recorded[i][side].IsFinite() || !replay[i][side].IsFinite()) {
 					std::fprintf(stderr, "Invalid toe position at frame %zu\n", i);
 					return 1;
@@ -160,6 +168,25 @@ namespace OSF::Locomotion::SaberFootReplay
 		check("turn in", 0, 92, 103, &Motion::maxKink, .09f);
 		check("pivot", 0, 92, 103, &Motion::maxDrift, .01f);
 		check("pivot", 1, 320, 334, &Motion::maxDrift, .01f);
+		// A fixed ball can hide a twisting boot. Measure the right foot
+		// through the whole plant and check the first airborne steps too.
+		const auto turn = [](const std::vector<float>& yaw, int start, int end) {
+			float total = 0.f, peak = 0.f;
+			for (int i = start + 1; i <= end; ++i) {
+				const float step = std::abs(Math::WrapPi(yaw[i] - yaw[i-1])) * (180.f / Math::kPi);
+				total += step;
+				peak = std::max(peak, step);
+			}
+			return std::pair{ total, peak };
+		};
+		const auto [oldTurn, oldPeak] = turn(recordedYaw, 320, 334);
+		const auto [newTurn, newPeak] = turn(replayYaw, 320, 334);
+		const float oldRelease = turn(recordedYaw, 334, 342).second;
+		const float newRelease = turn(replayYaw, 334, 342).second;
+		const bool smooth = newTurn < 55.f && newPeak < 12.f && newRelease < oldRelease + 2.f;
+		std::printf("%s R 320-334 yaw %.1f->%.1f deg, peak %.1f->%.1f deg/tick, departure peak %.1f->%.1f deg/tick\n",
+			smooth ? "PASS" : "FAIL", oldTurn, newTurn, oldPeak, newPeak, oldRelease, newRelease);
+		if (!smooth) ++failures;
 		return failures ? 1 : 0;
 	}
 }

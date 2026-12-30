@@ -744,12 +744,13 @@ namespace
 		FootLockController::Config cfg{};
 		cfg.EnableBallPivots();
 		cfg.swingClearance = .06f;
-		struct Boot { Vec3 ball; float heel; };
+		struct Boot { Vec3 ball; float heel; float yaw; };
 		const auto boot = [&](const auto& pose, const LegChainIndices& leg, const Transform& root) {
 			const auto fk = ComputeLegFk(pose, leg);
 			const auto& toe = pose[leg.toe].pos;
 			const auto arm = QuatRotate(fk.footRot, { toe[0], toe[1], toe[2] });
-			return Boot{ TransformPoint(root, fk.footPos + arm), -arm.z };
+			const auto world = RotateRowVec(root, arm);
+			return Boot{ TransformPoint(root, fk.footPos + arm), -arm.z, std::atan2(world.y, world.x) };
 		};
 		for (const int hz : { 30, 60, 144 }) {
 			const float dt = 1.f / hz;
@@ -779,6 +780,34 @@ namespace
 					return feet.Apply(pose, left, right, root,
 						{ .contactL = contactL, .contactR = contactR, .deltaTime = dt, .cfg = &cfg });
 				};
+				// Turn immediately after pickup and release into the same turn.
+				// The toe alone cannot reveal a swivel around the planted ball.
+				const auto& plantedLeg = sign > 0.f ? right : left;
+				const float restYaw = boot(base, plantedLeg, root).yaw;
+				const auto pivot = [&](float turn, float contact) {
+					root.row0 = { std::cos(turn), -std::sin(turn), 0.f };
+					root.row1 = { std::sin(turn), std::cos(turn), 0.f };
+					step(sign < 0.f ? contact : 0.f, sign > 0.f ? contact : 0.f);
+					return boot(pose, plantedLeg, root).yaw;
+				};
+				using OSF::Locomotion::Math::WrapPi;
+				pivot(0.f, 1.f);
+				const float loaded = pivot(sign * .12f, 1.f);
+				Check(std::abs(WrapPi(loaded - restYaw)) < .005f, "The flat boot holds its first heading");
+				const float turn = sign * .24f;
+				float yaw = pivot(turn, 0.f);
+				const float freeYaw = boot(base, plantedLeg, root).yaw;
+				float error = WrapPi(yaw - freeYaw) * sign;
+				for (int i = 0; i < hz / 2; ++i) {
+					yaw = pivot(turn, 0.f);
+					const float next = WrapPi(yaw - freeYaw) * sign;
+					Check(next >= -.001f && next <= error + .001f && error - next < 4.f * dt,
+						"Toe release unwinds smoothly without rebounding through the stride");
+					error = next;
+				}
+				Check(std::abs(error) < .002f, "Toe release reaches the free heading");
+				feet.Reset();
+				root = {};
 				for (int i = 0; i < hz / 3; ++i) step(1.f, 1.f);
 				for (int phase = 0; phase < 2; ++phase) {
 					const bool onRight = (sign > 0.f) == (phase == 0);
