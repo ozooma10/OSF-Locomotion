@@ -254,7 +254,7 @@ namespace OSF::Locomotion::Offline
 		auto& pose = state.displayedPose;
 		const auto& clip = m_body.Clip();
 		const auto& sampled = m_body.sampled;
-		if (WeaponDrawn()) {
+		if (m_weapon) {
 			// The mod only moves the COM. Starfield places every other joint.
 			for (std::size_t i = 1; i < pose.size(); ++i) {
 				if (static_cast<int>(i) != m_upperBody.com) std::copy_n(StarfieldJoints()[i].pos, 3, pose[i].pos);
@@ -298,7 +298,7 @@ namespace OSF::Locomotion::Offline
 			PlaceArms(in.dt);
 		}
 		m_shown = pose;
-		if (WeaponDrawn()) ShowStarfieldArms();
+		if (m_weapon) ShowStarfieldArms();
 		return ground;
 	}
 
@@ -378,7 +378,7 @@ namespace OSF::Locomotion::Offline
 			if (m_isLower[i]) continue;
 			if (!m_ownArms || !m_isDriven[i]) m_shown[i] = starfield[i];
 		}
-		if (!m_ownArms || !Carried()) return;
+		if (!m_ownArms || !WeaponDrawn() || !Carried()) return;
 		for (const auto& [name, joint] : m_joints) {
 			if (IsFingerBoneName(name, 'r') || (HeldInBothHands() && IsFingerBoneName(name, 'l'))) m_shown[joint] = starfield[joint];
 		}
