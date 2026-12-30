@@ -290,6 +290,14 @@ The file accepts up to 2,048 additional records. Sample layout is unchanged. The
 366 phases for sprint stops and same-direction run-to-walk changes. Older v1 files keep their original
 two-support selection.
 
+#### Attack pose for contact
+
+`OSF_ReadMeleePoseV1` in `include/OSF/MeleePoseAPI.h` copies the last completed third-person attack.
+The sequence stays constant from entry through the hit marker until release. A linked attack gets
+a fresh sequence. A cancellation, model change, world reset or 150 ms without a fresh compose
+invalidates the sample. Consumers must match the equipped weapon and sample its actual transform.
+The optional export leaves the size of the existing character bus unchanged.
+
 #### Attack data
 
 The private exporter in OSF Melee reads the final AF and AFX aliases and both player rigs. All OSFM versions are little-endian.

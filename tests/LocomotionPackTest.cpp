@@ -1,4 +1,5 @@
 #include "API/CharacterBusCore.h"
+#include "API/MeleePose.h"
 #include "Animation/LocomotionPack.h"
 #include "Animation/LocomotionBank.h"
 #include "Animation/LocomotionGate.h"
@@ -431,8 +432,18 @@ namespace
 		for (const float hz : { 30.f, 60.f, 120.f, 144.f }) {
 			for (unsigned rig : { 1u, 2u }) CheckCommittedCuts(motions, rig, 1.f / hz);
 			MeleePlayback chain;
+			OSF::Locomotion::API::MeleePoses poses;
+			const auto generation = poses.Generation();
+			using PoseClock = OSF::Locomotion::API::MeleePoses::Clock;
+			const auto now = PoseClock::time_point{};
+			OSFMeleePoseV1 sample{};
+			unsigned last = 0;
 			for (int lead : { 11, 12, 13 }) {
 				const auto first = chain.Update(&motions, 1, 77, lead, 0, 1.f/hz);
+				poses.Publish(generation, first.ContactPose(77), first.entering, now);
+				Require(poses.Read(sample, now) && sample.weapon == 77 && sample.sequence && sample.sequence != last &&
+					sample.frame < sample.hitFrame && sample.lead == static_cast<unsigned>(lead), "missing pre-event pose");
+				last = sample.sequence;
 				Require(first.entering && first.freeLight && first.previous == motions.Directional(lead-1),
 					"combo entry lost the last cut");
 				const auto* light = motions.Directional(lead);
@@ -440,6 +451,10 @@ namespace
 				const auto strike = light->Sample({ 0.f, 3.83f }, first.frame, out, first.previous, first.previousFrame, entry);
 				Require(strike.a && (lead == 11 || strike.weight == 1.f), "locomotion leaked through a combo transition");
 				const auto hit = chain.Update(&motions, 1, 77, lead - 10, 0, 1.f/hz);
+				poses.Publish(generation, hit.ContactPose(77), hit.entering, now);
+				Require(poses.Read(sample, now) && sample.sequence == last && sample.frame == sample.hitFrame,
+					"native event rearmed the attack");
+				Require(!poses.Read(sample, now + std::chrono::milliseconds{ 151 }), "stale pose remained armed");
 				Require(hit.freeLight && hit.frame == hit.clip->hit, "missed directional contact");
 				if (light->secondHit) {
 					// A second native hit uses the same tail. It must not
@@ -459,6 +474,11 @@ namespace
 						!cancel.Update(&motions, 1, 77, lead-10, 0, 1.f/hz).clip, "cancelled strike re-entered");
 				}
 			}
+			poses.Publish(generation, {}, false, now);
+			Require(!poses.Read(sample, now), "cancelled pose remained armed");
+			poses.Reset();
+			poses.Publish(generation, sample, true, now);
+			Require(!poses.Read(sample, now), "retired compose republished a cut");
 		}
 		if (motions.lights[2].chainEntry == DirectionalLight::Entry::kChainSpin) {
 			CheckSingleTiming(motions);

@@ -6,6 +6,7 @@
 #include "BuildConfig.h"
 #include "Input/InputObserver.h"
 #include "OSF/LocomotionAPI.h"
+#include "OSF/MeleePoseAPI.h"
 #include "Movement/DirectionalController.h"
 #include "State/FurnitureStage.h"
 #include "Telemetry/RigMath.h"
@@ -117,6 +118,8 @@ namespace OSF::Locomotion::Animation
 
 	struct DriverStatus
 	{
+		OSFMeleePoseV1 meleePose{};
+		bool          enteringAttack = false;
 		bool          loaded = false;
 		bool          enabled = true;
 		bool          active = false;      // stamping MM pose (or inertialized release)

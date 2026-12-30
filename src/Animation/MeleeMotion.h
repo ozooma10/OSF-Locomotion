@@ -3,6 +3,7 @@
 #include "Animation/ClipLoader.h"
 #include "Animation/DirectionalLight.h"
 #include "Animation/TwoBoneLegIK.h"
+#include "OSF/MeleePoseAPI.h"
 
 #include <algorithm>
 #include <array>
@@ -97,6 +98,12 @@ namespace OSF::Locomotion::Animation
 		const DirectionalLight* previous = nullptr;
 		float previousFrame = 0.f;
 		bool groundedSprint = false;
+
+		[[nodiscard]] OSFMeleePoseV1 ContactPose(unsigned weapon) const noexcept
+		{
+			if (!clip) return {};
+			return { weapon, 0, clip->lead, frame, clip->hit, clip->free };
+		}
 
 		[[nodiscard]] float NativeBlend() const noexcept
 		{

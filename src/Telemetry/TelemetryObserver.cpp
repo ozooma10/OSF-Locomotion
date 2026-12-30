@@ -1,6 +1,7 @@
 #include "Telemetry/TelemetryObserver.h"
 
 #include "API/CharacterBus.h"
+#include "API/MeleePose.h"
 #include "API/ComposeCallbacks.h"
 #include "API/ComposeRelay.h"
 #include "Animation/LocomotionDriver.h"
@@ -55,6 +56,7 @@ namespace OSF::Locomotion::Telemetry
 		void CachePlayerModel(const RE::BGSModelNode* model) noexcept
 		{
 			if (g_cachedPlayerModelNode.load(std::memory_order_acquire) == model) return;
+			API::g_meleePoses.Reset();
 			ResetPlayerStateProbeCache();
 			g_cachedPlayerModelNode.store(model, std::memory_order_release);
 		}
@@ -361,6 +363,8 @@ namespace OSF::Locomotion::Telemetry
 				return compose(self, parentTransform, updateData, outputTransform, &layer);
 			};
 
+			const auto poseGeneration = API::g_meleePoses.Generation();
+			const auto poseTime = API::MeleePoses::Clock::now();
 			const auto nowNs = Math::NowSteadyNs();
 			OSFLocomotionBlackboardV1 replay{};
 			if (!bus.Core().BeginCompose(nowNs, isPaused, hasEngineFrameStamp, engineFrameStamp, replay)) {
@@ -476,10 +480,11 @@ namespace OSF::Locomotion::Telemetry
 				if (perfOn) {
 					RuntimeProfiler::GetSingleton().AttachOrigComposeToRecentFrame(RuntimeProfiler::NowTicks() - origStart);
 				}
-				return origResult;
 #else
-				return composePlayer(bb, inspect, inspector);
+				const auto origResult = composePlayer(bb, inspect, inspector);
 #endif
+				API::g_meleePoses.Publish(poseGeneration, mmStatus.meleePose, mmStatus.enteringAttack, poseTime);
+				return origResult;
 			};
 
 #if !OSF_LOCOMOTION_DEV_TELEMETRY

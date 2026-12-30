@@ -3,6 +3,7 @@
 #include "Animation/StopFootLock.h"
 
 #include "API/CharacterBus.h"
+#include "API/MeleePose.h"
 #include "Audio/FootstepAudioBridge.h"
 #include "Movement/DirectionalController.h"
 #include "State/InterOp.h"
@@ -563,6 +564,7 @@ namespace OSF::Locomotion::Animation
 	void LocomotionDriver::OnWorldReset()
 	{
 		std::scoped_lock l{ m_impl->lock };
+		API::g_meleePoses.Reset();
 		Movement::Directional::PublishAnimation({});
 		PackEquipment::Reset();
 		m_impl->binding.Invalidate();
@@ -1384,6 +1386,10 @@ namespace OSF::Locomotion::Animation
 						}
 					}
 					pendingFootstep = m_impl->ApplyPoseWarpingAndIK(pass, query, *sampledClip, sampled);
+					if (pass.fullBodyLight && pass.light.clip && thirdPerson) {
+						status.meleePose = attack.ContactPose(packState.weapon);
+						status.enteringAttack = attack.entering;
+					}
 					if (!firstPersonPose) feedback.rootMotion = sampled.rootMotion;  // Starfield still owns first-person travel.
 
 					status.active = true;
@@ -1412,6 +1418,8 @@ namespace OSF::Locomotion::Animation
 			if (!m_impl->stepFeet.valid) m_impl->stepHandoff.Reset();
 			if (!directional || !m_impl->stepFeet.valid) m_impl->lightTravel.Reset();
 			if (committed && m_impl->StampAttack(modelNode, localBuf, ctx, attack, clampedDt)) {
+				status.meleePose = attack.ContactPose(packState.weapon);
+				status.enteringAttack = attack.entering;
 				feedback.meleeStep = { true, attack.rightMps, attack.forwardMps };
 				Audio::Footsteps::SetLocomotionActive(false);
 				m_impl->footstepCtrl.Reset();
