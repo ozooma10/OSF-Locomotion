@@ -281,6 +281,51 @@ namespace
 				if (i) Require(std::abs(speed - 2.2f) < .001f, "amplified alternating travel");
 			}
 		}
+		// A 100 ms tap never reached a running stride. Releasing should
+		// target ready and keep the scaled braking delta, even on a re-tap.
+		for (const int hz : { 30, 60, 120, 144 }) {
+			const float dt = 1.f / hz;
+			StepPlayer taps;
+			StepHandoff handoff;
+			LightTravel travel;
+			std::array<int, kDrivenLocomotionBones.size()> joints;
+			joints.fill(-1);
+			joints[0] = 0;
+			std::vector<Math::PoseJoint> pose(1);
+			float left = 0.f, right = 0.f;
+			(void)taps.Update(input(0, 0, dt));
+			for (const auto state : { 11u, 15u, 3u, 7u }) {
+				for (int k = 0; k < hz / 10; ++k) {
+					const auto launch = taps.Update(input(state, 0, dt));
+					Require(launch.a != nullptr, "short launch disappeared");
+					if (!k) Require(launch.entering, "ignored re-tap");
+					handoff.Apply(launch, dt, pose, joints, 0, left, right);
+				}
+				auto release = input(0, 0, dt);
+				release.speed = .3f;
+				const auto brake = taps.Update(release);
+				Require(brake.a && brake.a == brake.b && brake.entering && brake.velocity.Length() < .301f,
+					"tap entered a full running stop");
+				const float before = pose[0].pos[2];
+				pose[0].pos[2] += .2f; // A different gait beneath the overlay.
+				handoff.Apply(brake, dt, pose, joints, 0, left, right);
+				Require(std::abs(pose[0].pos[2] - before) < .03f, "interruption exposed hidden gait");
+			}
+			handoff.Reset();
+			auto fresh = input(9, 1, dt);
+			pose[0].pos[2] = .84f;
+			handoff.Apply(taps.Update(fresh), dt, pose, joints, 0, left, right);
+			Require(pose[0].pos[2] == .84f, "handoff survived reset");
+			auto previous = travel.Update({ 3.5f, 0.f }, dt);
+			for (int k = 0; k < hz / 4; ++k) {
+				const auto next = travel.Update({ -3.5f, 0.f }, dt);
+				Require((next - previous).Length() <= 38.01f * dt, "flipped light stride");
+				previous = next;
+			}
+			Require(previous.x == -3.5f, "failed to reach reversed stride");
+			travel.Reset();
+			Require(travel.Update({ 3.5f, 0.f }, dt).x == 3.5f, "stale light velocity");
+		}
 		StepPlayer player;
 		(void)player.Update(input(0, 0, .02f));
 		Require(player.Update(input(9, 1, .02f)).entering && player.Update(input(13, 0, .02f)).entering,

@@ -268,6 +268,18 @@ namespace OSF::Locomotion::Animation
 		LightGuardBlend                        guardBlend;
 		HandbackFootIK                         strikeSupport;
 		StepPlayer                             stepPlayer;
+		StepHandoff                            stepHandoff;
+		FootPoseHistory                        stepFeet;
+		LightTravel                            lightTravel;
+
+		void ResetSteps() noexcept
+		{
+			stepPlayer = {};
+			stepHandoff.Reset();
+			stepFeet.Reset();
+			lightTravel.Reset();
+		}
+
 		std::array<int, kDrivenLocomotionBones.size()> meleeJoints{};
 		Movement::InteractionYieldGuard::Output curInteractYield{};
 		bool                                    wasActiveLastFrame = false;

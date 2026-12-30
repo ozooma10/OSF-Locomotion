@@ -162,6 +162,14 @@ The matcher keeps running through the handoff. The transition supplies joint rot
 curves before terrain and foot IK. New input can redirect a step immediately. Attacks, air, crouch and
 external movement take priority. A missing or rejected file leaves regular locomotion and attacks intact.
 
+When a second input interrupts a step, pick support from the outgoing body pose. The matcher's own
+history must stay separate because it continues evaluating the hidden gait. Blend the last step pose
+and both contact weights into the replacement over 150 ms, before the light attack and terrain passes.
+A launch cut short in its first 160 ms brakes toward the ready stance with travel scaled by the
+current momentum. An early reversal pushes off in the new direction. During a light attack, limit
+changes in the velocity used to select the directional pose to 38 m/s². This keeps opposite strides
+from swapping in a single tick. Controller travel and hit timing still follow their original clocks.
+
 Where extra entry phases are available, compare both ankle positions relative to the hips, including their
 height. With at most 12 cm RMS entry error the matched step controls the pose through the final interval.
 Its own contacts handle lift-off and landing. There is no extra outgoing pin or crossfade into a different

@@ -618,7 +618,7 @@ namespace OSF::Locomotion::Animation
 		m_impl->meleePlayback = {};
 		m_impl->guardBlend = {};
 		m_impl->strikeSupport = {};
-		m_impl->stepPlayer = {};
+		m_impl->ResetSteps();
 		m_impl->curInteractYield = {};
 		m_impl->primaryWeapon = {};
 #if OSF_LOCOMOTION_DEV_TELEMETRY
@@ -708,7 +708,7 @@ namespace OSF::Locomotion::Animation
 				m_impl->meleePlayback = {};
 				m_impl->guardBlend = {};
 				m_impl->strikeSupport = {};
-				m_impl->stepPlayer = {};
+				m_impl->ResetSteps();
 				m_impl->wall.Reset();
 				m_impl->jumpHandoff = {};
 				m_impl->wallReach.Reset();
@@ -1176,7 +1176,10 @@ namespace OSF::Locomotion::Animation
 				m_impl->primaryWeapon.category.swings && (lightCarry || (!nativeAttack && !attack.clip && !armsBusy));
 			const bool useSteps = carry && gate.wantsActive && gate.allowCombatSmooth && !blocked &&
 				!gate.realNativeOverride && !gate.facingBlockers && !motions->steps.clips.empty();
-			const auto& feet = m_impl->poseHistory;
+			// The matcher history intentionally excludes overlays. During an
+			// interruption, choose support from the outgoing full-body pose.
+			const auto& feet = m_impl->stepFeet.valid ? m_impl->stepFeet : m_impl->poseHistory;
+			const float stepDt = authMotion.hasSimDt ? authMotion.simDt : clampedDt;
 			const auto step = m_impl->stepPlayer.Update({
 				.tracks = useSteps ? &motions->steps : nullptr,
 				.weapon = packState.weapon,
@@ -1184,7 +1187,7 @@ namespace OSF::Locomotion::Animation
 				.moving = rawHasMoveInput,
 				.walk = walkMode || rawMoveMag < .55f,
 				.sprint = effectiveSprint || steering.sprinting,
-				.dt = authMotion.hasSimDt ? authMotion.simDt : clampedDt,
+				.dt = stepDt,
 				.speed = query.actualSpeedXY,
 				.leftZ = feet.valid ? feet.lFoot.z : 0.f,
 				.rightZ = feet.valid ? feet.rFoot.z : 0.f,
@@ -1198,6 +1201,8 @@ namespace OSF::Locomotion::Animation
 				.cameraYaw = ctx.cameraYawRad,
 			});
 			const bool supportRight = feet.valid && feet.rFoot.z < feet.lFoot.z;
+			m_impl->stepFeet.valid = false;
+			if (!step.a) m_impl->stepHandoff.Reset();
 			if (!step.a) m_impl->handbackFeet.CancelStep();
 			const auto* directional = attack.freeLight ? motions->Directional(attack.clip->lead) : nullptr;
 			query.loopsOnly |= directional || (step.a && !step.settling);
@@ -1261,7 +1266,8 @@ namespace OSF::Locomotion::Animation
 							if (directional) {
 								const auto travel = step.a && !step.settling ? step.velocity :
 									Math::Turned({ authMotion.velX, authMotion.velY }, -ctx.cameraYawRad);
-								strike = directional->Sample(travel, attack.frame, footwork,
+								const auto stride = m_impl->lightTravel.Update(travel, stepDt);
+								strike = directional->Sample(stride, attack.frame, footwork,
 									attack.previous, attack.previousFrame);
 								pass.fullBodyLight = strike.a != nullptr;
 								if (attack.entering) m_impl->footLock.SoftReleasePins();
@@ -1284,12 +1290,12 @@ namespace OSF::Locomotion::Animation
 										slot.localTimeSec = *time;
 									}
 								}
-								const auto blend = [&](const StepSample& pose) {
-									pose.Blend(m_impl->displayedPose, m_impl->meleeJoints, m_impl->comOzzIndex,
-										sampled.contactL, sampled.contactR);
-								};
-								if (step.a) blend(step);
-								if (strike.a) blend(strike);
+								if (step.a) m_impl->stepHandoff.Apply(step, stepDt, m_impl->displayedPose,
+									m_impl->meleeJoints, m_impl->comOzzIndex, sampled.contactL, sampled.contactR);
+								if (strike.a) strike.Blend(m_impl->displayedPose, m_impl->meleeJoints,
+									m_impl->comOzzIndex, sampled.contactL, sampled.contactR);
+								m_impl->stepFeet.Update(m_impl->displayedPose, m_impl->leftLegChain,
+									m_impl->rightLegChain, stepDt);
 								const float pace = strike.a ? strike.velocity.Length() : step.velocity.Length();
 								sampled.matchedBrake = step.matchedBrake;
 								sampled.effectiveRootSpeed = pace;
@@ -1333,6 +1339,8 @@ namespace OSF::Locomotion::Animation
 #endif
 				}
 			}
+			if (!m_impl->stepFeet.valid) m_impl->stepHandoff.Reset();
+			if (!directional || !m_impl->stepFeet.valid) m_impl->lightTravel.Reset();
 			if (committed && m_impl->StampAttack(modelNode, localBuf, ctx, attack, clampedDt)) {
 				feedback.meleeStep = { true, attack.rightMps, attack.forwardMps };
 				Audio::Footsteps::SetLocomotionActive(false);
