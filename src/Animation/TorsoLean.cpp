@@ -19,7 +19,7 @@ namespace OSF::Locomotion::Animation
 		// Starfield's armed hips stand up to 10 degrees from ours. That is no reason to lean, only a change is.
 		constexpr float kSteadyHalfLifeSec = 0.6f;
 		constexpr float kMaxChestRad = 0.21f;
-		constexpr float kActiveRad = 0.002f;
+		constexpr float kActiveRad = 0.0002f;
 		// How far each spine joint goes along with the hips, on top of its part of the lean. The chest does not.
 		constexpr std::array kFollow{ 0.6f, 0.35f, 0.15f, 0.0f };
 
