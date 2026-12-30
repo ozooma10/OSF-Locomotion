@@ -172,6 +172,16 @@ namespace
 		cache.Publish(token, { 71, { WeaponType::Rifle } });
 		const auto rifle = cache.Poll(2.41, post);
 		Require(rifle.id == 71 && !rifle.CanSwingArms(true, true), "rifle did not recover native arms");
+		cache.Publish(token, { 73, { WeaponType::Pistol, true } });
+		(void)cache.Poll(2.6, post);
+		cache.Publish(token, { 73, { WeaponType::Pistol, true } });
+		const auto beforePause = token;
+		Require(cache.Poll(9, post).CanSwingArms(true, true) && token != beforePause, "a pause made us forget the weapon");
+		Require(cache.Poll(9.4, post).id == 73 && cache.Poll(9.6, post).id == kUnknownWeapon, "a read dropped after a pause never expired");
+		cache.Publish(token, { 73, { WeaponType::Pistol, true } });
+		(void)cache.Poll(9.8, post);
+		cache.Reset();
+		Require(cache.Poll(12, post).id == kUnknownWeapon, "equipment survived a world reset during a pause");
 		Require(!PackState::LowGravity(false, 1, false) && !PackState::LowGravity(true, 0.02f, false) &&
 			!PackState::LowGravity(true, 0.16f, true) && !PackState::LowGravity(true, NAN, false) &&
 			PackState::LowGravity(true, 0.16f, false) == true && PackState::LowGravity(true, 0.8f, false) == false,
