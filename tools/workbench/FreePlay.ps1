@@ -2,19 +2,32 @@
 
 function Test-FreePlayRecording {
     $log = Get-Content -LiteralPath (Join-Path $script:Run.logs 'OSF Locomotion.log') -Raw
-    return $log.LastIndexOf('RuntimePerfProfiler STARTED') -gt
-        [Math]::Max($log.LastIndexOf('[Telemetry] Recording SAVED'), $log.LastIndexOf('[Telemetry] Recording stopped'))
+    $stopped = '[Telemetry] Recording SAVED', '[Telemetry] Recording stopped', '[Telemetry] Capture write failed' |
+        ForEach-Object { $log.LastIndexOf($_) } | Measure-Object -Maximum
+    return $log.LastIndexOf('RuntimePerfProfiler STARTED') -gt $stopped.Maximum
 }
 
-# Opening the pause menu saves the recording, because quitting the game would lose it. Closing the menu starts the next one.
+function Switch-FreePlayRecording {
+    $before = Test-FreePlayRecording
+    Send-Key 115 80
+    # A long recording takes a moment to write. A second key press would undo the first.
+    for ($i = 0; $i -lt 40 -and (Test-FreePlayRecording) -eq $before; $i++) { Start-Sleep -Milliseconds 250 }
+}
+
+# Quitting the game loses the running recording. Save it whenever the player opens a menu or comes back from another
+# window, and start the next one at once, so that a weapon equipped in the menu is recorded too.
+$script:FreePlaySaveDue = $false
+$script:FreePlayInMenu = $false
 function Sync-FreePlayRecording {
     $state = Get-GameState
+    if (-not $state.foreground) { $script:FreePlaySaveDue = $true }
     if (-not $state.foreground -or -not $state.loaded) { return }
-    $wanted = 'PauseMenu' -notin $state.menus
-    if ((Test-FreePlayRecording) -eq $wanted) { return }
-    Send-Key 115 80
-    # A long recording takes a moment to write. A second key press would start another.
-    for ($i = 0; $i -lt 40 -and (Test-FreePlayRecording) -ne $wanted; $i++) { Start-Sleep -Milliseconds 250 }
+    $inMenu = 'PauseMenu' -in $state.menus -or 'DataMenu' -in $state.menus
+    if ($inMenu -and -not $script:FreePlayInMenu) { $script:FreePlaySaveDue = $true }
+    $script:FreePlayInMenu = $inMenu
+    if ($script:FreePlaySaveDue -and (Test-FreePlayRecording)) { Switch-FreePlayRecording }
+    $script:FreePlaySaveDue = $false
+    if (-not (Test-FreePlayRecording)) { Switch-FreePlayRecording }
 }
 
 function Invoke-FreePlay([string]$InstalledDll) {
@@ -33,12 +46,12 @@ function Invoke-FreePlay([string]$InstalledDll) {
     $dir = Join-Path $script:GameDocuments 'SFSE\Logs\OSF Locomotion'
     $started = [DateTime]::UtcNow
     Write-JsonFile (Join-Path $script:Run.path 'ready.json') (Get-ProcessIdentity $game)
-    Write-Host '[FreePlay] Ready. F8 marks a moment. Exit Starfield to finish.'
+    Write-Host '[FreePlay] Ready. F8 marks a moment. Exit Starfield from the menu to finish.'
     $warned = $false
-    while (-not $game.WaitForExit(1000)) {
+    while (-not $game.WaitForExit(500)) {
         try { Sync-FreePlayRecording }
         catch {
-            # The game may be closing or in the background. Try again in a second.
+            # The game may be closing or in the background. Try again.
             if (-not $warned -and -not $game.HasExited) { Write-Warning "[FreePlay] $($_.Exception.Message)" }
             $warned = $true
         }
