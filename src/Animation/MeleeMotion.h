@@ -151,10 +151,12 @@ namespace OSF::Locomotion::Animation
 			// The strike is dispatched before the following compose can see
 			// the new tail. Show contact on the last wind-up tick as well.
 			const float pose = m_contact ? m_frame : std::min(m_frame + step, static_cast<float>(clip.hit));
-			const float previous = entering ? std::max(0.0f, pose - step) : m_previousPose;
-			m_previousPose = pose;
-			auto speed = [&](unsigned axis) {
-				return dt > 0.0001f ? (clip.Root(pose, axis) - clip.Root(previous, axis)) / dt : 0.0f;
+			// ApplyMovement consumes this after compose, before the next pose.
+			// Approach the hit, hold with the pose, then send the first recovery
+			// stride as soon as the tail arrives. Never repay a marker jump.
+			const float next = std::min(pose + step, static_cast<float>(m_contact ? clip.free : clip.hit));
+			const auto speed = [&](unsigned axis) {
+				return dt > 0.0001f ? (clip.Root(next, axis) - clip.Root(pose, axis)) / dt : 0.0f;
 			};
 			return { &clip, pose, m_rate, speed(0), speed(1), entering };
 		}
@@ -168,6 +170,5 @@ namespace OSF::Locomotion::Animation
 		bool m_contact = false;
 		float m_rate = 1.0f;
 		float m_frame = 0.0f;
-		float m_previousPose = 0.0f;
 	};
 }

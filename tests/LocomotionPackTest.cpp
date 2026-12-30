@@ -481,7 +481,7 @@ namespace
 				pose.gripRot[3] = 1.0f;
 				for (auto& q : pose.rotations) q[3] = 1.0f;
 				for (unsigned i = 0; i < 31; ++i) {
-					pose.root[1] = i / 30.0f;
+					pose.root[1] = (i > 12 ? 12 + 2 * (i - 12) : i) / 30.0f;
 					write(pose);
 				}
 			}
@@ -523,6 +523,15 @@ namespace
 		Require(sample(11, 1).frame == 2.5f && sample(1, 1).frame == 12 && sample(1, 0).frame == 12.5f,
 			"failed to lock to contact or continue into recovery");
 		Require(sample(12, 1).entering && !sample(0, 0).clip, "missed chained attack or cancellation");
+		for (int tick = 0; tick < 20; ++tick) {
+			const auto approach = sample(11, 1);
+			Require(approach.clip && std::abs(approach.forwardMps - 1.0f) < 0.001f, "missed the step into contact");
+		}
+		const auto hold = sample(11, 1);
+		Require(hold.frame == 12 && hold.forwardMps == 0, "moved while waiting on the hit marker");
+		const auto recover = sample(1, 1);
+		Require(recover.frame == 12 && std::abs(recover.forwardMps - 2.0f) < 0.001f,
+			"recovery stride was a simulation tick late");
 		Require(sample(11, 1).clip && sample(1, 1).clip, "attack did not restart");
 		for (int i = 0; i < 35; ++i) Require(sample(0, 0).clip, "lost recovery before free movement");
 		Require(!sample(0, 0).clip, "root still owned after free movement");

@@ -109,8 +109,9 @@ back into the pack's ready stance so the saber keeps its carry through the stop.
 The attack starts on a new `bTailAttack` lead with the block lock held. The lead selects the light
 chain (11, 12, 13), standing power (16), forward power (22) or sprint (17). A shared power tail of 6 never starts a
 new attack. The graph's hit marker synchronizes contact. A follow-up can take over before the outgoing free frame.
-The movement controller replaces the native planar delta with the local clip step and preserves height, turning
-and collision. If consecutive cuts share exactly one planted foot, the controller aligns the two clips over
+The movement controller uses the local step from the displayed pose to the next pose and preserves height,
+turning and collision. Travel pauses with the pose at the hit marker and resumes as the graph starts recovery.
+If consecutive cuts share exactly one planted foot, the controller aligns the two clips over
 the 85 ms pose blend. Both poses must put that ankle below 15 cm with at most 24 cm between its horizontal
 positions. Blocked travel is never repaid. Guard, scene, external movement and pose owners take precedence.
 An absent or invalid track falls back to the native attack.
