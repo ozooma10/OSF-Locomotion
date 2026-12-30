@@ -31,6 +31,8 @@ namespace OSF::Locomotion::Telemetry
 			RE::BSFixedString directionSmoothed{ "DirectionSmoothed" };
 			RE::BSFixedString sprintState{ "iSyncSprintState" };
 			RE::BSFixedString idleLocomotion{ "iSyncIdleLocomotion" };
+			RE::BSFixedString isEquipping{ "bIsEquipping" };
+			RE::BSFixedString isReloading{ "bIsReloading" };
 #endif
 			RE::BSFixedString isFirstPerson{ "bIsFirstPerson" };
 			RE::BSFixedString inJumpState{ "bInJumpState" };
@@ -416,6 +418,9 @@ namespace OSF::Locomotion::Telemetry
 		if (holder->GetGraphVariableImplInt(vars.syncRelaxReadySneak, iv)) row.gvGunPose = iv;
 		if (holder->GetGraphVariableImplInt(vars.isGunDown, iv))           row.gvGunDown = iv;
 		if (holder->GetGraphVariableImplInt(vars.isSighted, iv))           row.gvSighted = iv;
+		bool bv = false;
+		if (holder->GetGraphVariableImplBool(vars.isEquipping, bv))        row.gvEquipping = bv;
+		if (holder->GetGraphVariableImplBool(vars.isReloading, bv))        row.gvReloading = bv;
 	}
 #endif
 }

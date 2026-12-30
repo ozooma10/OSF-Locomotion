@@ -430,14 +430,16 @@ void wallRecording()
 	sample.gvGunPose = 3;
 	sample.gvGunDown = 1;
 	sample.gvSighted = 2;
+	sample.gvEquipping = 4;
+	sample.gvReloading = 5;
 	const std::string_view header = RigMath::kCsvHeader;
 	RigMath::CsvRowBuffer buffer;
 	const auto row = RigMath::FormatCsvRow(sample, buffer);
 	require(std::count(header.begin(), header.end(), ',') == std::count(row.begin(), row.end(), ','),
 		"wall capture lost CSV columns");
 	require(header.ends_with(",steps_emitted,steps_suppressed,steps_forwarded,steps_bus"
-			",gv_gun_ready,gv_gun_pose,gv_gun_down,gv_sighted\n") &&
-		row.ends_with(",12,31,7,2,0,3,1,2\n"), "step counters or gun posture missing or swapped");
+			",gv_gun_ready,gv_gun_pose,gv_gun_down,gv_sighted,gv_equipping,gv_reloading\n") &&
+		row.ends_with(",12,31,7,2,0,3,1,2,4,5\n"), "step counters or gun posture missing or swapped");
 	auto check = [&](std::string_view name, std::string_view value) {
 		const auto pos = header.find(name);
 		require(pos != header.npos, "wall field missing");
