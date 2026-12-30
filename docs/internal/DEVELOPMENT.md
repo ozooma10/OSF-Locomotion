@@ -245,7 +245,7 @@ The 1.16.244.0 build uses CommonLibSF `befd1b3` and commonlib-shared `42aa243`. 
 ## Before packaging
 
 1. Run the [offline tests](WORKBENCH.md#offline-tests). Use the [profiling guide](PROFILING.md) for timing changes. The player update target is under 0.30 ms per frame.
-2. Run `xmake release`. Check that the ZIP contains only the DLL, release INI, Settings schema, `Locomotion.ozzpack` and `Packs/OSF_Locomotion_Female.ozzpack` under `SFSE/`, plus the license notices under `licenses/`. Keep the README separate from the install ZIP.
+2. Run `xmake release`. Check that the ZIP contains only the DLL, release INI, Settings schema, `Locomotion.ozzpack` and `Packs/OSF_Locomotion_Female.ozzpack` under `SFSE/`. Keep the README separate from the install ZIP. The license notices go in the source ZIP under `licenses/`: `LICENSE`, `EXCEPTIONS` and the files in `packaging/licenses/`. The release notes point there.
 3. For an authorized live test, check the staged release with [the movement workbench](WORKBENCH.md#live-tests). Use `-SkipBuild` to preserve the exact stage you just built. Compare the run's DLL and pack hashes with the files in the ZIP.
 4. Check the [manual cases](MANUAL_TESTING.md) affected by the change. For settings changes, apply the [release criteria](MANUAL_TESTING.md#animation-quality-and-release-criteria).
 

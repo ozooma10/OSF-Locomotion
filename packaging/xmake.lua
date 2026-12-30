@@ -60,15 +60,7 @@ task("release")
             { "assets/settings/osf.locomotion.json", "SFSE/Plugins/OSF/Settings/schemas/osf.locomotion.json" },
             { packfile, "SFSE/Plugins/OSF/Locomotion/Locomotion.ozzpack" },
             { femalepack, "SFSE/Plugins/OSF/Locomotion/Packs/OSF_Locomotion_Female.ozzpack" },
-            { "LICENSE", "licenses/LICENSE.txt" },
-            { "EXCEPTIONS", "licenses/EXCEPTIONS.txt" },
         }
-        for _, name in ipairs({
-            "CommonLibSF-EXCEPTIONS", "CommonLibSSE", "CommonLibShared-EXCEPTIONS",
-            "fastgltf", "fmt", "ozz-animation", "simdjson-Apache", "simdjson-MIT", "spdlog"
-        }) do
-            table.insert(manifest, { "packaging/licenses/" .. name .. ".txt", "licenses/" .. name .. ".txt" })
-        end
         local allowlist, archive_files = {}, {}
         for _, entry in ipairs(manifest) do
             local norm = normalize_rel(entry[2])
