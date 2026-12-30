@@ -289,11 +289,13 @@ namespace
 		AnimationFeedback attack{
 			.combatSmoothAllowed = true,
 			.meleeStep = { true, -12.0f, 16.0f },
+			.meleeFacing = { .active = true, .committed = true, .target = 1.2f },
 			.combatRunMps = 3.4f,
 		};
 		(void)animation.Publish(attack, start);
 		animation.ClearRootMotion();
 		const auto held = animation.Read(start + 120ms);
+		Check(held.meleeFacing.committed && held.meleeFacing.target == 1.2f, "Orbit dropped the committed strike heading");
 		Check(held.meleeStep.active && held.meleeStep.rightMps == -6.0f && held.meleeStep.forwardMps == 8.0f,
 			"Clearing turn steering preserves a speed-limited attack in its original direction");
 		Check(!held.AllowsSmoothing(), "A full-body step owns travel even if the combat mover was active");
@@ -301,10 +303,12 @@ namespace
 			held.CombatPace(6.0f, false) == 6.0f, "The run loop only limits faster strafes");
 		for (const auto now : { start + 121ms, start - 11ms }) {
 			const auto expired = animation.Read(now);
+			Check(!expired.meleeFacing.active, "A stale melee frame still turns the player");
 			Check(!expired.meleeStep.active && expired.AllowsSmoothing() && expired.combatRunMps == 0, "An expired step releases travel");
 		}
 		animation.EndSteering();
 		Check(!animation.Read(start).meleeStep.active, "Leaving third person clears attack travel");
+		Check(!animation.Read(start).meleeFacing.active, "Leaving third person clears attack facing");
 
 		attack.meleeStep = { .active = true };
 		(void)animation.Publish(attack, start);

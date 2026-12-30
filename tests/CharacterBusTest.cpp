@@ -80,6 +80,75 @@ namespace
 		}
 	}
 
+	void TestMeleeFacing()
+	{
+		using Movement::MeleeSteering;
+		for (const int hz : { 30, 60, 120, 144 }) {
+			const float dt = 1.f / hz;
+			constexpr float camera = 5.92f;
+			MeleeSteering steering;
+			MeleeSteering::Input in{ .weapon = 77, .camera = camera, .heading = camera };
+			EXPECT(!steering.Update(in).target);
+			for (int sector : { 0, 4, 2, 6, 1, 5, 3, 7 }) {
+				const float angle = sector * Math::kPi / 4.f;
+				in.stick = Math::Ahead(angle);
+				in.moving = true;
+				in.light = true;
+				in.entering = sector == 0;
+				for (int tick = 0; tick < hz / 3; ++tick) {
+					const auto facing = steering.Update(in);
+					EXPECT(facing.active && !facing.aim && !facing.committed);
+					const float turn = facing.Turn(in.heading, dt);
+					EXPECT(std::abs(turn) <= 4.001f * Math::kPi * dt);
+					in.heading = Math::Wrap2Pi(in.heading + turn);
+					in.entering = false;
+				}
+				EXPECT(std::abs(Math::WrapPi(in.heading - camera - angle)) < .0001f);
+			}
+			const auto stopped = steering.TravelYaw();
+			EXPECT(!steering.RedirectsLaunch(true, true));
+			in.camera = 1.f;
+			in.moving = false;
+			EXPECT(!steering.Update(in).target && steering.TravelYaw() == stopped);
+			in.entering = true;
+			EXPECT(steering.Update(in).target == in.camera);
+			in.entering = false;
+			in.light = false;
+			in.moving = in.guarding = true;
+			const auto guard = steering.Update(in);
+			EXPECT(guard.aim && guard.target == in.camera);
+			EXPECT(steering.RedirectsLaunch(false, true));
+			EXPECT(!steering.RedirectsLaunch(true, true));
+			in.entering = in.committed = true;
+			in.guarding = false;
+			const auto launch = steering.Update(in);
+			EXPECT(launch.committed && launch.target == steering.TravelYaw());
+			in.camera += Math::kPi;
+			in.stick = { 1.f, 0.f };
+			in.entering = false;
+			const auto locked = steering.Update(in);
+			EXPECT(locked.target == launch.target);
+			Movement::PlayerMove move{ .active = true, .dt = dt,
+				.meleeStep = { true, 0.f, 3.f }, .meleeFacing = locked };
+			move.drive.emplace();
+			float yaw = .8f, delta[]{ 0.f, 0.f, -.3f };
+			move.FaceMelee(in.heading, yaw, delta);
+			EXPECT(move.ApplyMeleeStep(delta, in.heading + yaw));
+			const auto world = Math::Turned({ delta[0], delta[1] }, in.heading + yaw);
+			EXPECT((world - Math::Ahead(*launch.target) * (3.f * dt)).Length() < .0001f && delta[2] == -.3f);
+			move.drive->active = true;
+			const float before = yaw;
+			move.FaceMelee(0.f, yaw, delta);
+			EXPECT(yaw == before && !move.ApplyMeleeStep(delta));
+			in.moving = false;
+			in.weapon = 78;
+			EXPECT(steering.Update(in).target == in.camera);
+			in.entering = in.sprintAttack = true;
+			EXPECT(steering.Update(in).target == in.heading);
+			EXPECT(!steering.Update({}).active);
+		}
+	}
+
 	void TestMeleeStep()
 	{
 		constexpr Movement::MeleeStep cut{ true, -0.75f, 2.0f };
@@ -1501,6 +1570,7 @@ int main()
 {
 	TestLeaseLifecycleAndWorldReset();
 	TestDriveStep();
+	TestMeleeFacing();
 	TestMeleeStep();
 	TestBusVersion();
 	TestFirstPersonPoseLease();

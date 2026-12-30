@@ -66,6 +66,7 @@ namespace OSF::Locomotion::Movement
 	{
 		bool                 directionalEnabled = false;
 		bool                 loweredWeapon360 = false;
+		bool                 meleeOrbit = false;  // Independent facing with the drawn combat bank.
 		bool                 saberAssist = false;  // Keeps 360 movement with a raised lightsaber.
 		bool                 drawCarry = false;  // A fresh draw keeps the pace the player had.
 		bool                 combatSnapAlign = false;

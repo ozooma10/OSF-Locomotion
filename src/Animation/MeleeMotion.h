@@ -52,6 +52,7 @@ namespace OSF::Locomotion::Animation
 		std::array<DirectionalLight, 3> lights;
 		MeleeClip guard;
 		bool freeformLights = false;
+		bool faceTravel = false;
 
 		[[nodiscard]] const DirectionalLight* Directional(unsigned lead) const noexcept
 		{

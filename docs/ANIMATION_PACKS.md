@@ -120,13 +120,24 @@ An absent or invalid track falls back to the native attack.
 
 #### Free movement during lights
 
-OSFM v2 through v4 opt the matching pack into free movement during the three grounded player lights (leads 11–13).
+OSFM v2 through v5 opt the matching pack into free movement during the three grounded player lights (leads 11–13).
 The graph must allow guard throughout those clips. Keep the original movement exit in the graph, since
 advancing it can end a swing before contact. The lead starts the pose, the tail resynchronizes it to
 contact and the free frame ends the pose. A cleared windup, guard or an external pose owner releases the light.
 The graph still owns the actual attack and its hit events.
 
-OSFM v4 uses full-body poses for the complete light chain (11–13). The travel step supplies camera-local velocity during
+OSFM v5 adds independent facing in third person with 360 movement on. The camera can orbit a stationary
+character. The body turns toward camera-relative movement at up to 720°/s, including during lights.
+Guard and lights started at rest aim along the view at up to 1080°/s. Releasing movement during a moving
+cut holds the current heading. Committed attacks keep their launch direction, including while the camera
+orbits. A stationary heavy uses the initial view. A sprint released just before its lead keeps its last travel axis.
+
+The forward gait uses the travel axis for starts and stops. Changing course sharply under a launch lets
+the combat mover brake and redirect the stride. The direction shown by a light comes from world travel
+relative to the turning body. Guard uses the camera-facing combat strides. With 360 movement off or the
+screen-space hook unavailable, the pack plays with v4 facing.
+
+OSFM v4 and v5 use full-body poses for the complete light chain (11–13). The travel step supplies local velocity during
 starts, turns and stops. At steady pace the mover supplies it. The sampler interpolates between
 adjacent sectors, then between ready, walk and run at their authored speeds. It blends the complete
 pose and both foot contacts before ground IK. The opener blends from frame 0.75 through frame 6. The return cut starts
@@ -157,7 +168,7 @@ OSFM v1 continues to use it for all six.
 #### Travel transitions
 
 A matching optional `MyPack.steps` adds short full-body starts, stops and direction or gait changes for
-the same drawn melee set. The player stays camera-relative. The transition matches the current vector from
+the same drawn melee set. Input stays camera-relative. The transition matches the current vector from
 left to right ankle against both support poses. Ties use the lower ankle or trailing leg. Successive root
 samples set horizontal travel. For a change while moving, the low support ankle keeps its outgoing world
 position through the first two frames. The pin fades out by 180 ms or releases as the boot rises.
@@ -212,11 +223,11 @@ two-support selection.
 #### Attack data
 
 The private exporter in OSF Melee reads the final AF and AFX aliases and both player rigs. All OSFM versions are little-endian.
-The header contains the four bytes `OSFM`, version 1 through 4, bone count and clip count (three uint32 values), followed by
+The header contains the four bytes `OSFM`, version 1 through 5, bone count and clip count (three uint32 values), followed by
 32-byte NUL-padded names in `kDrivenLocomotionBones` order. Each clip has five uint32 values (audience 1 male or
 2 female, lead, sample count, hit frame, free frame) and a float32 rate of 30. Each sample has 296 float32 values
 in order, root XY, COM XYZ, wrist-relative grip XYZ and xyzw, then 71 local xyzw rotations. Distances use metres,
-+Y forward. After the last clip, v3 appends 17 shared tracks for lead 11. Version 4 appends all
++Y forward. After the last clip, v3 appends 17 shared tracks for lead 11. Versions 4 and 5 append all
 three sets in lead order. Both audiences must use these hit and release frames.
 
 | Lead | Hit | Release | Samples per track |
@@ -227,8 +238,8 @@ three sets in lead order. Both audiences must use these hit and release frames.
 
 Each set follows the first 17 travel states. Each track contains one float32 landing phase in [0,1)
 and OSFT StepFrame samples with root XY, contact weights, COM and rotations. Divide the final
-displacement by the track duration in seconds to recover its nominal speed. After the third set v4
-ends with 21 guard-entry samples, each in the same 296-float layout as a regular attack frame.
-Run `osf-locomotion-pack-test <path.melee>` with a v4 pack to exercise all three directional samplers.
+displacement by the track duration in seconds to recover its nominal speed. After the third set v4 and v5
+end with 21 guard-entry samples, each in the same 296-float layout as a regular attack frame.
+Run `osf-locomotion-pack-test <path.melee>` with a v4 or v5 pack to exercise all three directional samplers.
 
 Regenerate with the graph files. Do not combine tracks from different moveset revisions.

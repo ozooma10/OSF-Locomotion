@@ -25,6 +25,7 @@
 #include "Animation/WallStep.h"
 #include "Audio/FootstepController.h"
 #include "Movement/DirectionalMath.h"
+#include "Movement/MeleeFacing.h"
 
 #include <algorithm>
 #include <array>
@@ -264,6 +265,7 @@ namespace OSF::Locomotion::Animation
 		Movement::InteractionYieldGuard         interactionGuard;
 		MeleeAttackWindow                      meleeAttack;
 		MeleePlayback                          meleePlayback;
+		Movement::MeleeSteering                meleeSteering;
 		MeleePlant                             meleePlant;
 		LightGuardBlend                        guardBlend;
 		HandbackFootIK                         strikeSupport;
@@ -274,6 +276,7 @@ namespace OSF::Locomotion::Animation
 
 		void ResetSteps() noexcept
 		{
+			meleeSteering = {};
 			stepPlayer = {};
 			stepHandoff.Reset();
 			stepFeet.Reset();

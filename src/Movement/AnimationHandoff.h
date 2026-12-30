@@ -4,6 +4,7 @@
 // tick never sees this frame's permissions with the previous frame's clip drive.
 
 #include "Math/Vec2.h"
+#include "Movement/MeleeFacing.h"
 #include "Movement/SmoothMover.h"
 
 #include <algorithm>
@@ -49,6 +50,7 @@ namespace OSF::Locomotion::Movement
 		float           capsuleVelY = 0.0f;
 		RootMotionDrive rootMotion{};        // Live clip speed, apex and yaw for turns and stops.
 		MeleeStep       meleeStep{};
+		MeleeFacing     meleeFacing{};
 		float           combatRunMps = 0.0f;
 
 		[[nodiscard]] float CombatPace(float native, bool running) const noexcept
@@ -94,6 +96,7 @@ namespace OSF::Locomotion::Movement
 			if (now - m_publishTime < -kClockTolerance || now - m_publishTime > kRootMotionLifetime) {
 				out.rootMotion = {};
 				out.meleeStep = {};
+				out.meleeFacing = {};
 				out.combatRunMps = 0.0f;
 			}
 			return out;
@@ -113,6 +116,7 @@ namespace OSF::Locomotion::Movement
 			m_feedback.powerTargetAimActive = false;
 			m_feedback.rootMotion = {};
 			m_feedback.meleeStep = {};
+			m_feedback.meleeFacing = {};
 			m_feedback.combatRunMps = 0.0f;
 		}
 

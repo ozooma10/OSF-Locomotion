@@ -20,6 +20,7 @@ namespace OSF::Locomotion::Movement
 		bool  smoothGround = false;
 		bool  addedZ = false;
 		MeleeStep meleeStep{};
+		MeleeFacing meleeFacing{};
 		std::optional<API::ActiveMovementDriveSnapshot> drive;
 
 		[[nodiscard]] const API::ActiveMovementDriveSnapshot& ResolveDrive(
@@ -29,13 +30,22 @@ namespace OSF::Locomotion::Movement
 			return *drive;
 		}
 
+		// The engine may damp or discard filter yaw. Author the final turn
+		// before projecting the step, including an idle or planted interval.
+		void FaceMelee(float heading, float& yaw, float* delta) const noexcept
+		{
+			if (!meleeFacing.active || !active || seated || !drive || drive->active) return;
+			CommitHeadingDelta(meleeFacing.Turn(heading, dt), yaw, appliedDelta, delta[0], delta[1]);
+		}
+
 		// A native swing can already carry displacement. Replace its XY at both
 		// hooks with the same local step and let the controller resolve contact.
 		bool ApplyMeleeStep(float* delta, float heading = 0.f) noexcept
 		{
 			if (!meleeStep.active || !active || seated || !drive || drive->active) return false;
 			Math::Vec2 velocity{ meleeStep.rightMps, meleeStep.forwardMps };
-			if (meleeStep.travelYaw) velocity = Math::Turned(velocity, *meleeStep.travelYaw - heading);
+			const auto axis = meleeFacing.committed ? meleeFacing.target : meleeStep.travelYaw;
+			if (axis) velocity = Math::Turned(velocity, *axis - heading);
 			delta[0] = velocity.x * dt;
 			delta[1] = velocity.y * dt;
 			appliedDelta = true;

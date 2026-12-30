@@ -287,9 +287,10 @@ namespace OSF::Locomotion::Animation
 	bool MeleeMotions::Load(const std::filesystem::path& path)
 	{
 		TrackReader reader;
-		if (!reader.Open(path, "OSFM", 8u * 1024u * 1024u, 4) || !reader.count || reader.count > 12) return false;
+		if (!reader.Open(path, "OSFM", 8u * 1024u * 1024u, 5) || !reader.count || reader.count > 12) return false;
 		MeleeMotions next;
 		next.freeformLights = reader.version >= 2;
+		next.faceTravel = reader.version >= 5;
 		for (unsigned i = 0; i < reader.count; ++i) {
 			MeleeClip clip;
 			unsigned frames;
@@ -307,7 +308,7 @@ namespace OSF::Locomotion::Animation
 		}
 		// v3 only appended A. v4 stores A, B and C in graph order. The
 		// shared tracks must match both rigs' hit and release markers.
-		const unsigned sets = reader.version == 4 ? 3u : reader.version == 3 ? 1u : 0u;
+		const unsigned sets = reader.version >= 4 ? 3u : reader.version == 3 ? 1u : 0u;
 		constexpr unsigned kHits[] = { 12, 7, 11 };
 		constexpr unsigned kEnds[] = { 30, 24, 29 };
 		for (unsigned cut = 0; cut < sets; ++cut) {
@@ -331,7 +332,7 @@ namespace OSF::Locomotion::Animation
 				++i;
 			}
 		}
-		if (reader.version == 4) {
+		if (reader.version >= 4) {
 			next.guard.fps = StepTracks::kFps;
 			next.guard.frames.resize(21);
 			for (auto& f : next.guard.frames) {

@@ -24,9 +24,9 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 			{
 				auto& rt = Runtime();
 				if (actor && rt.active.load(std::memory_order_relaxed) &&
-					actor == RE::PlayerCharacter::GetSingleton() && IsInThirdPersonCameraNow() &&
-					rt.movement.Camera().loweredWeapon360) {
-					return true;
+					actor == RE::PlayerCharacter::GetSingleton() && IsInThirdPersonCameraNow()) {
+					const auto camera = rt.movement.Camera();
+					if (camera.loweredWeapon360 || camera.meleeOrbit) return true;
 				}
 				return Original(actor);
 			}
@@ -278,6 +278,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 			bool saberAssistNow = false;
 			std::size_t saberEnemies = 0;
 			bool lowered360ActiveNow = false;
+			bool meleeOrbit = false;
 			bool drawCarryNow = false;
 			bool combatSmoothGateNow = false;
 			float preCamWorldYaw = 0.0f;
@@ -319,19 +320,25 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 				drawCarryNow = rt.drawCarry.Update(nowSec, out.weaponState, out.lowered360Out.active,
 					WantsToFight(input, preIsAiming, recentCombatInput)) && loweredFeatureEnabled;
 
+				// A free-facing pack keeps the combat bank and its own steps.
+				// Guard changes the turn target without dropping camera orbit.
+				const bool freeMelee = animation.meleeFacing.active && out.weaponState == 3u &&
+					feel.enableMotionMatching && feel.enableCombatLocomotion && rt.screenSpaceHookInstalled.load() &&
+					!scannerOpen && !powerTargetAimNow && !osfDecision.locksMovement;
 				const auto gate = EvaluateDirectionalGate({
 					.enabled = out.enabledNow,
 					.inThirdPersonState = out.inThirdPersonNow,
 					.holstered = holstered,
-					.loweredWeapon360 = out.lowered360Out.active,
+					.loweredWeapon360 = out.lowered360Out.active || freeMelee,
 					.paused = out.paused,
 					.facingBlocked = out.facingBlocked,
 				});
 				const bool wantsSettingOn = gate.wantsScreenSpaceSetting;
 				out.activeNow = gate.active;
+				meleeOrbit = out.activeNow && freeMelee;
 				if (player) {
 					const auto blockers = facing.Blockers() |
-						BlockIf(out.weaponDrawn && !out.lowered360Out.active, kBlockWeaponDrawn) |
+						BlockIf(out.weaponDrawn && !out.lowered360Out.active && !meleeOrbit, kBlockWeaponDrawn) |
 						BlockIf(!animation.rigCompatible, kBlockSkeleton);
 					Telemetry::DiagLog::Record(Telemetry::DiagLog::kFacingBlockers, blockers);
 
@@ -421,10 +428,12 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 				Telemetry::DiagLog::Record(Telemetry::DiagLog::kCameraFlags, flags);
 			}
 			rt.active.store(out.activeNow, std::memory_order_relaxed);
-			rt.combatSmoothActive.store(combatSmoothGateNow, std::memory_order_relaxed);
+			// Free melee uses the orbit hooks and the combat travel filter together.
+			rt.combatSmoothActive.store(combatSmoothGateNow || meleeOrbit, std::memory_order_relaxed);
 			rt.movement.Update([&](SteeringState& steering, CameraState& camera) {
 				camera.directionalEnabled = out.enabledNow;
 				camera.loweredWeapon360 = lowered360ActiveNow;
+				camera.meleeOrbit = meleeOrbit;
 				camera.saberAssist = saberAssistNow;
 				camera.drawCarry = drawCarryNow;
 				camera.scannerOpen = scannerOpen;

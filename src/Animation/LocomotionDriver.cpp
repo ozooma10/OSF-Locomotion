@@ -868,8 +868,8 @@ namespace OSF::Locomotion::Animation
 				.isGravDashing = ctx.isGravDashing,
 				.isExternalGlide = ctx.isExternalGlide,
 			};
-			const bool attackAllowed = motions && !interactYield.fullBodyActionHeld &&
-				!interactYield.animObjHeld && !interactYield.powerCastHeld && !(ctx.isAttackingOrBlocking && !ctx.isAttacking) &&
+			const bool meleeAllowed = motions && !interactYield.fullBodyActionHeld &&
+				!interactYield.animObjHeld && !interactYield.powerCastHeld &&
 				!ctx.isScannerOpen && !ctx.isCarryingObject && !ctx.isSittingOrSleeping &&
 				!gateIn.jumpKeyHeld && !ctx.inJumpState && !ctx.isInAir && !ctx.isLandingGraph &&
 				!ctx.isZeroG && !ctx.isSwimming && !ctx.isMantling && !ctx.isClimbingLadder &&
@@ -877,12 +877,30 @@ namespace OSF::Locomotion::Animation
 				!ctx.osfBlocksLocomotion && !extDriveActive &&
 				!(ctx.externalLeaseMask & (kOSFLease_YieldMovement | kOSFLease_YieldFullBodyPose |
 					kOSFLease_YieldUpperBody | kOSFLease_YieldHeadNeck | kOSFLease_YieldAirbornePose));
+			const bool blocking = ctx.isAttackingOrBlocking && !ctx.isAttacking;
+			const bool attackAllowed = meleeAllowed && !blocking;
+			const bool guardHeld = ctx.input.IsHeld(Input::Action::kSecondaryAttack);
 			auto attack = m_impl->meleePlayback.Update(attackAllowed ? motions : nullptr,
 				static_cast<unsigned>(packState.player), packState.weapon, marker, blockLock,
-				authMotion.hasSimDt ? authMotion.simDt : clampedDt, ctx.input.IsHeld(Input::Action::kSecondaryAttack));
+				authMotion.hasSimDt ? authMotion.simDt : clampedDt, guardHeld);
 			// A v2 light has no block lock. Leave the matcher and the step player
 			// running even between combo markers and on the input tick before lead.
 			const bool committed = attack.clip && !attack.freeLight;
+			const bool faceTravel = meleeAllowed && motions->faceTravel && camera.directionalEnabled &&
+				!ctx.isSneaking && !ctx.isPowerTargetAim && !ctx.isPowerCasting && !ctx.animObjActive;
+			const Math::Vec2 stick{ ctx.input.moveX, ctx.input.moveY };
+			const auto facing = m_impl->meleeSteering.Update({
+				.weapon = faceTravel ? packState.weapon : 0u,
+				.stick = stick, .camera = ctx.cameraYawRad, .heading = ctx.headingRad,
+				.moving = rawHasMoveInput, .guarding = guardHeld || blocking,
+				.light = attack.freeLight, .committed = committed,
+				.sprintAttack = committed && attack.clip->lead == 17, .entering = attack.entering });
+			// Keep the original camera-relative controls until free orbit is
+			// actually armed. The filter always consumes the unmodified stick.
+			const bool independent = facing.active && camera.meleeOrbit;
+			const bool followsTravel = independent && !facing.aim;
+			const auto gaitStick = followsTravel ? Math::Vec2{ 0.f, rawMoveMag } : stick;
+			const float stepYaw = followsTravel ? m_impl->meleeSteering.TravelYaw() : ctx.cameraYawRad;
 			const bool freeTravel = motions && motions->freeformLights && !committed && blockLock == 0;
 			gateIn.fullBodyActionHeld |= committed || (nativeAttack && !freeTravel && !attack.freeLight);
 			if (!committed && m_impl->mode == DriveMode::kMelee) m_impl->heldWeapon.reset();
@@ -989,7 +1007,7 @@ namespace OSF::Locomotion::Animation
 			const auto& activeDb = activeBank.Motion().Database();
 			const auto bankClipSpeeds = activeBank.Motion().ClipSpeeds();
 			const float combatRun = motions && combatMode && !ctx.isSneaking && !effectiveSprint && !walkMode &&
-				rawHasMoveInput ? activeBank.Motion().CombatRunSpeed(ctx.input.moveX, ctx.input.moveY) : 0.0f;
+				rawHasMoveInput ? activeBank.Motion().CombatRunSpeed(gaitStick.x, gaitStick.y) : 0.0f;
 			auto trajCfg = feelCfg.trajectory;
 			surface.motion.ApplyTo(trajCfg.mover);
 			trajCfg.walkClipSpeedMps = bankClipSpeeds.walk;
@@ -1007,7 +1025,7 @@ namespace OSF::Locomotion::Animation
 							.capX = ctx.capsulePos.x,
 							.capY = ctx.capsulePos.y,
 							.headingRad = ctx.headingRad,
-							.camYawRad = ctx.cameraYawRad,
+							.camYawRad = independent && !rawHasMoveInput ? ctx.headingRad : ctx.cameraYawRad,
 							.moveX = ctx.input.moveX,
 							.moveY = ctx.input.moveY,
 							.sprintHeld = effectiveSprint,
@@ -1138,7 +1156,7 @@ namespace OSF::Locomotion::Animation
 			// Keep the pack's carry through a strafe and back into its idle.
 			// This also releases the draw pose's pins as the stance settles.
 			const bool meleeIdle = attackAllowed && combatMode && !rawHasMoveInput && !ctx.isSneaking && !airStep.ownsPose;
-			query.loopsOnly = firstPersonPose || meleeIdle || (combatRun > 0.0f && ctx.input.moveY < 0.5f * rawMoveMag);
+			query.loopsOnly = firstPersonPose || meleeIdle || followsTravel || (combatRun > 0.0f && gaitStick.y < 0.5f * rawMoveMag);
 
 			const LocomotionGateDecision gate = EvaluateLocomotionGate(
 				gateIn, bankGate, airStep, blocked, activeDb.hasDirectionalStops);
@@ -1157,6 +1175,12 @@ namespace OSF::Locomotion::Animation
 			// The assist steers the five stock Genesis cuts using their own timing and stride.
 			feedback.oneHandedMelee = !nativeMelee && packState.weaponType == WeaponType::Melee && m_impl->primaryWeapon.category.swings;
 			feedback.facingBlockers = gate.facingBlockers;
+			// Only the attack's own hold can coexist with orbit. Real
+			// interactions have already denied meleeAllowed above.
+			if (facing.active && !airStep.ownsPose && !airStep.shouldYieldToVanilla) {
+				if (gateIn.fullBodyActionHeld) feedback.facingBlockers &= ~Movement::kBlockInteractionEnd;
+				if (!feedback.facingBlockers) feedback.meleeFacing = facing;
+			}
 			if (!gate.allowDirectionalStops) {
 				query.stopFacing = {};
 				query.crouchPivotHeading.reset();
@@ -1166,7 +1190,7 @@ namespace OSF::Locomotion::Animation
 			// Keep the combat matcher, terrain adaptation and footsteps live
 			// throughout a step. The step owns just one planar delta per tick.
 			const bool lightCarry = attack.freeLight || (freeTravel && !ctx.isPowerCasting && !ctx.animObjActive &&
-				!ctx.input.IsHeld(Input::Action::kSecondaryAttack));
+				!guardHeld);
 			const bool carry = attackAllowed && combatMode && !ctx.isSneaking && !airStep.ownsPose &&
 				m_impl->primaryWeapon.category.swings && (lightCarry || (!nativeAttack && !attack.clip && !armsBusy));
 			const bool useSteps = carry && gate.wantsActive && gate.allowCombatSmooth && !blocked &&
@@ -1175,10 +1199,10 @@ namespace OSF::Locomotion::Animation
 			// interruption, choose support from the outgoing full-body pose.
 			const auto& feet = m_impl->stepFeet.valid ? m_impl->stepFeet : m_impl->poseHistory;
 			const float stepDt = authMotion.hasSimDt ? authMotion.simDt : clampedDt;
-			const auto step = m_impl->stepPlayer.Update({
+			auto step = m_impl->stepPlayer.Update({
 				.tracks = useSteps ? &motions->steps : nullptr,
 				.weapon = packState.weapon,
-				.stick = { ctx.input.moveX, ctx.input.moveY },
+				.stick = gaitStick,
 				.moving = rawHasMoveInput,
 				.walk = walkMode || rawMoveMag < .55f,
 				.sprint = effectiveSprint || steering.sprinting,
@@ -1193,8 +1217,11 @@ namespace OSF::Locomotion::Animation
 					(feet.lFoot.y + feet.rFoot.y) * .5f - feet.hips.y,
 					(feet.lFoot.z + feet.rFoot.z) * .5f - feet.hips.z } } : std::nullopt,
 				.capsule = { ctx.capsulePos.x, ctx.capsulePos.y },
-				.cameraYaw = ctx.cameraYawRad,
+				.cameraYaw = stepYaw,
 			});
+			const bool redirect = step.a && followsTravel &&
+				m_impl->meleeSteering.RedirectsLaunch(step.entering, rawHasMoveInput) && authMotion.hasVelocity;
+			if (redirect) step.velocity = Math::Turned({ authMotion.velX, authMotion.velY }, -stepYaw);
 			const bool supportRight = feet.valid && feet.rFoot.z < feet.lFoot.z;
 			m_impl->stepFeet.valid = false;
 			if (!step.a) m_impl->stepHandoff.Reset();
@@ -1208,8 +1235,7 @@ namespace OSF::Locomotion::Animation
 				!(ctx.externalLeaseMask & (kOSFLease_YieldMovement | kOSFLease_YieldFullBodyPose |
 					kOSFLease_YieldUpperBody | kOSFLease_YieldHeadNeck | kOSFLease_YieldAirbornePose));
 			const bool guardEntry = m_impl->guardBlend.Update(allowGuard ? packState.weapon : 0,
-				directional != nullptr, ctx.input.IsHeld(Input::Action::kSecondaryAttack) ||
-				(ctx.isAttackingOrBlocking && !ctx.isAttacking), clampedDt, m_impl->displayedPose, m_impl->meleeJoints,
+				directional != nullptr, guardHeld || blocking, clampedDt, m_impl->displayedPose, m_impl->meleeJoints,
 				m_impl->leftLegChain, m_impl->rightLegChain);
 			if (!directional || attack.entering) m_impl->strikeSupport.CancelStep();
 			const Matching::ClipEntry* sampledClip = nullptr;
@@ -1230,7 +1256,7 @@ namespace OSF::Locomotion::Animation
 					.walkMode = walkMode,
 					.inReversalPivot = inReversalPivot,
 					.combatMode = combatMode,
-					.combatSnapAlign = camera.combatSnapAlign && gate.facingBlockers == 0u,
+					.combatSnapAlign = independent || (camera.combatSnapAlign && gate.facingBlockers == 0u),
 					.lowerBodyOnly = lowerBodyOnly,
 					.isFemalePlayer = (m_impl->playerAudience == Audience::Female),
 					.bodyBulk = m_impl->playerBodyBulk,
@@ -1243,12 +1269,14 @@ namespace OSF::Locomotion::Animation
 				if (useSteps && step.a && !rawHasMoveInput) {
 					pass.landingLoop = activeBank.Motion().CombatIdleLoop(motions->provider);
 				} else if (useSteps && walkMode && rawHasMoveInput) {
-					pass.landingLoop = activeBank.Motion().CombatWalkLoop(ctx.input.moveX, ctx.input.moveY);
+					pass.landingLoop = activeBank.Motion().CombatWalkLoop(gaitStick.x, gaitStick.y);
 					query.loopsOnly |= pass.landingLoop >= 0;
+				} else if (useSteps && followsTravel && combatRun > 0.f) {
+					pass.landingLoop = activeBank.Motion().CombatRunLoop(gaitStick.x, gaitStick.y);
 				} else if (directional && carry && !blocked && !gate.facingBlockers && combatRun > 0.f &&
 					attack.frame >= attack.clip->hit + 3.f && query.actualSpeedXY > .65f * combatRun) {
 					// A reversal can leave a running player on a walk. Switch under cover of the cut.
-					pass.landingLoop = activeBank.Motion().CombatRunLoop(ctx.input.moveX, ctx.input.moveY);
+					pass.landingLoop = activeBank.Motion().CombatRunLoop(gaitStick.x, gaitStick.y);
 				}
 				SampledFrame sampled{};
 				sampledClip = m_impl->SelectClip(pass, query, sampled);
@@ -1264,8 +1292,11 @@ namespace OSF::Locomotion::Animation
 							StepFrame footwork;
 							StepSample strike;
 							if (directional) {
-								const auto travel = step.a && !step.settling ? step.velocity :
-									Math::Turned({ authMotion.velX, authMotion.velY }, -ctx.cameraYawRad);
+								// The cut samples the actual direction under the rotating
+								// body, even partway through a reversal.
+								const float body = independent ? ctx.headingRad : ctx.cameraYawRad;
+								const auto travel = step.a && !step.settling ? Math::Turned(step.velocity, stepYaw - body) :
+									Math::Turned({ authMotion.velX, authMotion.velY }, -body);
 								const auto stride = m_impl->lightTravel.Update(travel, stepDt);
 								strike = directional->Sample(stride, attack.frame, footwork,
 									attack.previous, attack.previousFrame);
@@ -1303,12 +1334,12 @@ namespace OSF::Locomotion::Animation
 								sampled.orientWarpCw = 0.f;
 								sampled.disableAdditiveLeans = 1.f;
 								sampled.rootMotion = {};
-								if (step.a && !step.settling) {
+								if (step.a && !step.settling && !redirect) {
 									// The strafe mover can still be braking the old heading when
 									// the pivot has already pushed off into the receiving stride.
 									const bool carryVelocity = strike.a && rawHasMoveInput &&
 										step.remainingSec <= std::max(.05f, clampedDt);
-									feedback.meleeStep = { true, step.velocity.x, step.velocity.y, ctx.cameraYawRad, carryVelocity };
+									feedback.meleeStep = { true, step.velocity.x, step.velocity.y, stepYaw, carryVelocity };
 								}
 							}
 						}

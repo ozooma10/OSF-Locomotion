@@ -22,30 +22,35 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 {
 	namespace
 	{
-		[[nodiscard]] MeleeStep ReadMeleeStep(RE::PlayerCharacter& player) noexcept
+		void ReadMeleeMotion(RE::PlayerCharacter& player, PlayerMove& move) noexcept
 		{
-			const auto animation = Runtime().animation.Read();
+			auto& rt = Runtime();
+			const auto animation = rt.animation.Read();
 			// The native attack itself holds facing as kBlockInteractionEnd.
-			if (!animation.meleeStep.active || !animation.rigCompatible ||
-			    (animation.meleeStep.travelYaw && (!animation.combatSmoothAllowed || animation.nativeMovementOverride ||
-			        Runtime().groundMovementLocked.load(std::memory_order_relaxed))) ||
+			if ((!animation.meleeStep.active && !animation.meleeFacing.active) || !animation.rigCompatible ||
 			    (animation.facingBlockers & ~kBlockInteractionEnd) != 0u ||
 			    State::WeaponState(player) != 3u || State::IsInPairedAnimation(player) ||
 			    !IsInThirdPersonCameraNow() || !IsPlayerOnGround(&player) ||
 			    Input::ReadSnapshot().IsHeld(Input::Action::kJump)) {
-				return {};
+				return;
 			}
 			const auto* main = RE::Main::GetSingleton();
 			const auto leases = API::CharacterBus::GetSingleton().ActiveLeaseMask();
 			if (!main || main->isGameMenuPaused || (leases & (kOSFLease_YieldMovement | kOSFLease_YieldFullBodyPose)) ||
 			    Audio::Footsteps::IsGravDashActive() || Audio::Footsteps::IsExternalGlideActive()) {
-				return {};
+				return;
 			}
 
 			// The filter may have yielded before querying the scene while steering was off.
 			const auto query = State::InterOp::QueryOSFPlaybackOn(&player);
 			const auto scene = EvaluateOsfPlayback(query.flags, query.hasDetailedFlags, query.legacyPlaying);
-			return scene.blocksLocomotion || scene.locksMovement ? MeleeStep{} : animation.meleeStep;
+			if (scene.blocksLocomotion || scene.locksMovement) return;
+			if (animation.meleeFacing.active && rt.active.load(std::memory_order_relaxed) && rt.movement.Camera().meleeOrbit) {
+				move.meleeFacing = animation.meleeFacing;
+			}
+			if (animation.meleeStep.travelYaw && (!animation.combatSmoothAllowed || animation.nativeMovementOverride ||
+				rt.groundMovementLocked.load(std::memory_order_relaxed))) return;
+			move.meleeStep = animation.meleeStep;
 		}
 
 		struct PlayerApplyMovement
@@ -75,7 +80,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 						.seated = State::IsSittingOrSleeping(*player),
 						.dt = step.value_or(0.0f),
 					};
-					if (move.active && !move.seated) move.meleeStep = ReadMeleeStep(*player);
+					if (move.active && !move.seated) ReadMeleeMotion(*player, move);
 				}
 				const REX::TScopeExit restore{ [&move, previous]() noexcept { move = previous; } };
 				return Original()(sink, motionData);
@@ -130,8 +135,8 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 					}
 				}
 
-				const bool holsteredActive = rt.active.load(std::memory_order_relaxed);
-				const bool combatSmoothActive = !holsteredActive && rt.combatSmoothActive.load(std::memory_order_relaxed);
+				const bool combatSmoothActive = rt.combatSmoothActive.load(std::memory_order_relaxed);
+				const bool holsteredActive = !combatSmoothActive && rt.active.load(std::memory_order_relaxed);
 				if (move.active && !move.seated && dPos && dRot && (holsteredActive || combatSmoothActive) &&
 				    IsInThirdPersonCameraNow()) {
 					move.appliedDelta = true;
@@ -208,6 +213,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 						const auto* player = RE::PlayerCharacter::GetSingleton();
 						if (player && actor == static_cast<const void*>(player)) {
 							const auto& extDrive = move.ResolveDrive(API::CharacterBus::GetSingleton().Core(), Math::NowSteadyNs());
+							move.FaceMelee(player->data.angle.z, dRot[2], dPos);
 							if (extDrive.active) {
 								const float dt = move.dt;
 								float driveAngVelZ = 0.0f;
@@ -247,8 +253,8 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 					bool appliedSmoothThisCall = false;
 					const bool ownsTravel = !handledDrive && !move.seated;
 					if (ownsTravel && (!move.appliedDelta || checkStop || checkCut || aimYaw)) {
-						const bool holsteredActive = rt.active.load(std::memory_order_relaxed);
-						const bool combatSmoothActive = !holsteredActive && rt.combatSmoothActive.load(std::memory_order_relaxed);
+						const bool combatSmoothActive = rt.combatSmoothActive.load(std::memory_order_relaxed);
+						const bool holsteredActive = !combatSmoothActive && rt.active.load(std::memory_order_relaxed);
 						if ((holsteredActive || combatSmoothActive) && IsInThirdPersonCameraNow()) {
 							const auto* player = RE::PlayerCharacter::GetSingleton();
 							if (player && actor == static_cast<const void*>(player)) {
@@ -816,7 +822,11 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 						std::min(vanillaOutSpeed, gaitOut.targetSpeedMps);
 				}
 
-				if (holsteredActive && (!nativeOverride || canAim)) {
+				if (camera.meleeOrbit && animation.meleeFacing.active && !yielded &&
+					!osfDecision.locksMovement && !osfDecision.blocksLocomotion) {
+					*reinterpret_cast<float*>(outBytes + kMovementOutputAngVelZOffset) =
+						animation.meleeFacing.Turn(actorHeading, deltaTime) / deltaTime;
+				} else if (holsteredActive && (!nativeOverride || canAim)) {
 					*reinterpret_cast<float*>(outBytes + kMovementOutputAngVelZOffset) = smoothOut.yawVelRadS;
 				} else if (aimCatchUpActive && !nativeOverride && !osfDecision.locksMovement && !osfDecision.blocksLocomotion) {
 					ApplyCombatAimCatchUp(outBytes, camera, camWorldYaw, actorHeading, deltaTime, inputMag, measuredVx, measuredVy);
@@ -887,8 +897,8 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 				auto& rt = Runtime();
 				auto& bus = API::CharacterBus::GetSingleton();
 				const auto extDrive = bus.QueryActiveMovementDrive();
-				const bool holsteredActive = rt.active.load(std::memory_order_relaxed);
-				const bool combatSmoothActive = !holsteredActive && rt.combatSmoothActive.load(std::memory_order_relaxed);
+				const bool combatSmoothActive = rt.combatSmoothActive.load(std::memory_order_relaxed);
+				const bool holsteredActive = !combatSmoothActive && rt.active.load(std::memory_order_relaxed);
 				const bool aimCatchUpActive = !holsteredActive && rt.combatAimCatchUpActive.load(std::memory_order_relaxed);
 				const bool inThirdPerson = IsInThirdPersonCameraNow();
 				const bool inFirstPerson = !inThirdPerson && IsInFirstPersonCameraNow();
