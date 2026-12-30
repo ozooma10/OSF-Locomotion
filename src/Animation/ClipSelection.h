@@ -227,6 +227,7 @@ namespace OSF::Locomotion::Animation
 		bool                               hasMoveInput = false;
 		bool                               entering = false;
 		bool                               combatFreeOrbit = false;
+		bool                               matchedBrake = false;
 		SwitchReason                       switchReason = SwitchReason::kNone;  // kNone while the same clip plays on.
 		Matching::TurnPhaseMatcher::Output turnMatch{};
 		Movement::RootMotionDrive          rootMotion{};  // kNone releases the mover from clip root motion.

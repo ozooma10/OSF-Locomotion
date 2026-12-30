@@ -194,6 +194,7 @@ namespace OSF::Locomotion::Animation
 			MappedReadOnlyFile file;
 			std::span<const std::byte> data;
 			unsigned count = 0;
+			unsigned version = 0;
 
 			bool Read(auto& value)
 			{
@@ -203,13 +204,13 @@ namespace OSF::Locomotion::Animation
 				return true;
 			}
 
-			bool Open(const std::filesystem::path& path, const char* tag, std::size_t limit)
+			bool Open(const std::filesystem::path& path, const char* tag, std::size_t limit, unsigned latest = 1)
 			{
 				if (!file.Open(path, 16, limit)) return false;
 				data = std::as_bytes(std::span{ file.Data(), file.Size() });
 				char magic[4];
-				unsigned version, bones;
-				if (!Read(magic) || std::memcmp(magic, tag, 4) || !Read(version) || version != 1 ||
+				unsigned bones;
+				if (!Read(magic) || std::memcmp(magic, tag, 4) || !Read(version) || !version || version > latest ||
 				    !Read(bones) || bones != kDrivenLocomotionBones.size() || !Read(count)) return false;
 				for (const auto expected : kDrivenLocomotionBones) {
 					char name[32];
@@ -234,15 +235,31 @@ namespace OSF::Locomotion::Animation
 	bool StepTracks::Load(const std::filesystem::path& path)
 	{
 		TrackReader reader;
-		if (!reader.Open(path, "OSFT", 32u * 1024u * 1024u) || reader.count != kCount) return false;
-		std::vector<Clip> tracks(2 * kStates * kStates);
-		for (unsigned i = 0; i < kCount; ++i) {
+		if (!reader.Open(path, "OSFT", 32u * 1024u * 1024u, 2) || reader.count < kCount ||
+		    reader.count > kCount + 2048 || (reader.version == 1 && reader.count != kCount)) return false;
+		StepTracks next;
+		next.clips.resize(2 * kStates * kStates);
+		if (reader.version >= 2) next.extra.resize(kStates * kStates);
+		unsigned primary = 0;
+		for (unsigned i = 0; i < reader.count; ++i) {
 			unsigned from, to, foot, frames;
 			if (!reader.Read(from) || from >= kStates || !reader.Read(to) || to >= kStates ||
 			    from == to || !reader.Read(foot) || foot > 1 || !reader.Read(frames) || frames < 3 || frames > 31) return false;
-			auto& clip = tracks[Index(from, to, foot != 0)];
+			const auto index = Index(from, to, foot != 0);
+			unsigned tag = 0;
+			if (reader.version >= 2 && (!reader.Read(tag) || tag > 128)) return false;
+			if (tag) {
+				auto& group = next.extra[index / 2];
+				if (std::ranges::any_of(group, [tag](const Clip& c) { return c.phaseTag == tag; })) return false;
+				++next.phaseCount;
+			} else {
+				++primary;
+			}
+			auto& clip = tag ? next.extra[index / 2].emplace_back() : next.clips[index];
+			clip.phaseTag = tag;
 			if (!reader.Read(clip.landingPhase) || !(clip.landingPhase >= 0.f && clip.landingPhase < 1.f)) return false;
 			if (!reader.Read(clip.ankleSpan) || !BoundedPosition(clip.ankleSpan)) return false;
+			if (reader.version >= 2 && (!reader.Read(clip.midpoint) || !BoundedPosition(clip.midpoint))) return false;
 			auto& track = clip.frames;
 			if (!track.empty()) return false;
 			track.resize(frames);
@@ -257,8 +274,8 @@ namespace OSF::Locomotion::Animation
 			}
 			if (track.front().root[0] != 0.f || track.front().root[1] != 0.f) return false;
 		}
-		if (!reader.data.empty()) return false;
-		clips = std::move(tracks);
+		if (!reader.data.empty() || primary != kCount) return false;
+		*this = std::move(next);
 		return true;
 	}
 
@@ -430,6 +447,7 @@ namespace OSF::Locomotion::Animation
 										if (!ec && stepSize <= kMaxTotalBytes - bytes - size - motionSize && motions.steps.Load(marker)) {
 											bytes += stepSize;
 											report.transitions += StepTracks::kCount;
+											report.entryPhases += motions.steps.phaseCount;
 										} else {
 											report.warnings.push_back(marker.filename().string() + ": invalid transitions, using ordinary matching");
 										}

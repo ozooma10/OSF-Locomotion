@@ -15,7 +15,7 @@
 
 namespace OSF::Locomotion::Animation
 {
-	// OSFT v1. The track is shared by both rigs. Only COM translates.
+	// OSFT v1 and v2. The track is shared by both rigs. Only COM translates.
 	struct StepFrame
 	{
 		float root[2]{};
@@ -35,6 +35,8 @@ namespace OSF::Locomotion::Animation
 			std::vector<StepFrame> frames;
 			float landingPhase = 0.f;
 			float ankleSpan[3]{};
+			float midpoint[3]{}; // Ankle midpoint relative to the hips.
+			unsigned phaseTag = 0;
 		};
 		static constexpr std::array<std::string_view, kStates> kSlots{
 			"combat.idle.standing",
@@ -45,6 +47,15 @@ namespace OSF::Locomotion::Animation
 			"combat.sprint.forward", "combat.sprint.forward_right", "combat.sprint.forward_left"
 		};
 		std::vector<Clip> clips;
+		// Only braking edges need the denser set, indexed without a side.
+		std::vector<std::vector<Clip>> extra;
+		unsigned phaseCount = 0;
+
+		[[nodiscard]] bool HasPhases(unsigned from, unsigned to) const noexcept
+		{
+			const auto key = Index(from, to, false) / 2;
+			return key < extra.size() && !extra[key].empty();
+		}
 
 		[[nodiscard]] static constexpr unsigned Index(unsigned from, unsigned to, bool right) noexcept
 		{
@@ -63,15 +74,17 @@ namespace OSF::Locomotion::Animation
 		Math::Vec2 velocity{};
 		bool entering = false;
 		bool movingEntry = false;
+		bool matchedBrake = false;
 		std::string_view destination;
 		float landingPhase = 0.f;
 		float remainingSec = 0.f;
+		bool settling = false;
 
 		// Seek only the matching incoming loop while the transition fully
 		// covers it. The matcher advances the next tick at normal play rate.
 		[[nodiscard]] std::optional<float> LoopTime(std::string_view slot, float duration, float rate) const noexcept
 		{
-			if (weight < .999f || slot != destination || duration <= 0.f) return {};
+			if (settling || weight < .999f || slot != destination || duration <= 0.f) return {};
 			return Math::WrapPeriod(landingPhase * duration - remainingSec * rate, duration);
 		}
 
@@ -96,6 +109,53 @@ namespace OSF::Locomotion::Animation
 		}
 	};
 
+	// The controller can round off a decelerating step between simulation
+	// samples. Track centimetre-scale errors along the previous travel axis.
+	// A blocked, deflected or interrupted step must never bank travel.
+	class BrakeTravel
+	{
+	public:
+		[[nodiscard]] Math::Vec2 Drive(Math::Vec2 velocity, Math::Vec2 capsule, float yaw, float dt) noexcept
+		{
+			const float speed = velocity.Length();
+			if (!(dt > .0001f && dt <= .05f && speed > .01f)) {
+				*this = {};
+				return velocity;
+			}
+
+			const auto delta = capsule - m_previous;
+			const float distance = Math::Dot(delta, m_axis);
+			const float error = m_target - distance;
+			// Near a stop, a one-centimetre variation can exceed half an
+			// interval. Require forward progress even at that scale.
+			const float previousError = m_error;
+			const bool tracking = m_target > 0.f && std::abs(error) < std::max(.03f, .45f * m_target) &&
+			    distance > .94f * delta.Length();
+			if (tracking) {
+				m_error = std::clamp(m_error + error, -.03f, .03f);
+			} else {
+				m_error = 0.f;
+			}
+			m_previous = capsule;
+			m_axis = Math::Turned(velocity * (1.f / speed), yaw);
+			m_target = speed * dt;
+			// Keep the correction within a fifth of this interval's speed.
+			// It falls to zero with the curve, including on the final sample.
+			const float limit = std::min(.8f, .20f * speed);
+			// Alternate short and long capsule intervals should cancel
+			// instead of making the requested speed oscillate as well.
+			const float filtered = tracking ? (previousError + m_error) * .5f : 0.f;
+			const float correction = std::clamp(filtered / std::max(.025f, dt), -limit, limit);
+			return velocity * (1.f + correction / speed);
+		}
+
+	private:
+		Math::Vec2 m_previous{};
+		Math::Vec2 m_axis{};
+		float m_target = 0.f;
+		float m_error = 0.f;
+	};
+
 	// Sectors clockwise from camera forward. Ready, eight walks, eight
 	// runs and three forward sprints. Changing direction keeps facing.
 	class StepPlayer
@@ -114,6 +174,9 @@ namespace OSF::Locomotion::Animation
 			float leftZ = 0.f;
 			float rightZ = 0.f;
 			std::optional<Math::Vec2> ankleSpan;
+			std::optional<std::array<float, 3>> midpoint;
+			Math::Vec2 capsule{};
+			float cameraYaw = 0.f;
 		};
 
 		[[nodiscard]] static unsigned State(const Input& in) noexcept
@@ -146,22 +209,48 @@ namespace OSF::Locomotion::Animation
 				bool right = std::abs(in.leftZ - in.rightZ) > .025f ?
 					in.rightZ < in.leftZ : in.stick.x < in.stick.y;
 				const auto first = StepTracks::Index(m_state, next, false);
-				if (m_state && in.ankleSpan && first + 1 < m_tracks->clips.size()) {
-					// At a crossing both ankles can be low. Match the stance
-					// in all three axes before committing to the new support.
+				m_clip = nullptr;
+				m_matched = false;
+				m_brake = {};
+				if (first + 1 < m_tracks->clips.size()) {
+					const bool phased = in.midpoint && m_tracks->HasPhases(m_state, next);
 					const auto error = [&](const StepTracks::Clip& clip) {
 						const auto* span = clip.ankleSpan;
 						const float dx = in.ankleSpan->x - span[0];
 						const float dy = in.ankleSpan->y - span[1];
 						const float dz = in.rightZ - in.leftZ - span[2];
-						return dx * dx + dy * dy + dz * dz;
+						float sum = dx * dx + dy * dy + dz * dz;
+						// Span alone is ambiguous when a trailing boot is
+						// crossing the other on its way to the ground.
+						if (phased) {
+							for (unsigned axis = 0; axis < 3; ++axis) {
+								const float offset = (*in.midpoint)[axis] - clip.midpoint[axis];
+								sum += 4.f * offset * offset;
+							}
+						}
+						return sum;
 					};
-					const float diff = error(m_tracks->clips[first]) - error(m_tracks->clips[first + 1]);
-					if (std::abs(diff) > .0025f) right = diff > 0.f;
+					if (m_state && in.ankleSpan) {
+						const float diff = error(m_tracks->clips[first]) - error(m_tracks->clips[first + 1]);
+						if (std::abs(diff) > .0025f) right = diff > 0.f;
+					}
+					m_clip = &m_tracks->clips[first + right];
+					if (in.ankleSpan && phased) {
+						float best = error(*m_clip);
+						for (const auto& candidate : m_tracks->extra[first / 2]) {
+							const float score = error(candidate);
+							if (score < best) {
+								best = score;
+								m_clip = &candidate;
+							}
+						}
+						// Span and twice the midpoint give four times mean
+						// squared ankle error. Interruptions can miss the stride.
+						constexpr float kMaxAnkleRms = .12f;
+						m_matched = best <= 4.f * kMaxAnkleRms * kMaxAnkleRms;
+					}
 				}
-				const auto index = first + right;
 				m_state = next;
-				m_clip = index < m_tracks->clips.size() ? &m_tracks->clips[index] : nullptr;
 				m_frame = 0.f;
 				m_scale = 1.f;
 				if (!m_clip || m_clip->frames.size() < 2) {
@@ -179,6 +268,15 @@ namespace OSF::Locomotion::Animation
 			const auto& frames = m_clip->frames;
 			const float end = static_cast<float>(frames.size() - 1);
 			if (m_frame >= end) {
+				// Let the matcher resume immediately, but show the last plant
+				// while the underlying idle settles. Never replay a root delta.
+				const float after = m_frame - end;
+				if (m_matched && !next && after < 2.f) {
+					m_frame += in.dt * StepTracks::kFps;
+					return { .a = &frames.back(), .b = &frames.back(),
+						.weight = 1.f - Math::QuinticSmoothstep(after * .5f),
+						.matchedBrake = true, .destination = StepTracks::kSlots[next], .settling = true };
+				}
 				m_clip = nullptr;
 				return {};
 			}
@@ -192,10 +290,13 @@ namespace OSF::Locomotion::Animation
 			const auto speed = [&](unsigned axis) {
 				return in.dt > .0001f ? (coord(hi, m_frame, axis) - coord(lo, at, axis)) * m_scale / in.dt : 0.f;
 			};
-			// The normal motion matcher keeps advancing underneath the step.
-			// Overlap the first two and final three frames with that pose.
-			const float weight = Math::QuinticSmoothstep(std::clamp(std::min(at * .5f, (end - at) / 3.f), 0.f, 1.f));
-			return { &frames[lo], &frames[lo + 1], at - lo, weight, { speed(0), speed(1) }, entering, movingEntry,
+			// A matched brake already starts on the outgoing stride and
+			// ends on the receiving loop. Another pin or blended stride
+			// would pull its ankles off the baked ground path.
+			const float weight = m_matched ? 1.f : Math::QuinticSmoothstep(std::clamp(std::min(at * .5f, (end - at) / 3.f), 0.f, 1.f));
+			const Math::Vec2 velocity{ speed(0), speed(1) };
+			const auto drive = m_matched ? m_brake.Drive(velocity, in.capsule, in.cameraYaw, in.dt) : velocity;
+			return { &frames[lo], &frames[lo + 1], at - lo, weight, drive, entering, movingEntry, m_matched,
 				StepTracks::kSlots[next], m_clip->landingPhase, (end - at) / StepTracks::kFps };
 		}
 
@@ -206,5 +307,7 @@ namespace OSF::Locomotion::Animation
 		unsigned m_state = 0;
 		float m_frame = 0.f;
 		float m_scale = 1.f;
+		bool m_matched = false;
+		BrakeTravel m_brake;
 	};
 }

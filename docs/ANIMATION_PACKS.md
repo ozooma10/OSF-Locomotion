@@ -129,15 +129,36 @@ The matcher keeps running through the handoff. The transition supplies joint rot
 curves before terrain and foot IK. New input can redirect a step immediately. Attacks, air, crouch and
 external movement take priority. A missing or rejected file leaves regular locomotion and attacks intact.
 
-OSFT v1 is little-endian. Its header contains `OSFT`, version 1, joint count and record count as three uint32
+Where extra entry phases are available, compare both ankle positions relative to the hips, including their
+height. With at most 12 cm RMS entry error the matched step controls the pose through the final interval.
+Its own contacts handle lift-off and landing. There is no extra outgoing pin or crossfade into a different
+stride. A distant match during an interruption keeps the usual blend and support pin.
+
+For matched brakes the runtime compares each requested root interval with capsule travel along that
+interval's world direction. The controller can shorten a decelerating step even on open ground. Only
+small, aligned differences carry into the next interval, at most 3 cm. The speed adjustment is limited
+to 20 percent of the current sample and 0.8 m/s. A blocked or deflected interval clears the correction.
+Interruptions, long simulation gaps and the end of the track discard any remaining difference. The
+previewer shows the authored curve. Terrain IK and collision stay active in the game. On arrival at
+ready, the last plant blends out over two 30 Hz intervals while the idle resumes. This pose carries
+no movement request and a new input interrupts it immediately.
+
+OSFT is little-endian. Its header contains `OSFT`, then version, joint count and record count as three uint32
 values, then the same 32-byte joint names as OSFM. There are 20 states. State 0 is ready, 1–8 walk and
 9–16 run clockwise from forward. States 17–19 sprint forward, forward right and forward left. Every ordered
-pair of different states has two records. Each stores four uint32 values (from, to, support 0 left or 1 right,
+pair of different states has two required records. Each v1 record starts with four uint32 values (from, to, support 0 left or 1 right,
 frame count), a float32 landing phase in [0, 1), three float32 values for the initial ankle vector in actor
 space, and 30 Hz samples of root XY, two foot weights, COM XYZ and 71 parent-local xyzw rotations
 (291 float32 values per sample). Root starts at zero, in metres with +Y forward. Clips and the reference
 viewer are generated together in OSF Melee from the same supplied poses. While the step fully covers the
 primary loop, its clock is aligned so the opposite foot receives the weight at the authored phase.
+
+Version 2 inserts a uint32 phase tag after frame count and three float32 values for the initial ankle
+midpoint relative to the hips after the ankle vector. A zero tag identifies each of the 760 required records.
+Additional tags are one plus the source frame index, unique per ordered state pair, in the range 1–128.
+The file accepts up to 2,048 additional records. Sample layout is unchanged. The single-saber pack adds
+366 phases for sprint stops and same-direction run-to-walk changes. Older v1 files keep their original
+two-support selection.
 
 #### Attack data
 

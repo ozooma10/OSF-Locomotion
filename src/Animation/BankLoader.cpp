@@ -174,7 +174,8 @@ namespace OSF::Locomotion::Animation
 					REX::WARN("[Locomotion] Animation packs ({}): {}", folder, message);
 				for (const auto& id : report.loaded)
 					REX::INFO("[Locomotion] Loaded animation pack '{}' from {}", id, folder);
-				if (report.transitions) REX::INFO("[Locomotion] Loaded {} combat transitions from {}", report.transitions, folder);
+				if (report.transitions) REX::INFO("[Locomotion] Loaded {} combat transitions from {} ({} additional entry phases)",
+					report.transitions, folder, report.entryPhases);
 				return std::move(report.loaded);
 			};
 			[[maybe_unused]] const auto loaded = load(m_impl->packs, "Packs");

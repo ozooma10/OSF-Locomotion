@@ -46,7 +46,9 @@ namespace OSF::Locomotion::Animation
 			const bool adsOrAir = airStep.isAirbornePose || query.walkMode || activeClip.isStandTurn;
 			const float speedGapThresh = activeClip.isLoop ? 0.85f : 0.45f;
 			const bool activeStopBrake = (activeClip.isStop || activeClip.isMicroStep) && query.actualSpeedXY >= 0.20f;
-			const bool accumulatePosOffset = !adsOrAir && !airStep.isLandingPose && (
+			// A matched step drives the capsule itself. Let old visual offsets
+			// decay without adding the difference from the underlying loop.
+			const bool accumulatePosOffset = !sampled.matchedBrake && !adsOrAir && !airStep.isLandingPose && (
 				activeClip.isPivot || activeClip.isBoxCut || activeClip.isStart ||
 				activeStopBrake || activeClip.isTransition ||
 				(speedGapMps > speedGapThresh && query.actualSpeedXY > 0.35f));
@@ -161,7 +163,7 @@ namespace OSF::Locomotion::Animation
 		cfg.clampAnkleFloor = airStep.isLandingPose;
 		cfg.minAnkleFloorZ = 0.095f;
 
-		if (isTurn180 || activeClip.isPivot || activeClip.isBoxCut || activeClip.isStandTurn ||
+		if (sampled.matchedBrake || isTurn180 || activeClip.isPivot || activeClip.isBoxCut || activeClip.isStandTurn ||
 		    activeClip.isStop ||
 		    (airStep.isLandingPose && activeClip.jumpTargetGait == 0u)) {
 			cfg.minStrideScale = 1.0f;

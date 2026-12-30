@@ -100,6 +100,74 @@ namespace
 				}
 			}
 		}
+		for (unsigned key = 0; key < tracks.extra.size(); ++key) {
+			for (const auto& candidate : tracks.extra[key]) {
+				for (const float dt : {1.f / 30, 1.f / 60, 1.f / 144}) {
+					StepPlayer entry;
+					(void)entry.Update(input(key / StepTracks::kStates, 0, dt));
+					auto next = input(key % StepTracks::kStates, 0, dt);
+					next.ankleSpan = Math::Vec2{candidate.ankleSpan[0], candidate.ankleSpan[1]};
+					next.rightZ = next.leftZ + candidate.ankleSpan[2];
+					next.midpoint = std::to_array(candidate.midpoint);
+					Math::Vec2 distance{};
+					bool landed = false;
+					for (int k = 0; k <= 150; ++k) {
+						const auto step = entry.Update(next);
+						if (!k) Require(step.entering && step.a == candidate.frames.data(), "missed stride phase");
+						if (!step.a) break;
+						if (step.settling) {
+							Require(step.a == &candidate.frames.back() && step.velocity.Length() == 0.f &&
+								!step.LoopTime(step.destination, .7f, 1.f), "replayed a stop during idle handoff");
+							if (!landed) Require(step.weight == 1.f, "missed the final plant");
+							landed = true;
+						} else {
+							Require(step.weight == 1.f && step.matchedBrake, "another stride overrode a matched brake");
+						}
+						distance = distance + step.velocity * dt;
+					}
+					Require(landed == !next.moving, "wrong idle handoff");
+					Require(!entry.Update(next).a, "replayed a completed brake");
+					const auto& end = candidate.frames.back();
+					Require(std::abs(distance.x - end.root[0]) < .0001f &&
+						std::abs(distance.y - end.root[1]) < .0001f, "stride phase lost travel");
+				}
+			}
+		}
+		// A controller losing 6% of a decelerating stride should finish
+		// within 1 cm. Turn the camera east to exercise the world axis.
+		for (int hz : { 30, 60, 144 }) {
+			const float dt = 1.f / hz;
+			BrakeTravel brake;
+			Math::Vec2 capsule{};
+			float target = 0.f;
+			for (int tick = 0; tick < hz / 4; ++tick) {
+				const float speed = 5.5f * (1.f - 4.f * tick * dt);
+				const auto drive = brake.Drive({ 0.f, speed }, capsule, std::numbers::pi_v<float> / 2, dt);
+				Require(drive.x == 0.f && drive.y <= 1.201f * speed, "unbounded stride correction");
+				target += speed * dt;
+				capsule.x += drive.y * dt * .94f;
+			}
+			Require(std::abs(target - capsule.x) < .01f, "controller shortened a brake");
+			Require(brake.Drive({}, capsule, 0.f, dt).Length() == 0.f, "moved after stop");
+		}
+		{
+			BrakeTravel brake;
+			const auto pace = [&](Math::Vec2 capsule) {
+				return brake.Drive({ 0.f, 4.f }, capsule, 0.f, .02f).y;
+			};
+			Require(pace({}) == 4.f && pace({ 0.f, .07f }) > 4.f, "missed short interval");
+			Require(pace({ 0.f, .07f }) == 4.f, "repaid a wall");
+			Require(pace({ .06f, .13f }) == 4.f, "repaid a deflection");
+			Require(pace({ 2.f, 5.f }) == 4.f, "retained a teleport");
+			// The controller alternates 3 and 5 cm intervals at a
+			// constant 4 cm request. Reject the alternating component.
+			BrakeTravel alternating;
+			for (int i = 0; i < 8; ++i) {
+				const float at = .04f * i - (i % 2 ? .01f : 0.f);
+				const float speed = alternating.Drive({ 0.f, 2.f }, { 0.f, at }, 0.f, .02f).y;
+				if (i) Require(std::abs(speed - 2.2f) < .001f, "amplified alternating travel");
+			}
+		}
 		StepPlayer player;
 		(void)player.Update(input(0, 0, .02f));
 		Require(player.Update(input(9, 1, .02f)).entering && player.Update(input(13, 0, .02f)).entering,
@@ -120,7 +188,7 @@ namespace
 			fs::resize_file(path, 32);
 			Require(!tracks.Load(path), "truncated steps accepted");
 		}
-		std::cout << "760 combat transitions matched at 30, 60 and 144 Hz\n";
+		std::cout << "760 combat transitions and " << tracks.phaseCount << " extra entry phases matched at 30, 60 and 144 Hz\n";
 	}
 
 	void CheckSkeletonCompatibility()
