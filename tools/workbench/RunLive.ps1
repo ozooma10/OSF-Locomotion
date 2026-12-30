@@ -15,6 +15,30 @@ function Wait-WorkbenchCaptureFocus {
     throw '[blocked] Lost foreground gameplay before the final F4 capture.'
 }
 
+# Starfield opens its menu when another window takes the focus. Only between routes, with all keys up.
+function Close-InterruptionMenu {
+    for ($i = 0; $i -lt 3 -and @((Get-GameState).menus).Count; $i++) {
+        $null = Send-Key 27 80
+        Start-Sleep -Milliseconds 900
+    }
+    if (@((Get-GameState).menus).Count) { throw '[blocked] A menu stays open over the game.' }
+}
+
+# A scheduled task flashes a console window even with a hidden style. Let any that is due pass before filming.
+function Wait-QuietDesktop([int]$Seconds) {
+    $script:DesktopTasks ??= @(Get-ScheduledTask | Where-Object {
+        $_.State -ne 'Disabled' -and "$($_.Principal.LogonType)" -like 'Interactive*' -and $_.Actions.Execute -and $_.TaskPath -notlike '\Microsoft\*'
+    })
+    while ($due = $script:DesktopTasks | Get-ScheduledTaskInfo | Where-Object {
+            $_.NextRunTime -and $_.NextRunTime -gt (Get-Date).AddSeconds(-3) -and $_.NextRunTime -lt (Get-Date).AddSeconds($Seconds) } |
+            Sort-Object NextRunTime | Select-Object -Last 1) {
+        Write-Host "[Workbench] Waiting for $($due.TaskName) at $($due.NextRunTime.ToString('HH:mm:ss'))"
+        Start-Sleep -Milliseconds ([Math]::Max(500, ($due.NextRunTime.AddSeconds(4) - (Get-Date)).TotalMilliseconds))
+    }
+    Wait-WorkbenchCaptureFocus
+    Close-InterruptionMenu
+}
+
 # Fists come first because the pinned save starts with an empty weapon slot.
 # Weapons and their shared ammunition are added only to the disposable save.
 $script:ArmedRoutes = [ordered]@{
@@ -147,6 +171,7 @@ function Invoke-LocomotionWorkbench {
     }
     $captureError = $null
     foreach ($name in $scenarios) {
+        if ($CaptureId) { Wait-QuietDesktop 27 }
         $state = Get-GameState
         if (-not $state.foreground -or -not $state.loaded -or $state.snapshotStale) {
             throw "[blocked] Lost gameplay before $name"
@@ -272,6 +297,7 @@ function Invoke-LocomotionWorkbench {
     # A menu opened by the interruption can swallow F4, so report the interruption and not the missing capture.
     trap { if ($captureError) { throw $captureError }; break }
     Wait-WorkbenchCaptureFocus
+    if ($captureError) { Close-InterruptionMenu }
     Send-Key 115 80
     $csv = Wait-Observed 'new workbench CSV and profiler dump' {
         $files = @(Get-ChildItem -LiteralPath $dir -Filter 'locomotion_*.csv' -File |
