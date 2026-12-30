@@ -732,7 +732,8 @@ namespace OSF::Locomotion::Movement
 			if (!in.featureEnabled || !in.inThirdPerson || in.paused ||
 			    in.isSittingOrSleeping || in.osfBlocksLocomotion) {
 				m_active = false;
-				m_hasLoweredSince = false;
+				// A weapon that was lowered before a pause needs no confirming after it.
+				if (!in.paused) m_hasLoweredSince = false;
 				m_hasSnapAlign = false;
 				return {
 					.active = false,
