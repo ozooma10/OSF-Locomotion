@@ -666,6 +666,13 @@ namespace OSF::Locomotion::Animation
 			offsetRootCw, appliedPenCompM);
 		MatchHipBounce(*this, pass, sampled.entering);
 		PoseSaberSteps(*this, pass);
+		if (pass.fullBodyLight && pass.light.clip->lead != 11 && pass.ctx.hasPreRoot) {
+			const bool right = pass.light.clip->lead == 13;
+			const float contact = right ? sampled.contactR : sampled.contactL;
+			const float hit = static_cast<float>(pass.light.clip->hit);
+			strikeSupport.TrackStrike(contact > .8f && std::abs(pass.light.frame - hit) <= 3.f, right);
+			strikeSupport.Apply(displayedPose, leftLegChain, rightLegChain, pass.ctx.preRoot, pass.deltaTime);
+		}
 
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 		if (!pass.combatMode && !pass.lowerBodyOnly && !diag.loggedIdle && query.actualSpeedXY < 0.15f && !inertializer.IsActive()) {
@@ -701,6 +708,16 @@ namespace OSF::Locomotion::Animation
 		bool stampUpperBody = true;
 		bool externalHeadNeckYield = false;
 		ApplyUpperBodyWaistAndWallBracing(*this, pass, query, activeClip, ikDbg, stampUpperBody, externalHeadNeckYield);
+		if (pass.guard) {
+			if (!stampUpperBody) {
+				CaptureLivePose(pass.localBuf);
+				for (const auto joint : binding.upperOnlyOzzIndices) {
+					if (joint < displayedPose.size()) displayedPose[joint] = livePose[joint];
+				}
+			}
+			guardBlend.Apply(*pass.guard, displayedPose, meleeJoints, comOzzIndex, leftLegChain, rightLegChain);
+			stampUpperBody = true;
+		}
 		if (stampUpperBody && pass.light.freeLight) {
 			if (!pass.fullBodyLight) pass.light.LayerLight(displayedPose, meleeJoints);
 			const auto grip = pass.light.Grip();

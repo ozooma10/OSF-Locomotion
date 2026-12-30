@@ -265,6 +265,8 @@ namespace OSF::Locomotion::Animation
 		MeleeAttackWindow                      meleeAttack;
 		MeleePlayback                          meleePlayback;
 		MeleePlant                             meleePlant;
+		LightGuardBlend                        guardBlend;
+		HandbackFootIK                         strikeSupport;
 		StepPlayer                             stepPlayer;
 		std::array<int, kDrivenLocomotionBones.size()> meleeJoints{};
 		Movement::InteractionYieldGuard::Output curInteractYield{};
@@ -327,6 +329,7 @@ namespace OSF::Locomotion::Animation
 			float                      bodyBulk = 0.0f;
 			MeleeSample                light{};
 			bool                       fullBodyLight = false;
+			const MeleeClip*           guard = nullptr;
 			int                        landingLoop = -1;
 			SaberFootwork::Body        saberBody{};
 			const Movement::CutSteps*  cutSteps = nullptr;  // While SaberAssist steers.

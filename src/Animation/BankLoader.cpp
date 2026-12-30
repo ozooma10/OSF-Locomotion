@@ -250,6 +250,8 @@ namespace OSF::Locomotion::Animation
 			m_impl->meleeJoints[i] = findJoint(kDrivenLocomotionBones[i].data());
 		}
 		m_impl->meleePlayback = {};
+		m_impl->guardBlend = {};
+		m_impl->strikeSupport = {};
 		m_impl->stepPlayer = {};
 		m_impl->waistBridge = {
 			.com = findJoint("com"),

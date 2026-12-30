@@ -29,40 +29,91 @@ namespace
 		if (!ok) throw std::runtime_error(message);
 	}
 
-	void CheckOpener(const fs::path& path)
+	void CheckLights(const fs::path& path)
 	{
 		MeleeMotions motions;
 		Require(motions.Load(path) && motions.freeformLights, "could not read the directional attack pack");
-		const auto& opener = motions.opener;
-		Require(opener.tracks.size() == 17, "missing directional openers");
 		StepFrame out{};
-		for (unsigned i = 0; i < opener.tracks.size(); ++i) {
-			const auto& clip = opener.tracks[i];
-			const auto& root = clip.frames.back().root;
-			const Math::Vec2 velocity{ root[0], root[1] };
-			const auto hit = opener.Sample(velocity, 12.f, out);
-			Require(hit.a && hit.destination == StepTracks::kSlots[i] && hit.landingPhase == clip.landingPhase &&
-				hit.weight == 1.f && hit.LoopTime(hit.destination, 1.f, 1.f), "strike lost its exit foot or direction");
-			for (unsigned bone : { 0, 1, 3, 6, 11, 14, 17, 20, 40 }) {
-				for (unsigned k = 0; k < 4; ++k) {
-					Require(std::abs(out.rotations[bone][k] - clip.frames[12].rotations[bone][k]) < .002f,
-						"direction or whole-body sample differs at contact");
-				}
-			}
-			for (float hz : { 30.f, 60.f, 144.f }) {
-				for (unsigned n = 0; n < hz; ++n) {
-					const float t = n / hz;
-					const auto strike = opener.Sample(Math::Turned(velocity, t * 6.283185f) * std::abs(1.f - 2*t), 30*t, out);
-					Require(strike.a && strike.weight >= 0 && strike.weight <= 1, "bad fractional strike");
-					for (const auto& q : out.rotations) {
-						const float norm = q[0]*q[0] + q[1]*q[1] + q[2]*q[2] + q[3]*q[3];
-						Require(std::abs(norm - 1.f) < .002f, "turning produced an invalid pose");
+		unsigned count = 0;
+		for (unsigned lead : { 11u, 12u, 13u }) {
+			const auto* clipInfo = motions.Find(1, lead);
+			const auto& light = motions.lights[lead-11];
+			Require(clipInfo && light.end == clipInfo->free && light.end > 0, "wrong directional release");
+			Require(light.tracks.size() == 17, "missing directional lights");
+			for (unsigned i = 0; i < light.tracks.size(); ++i) {
+				const auto& clip = light.tracks[i];
+				const auto& root = clip.frames.back().root;
+				const Math::Vec2 velocity{ root[0] * 30.f / light.end, root[1] * 30.f / light.end };
+				const auto hit = light.Sample(velocity, static_cast<float>(clipInfo->hit), out);
+				Require(hit.a && hit.destination == StepTracks::kSlots[i] && hit.landingPhase == clip.landingPhase &&
+					hit.weight == 1.f && hit.LoopTime(hit.destination, 1.f, 1.f), "strike lost its exit foot or direction");
+				for (unsigned bone : { 0, 1, 3, 6, 11, 14, 17, 20, 40 }) {
+					for (unsigned k = 0; k < 4; ++k) {
+						Require(std::abs(out.rotations[bone][k] - clip.frames[clipInfo->hit].rotations[bone][k]) < .002f,
+							"direction or whole-body sample differs at contact");
 					}
 				}
+				for (float hz : { 30.f, 60.f, 144.f }) {
+					for (unsigned n = 0; n < hz; ++n) {
+						const float t = n / hz;
+						const auto strike = light.Sample(Math::Turned(velocity, t * 6.283185f) * std::abs(1.f - 2*t), light.end*t, out);
+						Require(strike.a && strike.weight >= 0 && strike.weight <= 1, "bad fractional strike");
+						for (const auto& q : out.rotations) {
+							const float norm = q[0]*q[0] + q[1]*q[1] + q[2]*q[2] + q[3]*q[3];
+							Require(std::abs(norm - 1.f) < .002f, "turning produced an invalid pose");
+						}
+					}
+				}
+				Require(!light.Sample(velocity, static_cast<float>(light.end), out).a, "light failed to hand off to locomotion");
 			}
-			Require(!opener.Sample(velocity, 30.f, out).a, "opener failed to hand off to locomotion");
+			count += static_cast<unsigned>(light.tracks.size());
 		}
-		std::cout << "17 full-body openers, contact poses, steering and exits matched at 30, 60 and 144 Hz\n";
+		for (const float hz : { 30.f, 60.f, 144.f }) {
+			MeleePlayback chain;
+			for (int lead : { 11, 12, 13 }) {
+				const auto first = chain.Update(&motions, 1, 77, lead, 0, 1.f/hz);
+				Require(first.entering && first.freeLight && first.previous == motions.Directional(lead-1),
+					"combo entry lost the last cut");
+				const auto* light = motions.Directional(lead);
+				const auto strike = light->Sample({ 0.f, 3.83f }, first.frame, out, first.previous, first.previousFrame);
+				Require(strike.a && (lead == 11 || strike.weight == 1.f), "locomotion leaked through a combo transition");
+				const auto hit = chain.Update(&motions, 1, 77, lead - 10, 0, 1.f/hz);
+				Require(hit.freeLight && hit.frame == hit.clip->hit, "missed directional contact");
+				for (const bool guard : { true, false }) {
+					MeleePlayback cancel;
+					(void)cancel.Update(&motions, 1, 77, lead, 0, 1.f/hz);
+					Require(!cancel.Update(&motions, 1, 77, lead, guard ? 0 : 1, 1.f/hz, guard).clip &&
+						!cancel.Update(&motions, 1, 77, lead-10, 0, 1.f/hz).clip, "cancelled strike re-entered");
+				}
+			}
+		}
+		Require(motions.guard.frames.size() == 21, "missing guard transition");
+		std::array<int, kDrivenLocomotionBones.size()> indices{};
+		std::vector<Math::PoseJoint> pose(indices.size());
+		for (unsigned i = 0; i < indices.size(); ++i) {
+			indices[i] = static_cast<int>(i);
+			pose[i].rot[3] = 1.f;
+		}
+		LightGuardBlend guard;
+		const auto update = [&](unsigned weapon, bool light, bool block) {
+			return guard.Update(weapon, light, block, 1.f/60.f, pose, indices, {}, {});
+		};
+		Require(!update(1, false, true) && !update(1, true, false), "ordinary block armed an attack release");
+		pose[0].pos[2] = .9f;
+		Require(update(1, false, true), "guard failed to capture light");
+		pose[0].pos[2] = 0.f;
+		guard.Apply(motions.guard, pose, indices, 0, {}, {});
+		const auto step = [](bool early, float phase) {
+			return LightGuardBlend::GuardStep({ .2f, 0.f, .12f }, { 0.f, 0.f, .12f }, { .4f, 0.f, .12f }, phase, early);
+		};
+		Require(step(true, .5f).x > step(false, .5f).x && step(false, .5f).z > .19f &&
+			step(true, .9f).z == .12f && step(false, .1f).z == .12f, "guard feet did not step in turn");
+		Require(pose[0].pos[2] > .8f && pose[0].pos[2] < .9f, "guard dropped the outgoing hips");
+		for (int i = 0; i < 20; ++i) (void)update(1, false, true);
+		Require(!update(1, false, true), "guard bridge failed to yield");
+		Require(!update(1, true, false) && !update(2, false, true), "guard crossed a weapon change");
+		Require(!update(2, true, false) && update(2, false, true) && !update(2, true, false), "guard blocked next swing");
+		std::cout << count << " full-body lights, contacts, steering, chain, cancels and exits matched at 30, 60 and 144 Hz\n";
 	}
 
 	void CheckTransitions(const fs::path& path, bool supplied)
@@ -1553,7 +1604,7 @@ int main(int argc, char** argv) try
 	LocomotionPack pack;
 	Require(!pack.Load(path, error), "missing pack accepted");
 	if (argc == 2) {
-		if (fs::path(argv[1]).extension() == ".melee") CheckOpener(argv[1]);
+		if (fs::path(argv[1]).extension() == ".melee") CheckLights(argv[1]);
 		else CheckTransitions(argv[1], true);
 		return 0;
 	}

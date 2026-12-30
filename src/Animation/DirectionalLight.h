@@ -4,13 +4,14 @@
 
 namespace OSF::Locomotion::Animation
 {
-	// OSFM v3 appends Ready, eight walks and eight runs in StepTracks slot order.
+	// Each light has Ready, eight walks and eight runs in StepTracks slot order.
 	// Travel already comes from the camera-relative mover, including direction
-	// changes. The one-second root paths give the speed at which each pose fits.
-	struct DirectionalOpener
+	// changes. The timed root paths give the speed at which each pose fits.
+	struct DirectionalLight
 	{
 		static constexpr unsigned kTracks = 17;
-		static constexpr unsigned kEnd = 30;
+		unsigned end = 0;
+		float entryFrames = 3.f;
 		std::vector<StepTracks::Clip> tracks;
 
 		struct Selection
@@ -32,7 +33,7 @@ namespace OSF::Locomotion::Animation
 			const unsigned run = walk + 8;
 			const auto pace = [&](unsigned i) {
 				const auto& v = tracks[i].frames.back().root;
-				return std::hypot(v[0], v[1]);
+				return std::hypot(v[0], v[1]) * StepTracks::kFps / end;
 			};
 			const auto nominal = [&](unsigned i) { return std::lerp(pace(i), pace(Next(i)), across); };
 			const float walking = nominal(walk);
@@ -47,9 +48,9 @@ namespace OSF::Locomotion::Animation
 
 		// Mix whole poses before foot IK, with one weight for the hips, both
 		// legs, spine and hands. The strike never contributes a second stride.
-		[[nodiscard]] StepSample Sample(Math::Vec2 velocity, float frame, StepFrame& result) const noexcept
+		[[nodiscard]] StepSample Sample(Math::Vec2 velocity, float frame, StepFrame& result, const DirectionalLight* previous = nullptr, float previousFrame = 0.f) const noexcept
 		{
-			if (tracks.empty() || !(frame >= 0 && frame < kEnd)) return {};
+			if (tracks.empty() || !(frame >= 0 && frame < end)) return {};
 			const auto s = Select(velocity);
 			const auto i = static_cast<unsigned>(frame);
 			const auto at = [&](unsigned index, StepFrame& pose) {
@@ -74,13 +75,24 @@ namespace OSF::Locomotion::Animation
 					Mix(result, other, s.gait, result);
 				}
 			}
+			float weight = Math::Smoothstep(0.f, entryFrames, frame) *
+				(1.f - Math::Smoothstep(end - 4.f, static_cast<float>(end), frame));
+			// Stay on the outgoing full body through a buffered combo, even
+			// when the next marker falls between two steps of a turn.
+			if (previous && frame < entryFrames) {
+				StepFrame outgoing;
+				if (const auto from = previous->Sample(velocity, previousFrame, outgoing); from.a) {
+					Mix(outgoing, result, weight, result);
+					weight = std::lerp(from.weight, 1.f, weight);
+				}
+			}
 			return {
 				.a = &result, .b = &result,
-				.weight = Math::Smoothstep(0.f, 5.f, frame) * (1.f - Math::Smoothstep(26.f, 30.f, frame)),
+				.weight = weight,
 				.velocity = velocity,
 				.destination = StepTracks::kSlots[s.landing],
 				.landingPhase = tracks[s.landing].landingPhase,
-				.remainingSec = (kEnd - frame) / StepTracks::kFps,
+				.remainingSec = (end - frame) / StepTracks::kFps,
 			};
 		}
 

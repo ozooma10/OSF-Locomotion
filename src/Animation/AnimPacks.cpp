@@ -287,7 +287,7 @@ namespace OSF::Locomotion::Animation
 	bool MeleeMotions::Load(const std::filesystem::path& path)
 	{
 		TrackReader reader;
-		if (!reader.Open(path, "OSFM", 8u * 1024u * 1024u, 3) || !reader.count || reader.count > 12) return false;
+		if (!reader.Open(path, "OSFM", 8u * 1024u * 1024u, 4) || !reader.count || reader.count > 12) return false;
 		MeleeMotions next;
 		next.freeformLights = reader.version >= 2;
 		for (unsigned i = 0; i < reader.count; ++i) {
@@ -305,19 +305,35 @@ namespace OSF::Locomotion::Animation
 			}
 			next.clips.push_back(std::move(clip));
 		}
-		if (reader.version == 3) {
+		// v3 only appended A. v4 stores A, B and C in graph order. The
+		// shared tracks must match both rigs' hit and release markers.
+		const unsigned sets = reader.version == 4 ? 3u : reader.version == 3 ? 1u : 0u;
+		constexpr unsigned kHits[] = { 12, 7, 11 };
+		constexpr unsigned kEnds[] = { 30, 24, 29 };
+		for (unsigned cut = 0; cut < sets; ++cut) {
+			auto& light = next.lights[cut];
+			light.end = kEnds[cut];
+			light.entryFrames = cut == 0 ? 5.f : 3.f;
 			for (unsigned audience : { 1u, 2u }) {
-				const auto* a = next.Find(audience, 11);
-				if (!a || a->free != DirectionalOpener::kEnd || a->hit != 12) return false;
+				const auto* clip = next.Find(audience, 11 + cut);
+				if (!clip || clip->free != light.end || clip->hit != kHits[cut]) return false;
 			}
-			next.opener.tracks.resize(DirectionalOpener::kTracks);
-			for (unsigned i = 0; auto& clip : next.opener.tracks) {
+			light.tracks.resize(DirectionalLight::kTracks);
+			for (unsigned i = 0; auto& clip : light.tracks) {
 				if (!reader.Read(clip.landingPhase) || !(clip.landingPhase >= 0.f && clip.landingPhase < 1.f) ||
-				    !ReadFootwork(reader, clip, DirectionalOpener::kEnd + 1)) return false;
+				    !ReadFootwork(reader, clip, light.end + 1)) return false;
 				const auto& v = clip.frames.back().root;
-				const auto speed = std::hypot(v[0], v[1]);
+				const auto speed = std::hypot(v[0], v[1]) * StepTracks::kFps / light.end;
 				if (i == 0 ? speed != 0.f : i <= 8 ? (speed < .1f || speed > 2.f) : speed < 2.1f) return false;
 				++i;
+			}
+		}
+		if (reader.version == 4) {
+			next.guard.fps = StepTracks::kFps;
+			next.guard.frames.resize(21);
+			for (auto& f : next.guard.frames) {
+				if (!reader.Read(f) || !BoundedPosition(f.root) || !BoundedPosition(f.com) || !BoundedPosition(f.gripPos) ||
+					!UnitRotation(f.gripRot) || !std::ranges::all_of(f.rotations, UnitRotation)) return false;
 			}
 		}
 		if (!reader.data.empty()) return false;

@@ -616,6 +616,8 @@ namespace OSF::Locomotion::Animation
 		m_impl->interactionGuard.Reset();
 		m_impl->meleeAttack = {};
 		m_impl->meleePlayback = {};
+		m_impl->guardBlend = {};
+		m_impl->strikeSupport = {};
 		m_impl->stepPlayer = {};
 		m_impl->curInteractYield = {};
 		m_impl->primaryWeapon = {};
@@ -704,6 +706,8 @@ namespace OSF::Locomotion::Animation
 				Movement::Directional::ResetSettingsPose();
 				m_impl->meleeAttack = {};
 				m_impl->meleePlayback = {};
+				m_impl->guardBlend = {};
+				m_impl->strikeSupport = {};
 				m_impl->stepPlayer = {};
 				m_impl->wall.Reset();
 				m_impl->jumpHandoff = {};
@@ -1195,8 +1199,19 @@ namespace OSF::Locomotion::Animation
 			});
 			const bool supportRight = feet.valid && feet.rFoot.z < feet.lFoot.z;
 			if (!step.a) m_impl->handbackFeet.CancelStep();
-			const bool opener = attack.freeLight && attack.clip->lead == 11 && !motions->opener.tracks.empty();
-			query.loopsOnly |= opener || (step.a && !step.settling);
+			const auto* directional = attack.freeLight ? motions->Directional(attack.clip->lead) : nullptr;
+			query.loopsOnly |= directional || (step.a && !step.settling);
+			const bool allowGuard = motions && !motions->guard.frames.empty() && gate.wantsActive &&
+				combatMode && !firstPersonPose && !committed && !blocked && blockLock == 0 && !airStep.ownsPose &&
+				!ctx.isSneaking && !ctx.isPowerCasting && !ctx.animObjActive && !extDriveActive &&
+				!ctx.osfBlocksLocomotion && !interactYield.fullBodyActionHeld &&
+				!(ctx.externalLeaseMask & (kOSFLease_YieldMovement | kOSFLease_YieldFullBodyPose |
+					kOSFLease_YieldUpperBody | kOSFLease_YieldHeadNeck | kOSFLease_YieldAirbornePose));
+			const bool guardEntry = m_impl->guardBlend.Update(allowGuard ? packState.weapon : 0,
+				directional != nullptr, ctx.input.IsHeld(Input::Action::kSecondaryAttack) ||
+				(ctx.isAttackingOrBlocking && !ctx.isAttacking), clampedDt, m_impl->displayedPose, m_impl->meleeJoints,
+				m_impl->leftLegChain, m_impl->rightLegChain);
+			if (!directional || attack.entering) m_impl->strikeSupport.CancelStep();
 			const Matching::ClipEntry* sampledClip = nullptr;
 			if (gate.wantsActive) {
 				Impl::PosePassInput pass{
@@ -1219,14 +1234,15 @@ namespace OSF::Locomotion::Animation
 					.lowerBodyOnly = lowerBodyOnly,
 					.isFemalePlayer = (m_impl->playerAudience == Audience::Female),
 					.bodyBulk = m_impl->playerBodyBulk,
+					.guard = guardEntry ? &motions->guard : nullptr,
 					.saberBody = saberBody,
 					.cutSteps = cutSteps,
 				};
 				// A reversal can leave the matcher on a walk even after the mover
 				// is running again. Switch under cover of the cut, then seek the
 				// receiving foot before the pose fades out.
-				if (opener && carry && !blocked && !gate.facingBlockers && combatRun > 0.f &&
-					attack.frame >= 16.f && query.actualSpeedXY > .65f * combatRun) {
+				if (directional && carry && !blocked && !gate.facingBlockers && combatRun > 0.f &&
+					attack.frame >= attack.clip->hit + 3.f && query.actualSpeedXY > .65f * combatRun) {
 					pass.landingLoop = activeBank.Motion().CombatRunLoop(ctx.input.moveX, ctx.input.moveY);
 				}
 				SampledFrame sampled{};
@@ -1242,10 +1258,11 @@ namespace OSF::Locomotion::Animation
 							if (attack.freeLight) pass.light = attack;
 							StepFrame footwork;
 							StepSample strike;
-							if (opener) {
+							if (directional) {
 								const auto travel = step.a && !step.settling ? step.velocity :
 									Math::Turned({ authMotion.velX, authMotion.velY }, -ctx.cameraYawRad);
-								strike = motions->opener.Sample(travel, attack.frame, footwork);
+								strike = directional->Sample(travel, attack.frame, footwork,
+									attack.previous, attack.previousFrame);
 								pass.fullBodyLight = strike.a != nullptr;
 								if (attack.entering) m_impl->footLock.SoftReleasePins();
 							}

@@ -1,7 +1,7 @@
 #pragma once
 
 #include "Animation/ClipLoader.h"
-#include "Animation/DirectionalOpener.h"
+#include "Animation/DirectionalLight.h"
 #include "Animation/TwoBoneLegIK.h"
 
 #include <algorithm>
@@ -49,8 +49,15 @@ namespace OSF::Locomotion::Animation
 		std::string provider;
 		std::vector<MeleeClip> clips;
 		StepTracks steps;
-		DirectionalOpener opener;
+		std::array<DirectionalLight, 3> lights;
+		MeleeClip guard;
 		bool freeformLights = false;
+
+		[[nodiscard]] const DirectionalLight* Directional(unsigned lead) const noexcept
+		{
+			if (lead < 11 || lead > 13 || lights[lead - 11].tracks.empty()) return nullptr;
+			return &lights[lead - 11];
+		}
 
 		[[nodiscard]] bool IsFreeLight(int marker) const noexcept
 		{
@@ -76,6 +83,8 @@ namespace OSF::Locomotion::Animation
 		float forwardMps = 0.0f;
 		bool entering = false;
 		bool freeLight = false;
+		const DirectionalLight* previous = nullptr;
+		float previousFrame = 0.f;
 
 		[[nodiscard]] RigMath::Transform Grip() const noexcept
 		{
@@ -101,13 +110,20 @@ namespace OSF::Locomotion::Animation
 		void LayerLight(std::vector<Math::PoseJoint>& pose,
 			const std::array<int, kDrivenLocomotionBones.size()>& joints) const noexcept
 		{
-			if (!freeLight || joints[0] < 0) return;
+			if (!freeLight) return;
+			const float weight = Math::QuinticSmoothstep(frame / (clip->fps * 0.07f)) *
+				Math::QuinticSmoothstep((clip->free - frame) / 4.0f);
+			LayerUpper(pose, joints, weight);
+		}
+
+		void LayerUpper(std::vector<Math::PoseJoint>& pose,
+			const std::array<int, kDrivenLocomotionBones.size()>& joints, float weight) const noexcept
+		{
+			if (joints[0] < 0) return;
 			const auto i = static_cast<unsigned>(frame);
 			const auto& a = clip->frames[i];
 			const auto& b = clip->frames[i + 1];
 			const float t = frame - i;
-			const float weight = Math::QuinticSmoothstep(frame / (clip->fps * 0.07f)) *
-				Math::QuinticSmoothstep((clip->free - frame) / 4.0f);
 			const auto& com = pose[joints[0]].rot;
 			const float inverse[4]{ -com[0], -com[1], -com[2], com[3] };
 			float attackCom[4], relative[4];
@@ -160,6 +176,84 @@ namespace OSF::Locomotion::Animation
 		float m_elapsed = 0.0f;
 	};
 
+	// Do not show the native swing again while the graph is changing to
+	// block. Guard gameplay has already begun. Carry the last displayed pose
+	// into the authored guard, then yield the arms to the live block.
+	class LightGuardBlend
+	{
+	public:
+		[[nodiscard]] bool Update(unsigned weapon, bool striking, bool guarding, float dt,
+			const std::vector<Math::PoseJoint>& pose,
+			const std::array<int, kDrivenLocomotionBones.size()>& joints,
+			const LegChainIndices& left, const LegChainIndices& right) noexcept
+		{
+			const bool begin = m_striking && guarding && !striking && weapon && weapon == m_weapon;
+			if (!weapon || weapon != m_weapon || striking || !(dt >= 0.f && dt <= .1f)) m_elapsed = kEnd;
+			m_striking = striking;
+			m_weapon = weapon;
+			if (begin && dt >= 0.f && dt <= .1f) {
+				for (std::size_t i = 0; i < joints.size(); ++i) {
+					const auto index = static_cast<std::size_t>(joints[i]);
+					if (index >= pose.size()) continue;
+					std::copy_n(pose[index].rot, 4, m_start.rotations[i]);
+					if (i == 0) std::copy_n(pose[index].pos, 3, m_start.com);
+				}
+				m_source = ComputeFootPositions(pose, left, right);
+				m_elapsed = 0.f;
+			}
+			if (m_elapsed >= kEnd) return false;
+			m_elapsed += dt;
+			return m_elapsed < kEnd;
+		}
+
+		void Apply(const MeleeClip& guard, std::vector<Math::PoseJoint>& pose,
+			const std::array<int, kDrivenLocomotionBones.size()>& joints, std::size_t com,
+			const LegChainIndices& left, const LegChainIndices& right) const noexcept
+		{
+			if (m_elapsed >= kEnd) return;
+			const MeleeSample block{ &guard, m_elapsed * guard.fps };
+			block.LayerUpper(pose, joints, 1.f - Math::Smoothstep(kEnter, kEnd, m_elapsed));
+			const StepSample from{ .a = &m_start, .b = &m_start, .weight = 1.f - Math::Smoothstep(0.f, kEnter, m_elapsed) };
+			if (from.weight <= 0.f) return;
+			const auto target = ComputeFootPositions(pose, left, right);
+			float l{}, r{};
+			from.Blend(pose, joints, com, l, r);
+			if (!left.Valid() || !right.Valid()) return;
+			const bool leftFirst = m_source.left.z >= m_source.right.z;
+			const auto step = [&](const LegChainIndices& chain, RigMath::Vec3 start, RigMath::Vec3 end, bool first) {
+				if (RigMath::LengthXY(end - start) <= .1f) return;
+				const auto fk = ComputeLegFk(pose, chain);
+				const auto ankle = GuardStep(fk.footPos, start, end, m_elapsed / kEnter, first);
+				SolveTwoBoneLeg(pose, chain, ankle, nullptr, &fk);
+			};
+			step(left, m_source.left, target.left, leftFirst);
+			step(right, m_source.right, target.right, !leftFirst);
+		}
+
+		// The airborne boot steps first. Keep the curved path through a
+		// large hip turn and add clearance only for a change of stance.
+		[[nodiscard]] static RigMath::Vec3 GuardStep(RigMath::Vec3 blended, RigMath::Vec3 start,
+			RigMath::Vec3 end, float phase, bool first) noexcept
+		{
+			const auto offset = end - start;
+			const float travel = Math::Smoothstep(.10f, .30f, RigMath::LengthXY(offset));
+			const float progress = first ? Math::Smoothstep(0.f, .8f, phase) : Math::Smoothstep(.2f, 1.f, phase);
+			auto target = blended + offset * ((progress - Math::Smoothstep(0.f, 1.f, phase)) * travel);
+			const float height = std::lerp(start.z, end.z, progress) + .36f * progress * (1.f - progress);
+			target.z = std::lerp(blended.z, height, travel);
+			return target;
+		}
+
+	private:
+		static constexpr float kEnter = .15f;
+		static constexpr float kEnd = kEnter + .12f;
+		StepFrame m_start{};
+		FootPositions m_source{};
+		unsigned m_weapon = 0;
+		float m_elapsed = kEnd;
+		bool m_striking = false;
+	};
+
 	class MeleePlayback
 	{
 	public:
@@ -178,6 +272,10 @@ namespace OSF::Locomotion::Animation
 			const bool locked = lock > 0 && lock <= 2;
 			const bool lead = marker > 10 && (locked || motions->IsFreeLight(marker)) && marker != m_lastMarker;
 			m_lastMarker = marker;
+			if (lead) {
+				m_previous = m_clip && m_contact && motions->IsFreeLight(marker) ? motions->Directional(m_clip->lead) : nullptr;
+				m_previousFrame = m_frame;
+			}
 			const bool entering = lead && (m_clip = motions->Find(audience, marker));
 			if (!m_clip) return {};
 			const auto& clip = *m_clip;
@@ -210,7 +308,7 @@ namespace OSF::Locomotion::Animation
 			// The strike is dispatched before the following compose can see
 			// the new tail. Show contact on the last wind-up tick as well.
 			const float pose = m_contact ? m_frame : std::min(m_frame + step, static_cast<float>(clip.hit));
-			if (freeLight) return { &clip, pose, m_rate, 0.f, 0.f, entering, true };
+			if (freeLight) return { &clip, pose, m_rate, 0.f, 0.f, entering, true, m_previous, m_previousFrame };
 			// ApplyMovement consumes this after compose, before the next pose.
 			// Approach the hit, hold with the pose, then send the first recovery
 			// stride as soon as the tail arrives. Never repay a marker jump.
@@ -223,6 +321,8 @@ namespace OSF::Locomotion::Animation
 
 	private:
 		const MeleeMotions* m_motions = nullptr;
+		const DirectionalLight* m_previous = nullptr;
+		float m_previousFrame = 0.f;
 		const MeleeClip* m_clip = nullptr;
 		unsigned m_audience = 0;
 		unsigned m_weapon = 0;

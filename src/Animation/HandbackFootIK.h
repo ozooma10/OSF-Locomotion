@@ -26,6 +26,20 @@ namespace OSF::Locomotion::Animation
 			m_rightSupport = right;
 		}
 
+		// A hit marker can hold a pose for several simulation ticks while
+		// the actor is still travelling. Anchor once on support acquisition
+		// and ease out during the boot's lift, even if the marker is late.
+		void TrackStrike(bool supporting, bool right) noexcept
+		{
+			if (supporting && !m_step) {
+				BeginStep(right);
+				m_strike = true;
+				m_duration = .25f;
+			} else if (!supporting && m_step) {
+				m_elapsed = std::max(m_elapsed, m_duration * .5f);
+			}
+		}
+
 		void CancelStep() noexcept
 		{
 			if (m_step) Begin(0.f);
@@ -54,7 +68,7 @@ namespace OSF::Locomotion::Animation
 				if (m_elapsed == 0.0f) {
 					// Acquire on the first displayed frame. A toe in swing must
 					// never acquire a lock later just because it passes the floor.
-					pin.active = m_step ? fk.footPos.z < .15f :
+					pin.active = m_step ? fk.footPos.z < (m_strike ? .17f : .15f) :
 						toe.z >= -0.055f && toe.z <= 0.060f && fk.footPos.z < 0.17f &&
 						RigMath::Length(fk.footPos - fk.thighPos) < 0.94f * reach;
 					pin.world = RigMath::TransformPoint(root, anchor);
@@ -72,7 +86,7 @@ namespace OSF::Locomotion::Animation
 				}
 				delta.z = std::clamp(delta.z, 0.0f, 0.055f);
 				const float extension = RigMath::Length(fk.footPos - fk.thighPos) / std::max(0.1f, reach);
-				const float weight = fade * (m_step ? 1.0f - Math::Smoothstep(.15f, .22f, fk.footPos.z) :
+				const float weight = fade * (m_step ? 1.0f - Math::Smoothstep(m_strike ? .17f : .15f, .22f, fk.footPos.z) :
 					1.0f - Math::Smoothstep(0.93f, 0.976f, extension));
 				if (weight * RigMath::Length(delta) > 0.0001f) {
 					SolveTwoBoneLeg(pose, chain, fk.footPos + delta * weight, nullptr, &fk);
@@ -91,6 +105,7 @@ namespace OSF::Locomotion::Animation
 		};
 		Pin m_left{}, m_right{};
 		bool m_step = false;
+		bool m_strike = false;
 		bool m_rightSupport = false;
 		RigMath::Vec3 m_lastRoot{};
 		float m_elapsed = 0.0f;
