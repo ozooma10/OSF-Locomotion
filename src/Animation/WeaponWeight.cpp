@@ -1,6 +1,7 @@
 #include "Animation/WeaponWeight.h"
 
-#include "Animation/TwoBoneLegIK.h"
+#include "Animation/ArmIK.h"
+#include "Math/JointMath.h"
 
 #include <algorithm>
 #include <array>
@@ -15,20 +16,22 @@ namespace OSF::Locomotion::Animation
 		using Pose = std::vector<Math::PoseJoint>;
 		using RigMath::Vec3;
 
-		// Slower than the step of a jog (2.8 Hz), which the arm then mostly sits out.
+		// The arm follows at the pace of a stride (1.4 Hz) and sits out the steps, which are twice as fast.
 		constexpr float kTrailHalfLifeSec = 0.157f;
-		// A long curve is no reason to hold the arm behind. Only its beginning and end are.
+		// A long curve is no reason to hold the arm behind or out. Only its beginning and end are.
 		constexpr float kSteadyHalfLifeSec = 0.35f;
-		constexpr float kAccelHalfLifeSec = 0.05f;
 		constexpr float kSwingHz = 2.2f;
 		constexpr float kSwingDamping = 0.45f;
-		constexpr float kSwingRadPerMps2 = 0.021f;
-		constexpr float kMaxAccelMps2 = 14.0f;
-		constexpr float kMaxTurnRadS = 15.0f;
-		constexpr float kMaxLagRad = 0.6f;
-		constexpr float kHeightShare = 0.3f;
+		constexpr float kSwingRadPerMps2 = 0.017f;
+		constexpr float kMaxAccelMps2 = 14.0f;  // A wall takes the speed away in one frame. That does not throw the arm at it.
+		constexpr float kMaxTurnRadS = 15.0f;  // The view can be flicked round.
 		constexpr float kMaxHeightM = 0.04f;
-		constexpr float kMaxInwardM = 0.03f;  // One hand hangs beside the thigh.
+		constexpr float kMaxInwardM = 0.03f;  // The hands hang beside the thighs.
+		// Share of the bounce that a bent arm sits out. The straighter it is, the more its elbow has to work for that, and a
+		// straight one cannot reach down at all. By how far the elbow stands off the line from the shoulder to the hand.
+		constexpr float kHeightShare = 0.3f;
+		constexpr float kStraightElbowM = 0.03f;
+		constexpr float kBentElbowM = 0.15f;
 
 		struct Tuning
 		{
@@ -37,43 +40,7 @@ namespace OSF::Locomotion::Animation
 			float maxRad;
 		};
 		constexpr Tuning kOneHand{ .trail = 0.6f, .swing = 1.0f, .maxRad = 0.35f };
-		constexpr Tuning kTwoHands{ .trail = 0.35f, .swing = 0.7f, .maxRad = 0.26f };
-
-		struct Frame
-		{
-			Vec3  pos{};
-			float rot[4]{ 0.0f, 0.0f, 0.0f, 1.0f };
-
-			[[nodiscard]] Frame Compose(const Math::PoseJoint& child) const noexcept
-			{
-				Frame out;
-				out.pos = pos + RigMath::QuatRotate(rot, { child.pos[0], child.pos[1], child.pos[2] });
-				Math::QuatMul(rot, child.rot, out.rot);
-				Math::QuatNormalize(out.rot);
-				return out;
-			}
-		};
-
-		// SolveTwoBoneLeg takes a clavicle for the hips.
-		[[nodiscard]] LegFkSnapshot Arm(const Pose& pose, const Frame& chest, const LegChainIndices& arm) noexcept
-		{
-			const Frame clavicle = chest.Compose(pose[arm.hips]);
-			const Frame shoulder = clavicle.Compose(pose[arm.thigh]);
-			const Frame elbow = shoulder.Compose(pose[arm.calf]);
-			const Frame wrist = elbow.Compose(pose[arm.foot]);
-			LegFkSnapshot fk;
-			fk.hipsPos = clavicle.pos;
-			fk.thighPos = shoulder.pos;
-			fk.calfPos = elbow.pos;
-			fk.footPos = wrist.pos;
-			std::ranges::copy(clavicle.rot, fk.hipsRot);
-			std::ranges::copy(shoulder.rot, fk.thighRot);
-			std::ranges::copy(elbow.rot, fk.calfRot);
-			std::ranges::copy(wrist.rot, fk.footRot);
-			fk.upperLen = RigMath::Length(fk.calfPos - fk.thighPos);
-			fk.lowerLen = RigMath::Length(fk.footPos - fk.calfPos);
-			return fk;
-		}
+		constexpr Tuning kTwoHands{ .trail = 0.35f, .swing = 0.45f, .maxRad = 0.26f };
 
 		// Turns the whole arm about its shoulder, so that the elbow keeps its bend and the sleeve does not wring.
 		void Turn(LegFkSnapshot& arm, const float turn[4]) noexcept
@@ -89,6 +56,18 @@ namespace OSF::Locomotion::Animation
 		{
 			const float length = RigMath::Length(v);
 			return length > 1e-6f ? v * (Math::SoftClamp(length, limit) / length) : v;
+		}
+
+		[[nodiscard]] Vec3 Limit(const Vec3& v, float limit) noexcept
+		{
+			const float length = RigMath::Length(v);
+			return length > limit ? v * (limit / length) : v;
+		}
+
+		[[nodiscard]] float ElbowOffset(const LegFkSnapshot& arm) noexcept
+		{
+			const Vec3 hand = arm.footPos - arm.thighPos;
+			return RigMath::Length(RigMath::Cross(arm.calfPos - arm.thighPos, hand)) / std::max(1e-3f, RigMath::Length(hand));
 		}
 
 		// Follows a target that moves at `rate` and has moved at `steadyRate` for a while. `lag` is what it is behind by, and
@@ -118,13 +97,13 @@ namespace OSF::Locomotion::Animation
 		}
 	}
 
-	void WeaponWeight::Advance(const float chestWorld[4], const Vec3& right, float handZ, const WeaponWeightInput& in) noexcept
+	void WeaponWeight::Advance(const float chestWorld[4], const Vec3& right, float chestZ, const WeaponWeightInput& in) noexcept
 	{
 		const float vel[2]{ in.velX, in.velY };
 		if (!m_started) {
 			std::ranges::copy(std::span(chestWorld, 4), m_chest);
 			std::ranges::copy(vel, m_vel);
-			m_handZ = handZ;
+			m_chestZ = chestZ;
 			m_started = true;
 			return;
 		}
@@ -138,50 +117,34 @@ namespace OSF::Locomotion::Animation
 		std::ranges::copy(std::span(chestWorld, 4), m_chest);
 
 		const float steadyAlpha = Math::ExpAlpha(dt, kSteadyHalfLifeSec);
-		Vec3        rate = Vec3{ turned[0], turned[1], turned[2] } * (1.0f / dt);
-		if (const float fastest = RigMath::Length(rate); fastest > kMaxTurnRadS) rate = rate * (kMaxTurnRadS / fastest);
+		const Vec3  rate = Limit(Vec3{ turned[0], turned[1], turned[2] } * (1.0f / dt), kMaxTurnRadS);
 		for (const auto axis : { &Vec3::x, &Vec3::y, &Vec3::z }) {
 			m_steadyRate.*axis += (rate.*axis - m_steadyRate.*axis) * steadyAlpha;
 			Trail(m_lag.*axis, m_turnRate.*axis, rate.*axis, m_steadyRate.*axis, dt);
 		}
-		if (const float lag = RigMath::Length(m_lag); lag > kMaxLagRad) m_lag = m_lag * (kMaxLagRad / lag);
 
-		Trail(m_lagZ, m_rateZ, (handZ - m_handZ) / dt, 0.0f, dt);
-		m_handZ = handZ;
+		Trail(m_lagZ, m_rateZ, (chestZ - m_chestZ) / dt, 0.0f, dt);
+		m_chestZ = chestZ;
 
-		const float accelAlpha = Math::ExpAlpha(dt, kAccelHalfLifeSec);
-		for (std::size_t i = 0; i < 2; ++i) {
-			const float accel = std::clamp((vel[i] - m_vel[i]) / dt, -kMaxAccelMps2, kMaxAccelMps2);
-			m_vel[i] = vel[i];
-			m_accel[i] += (accel - m_accel[i]) * accelAlpha;
-		}
-		m_steadyAccel[0] += (m_accel[0] * right.x + m_accel[1] * right.y - m_steadyAccel[0]) * steadyAlpha;
-		m_steadyAccel[1] += (m_accel[1] * right.x - m_accel[0] * right.y - m_steadyAccel[1]) * steadyAlpha;
-		const float steady[2]{
-			m_steadyAccel[0] * right.x - m_steadyAccel[1] * right.y,
-			m_steadyAccel[0] * right.y + m_steadyAccel[1] * right.x,
-		};
-		for (std::size_t i = 0; i < 2; ++i) {
-			Swing(m_swing[i], m_swingRate[i], (steady[i] - m_accel[i]) * kSwingRadPerMps2, dt);
-		}
+		const Vec3 accel = Limit(Vec3{ vel[0] - m_vel[0], vel[1] - m_vel[1], 0.0f } * (1.0f / dt), kMaxAccelMps2);
+		std::ranges::copy(vel, m_vel);
+		m_steadyAccel += (RigMath::Dot(accel, right) - m_steadyAccel) * steadyAlpha;
+		Swing(m_swing[0], m_swingRate[0], (m_steadyAccel * right.x - accel.x) * kSwingRadPerMps2, dt);
+		Swing(m_swing[1], m_swingRate[1], (m_steadyAccel * right.y - accel.y) * kSwingRadPerMps2, dt);
 	}
 
 	void WeaponWeight::Apply(Pose& pose, const ArmClearanceChainIndices& chain, const WeaponWeightInput& in) noexcept
 	{
-		const std::array arms{
-			LegChainIndices{ .com = chain.com, .hips = chain.rClavicle, .thigh = chain.rBiceps, .calf = chain.rForearm, .foot = chain.rWrist },
-			LegChainIndices{ .com = chain.com, .hips = chain.lClavicle, .thigh = chain.lBiceps, .calf = chain.lForearm, .foot = chain.lWrist },
-		};
+		const auto arms = ArmsOf(chain);
 		const auto held = std::span(arms).first(in.bothArms ? 2u : 1u);
 		if (!std::ranges::all_of(held, &LegChainIndices::Valid)) return;
 
-		Frame chest;
-		chest = chest.Compose(pose[chain.com]);
+		Math::PoseJoint chest = pose[chain.com];
 		for (const int joint : chain.spine) {
-			if (joint >= 0) chest = chest.Compose(pose[joint]);
+			if (joint >= 0) chest = Compose(chest, pose[joint]);
 		}
 		std::array<LegFkSnapshot, 2> fk;
-		for (std::size_t i = 0; i < held.size(); ++i) fk[i] = Arm(pose, chest, held[i]);
+		for (std::size_t i = 0; i < held.size(); ++i) fk[i] = ComputeLegFk(pose, held[i], chest);
 
 		float toWorld[4], toActor[4], chestWorld[4], unbind[4], turned[4];
 		Math::QuatYawZ(-in.headingRad, toWorld);
@@ -191,33 +154,36 @@ namespace OSF::Locomotion::Animation
 		Math::QuatMul(chest.rot, unbind, turned);
 		Vec3 right = RigMath::QuatRotate(turned, { 1.0f, 0.0f, 0.0f });
 		right = RigMath::Normalize({ right.x, right.y, 0.0f }, { 1.0f, 0.0f, 0.0f });
-		Advance(chestWorld, RigMath::QuatRotate(toWorld, right), fk[0].footPos.z, in);
+		Advance(chestWorld, RigMath::QuatRotate(toWorld, right), chest.pos[2], in);
 
 		// The arm hangs, so moving the hand by (x, y) turns it about (y, -x).
 		const Tuning& tuning = in.bothArms ? kTwoHands : kOneHand;
 		const Vec3    swing{ m_swing[1], -m_swing[0], 0.0f };
-		const Vec3    turn = SoftLimit(RigMath::QuatRotate(toActor, m_lag * tuning.trail + swing * tuning.swing), tuning.maxRad);
+		const Vec3    pivot = in.bothArms ? (fk[0].thighPos + fk[1].thighPos) * 0.5f : fk[0].thighPos;
+		Vec3          turn = SoftLimit(RigMath::QuatRotate(toActor, m_lag * tuning.trail + swing * tuning.swing), tuning.maxRad);
+		for (std::size_t i = 0; i < held.size(); ++i) {
+			const Vec3  outward = i == 0 ? right : right * -1.0f;
+			const Vec3  hand = fk[i].footPos - pivot;
+			const float inward = -RigMath::Dot(RigMath::Cross(turn, hand), outward);
+			if (inward > 0.0f) {
+				const Vec3 axis = RigMath::Cross(hand, outward);
+				turn = turn + axis * ((inward - Math::SoftClamp(inward, kMaxInwardM)) / std::max(1e-3f, RigMath::Dot(axis, axis)));
+			}
+		}
 		const float   turnAxis[3]{ turn.x, turn.y, turn.z };
 		float         turnRot[4];
 		Math::ScaledAngleAxisToQuat(turnAxis, turnRot);
-		const float lift = Math::SoftClamp(m_lagZ * kHeightShare, kMaxHeightM);
+		const float bend = Math::Smoothstep(kStraightElbowM, kBentElbowM, ElbowOffset(fk[0]));
+		const float lift = Math::SoftClamp(m_lagZ * kHeightShare * bend, kMaxHeightM);
 		if (!turn.IsFinite() || !std::isfinite(lift)) {
 			Reset();
 			return;
 		}
 
-		const Vec3 pivot = in.bothArms ? (fk[0].thighPos + fk[1].thighPos) * 0.5f : fk[0].thighPos;
-		Vec3       missed{};
 		for (std::size_t i = 0; i < held.size(); ++i) {
-			// An arm that cannot reach its place keeps the other hand on the weapon.
-			Vec3 target = pivot + RigMath::QuatRotate(turnRot, fk[i].footPos - pivot) + Vec3{ 0.0f, 0.0f, lift } + missed;
-			if (!in.bothArms) {
-				const float inward = -RigMath::Dot(target - fk[i].footPos, right);
-				if (inward > 0.0f) target = target + right * (inward - Math::SoftClamp(inward, kMaxInwardM));
-			}
+			const Vec3 target = pivot + RigMath::QuatRotate(turnRot, fk[i].footPos - pivot) + Vec3{ 0.0f, 0.0f, lift };
 			Turn(fk[i], turnRot);
-			Vec3 reached;
-			if (SolveTwoBoneLeg(pose, held[i], target, nullptr, &fk[i], &reached)) missed = missed + (reached - target);
+			(void)SolveTwoBoneLeg(pose, held[i], target, nullptr, &fk[i]);
 		}
 	}
 }

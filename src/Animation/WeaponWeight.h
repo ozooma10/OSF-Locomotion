@@ -30,21 +30,20 @@ namespace OSF::Locomotion::Animation
 		void Apply(std::vector<Math::PoseJoint>& pose, const ArmClearanceChainIndices& chain, const WeaponWeightInput& in) noexcept;
 
 	private:
-		void Advance(const float chestWorld[4], const RigMath::Vec3& right, float handZ, const WeaponWeightInput& in) noexcept;
+		void Advance(const float chestWorld[4], const RigMath::Vec3& right, float chestZ, const WeaponWeightInput& in) noexcept;
 
 		// How far the arm is behind the chest. Rotation vectors are in world space.
 		float         m_chest[4]{ 0.0f, 0.0f, 0.0f, 1.0f };
 		RigMath::Vec3 m_lag{};
 		RigMath::Vec3 m_turnRate{};
 		RigMath::Vec3 m_steadyRate{};
-		float         m_handZ = 0.0f;
+		float         m_chestZ = 0.0f;
 		float         m_lagZ = 0.0f;
 		float         m_rateZ = 0.0f;
 
 		// The swing, as the horizontal travel of a hand one metre below the shoulder. World XY.
 		float m_vel[2]{};
-		float m_accel[2]{};
-		float m_steadyAccel[2]{};  // To the right and front of the chest, where a curve pulls steadily.
+		float m_steadyAccel = 0.0f;  // To the right of the chest, where a curve pulls steadily.
 		float m_swing[2]{};
 		float m_swingRate[2]{};
 		bool  m_started = false;

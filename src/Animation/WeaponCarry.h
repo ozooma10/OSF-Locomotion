@@ -2,7 +2,7 @@
 
 // Holds a lowered weapon still while our clips move the rest of the body. Starfield has good poses for a pistol beside
 // the hip and a heavy weapon in both hands, but moves the arms in time with its own legs. The average of that pose is
-// the hold. The arms then only move with the chest, in step with our feet.
+// the hold. The arms then only move with the chest, in step with our feet, and WeaponWeight lets them trail it.
 
 #include "Math/LocomotionMath.h"
 

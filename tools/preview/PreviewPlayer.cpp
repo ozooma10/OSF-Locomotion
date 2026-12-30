@@ -1,6 +1,6 @@
 #include "PreviewPlayer.h"
 
-#include "JointMath.h"
+#include "Math/JointMath.h"
 #include "Math/LocomotionMath.h"
 
 #include <algorithm>

@@ -1,6 +1,6 @@
 #include "StarfieldPose.h"
 
-#include "JointMath.h"
+#include "Math/JointMath.h"
 
 #include <algorithm>
 #include <cmath>
