@@ -285,6 +285,7 @@ namespace OSF::Locomotion::Animation
 		float                         deltaTime,
 		const AirborneStepResult&     airStep,
 		const LocomotionGateDecision& gate,
+		DriveMode                     prevMode,
 		Matching::QueryFeatures&      query,
 		DriverStatus&                 status) noexcept
 	{
@@ -346,7 +347,7 @@ namespace OSF::Locomotion::Animation
 		}
 
 		const bool externalFullBodyLease = (ctx.externalLeaseMask & kOSFLease_YieldFullBodyPose) != 0u;
-		if (mode == DriveMode::kActive) {
+		if (prevMode == DriveMode::kActive) {
 			float releaseDurSec = 0.14f;
 			if (externalFullBodyLease) {
 				float hintSec = -1.0f;
@@ -1064,7 +1065,7 @@ namespace OSF::Locomotion::Animation
 					feedback.smoothMoverAllowed = false;
 					feedback.combatSmoothAllowed = false;
 				}
-				m_impl->HandleYieldAndRelease(modelNode, localBuf, ctx, clampedDt, airStep, gate, query, status);
+				m_impl->HandleYieldAndRelease(modelNode, localBuf, ctx, clampedDt, airStep, gate, prevMode, query, status);
 				if (furniturePose == FurniturePose::kHold) {
 					status.active = m_impl->HoldFurniturePose(modelNode, localBuf, ctx.externalLeaseMask);
 				}

@@ -369,6 +369,7 @@ namespace OSF::Locomotion::Animation
 			float                         deltaTime,
 			const AirborneStepResult&     airStep,
 			const LocomotionGateDecision& gate,
+			DriveMode                     prevMode,  // On the last frame. A change of bank on this one hides it.
 			Matching::QueryFeatures&      query,
 			DriverStatus&                 status) noexcept;
 
