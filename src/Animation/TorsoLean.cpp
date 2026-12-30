@@ -108,7 +108,7 @@ namespace OSF::Locomotion::Animation
 		if (!CanLean(std::min(pose.size(), starfield.size()))) return;
 		const auto hips = m_joints.body.hips;
 		// Until Starfield writes a new pose, the rig holds the one we made. Leaning that again would fold the torso.
-		if (!m_state.started || !SameRotation(starfield[hips].rot, m_state.shownHips)) {
+		if (!SameRotation(starfield[hips].rot, m_state.shownHips)) {
 			Advance(HipsLean(pose), HipsLean(starfield), share, deltaTime);
 			if (Active()) Lean(pose);
 		}

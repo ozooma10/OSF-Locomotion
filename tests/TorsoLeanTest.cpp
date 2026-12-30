@@ -243,7 +243,8 @@ namespace
 		Check(body.lean.Active() && Same(shown, body.pose), "A paused torso stays put");
 		// Starfield skips its update, so the rig still holds what we made.
 		for (int i = 0; i < 60; ++i) {
-			const Pose rig = body.pose;
+			Pose rig = body.pose;
+			for (float& v : rig[kHips].rot) v = -v;  // The rig keeps matrices, so the sign can flip.
 			body.pose[kHips] = MakePose({ .front = Pulse((15 + i) * dt) }).at(kHips);
 			const Pose handed = body.pose;
 			body.lean.Apply(body.pose, rig, TorsoLean::kShare, dt);
