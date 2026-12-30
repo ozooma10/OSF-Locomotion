@@ -34,7 +34,8 @@ namespace OSF::Locomotion::Animation
 		return in.hasRelaxedReadyAlert && (in.relaxedReadyAlert == 0);
 	}
 
-	// The gun pose Starfield plays (iSyncRelaxReadySneak). It can stay up while the inputs above already say relaxed.
+	// The gun pose Starfield plays (iSyncRelaxReadySneak). iSyncRelaxedReadyAlert reads 0 whatever Starfield does, because
+	// the getter finds the graph's own slot and not the value Starfield binds to that name.
 	[[nodiscard]] constexpr bool IsGunPoseRaised(std::int32_t relaxReadySneak) noexcept
 	{
 		return relaxReadySneak == 1 || relaxReadySneak == 3;  // Ready, Alert. 0 is Relaxed, 2 is Sneak.
