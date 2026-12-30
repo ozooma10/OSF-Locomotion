@@ -25,7 +25,11 @@ function Sync-FreePlayRecording {
     $inMenu = 'PauseMenu' -in $state.menus -or 'DataMenu' -in $state.menus
     if ($inMenu -and -not $script:FreePlayInMenu) { $script:FreePlaySaveDue = $true }
     $script:FreePlayInMenu = $inMenu
-    if ($script:FreePlaySaveDue -and (Test-FreePlayRecording)) { Switch-FreePlayRecording }
+    if ($script:FreePlaySaveDue -and (Test-FreePlayRecording)) {
+        Switch-FreePlayRecording
+        # The game missed the key. Try again next time.
+        if (Test-FreePlayRecording) { return }
+    }
     $script:FreePlaySaveDue = $false
     if (-not (Test-FreePlayRecording)) { Switch-FreePlayRecording }
 }

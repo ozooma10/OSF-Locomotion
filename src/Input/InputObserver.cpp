@@ -222,6 +222,18 @@ namespace OSF::Locomotion::Input
 			g_stickY.store(0.0f, std::memory_order_relaxed);
 		}
 
+#if OSF_LOCOMOTION_DEV_TELEMETRY
+		[[nodiscard]] bool RecordKeyPressed(const RE::InputEvent* queueHead) noexcept
+		{
+			for (const auto* event = queueHead; event; event = event->next) {
+				if (event->eventType != RE::InputEvent::EventType::kButton || event->deviceType != RE::InputEvent::DeviceType::kKeyboard) continue;
+				const auto* button = static_cast<const RE::ButtonEvent*>(event);
+				if (button->idCode == g_hotkeys.record && button->idCode > 0 && button->value > 0.0f && button->heldDownSecs == 0.0f) return true;
+			}
+			return false;
+		}
+#endif
+
 		HotkeyPresses ObserveInput(const RE::InputEvent* queueHead)
 		{
 			OSF_PERF_SCOPE(Telemetry::PerfStage::kHookInputPerformProcessing);
@@ -241,6 +253,10 @@ namespace OSF::Locomotion::Input
 			if (menuOwns) {
 				ClearHeld();
 				g_menuOwned.store(true, std::memory_order_relaxed);
+#if OSF_LOCOMOTION_DEV_TELEMETRY
+				// Quitting from a menu would lose the recording, so it can be saved there.
+				keys.toggleRecord = RecordKeyPressed(queueHead);
+#endif
 			} else {
 				if (g_menuOwned.load(std::memory_order_relaxed)) {
 					// Refresh bindings after a menu may have changed them.
