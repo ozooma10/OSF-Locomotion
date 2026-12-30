@@ -355,7 +355,7 @@ namespace OSF::Locomotion::Offline
 			// The stops that turn the body belong to 360 travel.
 			auto drive = sampled.rootMotion;
 			if (drive.mode == Movement::RootMotionMode::kStopFacing || drive.mode == Movement::RootMotionMode::kCrouchStopFacing) drive = {};
-			move = m_mover.StepStrafe(in.moveX, in.moveY, in.drawCarry ? std::min(in.nativeSpeedMps, paceMps) : in.nativeSpeedMps,
+			move = m_mover.StepStrafe(in.moveX, in.moveY, in.paceCarry ? std::min(in.nativeSpeedMps, paceMps) : in.nativeSpeedMps,
 				in.cameraYaw, dt, feel.mover, in.crouch, drive);
 		}
 		// Starfield turns a moving player with the view and leaves a standing one behind.

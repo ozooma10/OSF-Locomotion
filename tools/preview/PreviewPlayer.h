@@ -145,7 +145,7 @@ namespace OSF::Locomotion::Offline
 		Animation::TorsoLean                           m_torsoLean;
 		Animation::WeaponCarry::Joints                 m_carryJoints{};
 		Movement::LoweredWeapon360Controller           m_lowered360;
-		Movement::DrawCarry                            m_drawCarry;
+		Movement::PaceCarry                            m_paceCarry;
 		Movement::InteractionYieldGuard                m_yieldGuard;
 		Movement::InteractionYieldGuard::Output        m_yield{};
 		bool                                           m_armsBusy = false;

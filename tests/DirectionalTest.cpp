@@ -15,8 +15,10 @@
 #include "Movement/LadderClimb.h"
 #include "Movement/SlideCoverGuard.h"
 
+#include <algorithm>
 #include <bit>
 #include <cmath>
+#include <initializer_list>
 #include <limits>
 #include <cstdint>
 #include <cstdio>
@@ -3544,7 +3546,7 @@ namespace
 			GaitSpeedResolver resolver;
 			SmoothMover mover;
 			LoweredWeapon360Controller lowered;
-			DrawCarry carry;
+			PaceCarry carry;
 			Range range{};
 			for (double t = -2.0; t < untilSec; t += kFrame) {
 				const std::uint8_t weaponState = t < 0.0 ? 0u : (t < 0.12 ? 2u : 3u);
@@ -3553,7 +3555,9 @@ namespace
 					.nowSec = 10.0 + t, .featureEnabled = true, .inThirdPerson = true, .weaponState = weaponState,
 					.isWeaponLowered = weaponState == 3u && t >= lowersAtSec, .aimHeld = aiming,
 				}).active || weaponState == 0u;
-				const bool carrying = carry.Update(10.0 + t, weaponState, free360, aiming) && useCarry;
+				const bool carrying = carry.Update({
+					.nowSec = 10.0 + t, .weaponState = weaponState, .lowered = free360, .engaged = aiming,
+				}) && useCarry;
 				const auto gait = resolver.Resolve({ .inputMag = 1.0f, .holstered = weaponState == 0u, .vanillaOutSpeed = kNativeJog });
 				if (free360) {
 					(void)mover.Step(0.0f, 1.0f, gait.sprinting, gait.walkMode, 0.0f, 0.0f, static_cast<float>(kFrame), cfg, false, {},
@@ -3580,12 +3584,76 @@ namespace
 		Check(jogAndDraw(true, kNever, kNever, 1.45).fastest < kJogSpeedMps + 0.1f &&
 		      jogAndDraw(true, kNever, kNever, 3.0).fastest > 4.7f, "A weapon that stays raised gets Starfield's speed after the draw");
 
-		DrawCarry carry;
-		Check(!carry.Update(1.0, 3u, false, false), "A weapon that was already out has no draw to carry");
-		Check(!carry.Update(2.0, 0u, false, false) && carry.Update(2.1, 1u, false, false) && !carry.Update(2.2, 2u, false, true) &&
-		      !carry.Update(2.3, 3u, false, false), "A fight ends the carry for the rest of the draw");
-		Check(!carry.Update(3.0, 0u, false, false) && carry.Update(3.1, 2u, false, false), "The next draw starts again");
-		Check(!carry.Update(3.2, 3u, true, false) && !carry.Update(3.3, 3u, false, false), "Raising a lowered weapon is not a draw");
+		PaceCarry carry;
+		Check(!carry.Update({ .nowSec = 1.0, .weaponState = 3u }), "A weapon that was already out has no draw to carry");
+		Check(!carry.Update({ .nowSec = 2.0 }) && carry.Update({ .nowSec = 2.1, .weaponState = 1u }) &&
+		      !carry.Update({ .nowSec = 2.2, .weaponState = 2u, .engaged = true }) &&
+		      !carry.Update({ .nowSec = 2.3, .weaponState = 3u }), "A fight ends the carry for the rest of the draw");
+		Check(!carry.Update({ .nowSec = 3.0 }) && carry.Update({ .nowSec = 3.1, .weaponState = 2u }), "The next draw starts again");
+		Check(!carry.Update({ .nowSec = 3.2, .weaponState = 3u, .lowered = true }) &&
+		      !carry.Update({ .nowSec = 3.3, .weaponState = 3u }), "Raising a lowered weapon is not a draw");
+	}
+
+	// Swaps or reloads a lowered weapon on the run. Starfield keeps the weapon state at drawn and raises the weapon meanwhile.
+	void TestBusyWeaponKeepsPace()
+	{
+		constexpr double kFrame = 1.0 / 60.0;
+		constexpr double kNever = 100.0;
+		struct Range
+		{
+			float slowest = 100.0f;
+			float fastest = 0.0f;
+		};
+		const auto jogWhileBusy = [](bool useCarry, std::initializer_list<double> busyAt, double busySec, double aimsAtSec, double aimsUntilSec) {
+			constexpr float kNativeJog = 5.0f;
+			const SmoothMover::Config cfg{};
+			GaitSpeedResolver resolver;
+			SmoothMover mover;
+			LoweredWeapon360Controller lowered;
+			PaceCarry carry;
+			Range range{};
+			for (double t = -2.0; t < 6.0; t += kFrame) {
+				const bool busy = std::ranges::any_of(busyAt, [&](double at) { return t >= at && t < at + busySec; });
+				const bool aiming = t >= aimsAtSec && t < aimsUntilSec;
+				const bool free360 = lowered.Update({
+					.nowSec = 10.0 + t, .featureEnabled = true, .inThirdPerson = true, .weaponState = 3u,
+					.isWeaponLowered = !busy, .aimHeld = aiming, .combatEventActive = busy,
+				}).active;
+				const bool carrying = carry.Update({
+					.nowSec = 10.0 + t, .weaponState = 3u, .busy = busy, .lowered = free360, .engaged = aiming,
+				}) && useCarry;
+				const auto gait = resolver.Resolve({ .inputMag = 1.0f, .holstered = false, .vanillaOutSpeed = kNativeJog });
+				if (free360) {
+					(void)mover.Step(0.0f, 1.0f, gait.sprinting, gait.walkMode, 0.0f, 0.0f, static_cast<float>(kFrame), cfg, false, {},
+						gait.effectiveSpeedScale, gait.SpeedOverride());
+				} else {
+					(void)mover.StepStrafe(0.0f, 1.0f, DrawnStrafeSpeed(kNativeJog, gait.targetSpeedMps, carrying),
+						0.0f, static_cast<float>(kFrame), cfg);
+				}
+				if (t < 0.0) continue;
+				range.slowest = std::min(range.slowest, mover.Speed());
+				range.fastest = std::max(range.fastest, mover.Speed());
+			}
+			return range;
+		};
+		const auto keepsJog = [](const Range& range) {
+			return range.slowest > kJogSpeedMps - 0.1f && range.fastest < kJogSpeedMps + 0.1f;
+		};
+		Check(jogWhileBusy(false, { 0.0 }, 0.9, kNever, kNever).fastest > 4.7f, "Starfield's speed alone rushes the player through a swap");
+		for (const double busySec : { 0.5, 0.9, 3.5 }) {
+			Check(keepsJog(jogWhileBusy(true, { 0.0 }, busySec, kNever, kNever)), "A swap or reload on the move keeps the jog's pace");
+		}
+		Check(keepsJog(jogWhileBusy(true, { 0.0, 1.1, 1.8, 3.4 }, 0.9, kNever, kNever)), "Quick swaps in a row keep the jog's pace");
+		Check(jogWhileBusy(true, { 0.0 }, 2.5, 0.3, 0.6).fastest > 4.7f, "Aiming during the swap goes straight to Starfield's combat speed");
+		Check(jogWhileBusy(true, { 0.2 }, 2.5, 0.0, 0.2).fastest > 4.7f, "A reload in a fight keeps Starfield's combat speed");
+		// The aim ends 1.2 s before the reload, so the player is back at a jog by then.
+		Check(keepsJog(jogWhileBusy(true, { 0.2 }, 2.5, -1.5, -1.0)), "A reload after a fight keeps the jog's pace");
+
+		PaceCarry carry;
+		Check(!carry.Update({ .nowSec = 1.0, .weaponState = 3u, .busy = true }), "A weapon that was never down has no pace to keep");
+		Check(!carry.Update({ .nowSec = 1.1, .weaponState = 3u, .lowered = true }) && carry.Update({ .nowSec = 1.2, .weaponState = 3u, .busy = true }) &&
+		      carry.Update({ .nowSec = 2.6, .weaponState = 3u }) && !carry.Update({ .nowSec = 2.8, .weaponState = 3u }),
+			"A weapon that stays raised after a swap gets Starfield's speed");
 	}
 
 	// Aims, lets go and runs off. Starfield keeps the gun up for ten seconds after the aim unless it is asked to lower it,
@@ -4026,6 +4094,7 @@ int main()
 	TestBlockedRunWatch();
 	TestLocomotionGate();
 	TestDrawKeepsPace();
+	TestBusyWeaponKeepsPace();
 	TestGunLowersOnTheMove();
 	TestHudNotices();
 	for (unsigned mask = 0; mask < 8; ++mask) {

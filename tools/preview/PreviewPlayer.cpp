@@ -148,7 +148,12 @@ namespace OSF::Locomotion::Offline
 			m_lowered360.NotifySnapAligned();
 			body.snapAlign = false;
 		}
-		body.drawCarry = m_drawCarry.Update(m_timeSec, weaponState, m_weapon->Lowered(), m_weapon->Aimed());
+		body.paceCarry = m_paceCarry.Update({
+			.nowSec = m_timeSec,
+			.weaponState = weaponState,
+			.lowered = m_weapon->Lowered(),
+			.engaged = m_weapon->Aimed(),
+		});
 		body.loweredWeapon = m_weapon->Drawn() && m_weapon->Lowered();
 		body.nativeSpeedMps = m_weapon->SpeedMps(in.moveX, in.moveY, body.walk, body.sprint, body.crouch);
 

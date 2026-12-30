@@ -62,7 +62,7 @@ namespace OSF::Locomotion::Movement
 	{
 		bool                 directionalEnabled = false;
 		bool                 loweredWeapon360 = false;
-		bool                 drawCarry = false;  // A fresh draw keeps the pace the player had.
+		bool                 paceCarry = false;  // Starfield raised the weapon by itself, so the player keeps their pace.
 		bool                 combatSnapAlign = false;
 		bool                 freeOrbiting = false;  // Free orbit or vanity camera, detached from actor facing.
 		bool                 scannerOpen = false;

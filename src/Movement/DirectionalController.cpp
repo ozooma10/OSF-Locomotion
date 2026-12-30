@@ -192,23 +192,30 @@ namespace OSF::Locomotion::Movement
 				*player, input, rt.sneaking.load(std::memory_order_relaxed), nowNs);
 			bool loweredAllowed = false;
 			bool engaged = false;
+			bool busy = false;
 			const std::uint8_t weaponState = player ? State::WeaponState(*player) : std::uint8_t{ 0 };
-			if (weaponState != 0u && loweredFeatureEnabled && !specialBlocked) {
+			if (weaponState != 0u) {
 				const bool recentCombatInput =
 					input.lastCombatInputNs != 0ull &&
 					nowNs >= input.lastCombatInputNs &&
 					(nowNs - input.lastCombatInputNs) <= 150'000'000ull;
 				engaged = WantsToFight(input, ProbePlayerNativeAiming(player), recentCombatInput);
-				if (!engaged && !Audio::Footsteps::IsCombatRaiseEventActive()) {
-					const auto posture = ProbePlayerWeaponPosture(player, weaponState, false, nowNs);
-					loweredAllowed = posture.isWeaponLowered && !posture.combatGraphBusy;
-				}
+			}
+			if (weaponState != 0u && loweredFeatureEnabled && !specialBlocked) {
+				const auto posture = ProbePlayerWeaponPosture(player, weaponState, false, nowNs);
+				busy = posture.combatGraphBusy || Audio::Footsteps::IsCombatRaiseEventActive();
+				loweredAllowed = !engaged && !busy && posture.isWeaponLowered;
 			}
 			if (player) {
 				std::scoped_lock l{ rt.stateLock };
 				const double nowSec = static_cast<double>(nowNs) * 1e-9;
-				loweredAllowed |= rt.drawCarry.Update(nowSec, weaponState, loweredAllowed, engaged) &&
-				                  loweredFeatureEnabled && !specialBlocked;
+				loweredAllowed |= rt.paceCarry.Update({
+					.nowSec = nowSec,
+					.weaponState = weaponState,
+					.busy = busy,
+					.lowered = loweredAllowed,
+					.engaged = engaged,
+				}) && loweredFeatureEnabled && !specialBlocked;
 			}
 			rt.fpSpecialStateBlocked.store(specialBlocked, std::memory_order_relaxed);
 			rt.fpWeaponLoweredAllowed.store(loweredAllowed, std::memory_order_relaxed);
@@ -252,8 +259,10 @@ namespace OSF::Locomotion::Movement
 			(tpValid && (*reinterpret_cast<const std::uint8_t*>(reinterpret_cast<const std::byte*>(tpState) + kTpIsAimingOffset) != 0u)) ||
 			ProbePlayerNativeAiming(player);
 		const auto weaponPosture = ProbePlayerWeaponPosture(player, weaponState, preIsAiming, nowNs);
+		const bool combatEventNow = Audio::Footsteps::IsCombatRaiseEventActive() || weaponPosture.combatGraphBusy;
 
 		LoweredWeapon360Controller::Output out{};
+		bool paceCarryNow = false;
 		bool snappedOut = false;
 		bool masterEnabled = false;
 		bool enabledNow = false;
@@ -289,12 +298,19 @@ namespace OSF::Locomotion::Movement
 				.meleeHeld = input.IsHeld(Input::Action::kMelee),
 				.altAttackHeld = input.IsHeld(Input::Action::kAltAttack),
 				.recentCombatInput = recentCombatInput,
-				.combatEventActive = Audio::Footsteps::IsCombatRaiseEventActive() || weaponPosture.combatGraphBusy,
+				.combatEventActive = combatEventNow,
 				.blockedBySpecialState = animation.loweredWeapon360Blocked,
 				.powerTargetAim = Audio::Footsteps::IsPowerTargetAimActive(),
 				.isSittingOrSleeping = isSittingOrSleeping,
 				.osfBlocksLocomotion = facingBlocked,
 			});
+			paceCarryNow = rt.paceCarry.Update({
+				.nowSec = nowSec,
+				.weaponState = weaponState,
+				.busy = combatEventNow,
+				.lowered = out.active,
+				.engaged = WantsToFight(input, preIsAiming, recentCombatInput),
+			}) && loweredFeatureEnabled;
 			if (!out.active) {
 				snappedOut = true;
 				if (tpValid) {
@@ -326,6 +342,7 @@ namespace OSF::Locomotion::Movement
 			rt.movement.Update([&](SteeringState& steering, CameraState& camera) {
 				steering.EndTurn();
 				camera.loweredWeapon360 = false;
+				camera.paceCarry = paceCarryNow;
 				camera.freeOrbiting = vanityBlending;
 				camera.combatSnapAlign = aimCatchUpNow && out.combatSnapAlignActive;
 				if (snappedCamWorldYaw) {
@@ -394,7 +411,7 @@ namespace OSF::Locomotion::Movement
 		rt.groundController = 0;
 		rt.groundPosition.Reset();
 		rt.lowered360Ctrl.Reset();
-		rt.drawCarry.Reset();
+		rt.paceCarry.Reset();
 		rt.raisedGun.Reset();
 		rt.was360ActiveIn3P = false;
 		rt.wasSmoothDriving = false;

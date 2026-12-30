@@ -275,7 +275,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 			out.facingBlocked = facing.Blocked();
 			std::uint32_t reportBlockers = 0u;
 			bool lowered360ActiveNow = false;
-			bool drawCarryNow = false;
+			bool paceCarryNow = false;
 			bool lowerGunNow = false;
 			bool combatSmoothGateNow = false;
 			float preCamWorldYaw = 0.0f;
@@ -312,8 +312,13 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 					.osfBlocksLocomotion = out.facingBlocked,
 				});
 
-				drawCarryNow = rt.drawCarry.Update(nowSec, out.weaponState, out.lowered360Out.active,
-					WantsToFight(input, preIsAiming, recentCombatInput)) && loweredFeatureEnabled;
+				paceCarryNow = rt.paceCarry.Update({
+					.nowSec = nowSec,
+					.weaponState = out.weaponState,
+					.busy = combatEventNow,
+					.lowered = out.lowered360Out.active,
+					.engaged = WantsToFight(input, preIsAiming, recentCombatInput),
+				}) && loweredFeatureEnabled;
 
 				const auto gate = EvaluateDirectionalGate({
 					.enabled = out.enabledNow,
@@ -422,7 +427,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 			rt.movement.Update([&](SteeringState& steering, CameraState& camera) {
 				camera.directionalEnabled = out.enabledNow;
 				camera.loweredWeapon360 = lowered360ActiveNow;
-				camera.drawCarry = drawCarryNow;
+				camera.paceCarry = paceCarryNow;
 				camera.scannerOpen = scannerOpen;
 				if (out.inThirdPersonNow && !camera.worldYaw) {
 					camera.worldYaw = preCamWorldYaw;

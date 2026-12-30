@@ -17,6 +17,7 @@
 #include <cmath>
 #include <cstdint>
 #include <optional>
+#include <utility>
 
 namespace OSF::Locomotion::Movement
 {
@@ -583,34 +584,44 @@ namespace OSF::Locomotion::Movement
 			: WeaponDrawnMotionPolicy::kYield;
 	}
 
-	// Starfield raises a weapon as it comes out and lowers it again about 0.9 s later. Until then the
-	// player keeps the chosen pace, unless they aim or attack.
-	class DrawCarry
+	// Starfield raises a weapon by itself while the player draws, swaps or reloads it, and lowers it again. The player
+	// keeps the chosen pace meanwhile. Only aiming or attacking brings Starfield's combat speed.
+	class PaceCarry
 	{
 	public:
-		static constexpr double kMaxSec = 1.5;  // Lowering takes up to 1.44 s. Past that the weapon stays raised.
+		struct Input
+		{
+			double       nowSec = 0.0;
+			std::uint8_t weaponState = 0u;
+			bool         busy = false;     // Starfield swaps or reloads the weapon, or raises it for another reason.
+			bool         lowered = false;  // Lowered-weapon movement is back, about half a second after an aim or attack.
+			bool         engaged = false;
+		};
+
+		// Lowering takes up to 1.44 s from the draw. A weapon that is still up after this stays raised.
+		static constexpr double kMaxSec = 1.5;
 
 		void Reset() noexcept { *this = {}; }
 
-		[[nodiscard]] bool Update(double nowSec, std::uint8_t weaponState, bool lowered, bool engaged) noexcept
+		[[nodiscard]] bool Update(const Input& in) noexcept
 		{
-			if (weaponState == 0u) {
-				m_holstered = true;
-				m_active = false;
+			if (in.weaponState == 0u) {
+				m_holstered = m_unhurried = true;
 				return false;
 			}
-			if (m_holstered) {
-				m_holstered = false;
-				m_active = true;
-				m_untilSec = nowSec + kMaxSec;
+			const bool drawn = std::exchange(m_holstered, false);
+			if (drawn || in.busy) m_untilSec = in.nowSec + kMaxSec;
+			if (in.lowered) {
+				m_unhurried = true;
+				m_untilSec = in.nowSec;
 			}
-			m_active = m_active && !lowered && !engaged && nowSec < m_untilSec;
-			return m_active;
+			if (in.engaged) m_unhurried = false;
+			return m_unhurried && in.nowSec < m_untilSec;
 		}
 
 	private:
 		bool   m_holstered = false;
-		bool   m_active = false;
+		bool   m_unhurried = false;  // No aim or attack since lowered-weapon movement was last back.
 		double m_untilSec = 0.0;
 	};
 
@@ -638,9 +649,9 @@ namespace OSF::Locomotion::Movement
 	};
 
 	// Strafing with a drawn weapon follows Starfield's speed.
-	[[nodiscard]] inline float DrawnStrafeSpeed(float nativeSpeedMps, float gaitSpeedMps, bool drawCarry) noexcept
+	[[nodiscard]] inline float DrawnStrafeSpeed(float nativeSpeedMps, float gaitSpeedMps, bool paceCarry) noexcept
 	{
-		return drawCarry && gaitSpeedMps > 0.0f ? std::min(nativeSpeedMps, gaitSpeedMps) : nativeSpeedMps;
+		return paceCarry && gaitSpeedMps > 0.0f ? std::min(nativeSpeedMps, gaitSpeedMps) : nativeSpeedMps;
 	}
 
 	// Engine-free state machine for Weapon-Lowered Free-360° Exploration:

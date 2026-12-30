@@ -459,7 +459,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 		rt.math.Reset();
 		rt.gaitResolver.Reset();
 		rt.lowered360Ctrl.Reset();
-		rt.drawCarry.Reset();
+		rt.paceCarry.Reset();
 
 		const bool hadOurOwnership = rt.wasScreenSpaceApplied || rt.was360ActiveIn3P;
 		if (rt.wasScreenSpaceApplied) {

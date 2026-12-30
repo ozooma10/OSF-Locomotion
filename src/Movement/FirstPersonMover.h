@@ -184,7 +184,7 @@ namespace OSF::Locomotion::Movement
 		bool         specialStateBlocked = false; // air/landing/mantle/zero-g/swim/ladder/cover/slide/bleedout/stagger/animObj/powerCast
 		std::uint8_t weaponState = 0u;
 		bool         enableLoweredWeapon360 = false;
-		bool         isWeaponLowered = false;    // Or on its way out, see DrawCarry.
+		bool         isWeaponLowered = false;    // Or raised by Starfield itself, see PaceCarry.
 		bool         isAiming = false;
 		bool         combatBusy = false;
 		float        speedScale = 1.0f;

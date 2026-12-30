@@ -162,7 +162,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 		CapsuleVelocityTracker       capsuleVel{};
 		ViewVelocityCarry            viewCarry{};
 		LoweredWeapon360Controller   lowered360Ctrl{};
-		DrawCarry                    drawCarry{};
+		PaceCarry                    paceCarry{};
 		RaisedGunRelease             raisedGun{};
 		BlockedRunWatch              blockedRun{};
 		bool                         wasScreenSpaceApplied = false;

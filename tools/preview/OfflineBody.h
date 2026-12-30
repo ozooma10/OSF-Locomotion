@@ -105,7 +105,7 @@ namespace OSF::Locomotion::Offline
 		// With a weapon out. BankMode decides which clips play.
 		bool  strafing = false;  // Travel at Starfield's speed and face the view.
 		float nativeSpeedMps = 0.0f;
-		bool  drawCarry = false;
+		bool  paceCarry = false;
 		bool  snapAlign = false;
 		bool  loweredWeapon = false;
 		bool  armsHeld = false;

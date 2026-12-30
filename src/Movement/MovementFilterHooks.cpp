@@ -687,7 +687,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 							smoothOut = rt.smoothMover.StepStrafe(
 								input.moveX, input.moveY,
 								gaitOut.movementLocked ? 0.0f :
-									DrawnStrafeSpeed(vanillaOutSpeed * strafeSurf, gaitOut.targetSpeedMps, weaponDrawnNow && camera.drawCarry),
+									DrawnStrafeSpeed(vanillaOutSpeed * strafeSurf, gaitOut.targetSpeedMps, weaponDrawnNow && camera.paceCarry),
 								camWorldYaw, deltaTime, moverCfg, sneaking, rmDrive);
 						}
 						rt.wasSmoothDriving = true;
