@@ -62,17 +62,23 @@ namespace OSF::Locomotion::Offline
 		m_isLower.resize(m_joints.size());
 		m_isDriven.resize(m_joints.size());
 		for (const auto joint : lower) m_isLower[joint] = 1;
+		std::vector<std::uint16_t> hipsAndLegs, aboveHips;
 		for (const auto& [name, joint] : m_joints) {
 			if (!IsDrivenLocomotionBoneName(name)) continue;
 			m_isDriven[joint] = 1;
-			if (!m_isLower[joint]) m_upperJoints.push_back(static_cast<std::uint16_t>(joint));
+			(IsLowerBodyBoneName(name) ? hipsAndLegs : aboveHips).push_back(static_cast<std::uint16_t>(joint));
 		}
+		std::ranges::sort(hipsAndLegs);
+		std::ranges::sort(aboveHips);
+		m_hipsAndLegs.Bind(hipsAndLegs);
+		m_aboveHips.Bind(aboveHips);
 		m_waist = {
 			.com = find("com"), .hips = find("c_hips"), .waist = find("c_waist"),
 			.spine0 = find("c_spine"), .spine1 = find("c_spine1"), .spine2 = find("c_spine2"), .chest = find("c_chest"),
 		};
 		std::ranges::transform(WeaponCarry::kBoneNames, m_carryJoints.begin(), [&](std::string_view name) { return static_cast<std::size_t>(find(name)); });
-		m_release.BindSkeleton(m_joints.size());
+		m_handOver.BindSkeleton(m_joints.size());
+		m_strides.Resize(m_joints.size());
 		m_weapon = std::make_unique<StarfieldWeapon>(assets.weapon, lower, assets.armedRun);
 	}
 
@@ -101,8 +107,23 @@ namespace OSF::Locomotion::Offline
 			const float facing = body.strafing ? Math::WrapPi(in.cameraYaw + std::atan2(in.moveX, in.moveY) - m_body.heading) : 0.0f;
 			m_weapon->SetTravel(matched ? std::min(body.nativeSpeedMps, target) : body.nativeSpeedMps, facing, m_body.sprinting);
 			const bool active = m_body.selection->mode == DriveMode::kActive;
-			if (mode != m_body.Mode()) SwitchBank(mode);
-			if (active) HandOverArms();
+			const bool newBank = mode != m_body.Mode();
+			if (newBank) SwitchBank(mode);
+			const auto plan = PlanArms({
+				.lowerBodyOnly = IsLowerBodyOnlyBankMode(mode),
+				.yielded = m_yield.YieldsUpperBody(),
+				.busy = m_armsBusy,
+				.holstering = m_weapon->State() > kWeaponDrawn,
+				.carriesWeapon = WeaponDrawn() && Carried(),
+				.heldStill = static_cast<std::uint8_t>(HeldInBothHands() ? 2 : HeldStill() ? 1 : 0),
+			});
+			if (active) {
+				m_handOver.SetSource(plan, newBank && plan.source != ArmSource::kStarfield, m_body.Pose(), m_body.selection->inertializer, m_aboveHips);
+			} else {
+				m_handOver.Cut(plan.source);
+			}
+			m_body.entryHistory = active ? &m_strides : nullptr;
+			m_body.entryJoints = active ? &m_hipsAndLegs : nullptr;
 		}
 		if (!m_body.Choose(m_weapon ? &m_starfieldFeet : nullptr)) throw std::runtime_error("clip selection gave no pose");
 		Append(Place(in), out);
@@ -147,12 +168,11 @@ namespace OSF::Locomotion::Offline
 
 		const auto grip = m_weapon->Grip();
 		const bool freeArms = m_weapon->Drawn() && (grip == WeaponGrip::kFists || (Carried() && lowered.active));
-		const bool armsBusy = weaponState != kWeaponDrawn || m_weapon->Aimed();
-		m_easeArms = freeArms && !armsBusy;
+		m_armsBusy = weaponState != kWeaponDrawn || m_weapon->Aimed();
 		m_yield = m_yieldGuard.Update({
 			.nowSec = m_timeSec,
 			.freeArms = freeArms,
-			.armsBusy = armsBusy,
+			.armsBusy = m_armsBusy,
 			.armsSwinging = !body.crouch && !(HeldStill() && m_body.sprinting) &&
 				(hasInput || state.trajectory.SmoothedSpeedXY() >= 0.25f),
 		});
@@ -184,21 +204,7 @@ namespace OSF::Locomotion::Offline
 	void PreviewPlayer::SwitchBank(BankMode next)
 	{
 		auto& state = *m_body.selection;
-		const bool wasFull = IsFullBodyBankMode(state.activeBankMode);
 		if (state.mode == DriveMode::kActive) {
-			if (wasFull && IsLowerBodyOnlyBankMode(next)) {
-				if (m_ownArms) m_release.Start(state.displayedPose, 0.12f);
-				else m_release.Reset();
-			} else {
-				auto shown = state.displayedPose;
-				if (!m_ownArms && IsFullBodyBankMode(next)) {
-					for (std::size_t i = 0; i < shown.size(); ++i) {
-						if (!m_isLower[i]) shown[i] = StarfieldJoints()[i];
-					}
-				}
-				state.inertializer.SeedDisplayed(shown);
-				m_release.Reset();
-			}
 			state.stackInertializer.Reset();
 			state.blendStack.Reset();
 			state.offsetRoot.Reset();
@@ -223,28 +229,6 @@ namespace OSF::Locomotion::Offline
 		state.prevStrafeCut90 = false;
 		state.standTurnStalled = false;
 		state.combatTurnGate.SyncHeading(m_body.heading);
-	}
-
-	// Blend between the arms of the clips and Starfield's while the bank poses the whole body.
-	void PreviewPlayer::HandOverArms()
-	{
-		if (IsLowerBodyOnlyBankMode(m_body.Mode())) return;
-		const auto& pose = m_body.Pose();
-		if (m_yield.YieldsUpperBody()) {
-			if (m_ownArms && !m_release.IsReleasing()) m_release.Start(pose, m_easeArms ? 0.25f : 0.09f);
-			return;
-		}
-		if (m_release.IsReacquiring()) return;
-		const float blendSec = m_easeArms ? 0.25f : 0.16f;
-		if (m_release.IsReleasing()) {
-			m_release.StartReacquire(pose, blendSec);
-		} else if (!m_ownArms) {
-			auto shown = pose;
-			for (std::size_t i = 0; i < shown.size(); ++i) {
-				if (!m_isLower[i]) shown[i] = StarfieldJoints()[i];
-			}
-			m_release.StartReacquire(shown, blendSec);
-		}
 	}
 
 	GroundedPose PreviewPlayer::Place(const Input& in)
@@ -277,6 +261,9 @@ namespace OSF::Locomotion::Offline
 					LeanWeight(m_body.airStep, m_body.query, clip, sampled), &m_assets.pack.aimOffset, crouched,
 					m_body.airStep.isAirbornePose ? 0.45f : 1.0f, false, 0.0f, 0.0f, 0.0f, sampled.offsetRootCw);
 			}
+		}
+		if (m_weapon) m_strides.RecordFinalDisplayedPose(pose, in.dt, &m_hipsAndLegs);
+		if (!selection.lowerBodyOnly) {
 			if (m_assets.hills.slopeRad != 0.0f) LeanWithSlope(in.dt);
 			m_armClearance.UpdateAndApply(pose, m_armChain, false, in.dt, m_arms, m_body.query.actualSpeedXY);
 		}
@@ -286,12 +273,11 @@ namespace OSF::Locomotion::Offline
 		const bool carries = selection.lowerBodyOnly || m_yield.armsHeld;
 		if (m_weapon && !airborne) {
 			(void)ApplyCombatCrouchComHeightLift(pose, state.leftLegChain, state.rightLegChain,
-				StarfieldJoints()[m_upperBody.com].pos[2], m_crouchLift.Update(carries && selection.isSneaking, sampled.entering, in.dt));
+				StarfieldJoints()[m_upperBody.com].pos[2], m_crouchLift.Update(carries && selection.isSneaking, in.dt));
 		}
 		const auto ground = PlaceFeet(state, m_body.brake, selection, m_body.query, clip, sampled, false,
 			m_assets.hills.slopeRad != 0.0f ? &m_body.footing : nullptr);
 		if (m_weapon) {
-			if (sampled.entering) m_hipBounce.Reset();
 			const float offset = m_hipBounce.Update(pose[m_upperBody.com].pos[2], StarfieldJoints()[m_upperBody.com].pos[2],
 				carries && !selection.isSneaking && !airborne && !m_body.airStep.isLandingPose, in.dt);
 			if (offset < -1e-4f) MoveHipsOverFeet(pose, state.leftLegChain, state.rightLegChain, offset);
@@ -350,25 +336,27 @@ namespace OSF::Locomotion::Offline
 	{
 		auto& state = *m_body.selection;
 		auto& pose = state.displayedPose;
-		m_ownArms = !IsLowerBodyOnlyBankMode(m_body.Mode()) && !m_yield.YieldsUpperBody();
-		if (!m_ownArms) {
-			m_weaponCarry.Reset();
-			if (m_release.IsReacquiring()) m_release.Reset();
-			ApplyUpperBodyPreservation(pose, StarfieldJoints(), m_waist, 0.30f);
-			if (m_release.IsReleasing()) m_ownArms = m_release.UpdateAndBlend(StarfieldJoints(), m_upperJoints, m_waist, dt, pose);
-		} else {
-			if (WeaponDrawn() && HeldStill()) {
-				WeaponCarry::Rotations starfield;
-				for (std::size_t i = 0; i < starfield.size(); ++i) std::copy_n(StarfieldJoints()[m_carryJoints[i]].rot, 4, starfield[i].begin());
-				m_weaponCarry.Apply(pose, m_carryJoints, starfield, HeldInBothHands(), dt);
+		const auto& starfield = StarfieldJoints();
+		const auto source = m_handOver.Source();
+		const bool bothHands = source == ArmSource::kHeldBoth;
+		if (m_handOver.IsActive() || (source != ArmSource::kHeldRight && !bothHands)) m_weaponCarry.Reset();
+		if (source == ArmSource::kHeldRight || bothHands) {
+			WeaponCarry::Rotations arms;
+			for (std::size_t i = 0; i < arms.size(); ++i) std::copy_n(starfield[m_carryJoints[i]].rot, 4, arms[i].begin());
+			m_weaponCarry.Apply(pose, m_carryJoints, arms, bothHands, dt);
+		}
+		if (source == ArmSource::kStarfield) {
+			ApplyUpperBodyPreservation(pose, starfield, m_waist, 0.30f);
+			for (std::size_t i = 0; i < pose.size(); ++i) {
+				if (m_isDriven[i] && !m_isLower[i]) pose[i] = starfield[i];
 			}
-			if (m_release.IsReacquiring()) {
-				(void)m_release.UpdateReacquire(m_upperJoints, m_waist, dt, pose);
-			} else if (m_release.IsReleasing()) {
-				m_release.Reset();
+		} else if (source != ArmSource::kClip) {
+			for (const auto& [name, joint] : m_joints) {
+				if (IsFingerBoneName(name, 'r') || (bothHands && IsFingerBoneName(name, 'l'))) pose[joint] = starfield[joint];
 			}
 		}
-		state.inertializer.RecordFinalDisplayedPose(pose, dt, m_ownArms ? &m_body.allJoints : &m_body.lowerJoints);
+		m_handOver.Apply(pose, dt);
+		state.inertializer.RecordFinalDisplayedPose(pose, dt, &m_body.allJoints);
 	}
 
 	void PreviewPlayer::ShowStarfieldArms()
@@ -376,11 +364,7 @@ namespace OSF::Locomotion::Offline
 		const auto& starfield = StarfieldJoints();
 		for (std::size_t i = 0; i < m_shown.size(); ++i) {
 			if (m_isLower[i]) continue;
-			if (!m_ownArms || !m_isDriven[i]) m_shown[i] = starfield[i];
-		}
-		if (!m_ownArms || !WeaponDrawn() || !Carried()) return;
-		for (const auto& [name, joint] : m_joints) {
-			if (IsFingerBoneName(name, 'r') || (HeldInBothHands() && IsFingerBoneName(name, 'l'))) m_shown[joint] = starfield[joint];
+			if (!OwnArms() || !m_isDriven[i]) m_shown[i] = starfield[i];
 		}
 	}
 
@@ -388,7 +372,7 @@ namespace OSF::Locomotion::Offline
 	PoseJoint PreviewPlayer::WeaponInHand() const
 	{
 		const auto& weapon = m_weapon->Pose().Weapon();
-		if (!WeaponDrawn() || !m_ownArms || !Carried()) return weapon;
+		if (!WeaponDrawn() || !OwnArms() || !Carried()) return weapon;
 		PoseJoint starfieldHand, shownHand;
 		for (const int joint : { m_armChain.rClavicle, m_armChain.rBiceps, m_armChain.rForearm, m_armChain.rWrist }) {
 			starfieldHand = Compose(starfieldHand, StarfieldJoints()[joint]);
@@ -419,7 +403,7 @@ namespace OSF::Locomotion::Offline
 			.clip = state.currentClip + (combat ? static_cast<std::int32_t>(m_assets.holstered.Bindings().size()) : 0),
 			.reason = static_cast<std::uint32_t>(sampled.switchReason),
 			.flags = (sampled.SwitchedClip() ? kSwitchedClip : 0u) | (m_body.airStep.isAirbornePose ? kAirborne : 0u) |
-				(WeaponDrawn() ? kWeaponShown : 0u) | (m_ownArms ? 0u : kStarfieldArms),
+				(WeaponDrawn() ? kWeaponShown : 0u) | (OwnArms() ? 0u : kStarfieldArms),
 		};
 		const auto parents = m_assets.holstered.Clips().skeleton->joint_parents();
 		std::vector<PoseJoint> actor(m_shown.size());

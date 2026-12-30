@@ -61,6 +61,8 @@ namespace OSF::Locomotion::Bench
 		std::vector<ozz::math::SimdFloat4>   ozzBlendTierFactor;
 		Matching::PoseHistoryJoints          fullHistory;
 		Matching::PoseHistoryJoints          lowerHistory;
+		Matching::PoseHistoryJoints          hipsAndLegs;
+		Matching::PoseHistoryJoints          aboveHips;
 		std::vector<std::uint16_t>           drivenOzzIndices;
 		std::vector<std::uint16_t>           lowerAndWaistOzzIndices;
 		std::vector<std::uint16_t>           upperOnlyOzzIndices;
@@ -299,6 +301,12 @@ namespace OSF::Locomotion::Bench
 			}
 			fullHistory.Bind(drivenOzzIndices);
 			lowerHistory.Bind(lowerAndWaistOzzIndices);
+			std::vector<std::uint16_t> legJoints, otherJoints;
+			for (const auto joint : drivenOzzIndices) {
+				(Animation::ClassifyDrivenBoneRegion(Math::ToLower(names[joint])) == Animation::BoneRegion::kLowerBody ? legJoints : otherJoints).push_back(joint);
+			}
+			hipsAndLegs.Bind(legJoints);
+			aboveHips.Bind(otherJoints);
 			Animation::BuildBlendTierFactors(ozzJointBlendTier, numSoaJoints, ozzBlendTierFactor);
 
 			auto findJ = [&](const char* name) -> int {

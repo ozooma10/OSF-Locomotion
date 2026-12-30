@@ -39,6 +39,14 @@ namespace OSF::Locomotion::Matching
 
 		[[nodiscard]] std::size_t Count() const noexcept { return m_count; }
 
+		template <class Fn>
+		void ForEach(std::size_t size, Fn&& fn) const
+		{
+			for (const auto& range : m_ranges) {
+				for (std::size_t i = range.begin; i < std::min<std::size_t>(range.end, size); ++i) fn(i);
+			}
+		}
+
 		void Copy(const InertialPoseJoint* src, InertialPoseJoint* dst, std::size_t size) const noexcept
 		{
 			for (const auto& range : m_ranges) {
@@ -167,21 +175,34 @@ namespace OSF::Locomotion::Matching
 			float                                 blendDurationSec,
 			const DeadBlendConfig&                cfg = {}) noexcept
 		{
+			StartFrom(*this, LastPose(), blendDurationSec, cfg);
+		}
+
+		// Blends out of `shown` with the speed of the last two poses that `history` recorded.
+		// Only `joints` blend, if given. The others show the incoming clip at once.
+		void StartFrom(
+			const Inertializer&                   history,
+			const std::vector<InertialPoseJoint>& shown,
+			float                                 blendDurationSec,
+			const DeadBlendConfig&                cfg = {},
+			const PoseHistoryJoints*              joints = nullptr) noexcept
+		{
 			const std::size_t n = m_srcPose.size();
-			if (!m_hasPrev || m_poseRing[0].size() != n || n == 0u) {
+			if (!history.m_hasPrev || history.m_poseRing[0].size() != n || shown.size() != n || n == 0u) {
 				return;
 			}
+			m_joints = joints;
 			m_blendDuration = std::clamp(blendDurationSec, 0.05f, 0.45f);
 			m_blendElapsed = 0.0f;
 			m_extrapHalfLife = std::max(0.015f, cfg.extrapHalfLifeSec);
 			m_interruptionJoints = cfg.interruptionJoints;
 
-			const InertialPoseJoint* const cur = m_poseRing[m_curSlot].data();
-			std::memcpy(m_srcPose.data(), cur, n * sizeof(InertialPoseJoint));
+			std::memcpy(m_srcPose.data(), shown.data(), n * sizeof(InertialPoseJoint));
 
-			if (m_hasPrevPrev && m_lastRecordDt > 1e-4f) {
-				const InertialPoseJoint* const prev = m_poseRing[m_curSlot ^ 1u].data();
-				const float invDt = 1.0f / m_lastRecordDt;
+			if (history.m_hasPrevPrev && history.m_lastRecordDt > 1e-4f) {
+				const InertialPoseJoint* const cur = history.m_poseRing[history.m_curSlot].data();
+				const InertialPoseJoint* const prev = history.m_poseRing[history.m_curSlot ^ 1u].data();
+				const float invDt = 1.0f / history.m_lastRecordDt;
 				const float maxTransSq = cfg.maxTransVelMps * cfg.maxTransVelMps;
 				const float maxRotSq = cfg.maxRotVelRadPerSec * cfg.maxRotVelRadPerSec;
 
@@ -235,6 +256,7 @@ namespace OSF::Locomotion::Matching
 		}
 
 		// Advances Dead Blending extrapolation + C2 quintic crossfade by deltaTime and outputs displayed pose.
+		// `outDisplayed` may be `targetPose` itself.
 		// Pass recordHistory = false when the caller will invoke RecordFinalDisplayedPose() later
 		// on the same frame after applying pose warping/IK.
 		void Update(
@@ -273,14 +295,13 @@ namespace OSF::Locomotion::Matching
 			}
 
 			const bool blending = m_active && alpha < 0.9999f;
-			if (!blending) {
-				if (n > 0u) {
-					std::memcpy(outDisplayed.data(), targetPose.data(), n * sizeof(InertialPoseJoint));
-				}
-			} else {
+			if ((!blending || m_joints) && n > 0u && &outDisplayed != &targetPose) {
+				std::memcpy(outDisplayed.data(), targetPose.data(), n * sizeof(InertialPoseJoint));
+			}
+			if (blending) {
 				const InertialPoseJoint* const tgtArr = targetPose.data();
 				InertialPoseJoint* const outArr = outDisplayed.data();
-				for (std::size_t i = 0; i < n; ++i) {
+				const auto blend = [&](std::size_t i) {
 					const auto& tgt = tgtArr[i];
 					auto&       out = outArr[i];
 					auto&       src = m_srcPose[i];
@@ -328,6 +349,11 @@ namespace OSF::Locomotion::Matching
 					} else {
 						Math::QuatSlerp(src.rot, tgt.rot, alpha, out.rot);
 					}
+				};
+				if (m_joints) {
+					m_joints->ForEach(n, blend);
+				} else {
+					for (std::size_t i = 0; i < n; ++i) blend(i);
 				}
 			}
 
@@ -360,6 +386,7 @@ namespace OSF::Locomotion::Matching
 
 		[[nodiscard]] bool IsActive() const noexcept { return m_active; }
 		[[nodiscard]] bool HasHistory() const noexcept { return m_hasPrev; }
+		[[nodiscard]] const std::vector<InertialPoseJoint>& LastPose() const noexcept { return m_poseRing[m_curSlot]; }
 
 	private:
 		void AdaptInterruptionDuration(const std::vector<InertialPoseJoint>& target) noexcept
@@ -397,6 +424,7 @@ namespace OSF::Locomotion::Matching
 		std::vector<Vec3Arr>                          m_srcVelPos;
 		std::vector<Vec3Arr>                          m_srcVelRot;
 		std::array<std::vector<InertialPoseJoint>, 2> m_poseRing;
+		const PoseHistoryJoints*                      m_joints = nullptr;  // Of the current blend.
 		std::uint8_t                                  m_curSlot = 0u;
 		float                                         m_blendElapsed = 0.0f;
 		float                                         m_blendDuration = 0.20f;

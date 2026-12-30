@@ -1258,7 +1258,8 @@ namespace OSF::Locomotion::Animation
 					self.inertializer.Reset();
 					self.displayedPose = self.targetPose;
 				} else {
-					self.inertializer.TriggerTransition(self.targetPose, entryBlendSec);
+					const auto& history = pass.entryHistory ? *pass.entryHistory : self.inertializer;
+					self.inertializer.StartFrom(history, history.LastPose(), entryBlendSec, {}, pass.entryJoints);
 					self.inertializer.Update(self.targetPose, pass.deltaTime, self.displayedPose, /*recordHistory=*/false);
 				}
 			} else {

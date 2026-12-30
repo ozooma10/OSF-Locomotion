@@ -222,7 +222,8 @@ namespace OSF::Locomotion::Animation
 		const int numJoints = hClips.NumJoints();
 		m_impl->BindSkeleton(hClips);
 		m_impl->livePose.resize(static_cast<std::size_t>(numJoints));
-		m_impl->upperBodyRelease.BindSkeleton(m_impl->livePose.size());
+		m_impl->arms.BindSkeleton(m_impl->livePose.size());
+		m_impl->strides.Resize(m_impl->livePose.size());
 
 		m_impl->ozzJointByLower.clear();
 #if OSF_LOCOMOTION_DEV_TELEMETRY
@@ -332,7 +333,6 @@ namespace OSF::Locomotion::Animation
 		m_impl->armClearance.Reset();
 		m_impl->footLock.Reset();
 		m_impl->brake.Reset();
-		m_impl->crouchLift.Reset();
 		m_impl->footstepCtrl.Reset();
 		m_impl->turnPhase.Reset();
 #if OSF_LOCOMOTION_DEV_TELEMETRY

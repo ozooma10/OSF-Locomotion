@@ -3,6 +3,7 @@
 #include "API/CharacterBusCore.h"
 #include "Animation/AerialBodyDynamics.h"
 #include "Animation/AirborneController.h"
+#include "Animation/ArmHandOver.h"
 #include "Animation/BlendStack.h"
 #include "Animation/BodyDynamics.h"
 #include "Animation/ClipLoader.h"
@@ -232,7 +233,7 @@ namespace OSF::Locomotion::Bench
 			DoNotOptimize(iner.IsActive());
 		}, static_cast<double>(fx.lowerAndWaistOzzIndices.size()), "bone", "combat lower-body cost");
 
-		// 7. LowerBodyMask waist bridge + UpperBodyReleaseBlender
+		// 7. LowerBodyMask waist bridge + ArmHandOver
 		auto wbPose = fx.poseRunA;
 		runner.Measure("sampling_blend", "LowerBodyMask::ApplyUpperBodyPreservation", [&]() {
 			wbPose = fx.poseRunA;
@@ -240,14 +241,15 @@ namespace OSF::Locomotion::Bench
 			DoNotOptimize(wbPose[static_cast<std::size_t>(fx.waistBridge.chest)].rot[3]);
 		}, 4.0, "spine", "4-bone aim preservation");
 
-		UpperBodyReleaseBlender ubRel;
-		runner.Measure("sampling_blend", "UpperBodyReleaseBlender::UpdateAndBlend", [&]() {
-			ubRel.Start(fx.poseRunA, 0.12f);
+		ArmHandOver arms;
+		arms.BindSkeleton(static_cast<std::size_t>(numJoints));
+		int frame = 0;
+		runner.Measure("sampling_blend", "ArmHandOver::SetSource+Apply", [&]() {
 			wbPose = fx.poseRunB;
-			const bool active = ubRel.UpdateAndBlend(
-				fx.poseVanillaLive, fx.upperOnlyOzzIndices, fx.waistBridge, dt, wbPose);
-			DoNotOptimize(active);
-		}, static_cast<double>(fx.upperOnlyOzzIndices.size()), "bone", "weapon draw fade-out");
+			arms.SetSource({ ArmSource::kStarfield, 0.18f }, frame++ % 10 == 0, fx.poseRunA, iner, fx.aboveHips);
+			arms.Apply(wbPose, dt);
+			DoNotOptimize(wbPose[static_cast<std::size_t>(fx.waistBridge.chest)].rot[3]);
+		}, static_cast<double>(fx.aboveHips.Count()), "bone", "weapon draw, a new blend every 10 frames");
 	}
 
 	// =========================================================================

@@ -172,9 +172,6 @@ namespace OSF::Locomotion::Animation
 		constexpr std::size_t kExpectedDriven = std::size(kDrivenLocomotionBones);
 		if (binding.bones.capacity() < kExpectedDriven) {
 			binding.bones.reserve(kExpectedDriven);
-			binding.drivenOzzIndices.reserve(kExpectedDriven);
-			binding.lowerAndWaistOzzIndices.reserve(24u);
-			binding.upperOnlyOzzIndices.reserve(kExpectedDriven);
 		}
 		sampleCache.Clear();
 		binding.modelNode = model;
@@ -206,16 +203,6 @@ namespace OSF::Locomotion::Animation
 				binding.hipsNodeIndex = idx;
 			} else if (lowerScratch == "com") {
 				binding.comRig = entry.rigIndex;
-			} else if (lowerScratch == "c_waist") {
-				binding.waistRig = entry.rigIndex;
-			} else if (lowerScratch == "c_spine") {
-				binding.spine0Rig = entry.rigIndex;
-			} else if (lowerScratch == "c_spine1") {
-				binding.spine1Rig = entry.rigIndex;
-			} else if (lowerScratch == "c_spine2") {
-				binding.spine2Rig = entry.rigIndex;
-			} else if (lowerScratch == "c_chest") {
-				binding.chestRig = entry.rigIndex;
 			}
 
 			if (!IsDrivenLocomotionBoneName(lowerScratch)) {
@@ -228,7 +215,6 @@ namespace OSF::Locomotion::Animation
 			if (const auto name = std::ranges::find(WeaponCarry::kBoneNames, lowerScratch); name != WeaponCarry::kBoneNames.end()) {
 				binding.arms[static_cast<std::size_t>(name - WeaponCarry::kBoneNames.begin())] = { entry.rigIndex, it->second };
 			}
-			const BoneRegion region = ClassifyDrivenBoneRegion(lowerScratch);
 			binding.bones.push_back({
 				.nodeIndex = idx,
 				.rigIndex = entry.rigIndex,
@@ -237,21 +223,23 @@ namespace OSF::Locomotion::Animation
 				.isHeadNeck = IsHeadNeckBoneName(lowerScratch),
 				.isRightFinger = IsFingerBoneName(lowerScratch, 'r'),
 				.isLeftFinger = IsFingerBoneName(lowerScratch, 'l'),
-				.region = region,
+				.region = ClassifyDrivenBoneRegion(lowerScratch),
 			});
-			binding.drivenOzzIndices.push_back(it->second);
-			if (region == BoneRegion::kLowerBody || region == BoneRegion::kWaistBridge) {
-				binding.lowerAndWaistOzzIndices.push_back(it->second);
-			} else {
-				binding.upperOnlyOzzIndices.push_back(it->second);
-			}
 		}
 
 		// Ozz order coalesces history copies, independent of the rig write order.
-		std::ranges::sort(binding.drivenOzzIndices);
-		std::ranges::sort(binding.lowerAndWaistOzzIndices);
-		binding.fullHistory.Bind(binding.drivenOzzIndices);
-		binding.lowerHistory.Bind(binding.lowerAndWaistOzzIndices);
+		std::ranges::sort(binding.bones, {}, &BoundBone::ozzIndex);
+		const auto bindJoints = [&](Matching::PoseHistoryJoints& joints, auto&& includes) {
+			jointScratch.clear();
+			for (const auto& bone : binding.bones) {
+				if (includes(bone.region)) jointScratch.push_back(bone.ozzIndex);
+			}
+			joints.Bind(jointScratch);
+		};
+		bindJoints(binding.fullHistory, [](BoneRegion) { return true; });
+		bindJoints(binding.lowerHistory, [](BoneRegion region) { return region != BoneRegion::kUpperBody; });
+		bindJoints(binding.hipsAndLegs, [](BoneRegion region) { return region == BoneRegion::kLowerBody; });
+		bindJoints(binding.aboveHips, [](BoneRegion region) { return region != BoneRegion::kLowerBody; });
 
 		// Partition bound bones into [lower+waist | upper non-head | head+neck] ordered by rigIndex
 		// so StampDisplayedPose runs a single branchless prefix loop with linear rig->local access.
@@ -414,44 +402,20 @@ namespace OSF::Locomotion::Animation
 		handback.hasPose = true;
 	}
 
-	void LocomotionDriver::Impl::CaptureWaistLivePose(const float* localBuf) noexcept
+	// Guns in first person stay where Starfield has them.
+	bool LocomotionDriver::Impl::CarriesWeapon(const FrameContext& ctx) const noexcept
 	{
-		const std::size_t n = livePose.size();
-		auto readOne = [&](int ozzIdx, std::uint16_t rigIdx) noexcept {
-			if (ozzIdx < 0 || static_cast<std::size_t>(ozzIdx) >= n || rigIdx >= binding.rigBoneCount) {
-				return;
-			}
-			const float* slot = localBuf + static_cast<std::size_t>(rigIdx) * 16;
-			auto& dst = livePose[static_cast<std::size_t>(ozzIdx)];
-			dst.pos[0] = slot[12];
-			dst.pos[1] = slot[13];
-			dst.pos[2] = slot[14];
-			RigMath::MatrixToUnitQuat(slot, dst.rot);
-		};
-		readOne(waistBridge.com, binding.comRig);
-		readOne(waistBridge.hips, binding.hipsRig);
-		readOne(waistBridge.waist, binding.waistRig);
-		readOne(waistBridge.spine0, binding.spine0Rig);
-		readOne(waistBridge.spine1, binding.spine1Rig);
-		readOne(waistBridge.spine2, binding.spine2Rig);
-		readOne(waistBridge.chest, binding.chestRig);
+		const auto& weapon = primaryWeapon.category;
+		return ctx.weaponState != 0u && weapon.carried && binding.CanHoldWeapon() &&
+			!(weapon.ArmsHeldStill() != 0u && lastStampedFirstPerson);
 	}
 
-	// Starfield hangs the weapon from the chest and animates the hand to meet it, and our clips hold nothing.
-	// Keep its fingers, and move the weapon with the hand on screen. Call before every new stamp.
+	// Starfield hangs the weapon from the chest and animates the hand to meet it. Moves it with the hand on screen.
+	// Call before every new stamp.
 	void LocomotionDriver::Impl::HoldWeapon(const FrameContext& ctx, const float* localBuf, bool stampUpperBody) noexcept
 	{
 		heldWeapon.reset();
-		if (!stampUpperBody || ctx.weaponState == 0u || !primaryWeapon.category.carried || !binding.CanHoldWeapon()) return;
-		const auto heldStill = primaryWeapon.category.ArmsHeldStill();
-		// Guns in first person stay where Starfield has them.
-		if (heldStill != 0u && lastStampedFirstPerson) return;
-		for (std::size_t i = binding.lowerWaistEnd; i < binding.bodyUpperEnd; ++i) {
-			const auto& b = binding.bones[i];
-			const bool grips = b.isRightFinger || (heldStill == 2u && b.isLeftFinger);
-			if (!grips || b.ozzIndex >= displayedPose.size()) continue;
-			RigMath::MatrixToUnitQuat(localBuf + static_cast<std::size_t>(b.rigIndex) * 16u, displayedPose[b.ozzIndex].rot);
-		}
+		if (!stampUpperBody || !CarriesWeapon(ctx)) return;
 
 		const auto readLocal = [localBuf](std::uint16_t rigIndex) noexcept {
 			return RigMath::ReadNiTransform(localBuf + static_cast<std::size_t>(rigIndex) * 16u);
@@ -475,21 +439,30 @@ namespace OSF::Locomotion::Animation
 		}
 	}
 
-	void LocomotionDriver::Impl::HoldArmsStill(const float* localBuf, float deltaTime) noexcept
+	// Our clips hold nothing, so the fingers come from Starfield. For a gun its arms do too, held still.
+	void LocomotionDriver::Impl::TakeGrip(const float* localBuf, float deltaTime) noexcept
 	{
-		if (armsHeldStill == 0u) {
-			weaponCarry.Reset();
-			return;
+		const auto source = arms.Source();
+		const bool bothHands = source == ArmSource::kHeldBoth;
+		// The arms that ease into the hold may still be coming down from a raised weapon. Average them later.
+		if (arms.IsActive() || (source != ArmSource::kHeldRight && !bothHands)) weaponCarry.Reset();
+		if (source == ArmSource::kHeldRight || bothHands) {
+			WeaponCarry::Joints joints{};
+			WeaponCarry::Rotations starfield{};
+			for (std::size_t i = 0; i < joints.size(); ++i) {
+				const auto& bone = binding.arms[i];
+				joints[i] = bone.ozzIndex;  // The carry skips a bone that this rig lacks.
+				if (bone.rigIndex >= binding.rigBoneCount) continue;
+				RigMath::MatrixToUnitQuat(localBuf + static_cast<std::size_t>(bone.rigIndex) * 16u, starfield[i].data());
+			}
+			weaponCarry.Apply(displayedPose, joints, starfield, bothHands, deltaTime);
 		}
-		WeaponCarry::Joints joints{};
-		WeaponCarry::Rotations starfield{};
-		for (std::size_t i = 0; i < joints.size(); ++i) {
-			const auto& bone = binding.arms[i];
-			joints[i] = bone.ozzIndex;  // The carry skips a bone that this rig lacks.
-			if (bone.rigIndex >= binding.rigBoneCount) continue;
-			RigMath::MatrixToUnitQuat(localBuf + static_cast<std::size_t>(bone.rigIndex) * 16u, starfield[i].data());
+		if (source == ArmSource::kStarfield || source == ArmSource::kClip) return;
+		for (std::size_t i = binding.lowerWaistEnd; i < binding.bodyUpperEnd; ++i) {
+			const auto& b = binding.bones[i];
+			if (!(b.isRightFinger || (bothHands && b.isLeftFinger)) || b.ozzIndex >= displayedPose.size()) continue;
+			RigMath::MatrixToUnitQuat(localBuf + static_cast<std::size_t>(b.rigIndex) * 16u, displayedPose[b.ozzIndex].rot);
 		}
-		weaponCarry.Apply(displayedPose, joints, starfield, armsHeldStill == 2u, deltaTime);
 	}
 
 	bool LocomotionDriver::Impl::StampDisplayedPose(

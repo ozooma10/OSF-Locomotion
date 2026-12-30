@@ -24,63 +24,11 @@ namespace OSF::Locomotion::Animation
 	{
 		using Impl = LocomotionDriver::Impl;
 
-		// The pose on screen while Starfield poses the arms: its upper body on our legs and waist.
-		void CaptureCompositePose(Impl& self, const float* localBuf) noexcept
+		void HandleBankModeTransition(Impl& self, const FrameContext& ctx, BankMode targetBankMode) noexcept
 		{
-			self.CaptureLivePose(localBuf);
-			for (std::uint16_t idx : self.binding.lowerAndWaistOzzIndices) {
-				if (idx < self.livePose.size() && idx < self.displayedPose.size()) {
-					self.livePose[idx] = self.displayedPose[idx];
-				}
-			}
-		}
-
-		void SeedCompositeLowerPose(Impl& self, const float* localBuf) noexcept
-		{
-			CaptureCompositePose(self, localBuf);
-			self.inertializer.SeedDisplayed(self.livePose);
-		}
-
-		void HandleBankModeTransition(
-			Impl&               self,
-			const FrameContext& ctx,
-			const float*        localBuf,
-			BankMode            targetBankMode,
-			bool                prevStampedUpper) noexcept
-		{
-			if (self.mode == DriveMode::kActive &&
-			    IsFullBodyBankMode(self.activeBankMode) &&
-			    IsLowerBodyOnlyBankMode(targetBankMode)) {
-				// Arms that Starfield already poses have nothing to blend from.
-				if (prevStampedUpper) self.upperBodyRelease.Start(self.displayedPose, 0.12f);
-				else self.upperBodyRelease.Reset();
-				self.ResetTransientBankState(ctx.headingRad, ctx.capsulePos, /*resetUpperBodyRelease=*/false);
-			} else if (self.mode == DriveMode::kActive &&
-			           IsLowerBodyOnlyBankMode(self.activeBankMode) &&
-			           IsFullBodyBankMode(targetBankMode)) {
-				SeedCompositeLowerPose(self, localBuf);
-				self.ResetTransientBankState(ctx.headingRad, ctx.capsulePos, /*resetUpperBodyRelease=*/true);
-			} else if (self.mode == DriveMode::kActive &&
-			           IsLowerBodyOnlyBankMode(self.activeBankMode) &&
-			           IsLowerBodyOnlyBankMode(targetBankMode)) {
-				self.inertializer.SeedDisplayed(self.displayedPose);
-				self.ResetTransientBankState(ctx.headingRad, ctx.capsulePos, /*resetUpperBodyRelease=*/true);
-			} else if (self.mode == DriveMode::kActive &&
-			           IsFullBodyBankMode(self.activeBankMode) &&
-			           IsFullBodyBankMode(targetBankMode)) {
-				if (!prevStampedUpper) {
-					SeedCompositeLowerPose(self, localBuf);
-				} else {
-					self.inertializer.SeedDisplayed(self.displayedPose);
-				}
-				self.ResetTransientBankState(ctx.headingRad, ctx.capsulePos, /*resetUpperBodyRelease=*/true);
-			} else if (self.mode == DriveMode::kReleasing &&
-			           IsFullBodyBankMode(self.releaseBankMode) &&
-			           IsLowerBodyOnlyBankMode(targetBankMode)) {
-				self.upperBodyRelease.Start(self.displayedPose, 0.10f);
-				self.currentClip = -1;
+			if (self.mode == DriveMode::kActive) {
+				self.ResetTransientBankState(ctx.headingRad, ctx.capsulePos);
 			} else {
-				self.upperBodyRelease.Reset();
 				self.currentClip = -1;
 			}
 			self.activeBankMode = targetBankMode;
@@ -207,18 +155,16 @@ namespace OSF::Locomotion::Animation
 		}
 	}
 
+	// `keepPoseOnScreen` when the next clip blends out of it.
 	void LocomotionDriver::Impl::ResetPosePipeline(
-		bool resetUpperBodyRelease,
 		bool resetDynamics,
 		bool resetArmClearance,
-		bool softReleaseFeet) noexcept
+		bool keepPoseOnScreen) noexcept
 	{
 		stackInertializer.Reset();
-		if (resetUpperBodyRelease) {
-			upperBodyRelease.Reset();
-		}
 		blendStack.Reset();
 		offsetRoot.Reset();
+		slidePitchRad = 0.0f;
 		leanAndLook.Reset();
 		if (resetDynamics) {
 			groundedDynamics.Reset();
@@ -229,22 +175,22 @@ namespace OSF::Locomotion::Animation
 		}
 		turnPhase.Reset();
 		idleBreak.Reset();
-		if (softReleaseFeet) {
+		if (keepPoseOnScreen) {
 			footLock.SoftReleasePins();
 		} else {
+			arms.Stop();
+			strides.Reset();
 			footLock.Reset();
 			brake.Reset();
-			crouchLift.Reset();
 		}
 		currentClip = -1;
 	}
 
 	void LocomotionDriver::Impl::ResetTransientBankState(
 		float                headingRad,
-		const RigMath::Vec3& capsulePos,
-		bool                 resetUpperBodyRelease) noexcept
+		const RigMath::Vec3& capsulePos) noexcept
 	{
-		ResetPosePipeline(resetUpperBodyRelease, /*resetDynamics=*/false, /*resetArmClearance=*/true, /*softReleaseFeet=*/true);
+		ResetPosePipeline(/*resetDynamics=*/false, /*resetArmClearance=*/true, /*keepPoseOnScreen=*/true);
 		offsetRoot.SyncCapsuleHeading(headingRad);
 		offsetRoot.SyncCapsulePosition(capsulePos.x, capsulePos.y);
 		stopRotation = {};
@@ -389,7 +335,7 @@ namespace OSF::Locomotion::Animation
 		if (ctx.isFirstPerson || (ctx.cameraState == RE::CameraState::kFirstPerson)) {
 			if (mode != DriveMode::kInactive) {
 				inertializer.Reset();
-				ResetPosePipeline(/*resetUpperBodyRelease=*/true, /*resetDynamics=*/true, /*resetArmClearance=*/true, /*softReleaseFeet=*/false);
+				ResetPosePipeline(/*resetDynamics=*/true, /*resetArmClearance=*/true, /*keepPoseOnScreen=*/false);
 				offsetRoot.SyncCapsuleHeading(ctx.headingRad);
 				offsetRoot.SyncCapsulePosition(ctx.capsulePos.x, ctx.capsulePos.y);
 				mode = DriveMode::kInactive;
@@ -410,7 +356,7 @@ namespace OSF::Locomotion::Animation
 			}
 			releaseBankMode = activeBankMode;
 			CaptureLivePose(localBuf);
-			ResetPosePipeline(/*resetUpperBodyRelease=*/true, /*resetDynamics=*/false, /*resetArmClearance=*/false, /*softReleaseFeet=*/false);
+			ResetPosePipeline(/*resetDynamics=*/false, /*resetArmClearance=*/false, /*keepPoseOnScreen=*/false);
 			offsetRoot.SyncCapsuleHeading(ctx.headingRad);
 			offsetRoot.SyncCapsulePosition(ctx.capsulePos.x, ctx.capsulePos.y);
 			if (externalFullBodyLease && releaseDurSec <= 0.001f) {
@@ -460,8 +406,8 @@ namespace OSF::Locomotion::Animation
 
 		if (mode == DriveMode::kReleasing) {
 			inertializer.Update(livePose, deltaTime, displayedPose);
-			const bool stampUpper = !IsLowerBodyOnlyBankMode(releaseBankMode) &&
-			                        !YieldsUpperBody(ctx.externalLeaseMask);
+			// Arms that were still easing over to Starfield fade out with the rest.
+			const bool stampUpper = lastStampedUpperBody && (ctx.externalLeaseMask & kOSFLease_YieldUpperBody) == 0u;
 			const bool stampHeadNeck = !yieldHeadNeck;
 			if (!stampUpper) {
 				ApplyUpperBodyPreservation(displayedPose, livePose, waistBridge, 0.30f);
@@ -532,7 +478,7 @@ namespace OSF::Locomotion::Animation
 		m_impl->wallReach.Reset();
 		m_impl->wallStep.Reset();
 		m_impl->inertializer.Reset();
-		m_impl->ResetPosePipeline(/*resetUpperBodyRelease=*/true, /*resetDynamics=*/true, /*resetArmClearance=*/true, /*softReleaseFeet=*/false);
+		m_impl->ResetPosePipeline(/*resetDynamics=*/true, /*resetArmClearance=*/true, /*keepPoseOnScreen=*/false);
 		m_impl->footstepCtrl.Reset();
 		m_impl->holsteredBank.airborne.Reset();
 		m_impl->combatBank.airborne.Reset();
@@ -562,7 +508,6 @@ namespace OSF::Locomotion::Animation
 		m_impl->standTurnStalled = false;
 		m_impl->combatTurnGate.Reset();
 		m_impl->slopeEstimator.Reset();
-		m_impl->slidePitchRad = 0.0f;
 		m_impl->hasPrevLiveFk = false;
 		m_impl->poseHistory.valid = false;
 		m_impl->wasActiveLastFrame = false;
@@ -797,7 +742,6 @@ namespace OSF::Locomotion::Animation
 			}
 #endif
 			const DriveMode prevMode = m_impl->mode;
-			const bool prevStampedUpper = m_impl->lastStampedUpperBody;
 
 			if (ctx.player) {
 				const auto base = ctx.player->GetBaseObject();
@@ -814,27 +758,33 @@ namespace OSF::Locomotion::Animation
 			const auto surface = API::CharacterBus::GetSingleton().QuerySurfaceModifier();
 			const bool packChanged = targetBankMode != BankMode::kNone &&
 				SelectPlayerPacks(ctx, combatMode, firstPersonPose, surface.context.View());
-			if (targetBankMode != BankMode::kNone && (packChanged || targetBankMode != m_impl->activeBankMode)) {
-				HandleBankModeTransition(*m_impl, ctx, localBuf, targetBankMode, prevStampedUpper);
+			const bool newBank = packChanged || targetBankMode != m_impl->activeBankMode;
+			if (targetBankMode != BankMode::kNone && newBank) {
+				HandleBankModeTransition(*m_impl, ctx, targetBankMode);
 			}
 
-			// Start smooth upper-body yield/reacquire before SelectClip overwrites displayedPose.
-			if (targetBankMode != BankMode::kNone && !lowerBodyOnly && prevMode == DriveMode::kActive) {
-				const bool leaseYieldUpperNow = (ctx.externalLeaseMask & kOSFLease_YieldUpperBody) != 0u;
-				const bool vanillaUpperYieldNow = interactYield.YieldsUpperBody();
-				// A punch needs the arms at once. Coming to rest or setting off can take its time.
-				const bool easeArms = freeArms && !armsBusy;
-				const bool wantsUpperYieldNow = leaseYieldUpperNow || vanillaUpperYieldNow;
-				if (!leaseYieldUpperNow && vanillaUpperYieldNow && prevStampedUpper && !m_impl->upperBodyRelease.IsReleasing()) {
-					m_impl->upperBodyRelease.Start(m_impl->displayedPose, easeArms ? 0.25f : 0.09f);
-				} else if (!wantsUpperYieldNow && !m_impl->upperBodyRelease.IsReacquiring()) {
-					const float reacquireSec = easeArms ? 0.25f : 0.16f;
-					if (m_impl->upperBodyRelease.IsReleasing()) {
-						m_impl->upperBodyRelease.StartReacquire(m_impl->displayedPose, reacquireSec);
-					} else if (!prevStampedUpper) {
-						CaptureCompositePose(*m_impl, localBuf);
-						m_impl->upperBodyRelease.StartReacquire(m_impl->livePose, reacquireSec);
-					}
+			if (targetBankMode != BankMode::kNone) {
+				auto& arms = m_impl->arms;
+				const auto plan = PlanArms({
+					.lowerBodyOnly = lowerBodyOnly,
+					.yielded = interactYield.YieldsUpperBody(),
+					.striking = ctx.isAttackingOrBlocking || ctx.isPowerCasting || ctx.animObjActive ||
+						ctx.input.IsHeld(Input::Action::kPrimaryAttack) || ctx.input.IsHeld(Input::Action::kMelee) ||
+						ctx.input.IsHeld(Input::Action::kAltAttack),
+					.busy = armsBusy,
+					.holstering = ctx.weaponState > kWeaponDrawn,
+					.carriesWeapon = m_impl->CarriesWeapon(ctx),
+					.heldStill = m_impl->armsHeldStill,
+				});
+				if ((ctx.externalLeaseMask & kOSFLease_YieldUpperBody) != 0u) {
+					arms.Cut(ArmSource::kStarfield);
+				} else if (prevMode == DriveMode::kInactive) {
+					arms.Cut(plan.source);  // The first clip blends the whole body out of Starfield's pose.
+				} else {
+					// A clip of ours starts anew in a new bank and after a yield. Starfield's arms run on.
+					const bool jumps = plan.source != ArmSource::kStarfield ? newBank || prevMode == DriveMode::kReleasing :
+						prevMode == DriveMode::kReleasing && m_impl->lastStampedUpperBody;
+					arms.SetSource(plan, jumps, m_impl->displayedPose, m_impl->inertializer, m_impl->binding.aboveHips);
 				}
 			}
 

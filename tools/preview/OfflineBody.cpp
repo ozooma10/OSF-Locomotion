@@ -517,6 +517,8 @@ namespace OSF::Locomotion::Offline
 			.armsHeld = input.armsHeld,
 			.combatSnapAlign = input.snapAlign,
 			.entryBlendSec = m_posed ? std::nullopt : std::optional(0.0f),
+			.entryHistory = entryHistory,
+			.entryJoints = entryJoints,
 			.recordJoints = lowerBody ? &lowerJoints : &allJoints,
 		};
 	}

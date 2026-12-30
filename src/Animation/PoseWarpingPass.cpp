@@ -54,7 +54,7 @@ namespace OSF::Locomotion::Animation
 		{
 			const float* const localBuf = pass.localBuf;
 			const std::size_t syncCount =
-				(pass.lowerBodyOnly && self.heightScaleComputed && !self.upperBodyRelease.IsReleasing())
+				(pass.lowerBodyOnly && self.heightScaleComputed)
 					? self.binding.lowerWaistEnd
 					: self.binding.bones.size();
 			const std::size_t poseSize = self.displayedPose.size();
@@ -439,7 +439,7 @@ namespace OSF::Locomotion::Animation
 
 			// Match Starfield's live crouched COM height in lower-body combat crouch to avoid vertical bob.
 			const float crouchLift = self.crouchLift.Update(
-				CarriesArmedUpperBody(self, pass) && ctx.isSneaking, sampled.entering, pass.deltaTime);
+				CarriesArmedUpperBody(self, pass) && ctx.isSneaking, pass.deltaTime);
 			(void)ApplyCombatCrouchComHeightLift(
 				self.displayedPose, self.leftLegChain, self.rightLegChain, LiveComHeight(self, pass), crouchLift);
 
@@ -474,10 +474,8 @@ namespace OSF::Locomotion::Animation
 		}
 
 		// Runs after foot IK, so the hips settle over boots that are already placed.
-		void MatchHipBounce(Impl& self, const PosePassInput& pass, bool entering) noexcept
+		void MatchHipBounce(Impl& self, const PosePassInput& pass) noexcept
 		{
-			// The blend into a new pose already starts from the lowered hips.
-			if (entering) self.hipBounce.Reset();
 			// A crouch follows Starfield's hip height already. Jumps and landings keep their full travel.
 			const bool wanted = CarriesArmedUpperBody(self, pass) && !pass.ctx.isSneaking &&
 				!pass.airStep.isAirbornePose && !pass.airStep.isLandingPose;
@@ -502,51 +500,38 @@ namespace OSF::Locomotion::Animation
 				self.handbackFeet.Apply(self.displayedPose, self.leftLegChain, self.rightLegChain, ctx.preRoot, pass.deltaTime);
 			}
 
-			const bool leaseYieldUpper = (ctx.externalLeaseMask & kOSFLease_YieldUpperBody) != 0u;
-			const bool externalUpperYield = self.YieldsUpperBody(ctx.externalLeaseMask);
 			outExternalHeadNeckYield = (ctx.externalLeaseMask & kOSFLease_YieldHeadNeck) != 0u;
-			outStampUpperBody = !pass.lowerBodyOnly && !externalUpperYield;
 
-			if (pass.lowerBodyOnly || externalUpperYield) {
+			{
 				OSF_PERF_SCOPE(Telemetry::PerfStage::kDriverWaistBridgeAndRelease);
-				self.weaponCarry.Reset();
-				if (self.upperBodyRelease.IsReacquiring()) {
-					self.upperBodyRelease.Reset();
-				}
-				const bool releasingUpper = !leaseYieldUpper && self.upperBodyRelease.IsReleasing();
-				if (releasingUpper) {
+				self.TakeGrip(pass.localBuf, pass.deltaTime);
+				if (!self.arms.Ours()) {
 					self.CaptureLivePose(pass.localBuf);
-				} else {
-					self.CaptureWaistLivePose(pass.localBuf);
+					ApplyUpperBodyPreservation(self.displayedPose, self.livePose, self.waistBridge, 0.30f);
+					for (std::size_t i = self.binding.lowerWaistEnd; i < self.binding.bones.size(); ++i) {
+						const auto joint = self.binding.bones[i].ozzIndex;
+						self.displayedPose[joint] = self.livePose[joint];
+					}
 				}
-				ApplyUpperBodyPreservation(self.displayedPose, self.livePose, self.waistBridge, 0.30f);
-				if (releasingUpper) {
-					outStampUpperBody = self.upperBodyRelease.UpdateAndBlend(
-						self.livePose, self.binding.upperOnlyOzzIndices, self.waistBridge, pass.deltaTime, self.displayedPose);
-				}
-#if OSF_LOCOMOTION_DEV_TELEMETRY
-				if (pass.lowerBodyOnly && !self.diag.loggedCombatEntry) {
-					self.diag.loggedCombatEntry = true;
-					REX::INFO("[Locomotion] Combat Lower-Body active (ws={}, clip='{}', lowerBones={}, waistBound={})",
-						ctx.weaponState,
-						activeClip.name,
-						self.binding.lowerAndWaistOzzIndices.size(),
-						self.waistBridge.HasFullFourBoneSpine()
-							? "4-bone(C_Spine..C_Chest)"
-							: (self.waistBridge.HasFullTwoBoneWaist() ? "2-bone(C_Spine+C_Spine1)" : "1-bone(C_Spine)"));
-				}
-#endif
-			} else {
-				self.HoldArmsStill(pass.localBuf, pass.deltaTime);
-				if (self.upperBodyRelease.IsReacquiring()) {
-					(void)self.upperBodyRelease.UpdateReacquire(self.binding.upperOnlyOzzIndices, self.waistBridge, pass.deltaTime, self.displayedPose);
-				} else if (self.upperBodyRelease.IsReleasing()) {
-					self.upperBodyRelease.Reset();
-				}
+				self.arms.Apply(self.displayedPose, pass.deltaTime);
+				outStampUpperBody = self.arms.OnScreen();
 			}
+#if OSF_LOCOMOTION_DEV_TELEMETRY
+			if (pass.lowerBodyOnly && !self.diag.loggedCombatEntry) {
+				self.diag.loggedCombatEntry = true;
+				REX::INFO("[Locomotion] Combat Lower-Body active (ws={}, clip='{}', lowerBones={}, waistBound={})",
+					ctx.weaponState,
+					activeClip.name,
+					self.binding.lowerWaistEnd,
+					self.waistBridge.HasFullFourBoneSpine()
+						? "4-bone(C_Spine..C_Chest)"
+						: (self.waistBridge.HasFullTwoBoneWaist() ? "2-bone(C_Spine+C_Spine1)" : "1-bone(C_Spine)"));
+			}
+#endif
 
-			const bool canBrace = outStampUpperBody && !pass.lowerBodyOnly && !pass.combatMode &&
-				!pass.airStep.ownsPose && !self.upperBodyRelease.IsReacquiring();
+			// A new reach waits for the arms. One that is up stays.
+			const bool canBrace = self.arms.Ours() && !pass.combatMode && !pass.airStep.ownsPose &&
+				(!self.arms.IsActive() || self.wallReach.Active());
 			const bool reaching = self.wallReach.Active();
 			const bool sprintReach = self.wallReach.Sprint();
 			const bool approaching = reaching && self.wall.CanReach();
@@ -569,8 +554,7 @@ namespace OSF::Locomotion::Animation
 				sprintReach && approaching, reaching && self.wall.Braking(), !sprintReach && approaching);
 			{
 				OSF_PERF_SCOPE(Telemetry::PerfStage::kDriverInertializerRecord);
-				const auto& history = outStampUpperBody ? self.binding.fullHistory : self.binding.lowerHistory;
-				self.inertializer.RecordFinalDisplayedPose(self.displayedPose, pass.deltaTime, &history);
+				self.inertializer.RecordFinalDisplayedPose(self.displayedPose, pass.deltaTime, &self.binding.fullHistory);
 			}
 			// Keep wallReach outside inertializer history so escape transitions never replay contact poses.
 			self.wallReach.Apply(self.displayedPose, self.armClearanceChain, canBrace,
@@ -628,6 +612,7 @@ namespace OSF::Locomotion::Animation
 		float offsetRootPosM = 0.0f;
 		ApplyRootPoseAndTranslationWarp(*this, pass, query, activeClip, sampled, offsetRootCw, postVisualHeading, offsetRootPosM);
 		ApplyAdditiveLeansAndLook(*this, pass, query, activeClip, sampled, postVisualHeading, offsetRootCw);
+		strides.RecordFinalDisplayedPose(displayedPose, pass.deltaTime, &binding.hipsAndLegs);
 
 		GroundedBodyDynamicsOutput gbdOut{};
 		ApplyBodyDynamicsAndArmClearance(*this, pass, query, activeClip, postVisualHeading, offsetRootCw, gbdOut);
@@ -638,7 +623,7 @@ namespace OSF::Locomotion::Animation
 		const FootLockController::DebugState ikDbg = SolveFootIK(
 			*this, pass, query, activeClip, sampled,
 			offsetRootCw, appliedPenCompM);
-		MatchHipBounce(*this, pass, sampled.entering);
+		MatchHipBounce(*this, pass);
 
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 		if (!pass.combatMode && !pass.lowerBodyOnly && !diag.loggedIdle && query.actualSpeedXY < 0.15f && !inertializer.IsActive()) {
