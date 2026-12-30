@@ -3,6 +3,7 @@
 #include "Animation/AnimPacks.h"
 
 #include <atomic>
+#include <utility>
 
 namespace OSF::Locomotion::Animation::PackEquipment
 {
@@ -15,6 +16,11 @@ namespace OSF::Locomotion::Animation::PackEquipment
 		[[nodiscard]] constexpr std::uint8_t ArmsHeldStill() const noexcept
 		{
 			return type == WeaponType::Pistol ? 1u : type == WeaponType::Heavy ? 2u : 0u;
+		}
+
+		[[nodiscard]] constexpr bool IsGun() const noexcept
+		{
+			return type == WeaponType::Pistol || type == WeaponType::Rifle || type == WeaponType::Shotgun || type == WeaponType::Heavy;
 		}
 	};
 
@@ -73,6 +79,9 @@ namespace OSF::Locomotion::Animation::PackEquipment
 		{
 			return id == 0u || (id != kUnknownWeapon && lowered && category.carried && canHoldWeapon);
 		}
+
+		// Fists and blades block where guns aim.
+		[[nodiscard]] bool Blocks() const noexcept { return id == 0u || category.type == WeaponType::Melee; }
 	};
 
 	// Publish ID and category together. A reset or timed-out request retires
@@ -103,12 +112,17 @@ namespace OSF::Locomotion::Animation::PackEquipment
 		{
 			const auto age = now - m_requested;
 			const auto last = m_result.load();
-			if (m_requested < 0 || age < 0 || age >= 0.5) {
+			// Nobody polls while the game is paused. The last answer then stands until the next one comes.
+			const bool resumed = now - std::exchange(m_polled, now) >= 0.5;
+			if (m_requested < 0 || age < 0 || (age >= 0.5 && !resumed)) {
 				m_current = {};
 			} else {
-				if (static_cast<std::uint32_t>(last) == kPending) return m_current;
-				m_current = { static_cast<std::uint32_t>(last),
-					{ static_cast<WeaponType>((last >> 32) & 0x7f), ((last >> 39) & 1) != 0 } };
+				const bool pending = static_cast<std::uint32_t>(last) == kPending;
+				if (pending && !resumed) return m_current;
+				if (!pending) {
+					m_current = { static_cast<std::uint32_t>(last),
+						{ static_cast<WeaponType>((last >> 32) & 0x7f), ((last >> 39) & 1) != 0 } };
+				}
 				if (age < 0.1) return m_current;
 			}
 			m_requested = now;
@@ -132,6 +146,7 @@ namespace OSF::Locomotion::Animation::PackEquipment
 		std::uint32_t m_ticket = 0;
 		Primary m_current{};
 		double m_requested = -1.0;
+		double m_polled = -1.0;
 	};
 
 	constexpr std::uint32_t FormID(std::uint8_t index, std::uint8_t medium, std::uint16_t small, std::uint32_t local)

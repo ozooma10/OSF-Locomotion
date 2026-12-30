@@ -139,6 +139,8 @@ namespace OSF::Locomotion::Offline
 		const Config::FeelProfile                      feel;
 		const Matching::PoseHistoryJoints              allJoints;
 		const Matching::PoseHistoryJoints              lowerJoints;
+		const Matching::PoseHistory*                   entryHistory = nullptr;  // As in ClipSelectionInput.
+		const Matching::PoseHistoryJoints*             entryJoints = nullptr;
 		std::unique_ptr<Animation::ClipSelectionState> selection;
 		Animation::BrakeTracker                        brake;
 		Footing                                        footing{};

@@ -37,11 +37,15 @@ namespace OSF::Locomotion::Animation
 			         _mm_cvtss_f32(_mm_shuffle_ps(p, p, _MM_SHUFFLE(2, 2, 2, 2))) };
 		}
 
+		[[nodiscard]] JointFrame Hips(const Pose& pose, const LegChainIndices& chain, const Matching::InertialPoseJoint& parent) noexcept
+		{
+			const JointFrame root{ _mm_setr_ps(parent.pos[0], parent.pos[1], parent.pos[2], 0.f), _mm_loadu_ps(parent.rot) };
+			return root.Compose(pose[chain.hips]);
+		}
+
 		[[nodiscard]] JointFrame Hips(const Pose& pose, const LegChainIndices& chain) noexcept
 		{
-			const auto& com = pose[chain.com];
-			const JointFrame root{ _mm_setr_ps(com.pos[0], com.pos[1], com.pos[2], 0.f), _mm_loadu_ps(com.rot) };
-			return root.Compose(pose[chain.hips]);
+			return Hips(pose, chain, pose[chain.com]);
 		}
 
 		[[nodiscard]] bool SharedHips(const LegChainIndices& left, const LegChainIndices& right) noexcept
@@ -73,6 +77,12 @@ namespace OSF::Locomotion::Animation
 	{
 		if (!chain.Valid()) return {};
 		return Leg(pose, chain, Hips(pose, chain));
+	}
+
+	LegFkSnapshot ComputeLegFk(const Pose& pose, const LegChainIndices& chain, const Matching::InertialPoseJoint& parent) noexcept
+	{
+		if (!chain.Valid()) return {};
+		return Leg(pose, chain, Hips(pose, chain, parent));
 	}
 
 	std::array<LegFkSnapshot, 2> ComputeLegPairFk(

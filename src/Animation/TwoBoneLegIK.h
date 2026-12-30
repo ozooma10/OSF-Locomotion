@@ -52,6 +52,12 @@ namespace OSF::Locomotion::Animation
 		const std::vector<Matching::InertialPoseJoint>& pose,
 		const LegChainIndices&                          chain) noexcept;
 
+	// The chain hangs from this joint in actor space, not from the COM.
+	LegFkSnapshot ComputeLegFk(
+		const std::vector<Matching::InertialPoseJoint>& pose,
+		const LegChainIndices&                          chain,
+		const Matching::InertialPoseJoint&              parent) noexcept;
+
 	// Share the COM-to-hips transform only within this exact pose.
 	[[nodiscard]] std::array<LegFkSnapshot, 2> ComputeLegPairFk(
 		const std::vector<Matching::InertialPoseJoint>& pose,

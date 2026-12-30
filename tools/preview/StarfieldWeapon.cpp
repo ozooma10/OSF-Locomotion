@@ -39,19 +39,17 @@ namespace OSF::Locomotion::Offline
 		if (m_state == Animation::kWeaponDrawn) {
 			if (m_aimed || in.raised) m_lowerAtSec = in.nowSec + kStaysRaisedSec;
 			const bool lowered = in.nowSec >= m_lowerAtSec;
-			if (lowered != m_lowered && !in.moving && !in.crouching && !m_aimed) {
-				(void)m_pose.Play(lowered ? Kind::kLower : Kind::kRaise, lowered ? WeaponStance::kRelaxed : WeaponStance::kReady);
-			}
+			if (lowered && !m_lowered && !in.moving && !in.crouching) (void)m_pose.Play(Kind::kLower, WeaponStance::kRelaxed);
 			m_lowered = lowered;
 		}
-		// Raising and lowering are for a player who stands. Any other stance blends in at once.
+		// Only a player who stands lowers the weapon with a clip. The game has none for raising it.
 		if (in.moving || in.crouching || m_aimed || !m_lowered) m_pose.Cut(Kind::kLower);
-		if (in.moving || in.crouching || m_aimed || m_lowered) m_pose.Cut(Kind::kRaise);
 
 		using enum WeaponStance;
 		m_pose.Update({
 			.dt = in.dt,
-			.stance = m_aimed ? (in.crouching ? kSneakSighted : kSighted) : in.crouching ? kSneak : m_lowered ? kRelaxed : kReady,
+			.stance = m_aimed ? (in.crouching ? kSneakSighted : kSighted) : in.crouching ? kSneak :
+				m_lowered || m_state != Animation::kWeaponDrawn ? kRelaxed : kReady,
 			.speedMps = m_speedMps,
 			.directionCw = m_directionCw,
 			.sprinting = m_sprinting,

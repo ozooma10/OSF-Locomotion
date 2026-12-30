@@ -73,6 +73,9 @@ namespace OSF::Locomotion::Animation
 			ComputeLiveFootFeatures(pass.modelNode, ctx, pass.deltaTime, query);
 		}
 
+		// Not after a yield, which showed Starfield's pose in between.
+		const bool changesBank = !fromVanilla && strides.HasPose();
+
 		std::optional<float> entryBlendSec;
 		if (useExternalHandback) {
 			float hintSec = -1.0f;
@@ -111,6 +114,9 @@ namespace OSF::Locomotion::Animation
 			.firstPersonPose = lastStampedFirstPerson,
 			.entryPose = useExternalHandback ? &handback.pose : &livePose,
 			.entryBlendSec = entryBlendSec,
+			// Nothing adds a late correction again, so the leg would jump out of it.
+			.entryHistory = changesBank && !legsMovedLate ? &strides : nullptr,
+			.entryJoints = fromVanilla ? nullptr : &binding.hipsAndLegs,  // ArmHandOver has the rest.
 			.recordJoints = IsLowerBodyOnlyBankMode(activeBankMode)
 				? &binding.lowerHistory
 				: &binding.fullHistory,
@@ -128,6 +134,11 @@ namespace OSF::Locomotion::Animation
 			handback.ClearAvailability();
 			leanAndLook.Reset();
 			footstepCtrl.Reset();
+			if (!changesBank) {
+				strides.Reset();
+				crouchLift.Reset();
+				hipBounce.Reset();
+			}
 		}
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 		LogSelection(pass, query, *clip, out.switchReason, stanceChanged);

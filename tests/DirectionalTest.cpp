@@ -2899,6 +2899,23 @@ namespace
 			const auto rCancel = ctrl.Update(shCancel);
 			Check(!rCancel.active && rCancel.justSnappedToCombat && rCancel.combatSnapAlignActive,
 				"Aiming/firing mid-sheathe cancels Lowered-360 on frame 0 and snaps to combat");
+
+			// A menu interrupts a lowered weapon without a second confirmation, unless something changed meanwhile.
+			for (const bool raisedMeanwhile : { false, true }) {
+				ctrl.Reset();
+				(void)ctrl.Update(makeBase(23.00));
+				(void)ctrl.Update(makeBase(23.10));
+				for (const double t : { 23.20, 23.30, 25.00 }) {
+					auto menu = makeBase(t);
+					menu.paused = true;
+					const auto rMenu = ctrl.Update(menu);
+					Check(!rMenu.active && !rMenu.justSnappedToCombat, "A pause leaves Lowered-360 without a combat snap");
+				}
+				auto resumed = makeBase(25.02);
+				resumed.isWeaponLowered = !raisedMeanwhile;
+				Check(ctrl.Update(resumed).active == !raisedMeanwhile, "A lowered weapon is back in Lowered-360 on the first frame after a pause");
+				Check(ctrl.Update(makeBase(25.04)).active == !raisedMeanwhile, "A weapon raised after a pause confirms being lowered again");
+			}
 		}
 
 		// 4. Moving crosshair snap-alignment after exiting Lowered-360 while running toward camera (180 deg off-axis):

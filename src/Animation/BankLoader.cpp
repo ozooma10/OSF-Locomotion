@@ -222,7 +222,8 @@ namespace OSF::Locomotion::Animation
 		const int numJoints = hClips.NumJoints();
 		m_impl->BindSkeleton(hClips);
 		m_impl->livePose.resize(static_cast<std::size_t>(numJoints));
-		m_impl->upperBodyRelease.BindSkeleton(m_impl->livePose.size());
+		m_impl->arms.BindSkeleton(m_impl->livePose.size());
+		m_impl->strides.Resize(m_impl->livePose.size());
 
 		m_impl->ozzJointByLower.clear();
 #if OSF_LOCOMOTION_DEV_TELEMETRY
@@ -300,6 +301,13 @@ namespace OSF::Locomotion::Animation
 			}
 			for (int k = 0; k < 4; ++k) m_impl->armClearanceChain.chestBindW[k] = bindW[k];
 		}
+		if (m_impl->upperBodyChain.Valid()) {
+			const auto& rest = hClips.restPose;
+			float       hipsRest[4];
+			Math::QuatMul(rest[static_cast<std::size_t>(m_impl->upperBodyChain.com)].rot,
+				rest[static_cast<std::size_t>(m_impl->upperBodyChain.hips)].rot, hipsRest);
+			m_impl->torsoLean.Bind({ .body = m_impl->upperBodyChain, .arms = m_impl->armClearanceChain, .waist = m_impl->waistBridge.waist }, hipsRest);
+		}
 		m_impl->groundedBodyChain = {
 			.com = m_impl->upperBodyChain.com,
 			.spine = m_impl->upperBodyChain.spine,
@@ -332,7 +340,6 @@ namespace OSF::Locomotion::Animation
 		m_impl->armClearance.Reset();
 		m_impl->footLock.Reset();
 		m_impl->brake.Reset();
-		m_impl->crouchLift.Reset();
 		m_impl->footstepCtrl.Reset();
 		m_impl->turnPhase.Reset();
 #if OSF_LOCOMOTION_DEV_TELEMETRY

@@ -726,21 +726,20 @@ namespace
 	{
 		constexpr float dt = 1.0f / 60.0f;
 		CrouchLift lift;
-		Check(lift.Update(false, false, dt) == 0.0f, "Standing hips are not lifted");
-		Check(lift.Update(true, true, dt) == 1.0f, "Taking over a crouched body lifts the hips at once");
+		Check(lift.Update(true, dt) == 1.0f, "Taking over a crouched body lifts the hips at once");
 		float previous = 1.0f, fastest = 0.0f;
 		for (const bool wanted : { false, true, false }) {
 			for (int i = 0; i < 60; ++i) {
-				const float now = lift.Update(wanted, false, dt);
+				const float now = lift.Update(wanted, dt);
 				fastest = std::max(fastest, std::abs(now - previous));
 				previous = now;
 			}
 			Check(previous == (wanted ? 1.0f : 0.0f), "The hip lift settles");
 		}
 		Check(fastest < 0.35f, "Crouching and standing up ease the hip lift");
-		(void)lift.Update(true, true, dt);
+		(void)lift.Update(true, dt);
 		lift.Reset();
-		Check(lift.Update(false, false, dt) == 0.0f, "Reset drops the hip lift");
+		Check(lift.Update(false, dt) == 0.0f, "Reset drops the hip lift");
 	}
 
 	void TestTwoBoneExactReachAndFootLock()

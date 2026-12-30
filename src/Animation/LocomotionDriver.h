@@ -48,6 +48,7 @@ namespace OSF::Locomotion::Animation
 		std::uint32_t     cameraState = 0;
 		std::uint8_t      weaponState = 0;
 		bool              isWeaponLowered = false; // weapon unholstered in Relaxed (iSyncRelaxedReadyAlert==0) or GunDown (iIsGunDown>0) while not ADS
+		bool              isSighted = false;       // iIsSighted: aiming down the sights
 		bool              isFirstPerson = false;
 		bool              inJumpState = false;
 		bool              hasSyncJumpState = false;

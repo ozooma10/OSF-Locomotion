@@ -3,12 +3,15 @@
 #include "API/CharacterBusCore.h"
 #include "Animation/AerialBodyDynamics.h"
 #include "Animation/AirborneController.h"
+#include "Animation/ArmHandOver.h"
 #include "Animation/BlendStack.h"
 #include "Animation/BodyDynamics.h"
 #include "Animation/ClipLoader.h"
 #include "Animation/FootLockIK.h"
 #include "Animation/LowerBodyMask.h"
 #include "Animation/PoseWarping.h"
+#include "Animation/TorsoLean.h"
+#include "Animation/WeaponWeight.h"
 #include "Audio/FootstepController.h"
 #include "Matching/Inertializer.h"
 #include "Math/LocomotionMath.h"
@@ -232,7 +235,7 @@ namespace OSF::Locomotion::Bench
 			DoNotOptimize(iner.IsActive());
 		}, static_cast<double>(fx.lowerAndWaistOzzIndices.size()), "bone", "combat lower-body cost");
 
-		// 7. LowerBodyMask waist bridge + UpperBodyReleaseBlender
+		// 7. LowerBodyMask waist bridge + ArmHandOver
 		auto wbPose = fx.poseRunA;
 		runner.Measure("sampling_blend", "LowerBodyMask::ApplyUpperBodyPreservation", [&]() {
 			wbPose = fx.poseRunA;
@@ -240,23 +243,24 @@ namespace OSF::Locomotion::Bench
 			DoNotOptimize(wbPose[static_cast<std::size_t>(fx.waistBridge.chest)].rot[3]);
 		}, 4.0, "spine", "4-bone aim preservation");
 
-		UpperBodyReleaseBlender ubRel;
-		runner.Measure("sampling_blend", "UpperBodyReleaseBlender::UpdateAndBlend", [&]() {
-			ubRel.Start(fx.poseRunA, 0.12f);
+		ArmHandOver arms;
+		arms.BindSkeleton(static_cast<std::size_t>(numJoints));
+		int frame = 0;
+		runner.Measure("sampling_blend", "ArmHandOver::SetSource+Apply", [&]() {
 			wbPose = fx.poseRunB;
-			const bool active = ubRel.UpdateAndBlend(
-				fx.poseVanillaLive, fx.upperOnlyOzzIndices, fx.waistBridge, dt, wbPose);
-			DoNotOptimize(active);
-		}, static_cast<double>(fx.upperOnlyOzzIndices.size()), "bone", "weapon draw fade-out");
+			arms.SetSource({ ArmSource::kStarfield, 0.18f }, frame++ % 10 == 0, fx.poseRunA, iner.History(), fx.aboveHips);
+			arms.Apply(wbPose, dt);
+			DoNotOptimize(wbPose[static_cast<std::size_t>(fx.waistBridge.chest)].rot[3]);
+		}, static_cast<double>(fx.aboveHips.Count()), "bone", "weapon draw, a new blend every 10 frames");
 	}
 
 	// =========================================================================
-	// Suite 6: Pose Warping (OffsetRootBone, OrientationWarper, Lean/AimOffset, ArmClearance)
+	// Suite 6: Pose Warping (OffsetRootBone, OrientationWarper, Lean/AimOffset, ArmClearance, WeaponWeight, TorsoLean)
 	// =========================================================================
 	void RunSuitePoseWarping(BenchRunner& runner, const BenchFixture& fx)
 	{
 		if (!runner.ShouldRunSuite("pose_warping")) return;
-		runner.BeginSuite("pose_warping", "OffsetRootBone, OrientationWarper, AdditiveLean (.mmlp), AimOffset (.mmao) & ArmClearance");
+		runner.BeginSuite("pose_warping", "OffsetRootBone, OrientationWarper, AdditiveLean (.mmlp), AimOffset (.mmao), ArmClearance, WeaponWeight & TorsoLean");
 
 		const float dt = 1.0f / 60.0f;
 		auto pose = fx.poseRunA;
@@ -357,6 +361,29 @@ namespace OSF::Locomotion::Bench
 			armCtrl.UpdateAndApply(pose, fx.armClearanceChain, /*wearingSpacesuit=*/true, dt, armCfg, 4.25f);
 			DoNotOptimize(pose[static_cast<std::size_t>(fx.armClearanceChain.lBiceps)].rot[3]);
 		}, 1.0, "frame", "chest FK + L/R clav+biceps");
+
+		// 7. WeaponWeight
+		WeaponWeight weight;
+		float        speed = 4.0f;
+		runner.Measure("pose_warping", "WeaponWeight::Apply(both arms)", [&]() {
+			pose = fx.poseRunA;
+			speed = 8.0f - speed * 0.99f;
+			weight.Apply(pose, fx.armClearanceChain, { .headingRad = 0.4f, .velY = speed, .deltaTime = dt, .bothArms = true });
+			DoNotOptimize(pose[static_cast<std::size_t>(fx.armClearanceChain.lBiceps)].rot[3]);
+		}, 1.0, "frame", "chest FK + two arms of IK");
+
+		// 8. TorsoLean
+		TorsoLean   lean;
+		const float hipsRest[4]{ 0.0f, 0.0f, 0.0f, 1.0f };
+		int         frame = 0;
+		lean.Bind({ .body = fx.upperBodyChain, .arms = fx.armClearanceChain }, hipsRest);
+		runner.Measure("pose_warping", "TorsoLean::Apply(raised gun)", [&]() {
+			pose = fx.poseRunA;
+			frame = (frame + 1) % 60;
+			Math::QuatPitchX(frame < 30 ? 0.2f : -0.2f, pose[static_cast<std::size_t>(fx.upperBodyChain.hips)].rot);
+			lean.Apply(pose, fx.poseRunA, TorsoLean::kShare, dt);
+			DoNotOptimize(pose[static_cast<std::size_t>(fx.armClearanceChain.lBiceps)].rot[3]);
+		}, 1.0, "frame", "spine + head + two arms of IK");
 	}
 
 	// =========================================================================

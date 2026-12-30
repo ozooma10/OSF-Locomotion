@@ -2,6 +2,7 @@
 
 #include "Animation/AerialBodyDynamics.h"
 #include "Animation/AirborneController.h"
+#include "Animation/ArmHandOver.h"
 #include "Animation/BodyDynamics.h"
 #include "Animation/ClipLoader.h"
 #include "Animation/ClipSelection.h"
@@ -253,6 +254,10 @@ namespace OSF::Locomotion::Bench
 				bank.loaded = true;
 				m_sel.activeBankMode = combatMode ? BankMode::kCombatLowerBody : BankMode::kHolsteredFullBody;
 				m_sel.BindSkeleton(bank.Motion().Clips());
+				m_strides.Resize(static_cast<std::size_t>(fx.numJoints));
+				m_arms.BindSkeleton(static_cast<std::size_t>(fx.numJoints));
+				m_arms.Cut(combatMode ? ArmSource::kStarfield : ArmSource::kClip);
+				m_live.resize(static_cast<std::size_t>(fx.numJoints));
 				m_sel.idleBreak.Configure(bank.Motion().Database(), 0x5A17E3C1u);
 			}
 
@@ -441,7 +446,6 @@ namespace OSF::Locomotion::Bench
 				col.Record(E2EStage::kAirborneUpdate, mark() - t0, usPerTick);
 
 				// Stages 04-11: shipped clip selection. Its own profiler scopes provide the timings.
-				const auto& history = m_combatMode ? m_fx.lowerHistory : m_fx.fullHistory;
 				const auto& recordJoints = m_combatMode ? m_fx.lowerAndWaistOzzIndices : m_fx.drivenOzzIndices;
 				const ClipSelectionInput selection{
 					.feelCfg = feel,
@@ -463,7 +467,7 @@ namespace OSF::Locomotion::Bench
 					.combatMode = m_combatMode,
 					.lowerBodyOnly = m_combatMode,
 					.entryPose = m_combatMode ? &m_fx.poseVanillaLive : &m_fx.poseIdle,
-					.recordJoints = &history,
+					.recordJoints = m_combatMode ? &m_fx.lowerHistory : &m_fx.fullHistory,
 				};
 				const ClipEntry* selected = nullptr;
 				{
@@ -504,6 +508,12 @@ namespace OSF::Locomotion::Bench
 						in.crouch, in.inAir ? 0.45f : 1.0f,
 						false, 0.0f, 0.0f, 0.0f, offsetRootCw);
 					col.Record(E2EStage::kAdditiveLeanAndLook, mark() - t0, usPerTick);
+				}
+
+				if (flags.finalPoseHistory) {
+					t0 = mark();
+					m_strides.Record(pose, deltaTime, &m_fx.hipsAndLegs);
+					col.Record(E2EStage::kInertializerRecord, mark() - t0, usPerTick);
 				}
 
 				// Stage 13: GroundedBodyDynamics (slope posture)
@@ -610,14 +620,21 @@ namespace OSF::Locomotion::Bench
 				// Stage 17: Combat Lower-Body 4-bone Waist Bridge
 				if (m_combatMode) {
 					t0 = mark();
-					ApplyUpperBodyPreservation(pose, m_fx.poseVanillaLive, m_fx.waistBridge, 0.30f);
+					m_live = m_fx.poseVanillaLive;
+					for (const auto joint : m_fx.drivenOzzIndices) {
+						MatrixToUnitQuat(m_fx.rigLocalBuf.data() + static_cast<std::size_t>(joint) * 16u, m_live[joint].rot);
+					}
+					m_arms.SetSource({ ArmSource::kStarfield, 0.18f }, false, m_sel.displayedPose, m_sel.inertializer.History(), m_fx.aboveHips);
+					ApplyUpperBodyPreservation(pose, m_live, m_fx.waistBridge, 0.30f);
+					for (const auto joint : m_fx.upperOnlyOzzIndices) pose[joint] = m_live[joint];
+					m_arms.Apply(pose, deltaTime);
 					col.Record(E2EStage::kWaistBridge, mark() - t0, usPerTick);
 				}
 
 				// Stage 18: Inertializer RecordFinalDisplayedPose
 				if (flags.finalPoseHistory) {
 					t0 = mark();
-					m_sel.inertializer.RecordFinalDisplayedPose(pose, deltaTime, &history);
+					m_sel.inertializer.RecordFinalDisplayedPose(pose, deltaTime, &m_fx.fullHistory);
 					col.Record(E2EStage::kInertializerRecord, mark() - t0, usPerTick);
 				}
 
@@ -672,6 +689,9 @@ namespace OSF::Locomotion::Bench
 			GroundedBodyDynamicsController m_groundedDyn;
 			AerialBodyDynamicsController   m_aerialDyn;
 			ArmClearanceController         m_armClearance;
+			PoseHistory                    m_strides;
+			ArmHandOver                    m_arms;
+			std::vector<InertialPoseJoint> m_live;
 			FootstepController             m_footstep;
 
 			double        m_nowSec = 0.0;

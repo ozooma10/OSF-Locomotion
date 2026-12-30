@@ -8,6 +8,7 @@
 
 #include "Animation/AerialBodyDynamics.h"
 #include "Animation/AnimPacks.h"
+#include "Animation/ArmHandOver.h"
 #include "Animation/BodyDynamics.h"
 #include "Animation/ClipSelection.h"
 #include "Animation/CrouchLift.h"
@@ -20,9 +21,11 @@
 #include "Animation/SlopeEstimator.h"
 #include "Animation/TerrainProbe.h"
 #include "Animation/WallReach.h"
+#include "Animation/TorsoLean.h"
 #include "Animation/WallResponse.h"
 #include "Animation/WallStep.h"
 #include "Animation/WeaponCarry.h"
+#include "Animation/WeaponWeight.h"
 #include "Audio/FootstepController.h"
 #include "Movement/DirectionalMath.h"
 
@@ -77,11 +80,6 @@ namespace OSF::Locomotion::Animation
 		std::uint16_t                rFootRig = UINT16_MAX;
 		std::uint16_t                hipsRig = UINT16_MAX;
 		std::uint16_t                comRig = UINT16_MAX;
-		std::uint16_t                waistRig = UINT16_MAX;
-		std::uint16_t                spine0Rig = UINT16_MAX;
-		std::uint16_t                spine1Rig = UINT16_MAX;
-		std::uint16_t                spine2Rig = UINT16_MAX;
-		std::uint16_t                chestRig = UINT16_MAX;
 		std::uint16_t                weaponRig = UINT16_MAX;  // Set only when it shares its parent with the right arm.
 		std::uint32_t                weaponNodeIndex = UINT32_MAX;
 		std::array<ArmBone, WeaponCarry::kBones> arms{};  // As WeaponCarry::kBoneNames.
@@ -90,9 +88,8 @@ namespace OSF::Locomotion::Animation
 		std::size_t                  bodyUpperEnd = 0;   // [lowerWaistEnd..bodyUpperEnd) = upper non-head
 		Matching::PoseHistoryJoints  fullHistory;
 		Matching::PoseHistoryJoints  lowerHistory;
-		std::vector<std::uint16_t>   drivenOzzIndices;
-		std::vector<std::uint16_t>   lowerAndWaistOzzIndices;
-		std::vector<std::uint16_t>   upperOnlyOzzIndices;
+		Matching::PoseHistoryJoints  hipsAndLegs;
+		Matching::PoseHistoryJoints  aboveHips;
 
 		// Bindings store indices. Each compose pass reads the current local pose buffer.
 		[[nodiscard]] bool MatchesRigGeometry(const RE::BGSModelNode* model) const noexcept
@@ -124,11 +121,6 @@ namespace OSF::Locomotion::Animation
 			rFootRig = UINT16_MAX;
 			hipsRig = UINT16_MAX;
 			comRig = UINT16_MAX;
-			waistRig = UINT16_MAX;
-			spine0Rig = UINT16_MAX;
-			spine1Rig = UINT16_MAX;
-			spine2Rig = UINT16_MAX;
-			chestRig = UINT16_MAX;
 			weaponRig = UINT16_MAX;
 			weaponNodeIndex = UINT32_MAX;
 			arms = {};
@@ -137,9 +129,8 @@ namespace OSF::Locomotion::Animation
 			bones.clear();
 			fullHistory.Bind({});
 			lowerHistory.Bind({});
-			drivenOzzIndices.clear();
-			lowerAndWaistOzzIndices.clear();
-			upperOnlyOzzIndices.clear();
+			hipsAndLegs.Bind({});
+			aboveHips.Bind({});
 		}
 	};
 
@@ -224,8 +215,12 @@ namespace OSF::Locomotion::Animation
 		JumpHandoff                    jumpHandoff;
 		WallReach                      wallReach;
 		WallStep                       wallStep;
-		UpperBodyReleaseBlender        upperBodyRelease;
+		ArmHandOver                    arms;
+		Matching::PoseHistory          strides;  // Hips and legs before the feet meet the ground.
+		bool                           legsMovedLate = false;  // After `strides`, at a wall or as another mod gave the body back.
 		WeaponCarry                    weaponCarry;
+		WeaponWeight                   weaponWeight;
+		TorsoLean                      torsoLean;
 		std::uint8_t                   armsHeldStill = 0;  // PackEquipment::Category::ArmsHeldStill while we carry the weapon.
 		AdditiveLeanLibrary            leanLib;
 		AdditiveAimOffsetLibrary       aimOffsetLib;
@@ -288,6 +283,7 @@ namespace OSF::Locomotion::Animation
 		float                 restLegSpan = 0.0f;
 		bool                  heightScaleComputed = false;
 		std::string           lowerScratch;
+		std::vector<std::uint16_t> jointScratch;
 		ExternalHandbackCache handback{};
 
 		// Starfield poses everything above the waist.
@@ -330,9 +326,10 @@ namespace OSF::Locomotion::Animation
 		bool EnsureBound(const RE::BGSModelNode* model, bool allowIncompatibleNotice);
 		void CaptureLivePose(const float* localBuf) noexcept;
 		void CaptureExternalHandbackSnapshot(const float* localBuf, double nowSec, float deltaTime) noexcept;
-		void CaptureWaistLivePose(const float* localBuf) noexcept;
+		[[nodiscard]] bool WeaponFollowsHand(const FrameContext& ctx) const noexcept;
+		void LeanTorso(const FrameContext& ctx, float deltaTime) noexcept;
 		void HoldWeapon(const FrameContext& ctx, const float* localBuf, bool stampUpperBody) noexcept;
-		void HoldArmsStill(const float* localBuf, float deltaTime) noexcept;
+		void TakeGrip(const FrameContext& ctx, const float* localBuf, float deltaTime) noexcept;
 		bool StampDisplayedPose(const RE::BGSModelNode* model, float* localBuf,
 			bool stampUpperBody, bool stampHeadNeck,
 			const OSFLocomotionBlackboardV1* replay = nullptr) const noexcept;
@@ -350,14 +347,12 @@ namespace OSF::Locomotion::Animation
 
 		// LocomotionDriver.cpp
 		void ResetPosePipeline(
-			bool resetUpperBodyRelease,
 			bool resetDynamics,
 			bool resetArmClearance,
-			bool softReleaseFeet) noexcept;
+			bool keepPoseOnScreen) noexcept;
 		void ResetTransientBankState(
 			float                headingRad,
-			const RigMath::Vec3& capsulePos,
-			bool                 resetUpperBodyRelease) noexcept;
+			const RigMath::Vec3& capsulePos) noexcept;
 		void AdvanceClockAndZHistory(
 			const FrameContext& ctx,
 			float&              outDt,
@@ -380,6 +375,7 @@ namespace OSF::Locomotion::Animation
 			float                         deltaTime,
 			const AirborneStepResult&     airStep,
 			const LocomotionGateDecision& gate,
+			DriveMode                     prevMode,  // On the last frame. A change of bank on this one hides it.
 			Matching::QueryFeatures&      query,
 			DriverStatus&                 status) noexcept;
 

@@ -17,6 +17,8 @@ namespace OSF::Locomotion::Animation
 			if (blendSec >= 0.080f) m_duration = std::min(blendSec, 0.20f);
 		}
 
+		[[nodiscard]] bool Active() const noexcept { return m_elapsed < m_duration; }
+
 		void Apply(std::vector<Matching::InertialPoseJoint>& pose,
 			const LegChainIndices& left, const LegChainIndices& right,
 			const RigMath::Transform& root, float deltaTime) noexcept

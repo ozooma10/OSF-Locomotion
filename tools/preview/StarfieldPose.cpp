@@ -1,5 +1,7 @@
 #include "StarfieldPose.h"
 
+#include "Math/JointMath.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -13,13 +15,19 @@ namespace OSF::Locomotion::Offline
 	{
 		using Kind = StarfieldClip::Kind;
 
-		constexpr float kBlendHalfLifeSec = 0.06f;
+		// The blend times in the game's own graphs for an armed player.
+		constexpr float kStanceSec = 0.30f;
+		constexpr float kSightedSec = 0.25f;  // Depends on the weapon. Most have this.
+		constexpr float kSetOffSec = 0.50f;   // Also to stop.
+		constexpr float kSprintSec = 0.20f;
 		constexpr float kActionInSec = 0.10f;
-		constexpr float kActionOutSec = 0.20f;
-		// As the recorded animation graph takes up a new speed and direction.
-		constexpr float kSpeedUpMps2 = 17.0f;
-		constexpr float kSpeedDownMps2 = 100.0f;
-		constexpr float kTurnRadS = 13.0f;
+		constexpr float kUnequipInSec = 0.30f;
+		constexpr float kActionOutSec = 0.30f;
+		// Paces and directions take 0.3 s there.
+		constexpr float kPaceHalfLifeSec = 0.08f;
+
+		constexpr bool IsSighted(WeaponStance stance) noexcept { return stance == WeaponStance::kSighted || stance == WeaponStance::kSneakSighted; }
+		constexpr float Eased(float share) noexcept { return share * share * (3.0f - 2.0f * share); }
 
 		constexpr float kFullTurn = 2.0f * std::numbers::pi_v<float>;
 
@@ -60,14 +68,25 @@ namespace OSF::Locomotion::Offline
 			return false;
 		}
 		m_grip = static_cast<WeaponGrip>(header[1]);
-		m_joints = header[2];
-		for (std::size_t i = 0; i < m_joints; ++i) {
+		const std::size_t stored = header[2];
+		m_joints = stored + m_arms.size();
+		for (std::size_t i = 0; i < stored; ++i) {
 			std::uint8_t length = 0;
 			if (!in.Read(&length, 1)) return false;
 			std::string name(length, '\0');
 			if (!in.Read(name.data(), length)) return false;
 			const auto found = joints.find(Math::ToLower(name));
-			if (i + 1 < m_joints && (found == joints.end() || found->second != static_cast<int>(i))) return false;
+			if (i + 1 < stored && (found == joints.end() || found->second != static_cast<int>(i))) return false;
+		}
+		for (std::size_t i = 0; i < m_arms.size(); ++i) {
+			const auto joint = [&](const char* name) {
+				const auto found = joints.find((i == 0 ? "r_" : "l_") + std::string(name));
+				return found == joints.end() ? -1 : found->second;
+			};
+			const auto chest = joints.find("c_chest");
+			m_arms[i] = { .com = chest == joints.end() ? -1 : chest->second, .hips = joint("clavicle"), .thigh = joint("biceps"),
+				.calf = joint("forearm"), .foot = joint("wrist") };
+			if (!m_arms[i].Valid()) return false;
 		}
 		std::size_t poses = 0;
 		m_clips.resize(header[3]);
@@ -85,7 +104,15 @@ namespace OSF::Locomotion::Offline
 			poses += clip.frames * m_joints;
 		}
 		m_poses.resize(poses);
-		if (!in.Read(m_poses.data(), poses) || !in.AtEnd() || !Find(WeaponStance::kReady, Kind::kIdle)) return false;
+		for (auto pose = m_poses.begin(); pose != m_poses.end(); pose += static_cast<std::ptrdiff_t>(m_joints)) {
+			if (!in.Read(&*pose, stored)) return false;
+			for (std::size_t i = 0; i < m_arms.size(); ++i) {
+				Math::PoseJoint wrist;
+				for (const int joint : { m_arms[i].hips, m_arms[i].thigh, m_arms[i].calf, m_arms[i].foot }) wrist = Compose(wrist, pose[joint]);
+				pose[static_cast<std::ptrdiff_t>(stored + i)] = Relative(pose[static_cast<std::ptrdiff_t>(stored - 1)], wrist);
+			}
+		}
+		if (!in.AtEnd() || !Find(WeaponStance::kReady, Kind::kIdle)) return false;
 		error.clear();
 		return true;
 	}
@@ -99,17 +126,15 @@ namespace OSF::Locomotion::Offline
 	StarfieldPose::StarfieldPose(const StarfieldClips& clips, std::vector<std::uint16_t> bodyJoints)
 		: m_clips(clips)
 		, m_bodyJoints(std::move(bodyJoints))
-		, m_wanted(clips.Clips().size())
 		, m_weights(clips.Clips().size())
 		, m_sum(clips.JointCount())
-		, m_pose(clips.JointCount() - 1)
+		, m_pose(clips.WeaponJoint())
 	{}
 
 	float StarfieldPose::Play(Kind kind, WeaponStance stance)
 	{
 		const auto* clip = m_clips.Find(stance, kind);
 		if (!clip) return 0.0f;
-		if (m_actions.size() == 2) m_actions.erase(m_actions.begin());
 		m_actions.push_back({ .clip = clip, .kind = kind });
 		return clip->DurationSec();
 	}
@@ -121,19 +146,22 @@ namespace OSF::Locomotion::Offline
 		}
 	}
 
-	// The share of every clip in the pose that these inputs lead to.
-	void StarfieldPose::Choose(const Input& in)
+	// Adds `share` to the clips that this stance and motion show.
+	void StarfieldPose::Choose(WeaponStance stance, Motion motion, float share)
 	{
 		const auto& clips = m_clips.Clips();
-		std::ranges::fill(m_wanted, 0.0f);
 		const auto want = [&](const StarfieldClip* clip, float weight) {
-			if (clip) m_wanted[static_cast<std::size_t>(clip - clips.data())] += weight;
+			if (clip) m_weights[static_cast<std::size_t>(clip - clips.data())] += share * weight;
 			return clip != nullptr;
 		};
-		if (in.airborne && (want(m_clips.Find(in.stance, Kind::kAir), 1.0f) || want(m_clips.Find(WeaponStance::kReady, Kind::kAir), 1.0f))) return;
-		if (in.sprinting && m_speedMps > 0.0f && want(m_clips.Find(WeaponStance::kRelaxed, Kind::kSprint), 1.0f)) return;
-		const auto* idle = m_clips.Find(in.stance, Kind::kIdle);
+		if (motion == Motion::kAir && (want(m_clips.Find(stance, Kind::kAir), 1.0f) || want(m_clips.Find(WeaponStance::kReady, Kind::kAir), 1.0f))) return;
+		if (motion == Motion::kSprint && want(m_clips.Find(WeaponStance::kRelaxed, Kind::kSprint), 1.0f)) return;
+		const auto* idle = m_clips.Find(stance, Kind::kIdle);
 		if (!idle) idle = m_clips.Find(WeaponStance::kReady, Kind::kIdle);
+		if (motion == Motion::kIdle) {
+			want(idle, 1.0f);
+			return;
+		}
 
 		// The two clips of one pace on either side of the direction.
 		struct Pace
@@ -147,7 +175,7 @@ namespace OSF::Locomotion::Offline
 			Pace pace;
 			float ahead = kFullTurn, behind = kFullTurn;
 			for (const auto& clip : clips) {
-				if (clip.stance != in.stance || clip.kind != kind) continue;
+				if (clip.stance != stance || clip.kind != kind) continue;
 				const float away = Math::Wrap2Pi(clip.directionCw - m_directionCw);
 				const float back = away > 0.0f ? kFullTurn - away : 0.0f;
 				if (away < ahead) ahead = away, pace.after = &clip;
@@ -167,15 +195,15 @@ namespace OSF::Locomotion::Offline
 			const auto pace = around(kind);
 			if (!pace.before || pace.speedMps <= slower.speedMps) continue;
 			if (m_speedMps < pace.speedMps) {
-				const float share = std::max(0.0f, m_speedMps - slower.speedMps) / (pace.speedMps - slower.speedMps);
-				travel(pace, share);
-				if (slower.before) travel(slower, 1.0f - share);
-				else want(idle, 1.0f - share);
+				const float faster = std::max(0.0f, m_speedMps - slower.speedMps) / (pace.speedMps - slower.speedMps);
+				travel(pace, faster);
+				if (slower.before) travel(slower, 1.0f - faster);
+				else want(idle, 1.0f - faster);
 				return;
 			}
 			slower = pace;
 		}
-		if (slower.before && m_speedMps > 0.0f) travel(slower, 1.0f);
+		if (slower.before) travel(slower, 1.0f);
 		else want(idle, 1.0f);
 	}
 
@@ -197,6 +225,7 @@ namespace OSF::Locomotion::Offline
 
 	void StarfieldPose::Overlay(const Action& action)
 	{
+		const float weight = Eased(action.share);
 		const auto& clip = *action.clip;
 		const float frame = std::min(action.sec * StarfieldClip::kFps, static_cast<float>(clip.frames - 1));
 		const auto first = static_cast<std::uint32_t>(frame);
@@ -207,9 +236,9 @@ namespace OSF::Locomotion::Offline
 			if (std::ranges::binary_search(m_bodyJoints, static_cast<std::uint16_t>(i))) continue;
 			float rot[4];
 			Math::QuatSlerp(from[i].rot, to[i].rot, share, rot);
-			Math::QuatSlerp(m_sum[i].rot, rot, action.weight, m_sum[i].rot);
+			Math::QuatSlerp(m_sum[i].rot, rot, weight, m_sum[i].rot);
 			for (int axis = 0; axis < 3; ++axis) {
-				m_sum[i].pos[axis] = std::lerp(m_sum[i].pos[axis], std::lerp(from[i].pos[axis], to[i].pos[axis], share), action.weight);
+				m_sum[i].pos[axis] = std::lerp(m_sum[i].pos[axis], std::lerp(from[i].pos[axis], to[i].pos[axis], share), weight);
 			}
 		}
 	}
@@ -218,23 +247,34 @@ namespace OSF::Locomotion::Offline
 	{
 		const auto& clips = m_clips.Clips();
 		m_timeSec += in.dt;
+		const auto motion = in.airborne ? Motion::kAir : in.speedMps <= 0.0f ? Motion::kIdle : in.sprinting ? Motion::kSprint : Motion::kTravel;
 		if (in.speedMps > 0.0f) {
-			// A player who sets off faces the new direction at once.
-			const float turn = Math::WrapPi(in.directionCw - m_directionCw);
-			const float most = m_speedMps > 0.0f ? kTurnRadS * in.dt : std::numbers::pi_v<float>;
-			m_directionCw = Math::WrapPi(m_directionCw + std::clamp(turn, -most, most));
+			// A player who sets off has the new pace and direction at once. One who stops fades out of the last ones.
+			if (m_motions.Shows(Motion::kIdle)) {
+				m_speedMps = in.speedMps;
+				m_directionCw = in.directionCw;
+				m_speedRate = m_turnRate = 0.0f;
+			}
+			Math::ApproachCriticallyDamped(m_speedMps, m_speedRate, in.speedMps, kPaceHalfLifeSec, in.dt);
+			float turn = Math::WrapPi(m_directionCw - in.directionCw);
+			Math::DecayCriticallyDamped(turn, m_turnRate, kPaceHalfLifeSec, in.dt);
+			m_directionCw = Math::WrapPi(in.directionCw + turn);
 		}
-		m_speedMps += std::clamp(in.speedMps - m_speedMps, -kSpeedDownMps2 * in.dt, kSpeedUpMps2 * in.dt);
-		Choose(in);
+		m_stances.Update(in.stance, IsSighted(in.stance) || IsSighted(m_stances.Input()) ? kSightedSec : kStanceSec, in.dt);
+		m_motions.Update(motion, motion == Motion::kSprint || m_motions.Input() == Motion::kSprint ? kSprintSec :
+			motion == Motion::kAir || m_motions.Input() == Motion::kAir ? kStanceSec : kSetOffSec, in.dt);
+		std::ranges::fill(m_weights, 0.0f);
+		for (const auto stance : { WeaponStance::kRelaxed, WeaponStance::kReady, WeaponStance::kSighted, WeaponStance::kSneak, WeaponStance::kSneakSighted }) {
+			for (const auto each : { Motion::kIdle, Motion::kTravel, Motion::kSprint, Motion::kAir }) {
+				const float share = Eased(m_stances.Share(stance)) * Eased(m_motions.Share(each));
+				if (share > 0.0f) Choose(stance, each, share);
+			}
+		}
 
-		const float alpha = m_started ? Math::ExpAlpha(in.dt, kBlendHalfLifeSec) : 1.0f;
-		m_started = true;
 		float moving = 0.0f, strideHz = 0.0f;
 		for (std::size_t i = 0; i < clips.size(); ++i) {
-			m_weights[i] += (m_wanted[i] - m_weights[i]) * alpha;
-			if (m_weights[i] < 1e-3f && m_wanted[i] == 0.0f) m_weights[i] = 0.0f;
 			if (!clips[i].Travels()) continue;
-			const float rate = m_speedMps > 0.0f ? std::clamp(m_speedMps / clips[i].speedMps, 0.5f, 1.5f) : 1.0f;
+			const float rate = std::clamp(m_speedMps / clips[i].speedMps, 0.5f, 1.5f);
 			moving += m_weights[i];
 			strideHz += m_weights[i] * rate * static_cast<float>(clips[i].strides) / clips[i].DurationSec();
 		}
@@ -259,11 +299,28 @@ namespace OSF::Locomotion::Offline
 		for (auto& action : m_actions) {
 			action.sec += in.dt;
 			action.cut |= action.sec >= action.clip->DurationSec();
-			action.weight = std::clamp(action.weight + (action.cut ? -in.dt / kActionOutSec : in.dt / kActionInSec), 0.0f, 1.0f);
+			const float inSec = action.kind == Kind::kUnequip ? kUnequipInSec : kActionInSec;
+			action.share = std::clamp(action.share + (action.cut ? -in.dt / kActionOutSec : in.dt / inSec), 0.0f, 1.0f);
 			Overlay(action);
 		}
-		std::erase_if(m_actions, [](const auto& action) { return action.cut && action.weight <= 0.0f; });
+		std::erase_if(m_actions, [](const auto& action) { return action.cut && action.share <= 0.0f; });
+		// Only the graphs for guns do this. A blade and the hand blend apart.
+		if (m_clips.Grip() <= WeaponGrip::kHeavy) HoldWeapon();
 		std::copy_n(m_sum.begin(), m_pose.size(), m_pose.begin());
-		m_weapon = m_sum.back();
+		m_weapon = m_sum[m_clips.WeaponJoint()];
+	}
+
+	// Bends both arms until the wrists are where the weapon has them. A blend of clips would leave it in the air.
+	void StarfieldPose::HoldWeapon()
+	{
+		const auto weapon = m_clips.WeaponJoint();
+		for (std::size_t i = 0; i < m_clips.Arms().size(); ++i) {
+			const auto& arm = m_clips.Arms()[i];
+			const auto wrist = Compose(Compose(m_sum[arm.com], m_sum[weapon]), m_sum[weapon + 1 + i]);
+			Animation::SolveTwoBoneLeg(m_sum, arm, { wrist.pos[0], wrist.pos[1], wrist.pos[2] });
+			Math::PoseJoint forearm;
+			for (const int joint : { arm.com, arm.hips, arm.thigh, arm.calf }) forearm = Compose(forearm, m_sum[joint]);
+			std::copy_n(Relative(forearm, wrist).rot, 4, m_sum[arm.foot].rot);
+		}
 	}
 }

@@ -85,6 +85,13 @@ namespace OSF::Locomotion::RigMath
 		return std::sqrt(v.x * v.x + v.y * v.y + v.z * v.z);
 	}
 
+	// Shortens a vector smoothly towards the limit and keeps its direction.
+	[[nodiscard]] inline Vec3 SoftLimit(const Vec3& v, float limit) noexcept
+	{
+		const float length = Length(v);
+		return length > 1e-6f ? v * (Math::SoftClamp(length, limit) / length) : v;
+	}
+
 	[[nodiscard]] inline float LengthXY(const Vec3& v) noexcept
 	{
 		return std::sqrt(v.x * v.x + v.y * v.y);

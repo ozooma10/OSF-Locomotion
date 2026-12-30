@@ -7,11 +7,14 @@
 #include "OfflineBody.h"
 #include "StarfieldWeapon.h"
 
+#include "Animation/ArmHandOver.h"
 #include "Animation/CrouchLift.h"
 #include "Animation/HipBounce.h"
 #include "Animation/LocomotionPack.h"
 #include "Animation/LowerBodyMask.h"
+#include "Animation/TorsoLean.h"
 #include "Animation/WeaponCarry.h"
+#include "Animation/WeaponWeight.h"
 
 #include <cstdint>
 #include <memory>
@@ -94,7 +97,6 @@ namespace OSF::Locomotion::Offline
 	private:
 		[[nodiscard]] Animation::BankMode UseWeapon(const Input& in, BodyInput& body);
 		void SwitchBank(Animation::BankMode next);
-		void HandOverArms();
 		[[nodiscard]] GroundedPose Place(const Input& in);
 		void ClampPelvis();
 		void LeanWithSlope(float dt);
@@ -105,6 +107,8 @@ namespace OSF::Locomotion::Offline
 		[[nodiscard]] bool Carried() const noexcept { return m_weapon->Grip() == WeaponGrip::kMelee || HeldStill(); }
 		[[nodiscard]] bool HeldStill() const noexcept { return m_weapon->Grip() == WeaponGrip::kPistol || HeldInBothHands(); }
 		[[nodiscard]] bool HeldInBothHands() const noexcept { return m_weapon->Grip() == WeaponGrip::kHeavy; }
+		// The clips pose the arms on screen, or they still differ from Starfield's.
+		[[nodiscard]] bool OwnArms() const noexcept { return !m_weapon || m_handOver.OnScreen(); }
 		void Append(const GroundedPose& ground, std::vector<char>& out);
 
 		[[nodiscard]] const std::vector<Math::PoseJoint>& StarfieldJoints() const noexcept { return m_weapon->Pose().Joints(); }
@@ -128,19 +132,22 @@ namespace OSF::Locomotion::Offline
 		std::unique_ptr<StarfieldWeapon>               m_weapon;
 		std::vector<std::uint8_t>                      m_isLower;
 		std::vector<std::uint8_t>                      m_isDriven;
-		std::vector<std::uint16_t>                     m_upperJoints;
+		Matching::PoseHistoryJoints                    m_hipsAndLegs;
+		Matching::PoseHistoryJoints                    m_aboveHips;
+		Matching::PoseHistory                          m_strides;  // Hips and legs before the feet meet the ground.
 		Animation::WaistBridgeIndices                  m_waist{};
 		Animation::FootPoseHistory                     m_starfieldFeet{};
-		Animation::UpperBodyReleaseBlender             m_release;
+		Animation::ArmHandOver                         m_handOver;
 		Animation::CrouchLift                          m_crouchLift;
 		Animation::HipBounce                           m_hipBounce;
 		Animation::WeaponCarry                         m_weaponCarry;
+		Animation::WeaponWeight                        m_weaponWeight;
+		Animation::TorsoLean                           m_torsoLean;
 		Animation::WeaponCarry::Joints                 m_carryJoints{};
 		Movement::LoweredWeapon360Controller           m_lowered360;
 		Movement::DrawCarry                            m_drawCarry;
 		Movement::InteractionYieldGuard                m_yieldGuard;
 		Movement::InteractionYieldGuard::Output        m_yield{};
-		bool                                           m_easeArms = false;
-		bool                                           m_ownArms = true;  // The clips pose the arms on screen.
+		bool                                           m_armsBusy = false;
 	};
 }
