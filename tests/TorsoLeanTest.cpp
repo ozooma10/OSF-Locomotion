@@ -28,7 +28,7 @@ namespace
 		}
 	}
 
-	constexpr std::size_t kCom = 0, kHips = 1, kSpine = 2, kChest = 5, kHead = 8, kRight = 9, kLeft = 13, kJoints = 17;
+	constexpr std::size_t kCom = 0, kHips = 1, kSpine = 2, kChest = 5, kHead = 8, kRight = 9, kLeft = 13, kWaist = 17, kJoints = 18;
 	const TorsoLean::Joints kBody{
 		.body = { .com = 0, .hips = 1, .spine = { 2, 3, 4, 5 }, .head = { 6, 7, 8 } },
 		.arms = {
@@ -37,6 +37,7 @@ namespace
 			.lClavicle = 13, .lBiceps = 14, .lForearm = 15, .lWrist = 16,
 			.rClavicle = 9, .rBiceps = 10, .rForearm = 11, .rWrist = 12,
 		},
+		.waist = kWaist,
 	};
 	// As in Starfield's rig, no axis of the hips points up.
 	constexpr float kHipsRest[4]{ 0.5f, 0.5f, 0.5f, 0.5f };
@@ -134,7 +135,7 @@ namespace
 			for (const Hips way : { Hips{ .front = 1.0f }, Hips{ .front = -1.0f }, Hips{ .right = 1.0f }, Hips{ .right = -1.0f } }) {
 				const float dt = 1.0f / kFrameRates[r];
 				Body        body;
-				float       peak = 0.0f, across = 0.0f;
+				float       peak = 0.0f, across = 0.0f, lowest = 0.0f;
 				for (int i = 0; i < 7 * kFrameRates[r]; ++i) {
 					const float tilt = Pulse(i * dt - 0.5f);
 					const auto  up = body.Step({ .right = way.right * tilt, .front = way.front * tilt, .yaw = 0.7f }, {}, dt);
@@ -149,9 +150,15 @@ namespace
 						Apart(was.left.footRot, is.left.footRot) < 2e-3f, "Both hands keep their place on the gun");
 					const auto along = is.right.footPos - was.right.footPos;
 					Check(RigMath::Length(along) < 0.12f, "The gun stays near its place");
+					const auto shoulders = (is.right.thighPos - was.right.thighPos + is.left.thighPos - was.left.thighPos) * 0.5f;
+					Check(RigMath::Length(along - shoulders) < 1e-3f, "The gun goes along with the shoulders");
+					Check(Apart(body.pose[kSpine].rot, body.pose[kWaist].rot) < 1e-3f, "The waist goes along with the lower spine");
+					const auto low = RigMath::QuatRotate(body.pose[kSpine].rot, { 0.0f, 0.0f, 1.0f });
+					lowest = std::max(lowest, low.x * way.right + low.y * way.front);
 				}
 				Check(peak > 0.08f && peak < 0.21f, "The chest leans part of the way");
 				Check(across < 0.01f, "It leans the way the hips do");
+				Check(lowest > 1.2f * peak, "The lower spine leans further");
 				Check(!body.lean.Active() && Same(body.before, body.pose), "It comes back upright");
 				if (way.front > 0.0f) peaks[r] = peak;
 			}
@@ -173,6 +180,13 @@ namespace
 			most = std::max(most, std::hypot(up.x, up.y));
 		}
 		Check(most < 0.02f, "A lean that Starfield plays already is not doubled");
+		most = 0.0f;
+		for (int i = 0; i < 60; ++i) {
+			const float tilt = Pulse(i * dt);
+			const auto  up = body.Step({ .front = 0.2f * tilt }, { .right = -0.1f, .front = -tilt - 0.17f, .yaw = 0.9f }, dt);
+			most = std::max(most, std::hypot(up.x, up.y));
+		}
+		Check(most < 0.04f, "Hips of Starfield that tip the other way do not push the torso");
 
 		Vec3 up;
 		for (int i = 0; i < 300; ++i) up = body.Step({ .front = 0.35f }, {}, dt);
@@ -185,20 +199,27 @@ namespace
 	void TestShares()
 	{
 		constexpr float dt = 1.0f / 60.0f;
-		const auto      peak = [&](float share) {
+		const auto      peak = [&](float share, const Hips& starfield = {}) {
 			Body  body;
 			float most = 0.0f;
-			for (int i = 0; i < 60; ++i) most = std::max(most, body.Step({ .front = Pulse(i * dt) }, {}, dt, share).y);
+			for (int i = 0; i < 60; ++i) most = std::max(most, body.Step({ .front = Pulse(i * dt) }, starfield, dt, share).y);
 			return most;
 		};
 		Check(peak(TorsoLean::kAimedShare) < 0.6f * peak(TorsoLean::kShare), "Aiming is calmer");
-		Check(peak(0.0f) < 1e-3f, "Without a gun nothing leans");
+		Check(std::abs(peak(TorsoLean::kShare, { .front = 0.3f }) - peak(TorsoLean::kShare)) < 1e-3f, "The first start knows both stances");
 
-		Body  body;
+		Body body;
+		for (int i = 0; i < 60; ++i) {
+			(void)body.Step({ .front = Pulse(i * dt) }, {}, dt, 0.0f);
+			Check(!body.lean.Active(), "Without a gun nothing leans");
+		}
+
+		body = {};
 		float last = 0.0f, step = 0.0f;
 		for (int i = 0; i < 90; ++i) {
 			const float lean = body.Step({ .front = Pulse(i * dt) }, {}, dt, i < 15 ? TorsoLean::kShare : 0.0f).y;
 			step = std::max(step, std::abs(lean - last));
+			Check(body.lean.Active() || std::abs(lean - last) < 0.005f, "It ends without a jerk");
 			last = lean;
 		}
 		Check(step < 0.03f && last < 1e-3f, "Putting the gun away eases the torso upright");
@@ -220,6 +241,14 @@ namespace
 		const auto shown = body.pose;
 		(void)body.Step({ .front = Pulse(14 * dt) }, {}, 0.0f);
 		Check(body.lean.Active() && Same(shown, body.pose), "A paused torso stays put");
+		// Starfield skips its update, so the rig still holds what we made.
+		for (int i = 0; i < 60; ++i) {
+			const Pose rig = body.pose;
+			body.pose[kHips] = MakePose({ .front = Pulse((15 + i) * dt) }).at(kHips);
+			const Pose handed = body.pose;
+			body.lean.Apply(body.pose, rig, TorsoLean::kShare, dt);
+			Check(Same(handed, body.pose), "Our own pose is not leaned again");
+		}
 		body.lean.Reset();
 		(void)body.Step({ .front = Pulse(15 * dt) }, {}, dt);
 		Check(!body.lean.Active(), "The next lean starts upright");

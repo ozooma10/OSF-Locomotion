@@ -36,6 +36,13 @@ namespace OSF::Locomotion::Animation
 			Math::QuatNormalize(local.rot);
 			frame = Compose(parent, local);
 		}
+
+		[[nodiscard]] bool SameRotation(const float a[4], const float b[4]) noexcept
+		{
+			constexpr float kTiny = 1e-5f;
+			const float     sign = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3] < 0.0f ? -1.0f : 1.0f;
+			return std::equal(a, a + 4, b, [sign](float x, float y) { return std::abs(x - sign * y) < kTiny; });
+		}
 	}
 
 	void TorsoLean::Bind(const Joints& joints, const float hipsRest[4]) noexcept
@@ -56,51 +63,62 @@ namespace OSF::Locomotion::Animation
 				arms.lClavicle, arms.lBiceps, arms.lForearm, arms.lWrist }, known);
 	}
 
-	Vec3 TorsoLean::HipsUp(const Pose& pose) const noexcept
+	Vec3 TorsoLean::HipsLean(const Pose& pose) const noexcept
 	{
-		return RigMath::QuatRotate(Compose(pose[m_joints.body.com], pose[m_joints.body.hips]).rot, m_up);
+		// Leaning towards (x, y) turns the hips about (-y, x).
+		const Vec3 up = RigMath::QuatRotate(Compose(pose[m_joints.body.com], pose[m_joints.body.hips]).rot, m_up);
+		return { -up.y, up.x, 0.0f };
 	}
 
 	bool TorsoLean::Active() const noexcept
 	{
-		const auto& [hips, hipsRate, chest, chestRate, steady, started] = m_state;
-		return std::max(Math::FastHypot(hips.right, hips.front), Math::FastHypot(chest.right, chest.front)) > kActiveRad;
+		return std::max(RigMath::Length(m_state.hips), RigMath::Length(m_state.chest)) > kActiveRad;
 	}
 
-	void TorsoLean::Advance(const Tilt& hips, float share, float deltaTime) noexcept
+	void TorsoLean::Advance(const Vec3& ours, const Vec3& starfield, float share, float deltaTime) noexcept
 	{
-		if (!m_state.started) {
-			m_state.steady = hips;
-			m_state.started = true;
-			return;
+		auto& [hips, hipsRate, chest, chestRate, steady, starfieldSteady, shownHips, started] = m_state;
+		if (!started) {
+			steady = ours;
+			starfieldSteady = starfield;
+			started = true;
 		}
-		if (!(deltaTime > 0.0f)) return;
 		const float alpha = Math::ExpAlpha(deltaTime, kSteadyHalfLifeSec);
-		Tilt        change;
-		for (const auto axis : { &Tilt::right, &Tilt::front }) {
-			m_state.steady.*axis += (hips.*axis - m_state.steady.*axis) * alpha;
-			change.*axis = share > 0.0f ? hips.*axis - m_state.steady.*axis : 0.0f;
+		steady = steady + (ours - steady) * alpha;
+		starfieldSteady = starfieldSteady + (starfield - starfieldSteady) * alpha;
+
+		Vec3 change;
+		if (share > 0.0f) {
+			const Vec3 lean = ours - steady;
+			const Vec3 further = lean - (starfield - starfieldSteady);
+			// A lean that Starfield plays itself takes away from ours. It never adds to it or turns it round.
+			for (const auto axis : { &Vec3::x, &Vec3::y }) {
+				change.*axis = std::clamp(further.*axis, std::min(lean.*axis, 0.0f), std::max(lean.*axis, 0.0f));
+			}
 		}
-		const float wanted = Math::FastHypot(change.right, change.front) * share;
-		const float allowed = wanted > 1e-6f ? share * Math::SoftClamp(wanted, kMaxChestRad) / wanted : 0.0f;
-		for (const auto axis : { &Tilt::right, &Tilt::front }) {
-			Math::ApproachCriticallyDamped(m_state.hips.*axis, m_state.hipsRate.*axis, change.*axis, kHalfLifeSec, deltaTime);
-			Math::ApproachCriticallyDamped(m_state.chest.*axis, m_state.chestRate.*axis, change.*axis * allowed, kHalfLifeSec, deltaTime);
+		const Vec3 chestChange = RigMath::SoftLimit(change * share, kMaxChestRad);
+		for (const auto axis : { &Vec3::x, &Vec3::y }) {
+			Math::ApproachCriticallyDamped(hips.*axis, hipsRate.*axis, change.*axis, kHalfLifeSec, deltaTime);
+			Math::ApproachCriticallyDamped(chest.*axis, chestRate.*axis, chestChange.*axis, kHalfLifeSec, deltaTime);
 		}
 	}
 
 	void TorsoLean::Apply(Pose& pose, const Pose& starfield, float share, float deltaTime) noexcept
 	{
 		if (!CanLean(std::min(pose.size(), starfield.size()))) return;
-		const Vec3 tilt = HipsUp(pose) - HipsUp(starfield);
-		Advance({ tilt.x, tilt.y }, share, deltaTime);
-		if (!Active()) return;
+		const auto hips = m_joints.body.hips;
+		// Until Starfield writes a new pose, the rig holds the one we made. Leaning that again would fold the torso.
+		if (!m_state.started || !SameRotation(starfield[hips].rot, m_state.shownHips)) {
+			Advance(HipsLean(pose), HipsLean(starfield), share, deltaTime);
+			if (Active()) Lean(pose);
+		}
+		std::ranges::copy(pose[hips].rot, m_state.shownHips);
+	}
 
+	void TorsoLean::Lean(Pose& pose) const noexcept
+	{
 		const auto& [body, armJoints, waist] = m_joints;
 		const auto& com = pose[body.com];
-		// Leaning towards (x, y) turns the torso about (-y, x).
-		const Vec3 hipsTurn{ -m_state.hips.front, m_state.hips.right, 0.0f };
-		const Vec3 chestTurn{ -m_state.chest.front, m_state.chest.right, 0.0f };
 
 		std::array<Math::PoseJoint, 4> spine;
 		std::array<Math::PoseJoint, 3> head;
@@ -110,7 +128,7 @@ namespace OSF::Locomotion::Animation
 		const auto arms = ArmsOf(armJoints);
 		const std::array held{ ComputeLegFk(pose, arms[0], spine.back()), ComputeLegFk(pose, arms[1], spine.back()) };
 
-		const auto turnOf = [&](std::size_t i) { return hipsTurn * kFollow[i] + chestTurn * (static_cast<float>(i + 1) / spine.size()); };
+		const auto turnOf = [&](std::size_t i) { return m_state.hips * kFollow[i] + m_state.chest * (static_cast<float>(i + 1) / spine.size()); };
 		if (waist >= 0) {
 			Math::PoseJoint frame = Compose(com, pose[waist]);
 			Turn(pose, waist, com, frame, turnOf(0));
@@ -121,7 +139,7 @@ namespace OSF::Locomotion::Animation
 			last = spine[i];
 		}
 		for (std::size_t i = 0; i < head.size(); ++i) {
-			Turn(pose, body.head[i], last, head[i], chestTurn * (1.0f - static_cast<float>(i + 1) / head.size()));
+			Turn(pose, body.head[i], last, head[i], m_state.chest * (1.0f - static_cast<float>(i + 1) / head.size()));
 			last = head[i];
 		}
 

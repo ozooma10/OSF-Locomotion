@@ -52,12 +52,6 @@ namespace OSF::Locomotion::Animation
 			}
 		}
 
-		[[nodiscard]] Vec3 SoftLimit(const Vec3& v, float limit) noexcept
-		{
-			const float length = RigMath::Length(v);
-			return length > 1e-6f ? v * (Math::SoftClamp(length, limit) / length) : v;
-		}
-
 		[[nodiscard]] Vec3 Limit(const Vec3& v, float limit) noexcept
 		{
 			const float length = RigMath::Length(v);
@@ -160,7 +154,7 @@ namespace OSF::Locomotion::Animation
 		const Tuning& tuning = in.bothArms ? kTwoHands : kOneHand;
 		const Vec3    swing{ m_swing[1], -m_swing[0], 0.0f };
 		const Vec3    pivot = in.bothArms ? (fk[0].thighPos + fk[1].thighPos) * 0.5f : fk[0].thighPos;
-		Vec3          turn = SoftLimit(RigMath::QuatRotate(toActor, m_lag * tuning.trail + swing * tuning.swing), tuning.maxRad);
+		Vec3          turn = RigMath::SoftLimit(RigMath::QuatRotate(toActor, m_lag * tuning.trail + swing * tuning.swing), tuning.maxRad);
 		for (std::size_t i = 0; i < held.size(); ++i) {
 			const Vec3  outward = i == 0 ? right : right * -1.0f;
 			const Vec3  hand = fk[i].footPos - pivot;

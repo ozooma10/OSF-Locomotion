@@ -42,25 +42,23 @@ namespace OSF::Locomotion::Animation
 		[[nodiscard]] bool Active() const noexcept;
 
 	private:
-		// Towards the actor's right and front, rad.
-		struct Tilt
-		{
-			float right = 0.0f;
-			float front = 0.0f;
-		};
+		// Rotation vectors in actor space. A lean has no turn about Z.
 		struct State
 		{
-			Tilt hips{};  // Of our hips against Starfield's, without what lasts.
-			Tilt hipsRate{};
-			Tilt chest{};
-			Tilt chestRate{};
-			Tilt steady{};
-			bool started = false;
+			RigMath::Vec3 hips{};  // What the torso follows, without what lasts.
+			RigMath::Vec3 hipsRate{};
+			RigMath::Vec3 chest{};
+			RigMath::Vec3 chestRate{};
+			RigMath::Vec3 steady{};
+			RigMath::Vec3 starfieldSteady{};
+			float         shownHips[4]{};  // The rotation of C_Hips in the pose we made last.
+			bool          started = false;
 		};
 
 		[[nodiscard]] bool CanLean(std::size_t jointCount) const noexcept;
-		[[nodiscard]] RigMath::Vec3 HipsUp(const std::vector<Math::PoseJoint>& pose) const noexcept;
-		void Advance(const Tilt& hips, float share, float deltaTime) noexcept;
+		[[nodiscard]] RigMath::Vec3 HipsLean(const std::vector<Math::PoseJoint>& pose) const noexcept;
+		void Advance(const RigMath::Vec3& ours, const RigMath::Vec3& starfield, float share, float deltaTime) noexcept;
+		void Lean(std::vector<Math::PoseJoint>& pose) const noexcept;
 
 		Joints        m_joints{};
 		RigMath::Vec3 m_up{ 0.0f, 0.0f, 1.0f };  // The actor's up in the hips' own axes, standing straight.

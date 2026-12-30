@@ -376,13 +376,12 @@ namespace OSF::Locomotion::Bench
 		TorsoLean   lean;
 		const float hipsRest[4]{ 0.0f, 0.0f, 0.0f, 1.0f };
 		int         frame = 0;
-		auto        starfield = fx.poseRunA;
 		lean.Bind({ .body = fx.upperBodyChain, .arms = fx.armClearanceChain }, hipsRest);
 		runner.Measure("pose_warping", "TorsoLean::Apply(raised gun)", [&]() {
 			pose = fx.poseRunA;
 			frame = (frame + 1) % 60;
-			Math::QuatPitchX(frame < 30 ? 0.2f : -0.2f, starfield[static_cast<std::size_t>(fx.upperBodyChain.hips)].rot);
-			lean.Apply(pose, starfield, TorsoLean::kShare, dt);
+			Math::QuatPitchX(frame < 30 ? 0.2f : -0.2f, pose[static_cast<std::size_t>(fx.upperBodyChain.hips)].rot);
+			lean.Apply(pose, fx.poseRunA, TorsoLean::kShare, dt);
 			DoNotOptimize(pose[static_cast<std::size_t>(fx.armClearanceChain.lBiceps)].rot[3]);
 		}, 1.0, "frame", "spine + head + two arms of IK");
 	}
