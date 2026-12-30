@@ -70,6 +70,7 @@ namespace OSF::Locomotion::Animation
 			bool  enableToeArticulation = true;  // ground-plane heel-to-toe roll & slope toe conformance when toe chain is bound
 			bool  holdStance = false;            // a pinned boot keeps its direction too, and one that loses its pin steps
 			bool  followToeRoll = false;         // straight walking and running loops can roll onto the forefoot
+			bool  keepShorterPin = false;        // a lateral plant that bends the knee needs no reach fade
 			float maxToeDorsiflexRad = 0.62f;    // ~35.5 deg realistic max upward boot-toe flex during push-off / uphill ramps
 			float maxToePlantarFlexRad = 0.22f;  // ~12.6 deg max downward toe bend to conform to downhill slopes
 		};

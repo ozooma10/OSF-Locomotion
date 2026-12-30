@@ -1219,7 +1219,8 @@ namespace OSF::Locomotion::Animation
 			const float effMaxReach = std::max(maxReach, fkHipDist + 0.010f);
 
 			const float reachFrac = (legReach > 0.1f) ? (hipDist / legReach) : 0.0f;
-			const float pinStretching = Math::Smoothstep(0.012f, 0.035f, std::max(errXY, hipDist - fkHipDist));
+			const float extension = hipDist - fkHipDist;
+			const float pinStretching = Math::Smoothstep(0.012f, 0.035f, cfg.keepShorterPin ? extension : std::max(errXY, extension));
 			const float stretchAtten =
 				(1.0f - Math::Smoothstep(0.09f, 0.15f, errXY)) *
 				(1.0f - pinStretching * Math::Smoothstep(0.945f, 0.976f, reachFrac));

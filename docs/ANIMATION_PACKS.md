@@ -104,7 +104,9 @@ To drive the swing and its stride together, install `MyPack.melee` alongside the
 Genesis player graph. The matching provider uses camera-relative combat travel and can pose the arms on its own
 travel clips. When the pack supplies the run loop, Locomotion uses its speed in the requested direction to
 select the gait and limit faster native strafes. Releasing movement on the ground blends the standing player
-back into the pack's ready stance so the saber keeps its carry through the stop.
+back into the pack's ready stance so the saber keeps its carry through the stop. On wide steps in a
+full-body combat run, a planted foot can stay put as the knee bends. Reach limits still release the
+foot if the player travels too far away.
 
 The attack starts on a new `bTailAttack` lead with the block lock held. The lead selects the light
 chain (11, 12, 13), standing power (16), forward power (22) or sprint (17). A shared power tail of 6 never starts a

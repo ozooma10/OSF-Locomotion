@@ -845,6 +845,36 @@ namespace
 			}
 		}
 
+		// At the widest part of the strafe the pinned leg is nearly straight.
+		// Moving towards its boot shortens it. Moving away still releases it.
+		{
+			auto stride = walkPose;
+			const auto fk = ComputeLegFk(stride, right);
+			const float reach = (fk.upperLen + fk.lowerLen) * .985f;
+			constexpr float height = .12f;
+			const float drop = fk.thighPos.z - height;
+			const float span = std::sqrt(reach * reach - drop * drop);
+			Check(SolveTwoBoneLeg(stride, right, { fk.thighPos.x + span, fk.thighPos.y, height }),
+				"Wide lateral plant is reachable");
+			const auto drift = [&](float travel) {
+				FootLockController ctrl;
+				FootLockController::Config cfg{};
+				cfg.keepShorterPin = true;
+				cfg.lockAcquireRate = 40.f;
+				Transform root{};
+				const auto step = [&] {
+					auto pose = stride;
+					ctrl.Apply(pose, left, right, root, { .contactR = 1.f, .actualSpeedMps = 3.4f,
+						.effectiveClipSpeedMps = 3.4f, .deltaTime = 1.f / 60.f, .cfg = &cfg });
+					return TransformPoint(root, ComputeLegFk(pose, right).footPos);
+				};
+				const auto pin = step();
+				root.pos.x = travel;
+				return LengthXY(step() - pin);
+			};
+			Check(drift(.055f) < .01f && drift(-.055f) > .035f, "Only hold the wide plant when it bends the knee");
+		}
+
 		// Reproduce the F7 right heel 31 cm ahead at release. The capsule
 		// advances only 10 cm, then the outgoing pose returns to centered idle.
 		{

@@ -138,6 +138,13 @@ namespace OSF::Locomotion::Animation
 		cfg.maxStrideScale = limits.maxStrideScale;
 		cfg.shortSteps = limits.strideScale < 1.0f;
 		cfg.followToeRoll = limits.followToeRoll;
+		// A full-body pack can replace the carry in the drawn combat bank.
+		// Hold its leading boot as the capsule moves under a wide lateral step.
+		if (state.activeBankMode == BankMode::kCombatLowerBody && !in.lowerBodyOnly &&
+		    query.loopsOnly && activeClip.gait == Matching::ClipGait::kRunLoop) {
+			cfg.keepShorterPin = true;
+			cfg.lockAcquireRate = 40.0f;
+		}
 		if (!in.combatMode && !in.lowerBodyOnly && !airStep.ownsPose && !query.slopeState &&
 		    query.sprintHeld && activeClip.gait == Matching::ClipGait::kSprint &&
 		    (activeClip.RequiresGroundSelector() || (activeClip.isLoop && state.blendStack.ActiveCount() > 1))) {
