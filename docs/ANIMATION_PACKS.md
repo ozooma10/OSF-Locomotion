@@ -127,15 +127,19 @@ contact and the free frame ends the pose. A cleared windup, guard or an external
 The graph still owns the actual attack and its hit events.
 
 OSFM v5 adds independent facing in third person with 360 movement on. The camera can orbit a stationary
-character. The body accelerates toward camera-relative movement over 50 ms at up to 720°/s,
-including during lights. The travel axis changes immediately. Turning slows near the target.
-Guard and lights started at rest aim along the view at up to 1080°/s. Releasing movement during a moving
-cut holds the current heading. Committed attacks keep their launch direction, including while the camera
+character. Outside attacks the body accelerates toward camera-relative movement over 50 ms at up to 720°/s.
+The travel axis changes immediately. Turning slows near the target. Guard follows the camera.
+Each light turns the whole body toward camera yaw during wind-up, accelerating over 33 ms at up to 1080°/s.
+The first pose that reaches contact holds its aim through recovery. The next cut takes fresh aim.
+Movement changes and key releases never retarget the swing. After a light, moving turns the body
+back toward travel. Committed attacks keep their launch direction, including while the camera
 orbits. A stationary heavy uses the initial view. A sprint released just before its lead keeps its last travel axis.
 
 The forward gait uses the travel axis for starts and stops. Changing course sharply under a launch lets
 the combat mover brake and redirect the stride. The direction shown by a light comes from world travel
-relative to the turning body. Guard uses the camera-facing combat strides. With 360 movement off or the
+relative to the turning body. The initial step keeps its travel axis while the landing loop uses
+body-relative direction so starting a cut while circling does not trigger a second pivot.
+Guard uses the camera-facing combat strides. With 360 movement off or the
 screen-space hook unavailable, the pack plays with v4 facing.
 
 During a v5 travel-facing carry the last blended contacts drive the same ground solver through
@@ -165,9 +169,13 @@ starts, turns and stops. At steady pace the mover supplies it. The sampler inter
 adjacent sectors, then between ready, walk and run at their authored speeds. It blends the complete
 pose and both foot contacts before ground IK. The opener blends from frame 0.75 through frame 6. The return cut starts
 its blend at the graph entry (frame 1.5), reaching full weight at the left plant on frame 5 ahead of contact at 7.
+On a moving v5 A-to-B handoff, the left boot releases after frame 1.5 and can plant again at B5.
+The release fades in from 0.10 to 0.50 m/s so stationary cuts retain their contact curves.
 The finisher normally blends through frame 3. During a v5 B-to-C chain, B12 matches C0.
 The outgoing B phase offsets the incoming pose by up to 1.5 frames. That offset vanishes
 by C10, before C11 contact. Late chains after B15 extend the blend as far as C4.5.
+If C starts directly from gait or A, it blends from C1.5 to C5.5 and slows the incoming spin
+until the hips can clear the previous stance. The body and weapon grip catch up at C11.
 Each handoff carries the outgoing pose and retains any
 gait already visible in a late recovery. Each cut releases over four frames into the loop aligned to the landing foot.
 The spin belongs to the authored skeleton. The camera and travel axes stay independent.
@@ -181,6 +189,11 @@ the next 120 ms. This keeps the graph's outgoing swing out of the transition. In
 the higher foot steps first. With camera-facing footwork the second cut uses its left ankle as support at contact and the third
 lands on the right. Each ankle stays pinned in world space through a held hit marker and releases
 as the boot lifts.
+
+Run `osf-locomotion-pack-test <path-to-v5.melee>` from this checkout with the combat rig available.
+It checks the moving A-to-B handoff through foot IK at 60 Hz, the direct spin at four frame rates,
+the ordinary chain, its cancels and the landing phases. The synthetic forward run assumes level ground
+and steady 3.83 m/s travel. The character bus test checks steering and controller travel separately.
 
 For B and C in v3, and all lights in v2, the regular combat matcher and travel steps supply the legs.
 After foot IK, compensate C_Spine and C_Waist for the difference between the moving COM and the attack COM.

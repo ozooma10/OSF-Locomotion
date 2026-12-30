@@ -93,11 +93,9 @@ namespace
 				const float angle = sector * Math::kPi / 4.f;
 				in.stick = Math::Ahead(angle);
 				in.moving = true;
-				in.light = true;
-				in.entering = sector == 0;
 				for (int tick = 0; tick < hz / 3; ++tick) {
 					const auto facing = steering.Update(in);
-					EXPECT(facing.active && !facing.aim && !facing.committed);
+					EXPECT(facing.active && !facing.guarding && !facing.light && !facing.committed);
 					const float turn = facing.Turn(in.heading, dt);
 					EXPECT(std::abs(turn) <= 4.001f * Math::kPi * dt);
 					if (sector == 4 && tick == 0) {
@@ -110,18 +108,51 @@ namespace
 				}
 				EXPECT(std::abs(Math::WrapPi(in.heading - camera - angle)) < .0001f);
 			}
+			// Circle, reverse, then release movement. The hit direction stays
+			// where the camera was at contact, even through a held hit frame.
+			in.light = true;
+			in.heading = Math::Wrap2Pi(camera + Math::kPi);
+			for (int tick = 0; tick < hz / 4; ++tick) {
+				in.entering = tick == 0;
+				const float angle = (tick % 8) * Math::kPi / 4.f;
+				in.stick = Math::Ahead(angle);
+				const auto facing = steering.Update(in);
+				EXPECT(facing.light && !facing.committed && facing.target == camera);
+				const float turn = facing.Turn(in.heading, dt);
+				EXPECT(std::abs(turn) <= 6.001f * Math::kPi * dt);
+				Movement::PlayerMove strafe{ .active = true, .dt = dt, .meleeStep = { true, 0.f, 3.f, steering.TravelYaw() },
+					.meleeFacing = facing };
+				strafe.drive.emplace();
+				float yaw{}, delta[]{ 0.f, 0.f, -.2f };
+				strafe.FaceMelee(in.heading, yaw, delta);
+				EXPECT(yaw == turn && strafe.ApplyMeleeStep(delta, in.heading + yaw));
+				const auto world = Math::Turned({ delta[0], delta[1] }, in.heading + yaw);
+				EXPECT((world - Math::Ahead(camera + angle) * (3.f * dt)).Length() < .0001f && delta[2] == -.2f);
+				in.heading = Math::Wrap2Pi(in.heading + turn);
+			}
+			EXPECT(std::abs(Math::WrapPi(in.heading - camera)) < .0001f);
+			in.camera = .15f;
+			EXPECT(steering.Update(in).target == in.camera);
+			in.atContact = true;
+			const auto contact = steering.Update(in);
+			EXPECT(contact.target == in.camera);
+			in.camera = 1.f;
+			in.stick = { 1.f, 0.f };
+			EXPECT(steering.Update(in).target == contact.target);
 			const auto stopped = steering.TravelYaw();
 			EXPECT(!steering.RedirectsLaunch(true, true));
-			in.camera = 1.f;
 			in.moving = false;
-			EXPECT(!steering.Update(in).target && steering.TravelYaw() == stopped);
+			EXPECT(steering.Update(in).target == contact.target && steering.TravelYaw() == stopped);
+			in.atContact = false;
 			in.entering = true;
 			EXPECT(steering.Update(in).target == in.camera);
 			in.entering = false;
 			in.light = false;
+			EXPECT(!steering.Update(in).target);
 			in.moving = in.guarding = true;
+			in.stick = { -1.f, 0.f };
 			const auto guard = steering.Update(in);
-			EXPECT(guard.aim && guard.target == in.camera);
+			EXPECT(guard.guarding && guard.target == in.camera);
 			EXPECT(steering.RedirectsLaunch(false, true));
 			EXPECT(!steering.RedirectsLaunch(true, true));
 			in.entering = in.committed = true;

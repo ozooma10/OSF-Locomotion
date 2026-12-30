@@ -13,7 +13,8 @@ namespace OSF::Locomotion::Movement
 	struct MeleeFacing
 	{
 		bool active = false;
-		bool aim = false;
+		bool guarding = false;
+		bool light = false;
 		bool committed = false;
 		std::optional<float> target;
 		float previousTurn = 0.f;
@@ -24,15 +25,16 @@ namespace OSF::Locomotion::Movement
 			float error = Math::WrapPi(*target - heading);
 			// Exact reversals must choose the same side on either side of north.
 			if (std::abs(error) >= Math::kPi - .0001f) error = Math::kPi;
-			if (aim || committed) return std::clamp(error, -6.f * Math::kPi * dt, 6.f * Math::kPi * dt);
+			if (guarding || committed) return std::clamp(error, -6.f * Math::kPi * dt, 6.f * Math::kPi * dt);
 
 			// Only ease the body. The mover gets the new travel axis immediately.
 			// Both movement consumers read the same last observed turn.
-			constexpr float kTopRate = 4.f * Math::kPi;
-			constexpr float kAccel = kTopRate / .05f;
+			// Even B's short wind-up must allow a half turn from a backpedal.
+			const float topRate = (light ? 6.f : 4.f) * Math::kPi;
+			const float accel = topRate * (light ? 30.f : 20.f);
 			const float previous = std::max(0.f, previousTurn * std::copysign(1.f, error));
-			const float brake = std::max(kAccel * dt, std::sqrt(2.f * kAccel * std::abs(error)));
-			const float limit = std::min({ kTopRate * dt, previous + kAccel * dt * dt, brake * dt });
+			const float brake = std::max(accel * dt, std::sqrt(2.f * accel * std::abs(error)));
+			const float limit = std::min({ topRate * dt, previous + accel * dt * dt, brake * dt });
 			return std::clamp(error, -limit, limit);
 		}
 	};
@@ -52,6 +54,7 @@ namespace OSF::Locomotion::Movement
 			bool moving = false;
 			bool guarding = false;
 			bool light = false;
+			bool atContact = false;
 			bool committed = false;
 			bool sprintAttack = false;
 			bool entering = false;
@@ -72,17 +75,21 @@ namespace OSF::Locomotion::Movement
 			if (in.moving) m_travelYaw = Math::Wrap2Pi(in.camera + in.stick.Heading());
 			const float turn = m_previousHeading ? Math::WrapPi(in.heading - *m_previousHeading) : 0.f;
 			m_previousHeading.reset();
+			// Each cut follows the camera until its first displayed hit pose.
+			// A held marker, key release or orbit cannot drag contact around.
+			if (in.entering || !in.light || in.guarding || in.committed) m_contactYaw.reset();
 			if (in.committed) {
 				// Sprint can consume the movement input a tick before its lead.
 				if (in.entering || !m_lock) m_lock = in.moving || in.sprintAttack ? m_travelYaw : in.camera;
 				return { .active = true, .committed = true, .target = m_lock };
 			}
 			m_lock.reset();
-			// Releasing movement during a light must not pull the remainder
-			// of the swing back toward the camera. A new standing cut can aim.
-			if (in.entering || !in.light) m_aimLight = in.light && !in.moving;
-			if (in.moving) m_aimLight = false;
-			if (in.guarding || m_aimLight) return { .active = true, .aim = true, .target = in.camera };
+			if (in.guarding) return { .active = true, .guarding = true, .target = in.camera };
+			if (in.light) {
+				if (in.atContact && !m_contactYaw) m_contactYaw = in.camera;
+				m_previousHeading = in.heading;
+				return { .active = true, .light = true, .target = m_contactYaw.value_or(in.camera), .previousTurn = turn };
+			}
 			if (in.moving) {
 				m_previousHeading = in.heading;
 				return { .active = true, .target = m_travelYaw, .previousTurn = turn };
@@ -110,6 +117,6 @@ namespace OSF::Locomotion::Movement
 		std::optional<float> m_lock;
 		std::optional<float> m_launchYaw;
 		std::optional<float> m_previousHeading;
-		bool m_aimLight = false;
+		std::optional<float> m_contactYaw;
 	};
 }

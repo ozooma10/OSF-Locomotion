@@ -12,6 +12,7 @@ namespace OSF::Locomotion::Animation
 	struct DirectionalLight
 	{
 		static constexpr unsigned kTracks = 17;
+		enum class Entry { kNormal, kReturnStep, kChainSpin, kDirectSpin };
 		unsigned end = 0;
 		float entryStart = 0.f;
 		float entryEnd = 3.f;
@@ -59,14 +60,31 @@ namespace OSF::Locomotion::Animation
 			return std::max(0.f, frame + offset * (1.f - Math::Smoothstep(kMeleeLeadFrame, 10.f, frame)));
 		}
 
+		// A direct finisher has no matching B stance. Keep the incoming
+		// hips short of the half-turn during the blend. Otherwise shortest-arc
+		// interpolation can reverse as C advances past the opposing pose.
+		[[nodiscard]] static float DirectSpinPhase(float frame) noexcept
+		{
+			const float early = .30f * std::max(0.f, frame - kMeleeLeadFrame);
+			return std::lerp(early, frame, Math::Smoothstep(kMeleeLeadFrame, 11.f, frame));
+		}
+
+		[[nodiscard]] static float PoseFrame(Entry entry, float frame, float previousFrame) noexcept
+		{
+			if (entry == Entry::kChainSpin) return SpinPhase(frame, previousFrame);
+			if (entry == Entry::kDirectSpin) return DirectSpinPhase(frame);
+			return frame;
+		}
+
 		// Mix whole poses before foot IK, with one weight for the hips, both
 		// legs, spine and hands. The strike never contributes a second stride.
 		[[nodiscard]] StepSample Sample(Math::Vec2 velocity, float frame, StepFrame& result,
-			const DirectionalLight* previous = nullptr, float previousFrame = 0.f, bool spinHandoff = false) const noexcept
+			const DirectionalLight* previous = nullptr, float previousFrame = 0.f,
+			Entry entry = Entry::kNormal) const noexcept
 		{
 			if (tracks.empty() || !(frame >= 0 && frame < end)) return {};
 			const auto s = Select(velocity);
-			const float phase = spinHandoff && previous ? SpinPhase(frame, previousFrame) : frame;
+			const float phase = PoseFrame(entry, frame, previousFrame);
 			const auto i = static_cast<unsigned>(phase);
 			const auto at = [&](unsigned index, StepFrame& pose) {
 				const auto& f = tracks[index].frames;
@@ -92,18 +110,27 @@ namespace OSF::Locomotion::Animation
 			}
 			// Past B15 the passing leg is already on its way back to gait.
 			// Give a late cut its full blend interval after the graph lead.
-			const float delay = spinHandoff && previous ? kMeleeLeadFrame * Math::Smoothstep(15.f, 17.f, previousFrame) : 0.f;
-			float weight = Math::Smoothstep(entryStart + delay, entryEnd + delay, frame) *
+			const bool direct = entry == Entry::kDirectSpin;
+			const float delay = entry == Entry::kChainSpin ? kMeleeLeadFrame * Math::Smoothstep(15.f, 17.f, previousFrame) : 0.f;
+			const float start = direct ? kMeleeLeadFrame : entryStart + delay;
+			const float finish = direct ? kMeleeLeadFrame + 4.f : entryEnd + delay;
+			float weight = Math::Smoothstep(start, finish, frame) *
 				(1.f - Math::Smoothstep(end - 4.f, static_cast<float>(end), frame));
 			// Stay on the outgoing full body through a buffered combo, even
 			// when the next marker falls between two steps of a turn.
-			if (previous && frame < entryEnd + delay) {
+			if (previous && frame < finish) {
 				StepFrame outgoing;
 				if (const auto from = previous->Sample(velocity, previousFrame, outgoing); from.a) {
 					// A late input can arrive while the outgoing cut is already
 					// fading into gait. Preserve that gait share through the mix.
 					const float total = std::lerp(from.weight, 1.f, weight);
 					if (total > 0.f) Mix(outgoing, result, weight / total, result);
+					// A's late left support and B5 are different footprints.
+					// Let the foot pass between them without pinning it midair.
+					if (entry == Entry::kReturnStep && frame > start) {
+						const float planted = 1.f - Math::Smoothstep(.10f, .50f, velocity.Length());
+						result.contact[0] = std::min(result.contact[0], planted);
+					}
 					weight = total;
 				}
 			}

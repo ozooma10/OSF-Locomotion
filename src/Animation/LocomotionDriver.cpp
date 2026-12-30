@@ -893,14 +893,21 @@ namespace OSF::Locomotion::Animation
 				.weapon = faceTravel ? packState.weapon : 0u,
 				.stick = stick, .camera = ctx.cameraYawRad, .heading = ctx.headingRad,
 				.moving = rawHasMoveInput, .guarding = guardHeld || blocking,
-				.light = attack.freeLight, .committed = committed,
+				.light = attack.freeLight, .atContact = attack.freeLight && attack.frame >= attack.clip->hit,
+				.committed = committed,
 				.sprintAttack = committed && attack.clip->lead == 17, .entering = attack.entering });
 			// Keep the original camera-relative controls until free orbit is
 			// actually armed. The filter always consumes the unmodified stick.
 			const bool independent = facing.active && camera.meleeOrbit;
-			const bool followsTravel = independent && !facing.aim;
-			const auto gaitStick = followsTravel ? Math::Vec2{ 0.f, rawMoveMag } : stick;
-			const float stepYaw = followsTravel ? m_impl->meleeSteering.TravelYaw() : ctx.cameraYawRad;
+			// Keep the mover in travel space through a cut. Beginning a light on
+			// held strafe must not create a forward-to-side pivot or a second launch.
+			const bool travelSteps = independent && !facing.guarding;
+			const auto stepStick = travelSteps ? Math::Vec2{ 0.f, rawMoveMag } : stick;
+			const float stepYaw = travelSteps ? m_impl->meleeSteering.TravelYaw() : ctx.cameraYawRad;
+			// The receiving loop, like the full-body cut, is relative to the
+			// turning character. Travel may cross the aim axis in either direction.
+			const auto gaitStick = independent && facing.light ?
+				Math::Turned(stepStick, stepYaw - ctx.headingRad) : stepStick;
 			const bool freeTravel = motions && motions->freeformLights && !committed && blockLock == 0;
 			gateIn.fullBodyActionHeld |= committed || (nativeAttack && !freeTravel && !attack.freeLight);
 			if (!committed && m_impl->mode == DriveMode::kMelee) m_impl->heldWeapon.reset();
@@ -1156,7 +1163,7 @@ namespace OSF::Locomotion::Animation
 			// Keep the pack's carry through a strafe and back into its idle.
 			// This also releases the draw pose's pins as the stance settles.
 			const bool meleeIdle = attackAllowed && combatMode && !rawHasMoveInput && !ctx.isSneaking && !airStep.ownsPose;
-			query.loopsOnly = firstPersonPose || meleeIdle || followsTravel || (combatRun > 0.0f && gaitStick.y < 0.5f * rawMoveMag);
+			query.loopsOnly = firstPersonPose || meleeIdle || travelSteps || (combatRun > 0.0f && gaitStick.y < 0.5f * rawMoveMag);
 
 			const LocomotionGateDecision gate = EvaluateLocomotionGate(
 				gateIn, bankGate, airStep, blocked, activeDb.hasDirectionalStops);
@@ -1202,7 +1209,7 @@ namespace OSF::Locomotion::Animation
 			auto step = m_impl->stepPlayer.Update({
 				.tracks = useSteps ? &motions->steps : nullptr,
 				.weapon = packState.weapon,
-				.stick = gaitStick,
+				.stick = stepStick,
 				.moving = rawHasMoveInput,
 				.walk = walkMode || rawMoveMag < .55f,
 				.sprint = effectiveSprint || steering.sprinting,
@@ -1219,7 +1226,7 @@ namespace OSF::Locomotion::Animation
 				.capsule = { ctx.capsulePos.x, ctx.capsulePos.y },
 				.cameraYaw = stepYaw,
 			});
-			const bool redirect = step.a && followsTravel &&
+			const bool redirect = step.a && travelSteps &&
 				m_impl->meleeSteering.RedirectsLaunch(step.entering, rawHasMoveInput) && authMotion.hasVelocity;
 			if (redirect) step.velocity = Math::Turned({ authMotion.velX, authMotion.velY }, -stepYaw);
 			const bool supportRight = feet.valid && feet.rFoot.z < feet.lFoot.z;
@@ -1271,7 +1278,7 @@ namespace OSF::Locomotion::Animation
 				} else if (useSteps && walkMode && rawHasMoveInput) {
 					pass.landingLoop = activeBank.Motion().CombatWalkLoop(gaitStick.x, gaitStick.y);
 					query.loopsOnly |= pass.landingLoop >= 0;
-				} else if (useSteps && followsTravel && combatRun > 0.f) {
+				} else if (useSteps && travelSteps && combatRun > 0.f) {
 					pass.landingLoop = activeBank.Motion().CombatRunLoop(gaitStick.x, gaitStick.y);
 				} else if (directional && carry && !blocked && !gate.facingBlockers && combatRun > 0.f &&
 					attack.frame >= attack.clip->hit + 3.f && query.actualSpeedXY > .65f * combatRun) {
@@ -1299,10 +1306,12 @@ namespace OSF::Locomotion::Animation
 								const auto travel = step.a && !step.settling ? Math::Turned(step.velocity, stepYaw - body) :
 									Math::Turned({ authMotion.velX, authMotion.velY }, -body);
 								const auto stride = m_impl->lightTravel.Update(travel, stepDt);
-								const bool spinHandoff = pass.turnOnBall && attack.clip->lead == 13 &&
-									attack.previous == motions->Directional(12);
+								const auto entry = pass.turnOnBall ? motions->LightEntry(attack.clip->lead, attack.previous) :
+									DirectionalLight::Entry::kNormal;
 								strike = directional->Sample(stride, attack.frame, footwork,
-									attack.previous, attack.previousFrame, spinHandoff);
+									attack.previous, attack.previousFrame, entry);
+								// The wrist-relative grip follows the same phase as the hand.
+								pass.light.frame = DirectionalLight::PoseFrame(entry, attack.frame, attack.previousFrame);
 								pass.fullBodyLight = strike.a != nullptr;
 								if (attack.entering && !pass.turnOnBall) m_impl->footLock.SoftReleasePins();
 							}

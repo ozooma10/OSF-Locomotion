@@ -5,6 +5,8 @@
 #include "Animation/BinaryFile.h"
 #include "Animation/AnimPacks.h"
 #include "Animation/PackEquipment.h"
+#include "Animation/FootLockIK.h"
+#include "Animation/StopFootLock.h"
 #include "Animation/WallReach.h"
 #include "Matching/MotionMatcher.h"
 #include "PackBuilder.h"
@@ -27,6 +29,67 @@ namespace
 	void Require(bool ok, const std::string& message)
 	{
 		if (!ok) throw std::runtime_error(message);
+	}
+
+	// Recreate the quick left lift into B and right push-off from B17 on
+	// the game skeleton. Measure changes in horizontal ankle travel after IK.
+	void CheckLightReleases(const MeleeMotions& motions)
+	{
+		Matching::MotionDatabase db;
+		std::string error;
+		Require(db.LoadFromFile("assets/gasp_combat/combat.mmdb", error) && !db.Empty(), "missing combat rig");
+		ClipLibrary rig;
+		Require(LoadClipLibrary(db.rootDir, { db.clips.front().glbRelPath }, rig, error), error);
+		std::array<int, kDrivenLocomotionBones.size()> indices{};
+		indices.fill(-1);
+		for (int i = 0; i < rig.NumJoints(); ++i) {
+			const auto name = Math::ToLower(rig.skeleton->joint_names()[i]);
+			const auto it = std::ranges::find(kDrivenLocomotionBones, name);
+			if (it != kDrivenLocomotionBones.end()) indices[it - kDrivenLocomotionBones.begin()] = i;
+		}
+		const LegChainIndices left{ indices[0], indices[1], indices[11], indices[14], indices[15], indices[16] };
+		const LegChainIndices right{ indices[0], indices[1], indices[17], indices[20], indices[21], indices[22] };
+		Require(left.Valid() && right.Valid() && left.HasToe() && right.HasToe(), "missing saber foot joints");
+		const auto& a = motions.lights[0];
+		const auto& b = motions.lights[1];
+		FootLockController::Config cfg{};
+		cfg.EnableBallPivots();
+		cfg.minAnkleFloorZ = .095f;
+		cfg.swingClearance = kMovingBootClearanceM;
+		const TerrainInput ground{ { .valid = true }, { .valid = true } };
+		for (const float last : { 22.f, 23.f, 24.f, 25.f }) {
+			FootLockController feet;
+			RigMath::Transform root{};
+			RigMath::Vec3 ankle[2]{}, previousStep[2]{};
+			constexpr float speed = 3.83f;
+			constexpr float dt = 1.f / 60.f;
+			float peak[2]{};
+			for (float frame = 1.5f - (last - 12.f); frame <= 19.f; frame += .5f) {
+				StepFrame body;
+				const Math::Vec2 travel{ 0.f, speed };
+				const auto strike = frame <= 1.5f ? a.Sample(travel, last + frame - 1.5f, body) :
+					b.Sample(travel, frame, body, &a, last, motions.LightEntry(12, &a));
+				auto pose = rig.restPose;
+				float l{}, r{};
+				strike.Blend(pose, indices, indices[0], l, r);
+				root.pos.y += speed * dt;
+				(void)feet.Apply(pose, left, right, root, { .contactL = l, .contactR = r,
+					.actualSpeedMps = speed, .effectiveClipSpeedMps = speed, .deltaTime = dt, .cfg = &cfg, .terrain = &ground });
+				const auto fk = ComputeLegPairFk(pose, left, right);
+				for (unsigned j : { 0u, 1u }) {
+					const auto position = RigMath::TransformPoint(root, fk[j].footPos);
+					const auto step = position - ankle[j];
+					if (j == 0 ? frame >= 2.f && frame <= 5.5f : frame >= 16.f) {
+						peak[j] = std::max(peak[j], RigMath::LengthXY(step - previousStep[j]));
+					}
+					previousStep[j] = step;
+					ankle[j] = position;
+				}
+			}
+			std::cout << "A" << last << " to B peak step change (cm) " << peak[0]*100 << ", " << peak[1]*100 << '\n';
+			// The recorded lifts jumped by over 10 cm in one 60 Hz step.
+			Require(peak[0] < .10f && peak[1] < .08f, "saber foot snapped into a passing step");
+		}
 	}
 
 	void CheckLights(const fs::path& path)
@@ -160,14 +223,47 @@ namespace
 			StepFrame expected{};
 			const auto& c = motions.lights[2];
 			(void)c.Sample(velocity, 11.f, expected);
-			const auto strike = c.Sample(velocity, 11.f, out, &motions.lights[1], previous, true);
+			const auto strike = c.Sample(velocity, 11.f, out, &motions.lights[1], previous, motions.LightEntry(13, &motions.lights[1]));
 			Require(strike.weight == 1.f && out.com[0] == expected.com[0] && out.contact[1] == expected.contact[1],
 				"rephasing the spin changed the hit stance");
 		}
 		Require(motions.guard.frames.size() == 21, "missing guard transition");
 		if (motions.faceTravel) {
+			CheckLightReleases(motions);
+			const auto& a = motions.lights[0];
 			const auto& b = motions.lights[1];
 			const auto& c = motions.lights[2];
+			// In free play a direct A-to-C cut after A19 replaced 74% of the
+			// torso in a tick. Also catch a shortest-arc flip later in the mix.
+			for (const float hz : { 30.f, 60.f, 120.f, 144.f }) {
+				const float step = 30.f / hz;
+				const auto direct = motions.LightEntry(13, &a);
+				for (const auto& track : c.tracks) {
+					const auto& root = track.frames.back().root;
+					const Math::Vec2 velocity{ root[0] * 30.f / c.end, root[1] * 30.f / c.end };
+					const float first = MeleePlayback::kLeadFrame + step;
+					const auto entry = c.Sample(velocity, first, out, nullptr, 0.f, motions.LightEntry(13, nullptr));
+					Require(entry.weight <= .16f, "direct spin from gait skipped its blend");
+					for (const float last : { 17.f, 19.f, 20.f, 23.f }) {
+						StepFrame prior{};
+						(void)a.Sample(velocity, last, prior);
+						for (float frame = first; frame <= 11.f; frame += step) {
+							const auto pose = c.Sample(velocity, frame, out, &a, last, direct);
+							Require(pose.weight == 1.f, "direct spin dropped the outgoing pose");
+							for (unsigned j : { 1u, 2u, 3u }) {
+								float dot = 0.f;
+								for (unsigned k = 0; k < 4; ++k) dot += prior.rotations[j][k] * out.rotations[j][k];
+								Require(std::abs(dot) > std::cos(45.f * Math::kPi / 180.f * step),
+									"direct spin turned more than 45 degrees per 60 Hz tick");
+							}
+							prior = out;
+						}
+						const auto hit = c.Sample(velocity, 11.f, out, &a, last, direct);
+						Require(hit.weight == 1.f && DirectionalLight::DirectSpinPhase(11.f) == 11.f,
+							"direct spin delayed contact");
+					}
+				}
+			}
 			for (const float hz : { 30.f, 60.f, 144.f }) {
 				for (const float last : { 17.f, 18.f, 22.f }) {
 					const auto velocity = Math::Vec2{ 0.f, 3.83f };
@@ -175,7 +271,7 @@ namespace
 					StepFrame from{}, to{};
 					const auto outgoing = b.Sample(velocity, last, from);
 					(void)c.Sample(velocity, DirectionalLight::SpinPhase(first, last), to);
-					const auto handoff = c.Sample(velocity, first, out, &b, last, true);
+					const auto handoff = c.Sample(velocity, first, out, &b, last, motions.LightEntry(13, &b));
 					const float weight = Math::Smoothstep(0.f, 3.f, 30.f / hz);
 					const float total = std::lerp(outgoing.weight, 1.f, weight);
 					Require(std::abs(handoff.weight - total) < .0001f, "delayed spin dropped the outgoing gait");
