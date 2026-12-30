@@ -357,6 +357,7 @@ namespace OSF::Locomotion::Animation
 #endif
 		bool EnsureBound(const RE::BGSModelNode* model, bool allowIncompatibleNotice);
 		void CaptureLivePose(const float* localBuf) noexcept;
+		void KeepDisplayedLowerBody() noexcept;
 		void CaptureExternalHandbackSnapshot(const float* localBuf, double nowSec, float deltaTime) noexcept;
 		void CaptureWaistLivePose(const float* localBuf) noexcept;
 		void HoldWeapon(const FrameContext& ctx, const float* localBuf, bool stampUpperBody,

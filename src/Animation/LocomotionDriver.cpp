@@ -28,11 +28,7 @@ namespace OSF::Locomotion::Animation
 		void CaptureCompositePose(Impl& self, const float* localBuf) noexcept
 		{
 			self.CaptureLivePose(localBuf);
-			for (std::uint16_t idx : self.binding.lowerAndWaistOzzIndices) {
-				if (idx < self.livePose.size() && idx < self.displayedPose.size()) {
-					self.livePose[idx] = self.displayedPose[idx];
-				}
-			}
+			self.KeepDisplayedLowerBody();
 		}
 
 		void SeedCompositeLowerPose(Impl& self, const float* localBuf) noexcept
@@ -444,7 +440,7 @@ namespace OSF::Locomotion::Animation
 		}
 
 		const bool externalFullBodyLease = (ctx.externalLeaseMask & kOSFLease_YieldFullBodyPose) != 0u;
-		if (mode == DriveMode::kActive) {
+		if (mode == DriveMode::kActive || mode == DriveMode::kMelee) {
 			float releaseDurSec = 0.14f;
 			if (externalFullBodyLease) {
 				float hintSec = -1.0f;
@@ -452,7 +448,9 @@ namespace OSF::Locomotion::Animation
 					releaseDurSec = hintSec;
 				}
 			}
-			releaseBankMode = activeBankMode;
+			// A graph interruption can end a full-body attack before the
+			// matcher can resume. Start a real release from the last strike.
+			releaseBankMode = mode == DriveMode::kMelee ? FullBodyBankMode(activeBankMode) : activeBankMode;
 			CaptureLivePose(localBuf);
 			ResetPosePipeline(/*resetUpperBodyRelease=*/true, /*resetDynamics=*/false, /*resetArmClearance=*/false, /*softReleaseFeet=*/false);
 			offsetRoot.SyncCapsuleHeading(ctx.headingRad);
@@ -887,10 +885,7 @@ namespace OSF::Locomotion::Animation
 			const bool committed = attack.clip && !attack.freeLight;
 			const bool freeTravel = motions && motions->freeformLights && !committed && blockLock == 0;
 			gateIn.fullBodyActionHeld |= committed || (nativeAttack && !freeTravel && !attack.freeLight);
-			if (!committed && m_impl->mode == DriveMode::kMelee) {
-				m_impl->mode = DriveMode::kReleasing;
-				m_impl->heldWeapon.reset();
-			}
+			if (!committed && m_impl->mode == DriveMode::kMelee) m_impl->heldWeapon.reset();
 			const BankGateDecision bankGate = EvaluateBankGate(gateIn);
 			const BankMode targetBankMode = bankGate.targetBankMode;
 			const bool combatMode = bankGate.combatMode;

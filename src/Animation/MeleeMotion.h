@@ -291,8 +291,9 @@ namespace OSF::Locomotion::Animation
 				m_contact = false;
 				// The graph samples frame one between two pose updates.
 				m_frame = kLeadFrame;
-				// Genesis advances power animations at weapon speed, about 37.5 frames/sec.
-				m_rate = (clip.lead == 16 || clip.lead == 22) ? 1.25f : 1.0f;
+				// The sprint uses the same weapon clock as both power attacks.
+				// At 30 fps it was still two frames short when the hit arrived.
+				m_rate = (clip.lead == 16 || clip.lead == 17 || clip.lead == 22) ? 1.25f : 1.0f;
 			} else {
 				m_frame += dt * clip.fps * m_rate;
 			}

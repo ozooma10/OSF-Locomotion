@@ -367,6 +367,13 @@ namespace OSF::Locomotion::Animation
 		return !binding.bones.empty();
 	}
 
+	void LocomotionDriver::Impl::KeepDisplayedLowerBody() noexcept
+	{
+		for (const auto index : binding.lowerAndWaistOzzIndices) {
+			if (index < livePose.size() && index < displayedPose.size()) livePose[index] = displayedPose[index];
+		}
+	}
+
 	void LocomotionDriver::Impl::CaptureLivePose(const float* localBuf) noexcept
 	{
 		const auto& refClips = holsteredBank.Motion().Clips();
@@ -502,8 +509,13 @@ namespace OSF::Locomotion::Animation
 		if (sample.entering) {
 			meleePlant = {};
 			if (mode != DriveMode::kMelee) {
+				// The graph may already be airborne in its own sprint slash.
+				// Start on the feet we showed, retaining native arms only when
+				// the outgoing locomotion pass did not own them.
+				const bool showing = mode == DriveMode::kActive || mode == DriveMode::kReleasing;
+				if (showing && !lastStampedUpperBody) KeepDisplayedLowerBody();
+				inertializer.SeedDisplayed(showing && lastStampedUpperBody ? displayedPose : livePose);
 				ResetTransientBankState(ctx.headingRad, ctx.capsulePos, true);
-				inertializer.SeedDisplayed(livePose);
 			} else if (leftLegChain.Valid() && rightLegChain.Valid()) {
 				meleePlant.Begin(ComputeFootPositions(displayedPose, leftLegChain, rightLegChain),
 					ComputeFootPositions(targetPose, leftLegChain, rightLegChain));

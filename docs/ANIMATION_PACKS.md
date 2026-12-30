@@ -149,6 +149,9 @@ For B and C in v3, and all lights in v2, the regular combat matcher and travel s
 After foot IK, compensate C_Spine and C_Waist for the difference between the moving COM and the attack COM.
 The arm pose carries the wrist-relative grip. No light stride or plant correction enters the controller.
 Standing power, moving power and sprint attacks (16, 22 and 17) retain the full-body path above.
+All three advance at the weapon rate of 1.25×. The sprint reaches contact on frame 15 and
+releases on frame 32. Enter from the displayed stride. If a graph interruption gives control
+back to Starfield before the matcher resumes, blend out from the last attack pose over 140 ms.
 OSFM v1 continues to use it for all six.
 
 #### Travel transitions

@@ -87,6 +87,39 @@ namespace
 				}
 			}
 		}
+		// The manual sprint slashes had 22–23 wind-up ticks at 60 Hz.
+		// They must already show contact when the graph dispatches the hit.
+		for (const int hz : { 30, 60, 120, 144 }) {
+			const float dt = 1.f / hz;
+			for (const int ticks : { 22, 23 }) {
+				MeleePlayback sprint;
+				MeleeSample previous{};
+				float distance = 0.f;
+				float start = 0.f;
+				for (int k = 0; k < std::lround(ticks * hz / 60.f); ++k) {
+					const auto pose = sprint.Update(&motions, 1, 77, 17, 1, dt);
+					Require(pose.clip && pose.rate == 1.25f && !pose.freeLight, "wrong sprint attack clock");
+					if (!k) start = pose.clip->Root(pose.frame, 1);
+					else Require(pose.frame - previous.frame <= 37.51f * dt, "sprint skipped a wind-up frame");
+					distance += pose.forwardMps * dt;
+					previous = pose;
+				}
+				const auto hit = sprint.Update(&motions, 1, 77, 7, 1, dt);
+				Require(hit.clip && hit.frame == 15 && hit.frame == previous.frame && hit.clip->free == 32,
+					"sprint snapped into contact");
+				distance += hit.forwardMps * dt;
+				for (int tick = 1; tick <= hz; ++tick) {
+					const auto pose = sprint.Update(&motions, 1, 77, 7, 0, dt);
+					if (!pose.clip) {
+						Require(tick == static_cast<int>(std::ceil(17.f * hz / 37.5f)), "sprint released at the block unlock");
+						break;
+					}
+					distance += pose.forwardMps * dt;
+				}
+				Require(!sprint.Update(&motions, 1, 77, 7, 0, dt).clip &&
+					std::abs(start + distance - hit.clip->Root(32.f, 1)) < .0001f, "sprint lost recovery travel");
+			}
+		}
 		// At 60 Hz a delayed B used to replace 74% of the visible pose
 		// on its first tick, even if A was nearly back in locomotion.
 		for (const float hz : { 30.f, 60.f, 120.f, 144.f }) {
