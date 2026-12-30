@@ -391,8 +391,9 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 			Input::Snapshot input = Input::ReadSnapshot();
 			CameraState camera = rt.movement.Camera();
 			float inputMag = std::hypot(input.moveX, input.moveY);
-			std::uint8_t weaponState = State::WeaponState(player);
-			bool weaponDrawnNow = weaponState != 0u;
+			bool weaponDrawnNow = State::WeaponState(player) != 0u;
+			// The keys as well, because an aim can slow the player before the input step has seen it.
+			bool fighting = weaponDrawnNow && (rt.fighting || WantsToFight(input, false, false));
 			bool sneaking = rt.sneaking.load(std::memory_order_relaxed);
 			bool nativeSprinting = State::IsSprinting(player);
 			std::uint64_t nowNs = Math::NowSteadyNs();
@@ -407,6 +408,8 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 					.sprinting = sprinting,
 					.sneaking = sneaking,
 					.holstered = !weaponDrawnNow,
+					.fighting = fighting,
+					.walking = rt.walking,
 					.vanillaOutSpeed = vanillaOutSpeed,
 					.speedScale = rawSpeedMultScale,
 					.surface = surface,
@@ -418,20 +421,14 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 				};
 			}
 
+			[[nodiscard]] float NativeSpeed() const { return vanillaOutSpeed * NativeSurfaceScale(surface, vanillaOutSpeed); }
+
 			void FirstPerson()
 			{
 				const float capX = player.data.location.x;
 				const float capY = player.data.location.y;
 				const bool paused = (RE::Main::GetSingleton() && RE::Main::GetSingleton()->isGameMenuPaused);
-				const auto settings = rt.movement.Settings();
 				const bool canDriveFP = rt.movement.CanDriveFirstPerson(State::InterOp::GameplayReady());
-				const bool enableLowered = settings && settings->profile.enableLoweredWeapon360;
-				const bool isAiming = weaponDrawnNow &&
-				                      (ProbePlayerNativeAiming(&player) || input.IsHeld(Input::Action::kSecondaryAttack));
-				const bool combatBusy = weaponDrawnNow &&
-				                        (input.IsHeld(Input::Action::kPrimaryAttack) ||
-				                         input.IsHeld(Input::Action::kMelee) ||
-				                         input.IsHeld(Input::Action::kAltAttack));
 
 				const auto blockers = FirstPersonBlockers({
 					.canDriveAdaptive = canDriveFP,
@@ -446,11 +443,6 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 					.seated = State::IsSittingOrSleeping(player),
 					.paralyzed = player.IsParalyzed(),
 					.specialStateBlocked = rt.fpSpecialStateBlocked.load(std::memory_order_relaxed),
-					.weaponState = weaponState,
-					.enableLoweredWeapon360 = enableLowered,
-					.isWeaponLowered = rt.fpWeaponLoweredAllowed.load(std::memory_order_relaxed),
-					.isAiming = isAiming,
-					.combatBusy = combatBusy,
 					.speedScale = rawSpeedMultScale,
 				});
 				const bool fpGateAllowed = blockers == 0;
@@ -513,6 +505,8 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 				// by Starfield's live sprint state rather than raw Shift+S input.
 				const auto gaitOut = rt.fpGaitResolver.Resolve(Gait(feel, effectiveInputMag,
 					nativeSprinting && input.moveY > 0.10f));
+				rt.walking = gaitOut.walking;
+				const float speed = fighting ? DrawnSpeed(NativeSpeed(), gaitOut) : gaitOut.targetSpeedMps;
 
 				const auto fpCfg = FirstPersonMover::Config::FromFeel(
 					FirstPersonStyleScale(feel.preset),
@@ -522,7 +516,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 				const auto fpOut = rt.fpMover.Step(
 					input.moveX, input.moveY,
 					actorHeading,
-					gaitOut.targetSpeedMps,
+					speed,
 					gaitOut.movementLocked,
 					gaitOut.effectiveSpeedScale,
 					deltaTime,
@@ -596,6 +590,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 				SmoothMover::StepOutput smoothOut{};
 				GaitSpeedResolver::Output gaitOut{};
 				MotionSample sample{};
+				float reportedSpeed = vanillaOutSpeed;
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 				LARGE_INTEGER nowFilterQpc{};
 				QueryPerformanceCounter(&nowFilterQpc);
@@ -625,6 +620,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 
 					gaitOut = rt.gaitResolver.Resolve(Gait(feel, earlyRelease ? 0.0f : inputMag,
 						nativeSprinting || input.IsHeld(Input::Action::kSprint)));
+					rt.walking = gaitOut.walking;
 
 					if (smoothAllowed) {
 						if (!rt.wasSmoothDriving) {
@@ -662,11 +658,12 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 								camWorldYaw, actorHeading, deltaTime, moverCfg, sneaking, rmDrive,
 								gaitOut.effectiveSpeedScale, gaitOut.SpeedOverride());
 						} else {
-							const float strafeSurf = NativeSurfaceScale(surface, vanillaOutSpeed);
+							// Facing the camera with 360 movement off keeps Starfield's speed, weapon out or not.
+							const bool ownPace = weaponDrawnNow && camera.directionalEnabled && !gaitOut.movementLocked;
+							const float speed = ownPace ? DrawnSpeed(NativeSpeed(), gaitOut) : NativeSpeed();
+							if (ownPace) reportedSpeed = speed;
 							smoothOut = rt.smoothMover.StepStrafe(
-								input.moveX, input.moveY,
-								gaitOut.movementLocked ? 0.0f :
-									DrawnStrafeSpeed(vanillaOutSpeed * strafeSurf, gaitOut.targetSpeedMps, weaponDrawnNow && camera.paceCarry),
+								input.moveX, input.moveY, gaitOut.movementLocked ? 0.0f : speed,
 								camWorldYaw, deltaTime, moverCfg, sneaking, rmDrive);
 						}
 						rt.wasSmoothDriving = true;
@@ -719,10 +716,9 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 
 				// Starfield picks the swing of the arms it poses by this speed, and it runs where we jog.
 				const bool matchArmSwing = weaponDrawnNow ? !animation.loweredArmsRun : camera.scannerOpen;
-				if (holsteredActive && matchArmSwing && smoothAllowed && gaitOut.targetSpeedMps > 0.0f) {
-					*reinterpret_cast<float*>(outBytes + kMovementOutputSpeedOffset) =
-						std::min(vanillaOutSpeed, gaitOut.targetSpeedMps);
-				}
+				if (holsteredActive && matchArmSwing && smoothAllowed && gaitOut.targetSpeedMps > 0.0f)
+					reportedSpeed = std::min(vanillaOutSpeed, gaitOut.targetSpeedMps);
+				*reinterpret_cast<float*>(outBytes + kMovementOutputSpeedOffset) = reportedSpeed;
 
 				if (holsteredActive && (!nativeOverride || canAim)) {
 					*reinterpret_cast<float*>(outBytes + kMovementOutputAngVelZOffset) = smoothOut.yawVelRadS;

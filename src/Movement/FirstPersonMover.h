@@ -182,15 +182,10 @@ namespace OSF::Locomotion::Movement
 		bool         seated = false;
 		bool         paralyzed = false;
 		bool         specialStateBlocked = false; // air/landing/mantle/zero-g/swim/ladder/cover/slide/bleedout/stagger/animObj/powerCast
-		std::uint8_t weaponState = 0u;
-		bool         enableLoweredWeapon360 = false;
-		bool         isWeaponLowered = false;    // Or raised by Starfield itself, see PaceCarry.
-		bool         isAiming = false;
-		bool         combatBusy = false;
 		float        speedScale = 1.0f;
 	};
 
-	// Preserve the firstPersonBlockers bits consumed by movement diagnostics. Bit 9 is retired.
+	// Preserve the firstPersonBlockers bits consumed by movement diagnostics. Bits 9, 11 and 13 to 16 are retired.
 	[[nodiscard]] inline std::uint32_t FirstPersonBlockers(const FirstPersonGateInput& in) noexcept
 	{
 		std::uint32_t mask = 0;
@@ -205,14 +200,6 @@ namespace OSF::Locomotion::Movement
 		if (in.paralyzed) mask |= 1u << 8;
 		if (in.specialStateBlocked) mask |= 1u << 10;
 		if (!in.inFirstPerson) mask |= 1u << 12;
-		if (in.weaponState != 0u) {
-			std::uint32_t weapon = 0;
-			if (!in.enableLoweredWeapon360) weapon |= 1u << 13;
-			if (!in.isWeaponLowered) weapon |= 1u << 14;
-			if (in.isAiming) weapon |= 1u << 15;
-			if (in.combatBusy) weapon |= 1u << 16;
-			if (weapon) mask |= weapon | (1u << 11);
-		}
 		if (!(in.speedScale > 0.01f)) mask |= 1u << 17;
 		if (in.externalDriveActive) mask |= 1u << 18;
 		return mask;

@@ -103,9 +103,9 @@ namespace OSF::Locomotion::Offline
 		float  floor = 0.0f;
 
 		// With a weapon out. BankMode decides which clips play.
-		bool  strafing = false;  // Travel at Starfield's speed and face the view.
+		bool  strafing = false;  // Face the view.
 		float nativeSpeedMps = 0.0f;
-		bool  paceCarry = false;
+		bool  fighting = false;
 		bool  snapAlign = false;
 		bool  loweredWeapon = false;
 		bool  armsHeld = false;
@@ -160,6 +160,7 @@ namespace OSF::Locomotion::Offline
 		bool                                   walking = false;
 		bool                                   sprinting = false;
 		float                                  paceMps = 0.0f;  // The speed that the player asks for.
+		float                                  strafeMps = 0.0f;  // Also what the mod tells Starfield.
 
 	private:
 		// How fast the keys or the stick ask the player to go, as MovementFilterHooks.cpp does.
@@ -169,6 +170,7 @@ namespace OSF::Locomotion::Offline
 		Movement::SmoothMover                         m_mover;
 		Movement::DirectionalMath                     m_airTurn;
 		Movement::GaitSpeedResolver                   m_pace;
+		bool                                          m_ownWalk = false;
 		Animation::JumpHandoff                        m_handoff{};
 		std::uint64_t                                 m_inputChangeNs = 0;
 		bool                                          m_started = false;

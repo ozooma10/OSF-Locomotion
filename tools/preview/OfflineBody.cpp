@@ -328,6 +328,8 @@ namespace OSF::Locomotion::Offline
 			.sprinting = input.sprint,
 			.sneaking = input.crouch,
 			.holstered = holstered,
+			.fighting = !holstered && input.fighting,
+			.walking = m_ownWalk,
 			.vanillaOutSpeed = nativeSpeedMps,
 			.walkSpeedMps = feel.mover.walkSpeedMps,
 			.crouchSpeedMps = feel.mover.crouchSpeedMps,
@@ -335,6 +337,7 @@ namespace OSF::Locomotion::Offline
 			.jogSpeedMps = feel.mover.jogSpeedMps,
 			.sprintSpeedMps = feel.mover.sprintSpeedMps,
 		});
+		m_ownWalk = pace.walking;
 		walking = pace.walkMode;
 		sprinting = pace.sprinting;
 		paceMps = pace.targetSpeedMps;
@@ -345,7 +348,8 @@ namespace OSF::Locomotion::Offline
 	{
 		const auto& in = input;
 		const float dt = in.dt;
-		(void)ChoosePace(mag, false, in.nativeSpeedMps);
+		const auto pace = ChoosePace(mag, false, in.nativeSpeedMps);
+		strafeMps = Movement::DrawnSpeed(in.nativeSpeedMps, pace);
 		if (airStep.isAirbornePose) {
 			move.velX = m_mover.VelX();
 			move.velY = m_mover.VelY();
@@ -355,8 +359,7 @@ namespace OSF::Locomotion::Offline
 			// The stops that turn the body belong to 360 travel.
 			auto drive = sampled.rootMotion;
 			if (drive.mode == Movement::RootMotionMode::kStopFacing || drive.mode == Movement::RootMotionMode::kCrouchStopFacing) drive = {};
-			move = m_mover.StepStrafe(in.moveX, in.moveY, in.paceCarry ? std::min(in.nativeSpeedMps, paceMps) : in.nativeSpeedMps,
-				in.cameraYaw, dt, feel.mover, in.crouch, drive);
+			move = m_mover.StepStrafe(in.moveX, in.moveY, strafeMps, in.cameraYaw, dt, feel.mover, in.crouch, drive);
 		}
 		// Starfield turns a moving player with the view and leaves a standing one behind.
 		const bool follows = mag > 0.08f || move.speed >= 1.25f;
@@ -400,7 +403,7 @@ namespace OSF::Locomotion::Offline
 				.walkMode = walking,
 				.isCrouching = in.crouch,
 				.hasNativeSpeed = true,
-				.nativeSpeedMps = in.nativeSpeedMps,
+				.nativeSpeedMps = in.strafing ? strafeMps : in.nativeSpeedMps,
 				.offsetRootYawCw = state.StrafeQueryOffsetCw(heading, false, standing),
 				.hasAuthVel = true,
 				.authVelX = move.velX,

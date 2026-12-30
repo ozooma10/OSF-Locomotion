@@ -5437,10 +5437,12 @@ namespace
 		ResolvedBank combat;
 		combat.BindBase(BankKind::Combat, std::move(db), std::move(clips));
 
-		const auto feel = OSF::Locomotion::Config::FeelProfile::MakePreset(OSF::Locomotion::Config::FeelPreset::kNatural);
-		constexpr float kRunMps = 4.6f, kFlickSec = 0.35f;
+		constexpr float kFlickSec = 0.35f;
 		float worst = 0.0f, slowest = 0.0f;
-		for (const int hz : { 30, 60, 120 }) {
+		for (const auto& [hz, runMps] : { std::pair{ 30, OSF::Locomotion::Movement::kJogSpeedMps }, { 60, OSF::Locomotion::Movement::kJogSpeedMps },
+				{ 120, OSF::Locomotion::Movement::kJogSpeedMps }, { 60, 4.6f } }) {
+			auto feel = OSF::Locomotion::Config::FeelProfile::MakePreset(OSF::Locomotion::Config::FeelPreset::kNatural);
+			feel.mover.jogSpeedMps = runMps;
 			const float dt = 1.0f / hz;
 			for (const float travel : { 0.0f, 0.5f * kPi, kPi }) {
 				for (const float spin : { 6.0f, -10.0f }) {  // rad/s
@@ -5452,7 +5454,7 @@ namespace
 						const bool runs = sec > -0.8f && sec < 0.0f;
 						if (sec >= 0.0f && sec < kFlickSec) camera += spin * dt;
 						if (!player.Select({ .timeSec = i * double(dt), .dt = dt, .moveX = runs ? std::sin(travel) : 0.0f, .moveY = runs ? std::cos(travel) : 0.0f,
-								.cameraYaw = Wrap2Pi(camera), .strafing = true, .nativeSpeedMps = runs ? kRunMps : 0.0f }))
+								.cameraYaw = Wrap2Pi(camera), .strafing = true, .nativeSpeedMps = runs ? 5.0f : 0.0f }))
 							return Check(false, "An armed stop gave no pose");
 						const float body = player.selection->offsetRoot.VisualWorldHeading(player.heading);
 						if (sec > 0.0f) worst = std::max(worst, std::abs(WrapPi(body - before)) - std::max(8.0f, sec < kFlickSec ? std::abs(spin) + 4.0f : 0.0f) * dt);

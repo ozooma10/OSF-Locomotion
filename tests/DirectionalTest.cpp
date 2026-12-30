@@ -3531,129 +3531,152 @@ namespace
 		}
 	}
 
-	// Drawing on the move, with the timing of recorded draws. Starfield asks for 5 m/s throughout.
-	void TestDrawKeepsPace()
+	// Uses a weapon on the run. Starfield raises it and asks for 5 m/s, or for less during an aim.
+	void TestWeaponKeepsPace()
 	{
 		constexpr double kFrame = 1.0 / 60.0;
+		struct Span
+		{
+			double from = 0.0;
+			double to = 0.0;
+			[[nodiscard]] bool Holds(double t) const { return t >= from && t < to; }
+		};
+		struct Scene
+		{
+			double            drawsAt = -10.0;
+			double            lowersAt = -10.0;
+			std::vector<Span> busy{};   // Swaps and reloads.
+			std::vector<Span> shots{};
+			std::vector<Span> aims{};
+			float             nativeMps = 5.0f;
+			float             aimedMps = 2.5f;
+			float             shotMps = 0.0f;       // Starfield's speed in an attack, if it differs.
+			double            walksFrom = 100.0;    // The walk toggle.
+			float             jogMps = kJogSpeedMps;
+			float             walkMps = kWalkSpeedMps;
+			bool              lowered360 = true;
+			bool              ownPace = true;
+		};
 		struct Range
 		{
 			float slowest = 100.0f;
 			float fastest = 0.0f;
+			float last = 0.0f;
+
+			[[nodiscard]] bool Keeps(float mps) const { return slowest > mps - 0.1f && fastest < mps + 0.1f; }
 		};
-		const auto jogAndDraw = [](bool useCarry, double lowersAtSec, double aimsAtSec, double untilSec) {
-			constexpr float kNativeJog = 5.0f;
+		const auto run = [](const Scene& scene) {
 			const SmoothMover::Config cfg{};
 			GaitSpeedResolver resolver;
 			SmoothMover mover;
 			LoweredWeapon360Controller lowered;
-			PaceCarry carry;
-			Range range{};
-			for (double t = -2.0; t < untilSec; t += kFrame) {
-				const std::uint8_t weaponState = t < 0.0 ? 0u : (t < 0.12 ? 2u : 3u);
-				const bool aiming = t >= aimsAtSec;
-				const bool free360 = lowered.Update({
-					.nowSec = 10.0 + t, .featureEnabled = true, .inThirdPerson = true, .weaponState = weaponState,
-					.isWeaponLowered = weaponState == 3u && t >= lowersAtSec, .aimHeld = aiming,
-				}).active || weaponState == 0u;
-				const bool carrying = carry.Update({
-					.nowSec = 10.0 + t, .weaponState = weaponState, .lowered = free360, .engaged = aiming,
-				}) && useCarry;
-				const auto gait = resolver.Resolve({ .inputMag = 1.0f, .holstered = weaponState == 0u, .vanillaOutSpeed = kNativeJog });
-				if (free360) {
-					(void)mover.Step(0.0f, 1.0f, gait.sprinting, gait.walkMode, 0.0f, 0.0f, static_cast<float>(kFrame), cfg, false, {},
-						gait.effectiveSpeedScale, gait.SpeedOverride());
-				} else {
-					(void)mover.StepStrafe(0.0f, 1.0f, DrawnStrafeSpeed(kNativeJog, gait.targetSpeedMps, carrying),
-						0.0f, static_cast<float>(kFrame), cfg);
-				}
-				if (t < 0.0) continue;
-				range.slowest = std::min(range.slowest, mover.Speed());
-				range.fastest = std::max(range.fastest, mover.Speed());
-			}
-			return range;
-		};
-		constexpr double kNever = 100.0;
-
-		const auto before = jogAndDraw(false, 0.79, kNever, 3.0);
-		Check(before.fastest > 4.7f, "Starfield's speed alone rushes the player through a draw");
-		for (const double lowersAt : { 0.79, 1.36 }) {
-			const auto draw = jogAndDraw(true, lowersAt, kNever, 3.0);
-			Check(draw.slowest > kJogSpeedMps - 0.1f && draw.fastest < kJogSpeedMps + 0.1f, "A draw on the move keeps the jog's pace");
-		}
-		Check(jogAndDraw(true, 0.79, 0.3, 1.3).fastest > 4.7f, "Aiming during the draw goes straight to Starfield's combat speed");
-		Check(jogAndDraw(true, kNever, kNever, 1.45).fastest < kJogSpeedMps + 0.1f &&
-		      jogAndDraw(true, kNever, kNever, 3.0).fastest > 4.7f, "A weapon that stays raised gets Starfield's speed after the draw");
-
-		PaceCarry carry;
-		Check(!carry.Update({ .nowSec = 1.0, .weaponState = 3u }), "A weapon that was already out has no draw to carry");
-		Check(!carry.Update({ .nowSec = 2.0 }) && carry.Update({ .nowSec = 2.1, .weaponState = 1u }) &&
-		      !carry.Update({ .nowSec = 2.2, .weaponState = 2u, .engaged = true }) &&
-		      !carry.Update({ .nowSec = 2.3, .weaponState = 3u }), "A fight ends the carry for the rest of the draw");
-		Check(!carry.Update({ .nowSec = 3.0 }) && carry.Update({ .nowSec = 3.1, .weaponState = 2u }), "The next draw starts again");
-		Check(!carry.Update({ .nowSec = 3.2, .weaponState = 3u, .lowered = true }) &&
-		      !carry.Update({ .nowSec = 3.3, .weaponState = 3u }), "Raising a lowered weapon is not a draw");
-	}
-
-	// Swaps or reloads a lowered weapon on the run. Starfield keeps the weapon state at drawn and raises the weapon meanwhile.
-	void TestBusyWeaponKeepsPace()
-	{
-		constexpr double kFrame = 1.0 / 60.0;
-		constexpr double kNever = 100.0;
-		struct Range
-		{
-			float slowest = 100.0f;
-			float fastest = 0.0f;
-		};
-		const auto jogWhileBusy = [](bool useCarry, std::initializer_list<double> busyAt, double busySec, double aimsAtSec, double aimsUntilSec) {
-			constexpr float kNativeJog = 5.0f;
-			const SmoothMover::Config cfg{};
-			GaitSpeedResolver resolver;
-			SmoothMover mover;
-			LoweredWeapon360Controller lowered;
-			PaceCarry carry;
+			bool fighting = false;
+			bool walking = false;
 			Range range{};
 			for (double t = -2.0; t < 6.0; t += kFrame) {
-				const bool busy = std::ranges::any_of(busyAt, [&](double at) { return t >= at && t < at + busySec; });
-				const bool aiming = t >= aimsAtSec && t < aimsUntilSec;
-				const bool free360 = lowered.Update({
-					.nowSec = 10.0 + t, .featureEnabled = true, .inThirdPerson = true, .weaponState = 3u,
-					.isWeaponLowered = !busy, .aimHeld = aiming, .combatEventActive = busy,
-				}).active;
-				const bool carrying = carry.Update({
-					.nowSec = 10.0 + t, .weaponState = 3u, .busy = busy, .lowered = free360, .engaged = aiming,
-				}) && useCarry;
-				const auto gait = resolver.Resolve({ .inputMag = 1.0f, .holstered = false, .vanillaOutSpeed = kNativeJog });
+				const auto during = [t](const std::vector<Span>& spans) {
+					return std::ranges::any_of(spans, [t](const Span& span) { return span.Holds(t); });
+				};
+				const std::uint8_t weaponState = t < scene.drawsAt ? 0u : (t < scene.drawsAt + 0.12 ? 2u : 3u);
+				const bool busy = during(scene.busy), firing = during(scene.shots), aiming = during(scene.aims);
+				const bool down = weaponState == 3u && t >= scene.lowersAt && !busy && !firing && !aiming;
+				const auto carried = lowered.Update({
+					.nowSec = 10.0 + t, .featureEnabled = scene.lowered360, .inThirdPerson = true, .weaponState = weaponState,
+					.isWeaponLowered = down, .aimHeld = aiming, .attackHeld = firing, .combatEventActive = busy,
+				});
+				const bool free360 = carried.active || weaponState == 0u;
+				fighting = StillFighting(fighting, weaponState, down && !carried.combatRaiseHeld, aiming || firing);
+				const float native = aiming ? scene.aimedMps : firing && scene.shotMps > 0.0f ? scene.shotMps :
+					t >= scene.walksFrom ? kVanillaWalkSpeedMps : scene.nativeMps;
+				const auto pace = resolver.Resolve({ .inputMag = 1.0f, .holstered = weaponState == 0u, .fighting = fighting,
+					.walking = walking, .vanillaOutSpeed = native, .walkSpeedMps = scene.walkMps, .jogSpeedMps = scene.jogMps });
+				walking = pace.walking;
 				if (free360) {
-					(void)mover.Step(0.0f, 1.0f, gait.sprinting, gait.walkMode, 0.0f, 0.0f, static_cast<float>(kFrame), cfg, false, {},
-						gait.effectiveSpeedScale, gait.SpeedOverride());
+					(void)mover.Step(0.0f, 1.0f, pace.sprinting, pace.walkMode, 0.0f, 0.0f, static_cast<float>(kFrame), cfg, false, {},
+						pace.effectiveSpeedScale, pace.SpeedOverride());
 				} else {
-					(void)mover.StepStrafe(0.0f, 1.0f, DrawnStrafeSpeed(kNativeJog, gait.targetSpeedMps, carrying),
+					(void)mover.StepStrafe(0.0f, 1.0f, scene.ownPace ? DrawnSpeed(native, pace) : native,
 						0.0f, static_cast<float>(kFrame), cfg);
 				}
 				if (t < 0.0) continue;
 				range.slowest = std::min(range.slowest, mover.Speed());
 				range.fastest = std::max(range.fastest, mover.Speed());
+				range.last = mover.Speed();
 			}
 			return range;
 		};
-		const auto keepsJog = [](const Range& range) {
-			return range.slowest > kJogSpeedMps - 0.1f && range.fastest < kJogSpeedMps + 0.1f;
-		};
-		Check(jogWhileBusy(false, { 0.0 }, 0.9, kNever, kNever).fastest > 4.7f, "Starfield's speed alone rushes the player through a swap");
-		for (const double busySec : { 0.5, 0.9, 3.5 }) {
-			Check(keepsJog(jogWhileBusy(true, { 0.0 }, busySec, kNever, kNever)), "A swap or reload on the move keeps the jog's pace");
-		}
-		Check(keepsJog(jogWhileBusy(true, { 0.0, 1.1, 1.8, 3.4 }, 0.9, kNever, kNever)), "Quick swaps in a row keep the jog's pace");
-		Check(jogWhileBusy(true, { 0.0 }, 2.5, 0.3, 0.6).fastest > 4.7f, "Aiming during the swap goes straight to Starfield's combat speed");
-		Check(jogWhileBusy(true, { 0.2 }, 2.5, 0.0, 0.2).fastest > 4.7f, "A reload in a fight keeps Starfield's combat speed");
-		// The aim ends 1.2 s before the reload, so the player is back at a jog by then.
-		Check(keepsJog(jogWhileBusy(true, { 0.2 }, 2.5, -1.5, -1.0)), "A reload after a fight keeps the jog's pace");
+		constexpr double kNever = 100.0;
 
-		PaceCarry carry;
-		Check(!carry.Update({ .nowSec = 1.0, .weaponState = 3u, .busy = true }), "A weapon that was never down has no pace to keep");
-		Check(!carry.Update({ .nowSec = 1.1, .weaponState = 3u, .lowered = true }) && carry.Update({ .nowSec = 1.2, .weaponState = 3u, .busy = true }) &&
-		      carry.Update({ .nowSec = 2.6, .weaponState = 3u }) && !carry.Update({ .nowSec = 2.8, .weaponState = 3u }),
-			"A weapon that stays raised after a swap gets Starfield's speed");
+		Check(run({ .drawsAt = 0.0, .lowersAt = 0.79, .ownPace = false }).fastest > 4.7f, "Starfield's speed alone rushes the player through a draw");
+		// Recorded draws lower the weapon after 0.79 to 1.36 s. Some weapons stay up.
+		for (const double lowersAt : { 0.79, 1.36, kNever }) {
+			Check(run({ .drawsAt = 0.0, .lowersAt = lowersAt }).Keeps(kJogSpeedMps), "A draw on the move keeps the jog's pace");
+		}
+		for (const double busySec : { 0.5, 0.9, 3.5 }) {
+			Check(run({ .busy = { { 0.0, busySec } } }).Keeps(kJogSpeedMps), "A swap or reload on the move keeps the jog's pace");
+		}
+		Check(run({ .shots = { { 0.0, 0.1 }, { 0.4, 0.5 }, { 2.0, 3.5 } } }).Keeps(kJogSpeedMps), "Shooting from the hip keeps the jog's pace");
+		Check(run({ .busy = { { 0.3, 2.8 } }, .shots = { { 0.0, 0.2 }, { 3.0, 3.1 } } }).Keeps(kJogSpeedMps), "A reload in a fight keeps the jog's pace");
+
+		// Aims slow the player to 2.2 to 3.2 m/s, on either side of the speed that means walking.
+		for (const float aimedMps : { 2.2f, 2.5f, 3.2f }) {
+			const auto aim = run({ .aims = { { 0.5, 2.5 } }, .aimedMps = aimedMps });
+			Check(std::abs(aim.slowest - aimedMps) < 0.1f && aim.fastest < kJogSpeedMps + 0.1f, "An aim slows the player as Starfield does and never rushes them");
+			Check(run({ .aims = { { 0.5, 2.5 } }, .aimedMps = aimedMps, .jogMps = 2.0f }).Keeps(2.0f), "An aim never rushes a slow jog");
+		}
+
+		// A walk toggle. Starfield walks at 1.09 m/s and we at 1.69.
+		Check(run({ .drawsAt = 0.0, .lowersAt = 0.79, .nativeMps = 1.09f }).Keeps(kWalkSpeedMps), "A draw on the move keeps the walk's pace");
+		Check(run({ .busy = { { 0.0, 0.9 } }, .nativeMps = 1.09f }).Keeps(kWalkSpeedMps), "A swap or reload on the move keeps the walk's pace");
+		for (const bool lowered360 : { false, true }) {
+			for (const float walkMps : { 0.7f, kWalkSpeedMps }) {
+				Check(run({ .shots = { { 0.0, 0.1 }, { 1.0, 1.1 }, { 2.0, 3.0 } }, .nativeMps = 1.09f, .walkMps = walkMps,
+					.lowered360 = lowered360 }).Keeps(walkMps), "Shooting from the hip keeps the walk's pace");
+			}
+			for (const float aimedMps : { 1.09f, 2.2f, 2.5f, 3.2f }) {
+				Check(run({ .aims = { { 0.5, 2.5 } }, .nativeMps = 1.09f, .aimedMps = aimedMps, .lowered360 = lowered360 }).Keeps(kWalkSpeedMps),
+					"An aim or a block keeps the walk's pace");
+			}
+			Check(std::abs(run({ .aims = { { 0.0, 0.5 } }, .walksFrom = 3.0, .lowered360 = lowered360 }).last - kWalkSpeedMps) < 0.1f,
+				"The walk toggle walks at the player's pace once an earlier fight is over");
+		}
+		Check(run({ .shots = { { 0.0, 0.5 } }, .shotMps = 0.5f }).slowest < 0.6f, "Starfield can still slow an attack to a crawl");
+
+		GaitSpeedResolver resolver;
+		const auto pace = [&](float stick, float nativeFullMps) {
+			resolver.Reset();
+			return DrawnSpeed(nativeFullMps * stick, resolver.Resolve({ .inputMag = stick, .usingGamepadStick = true, .holstered = false,
+				.fighting = true, .vanillaOutSpeed = nativeFullMps * stick }));
+		};
+		float before = 0.0f;
+		for (float stick = 0.1f; stick <= 1.0f; stick += 0.05f) {
+			const float speed = pace(stick, 5.0f);
+			Check(speed >= before && speed <= kJogSpeedMps + 0.01f, "Pushing the stick further never slows a raised weapon");
+			Check(pace(stick, 2.4f) <= 2.4f * stick + 0.01f, "An aim slows every push of the stick");
+			before = speed;
+		}
+		Check(DrawnSpeed(5.0f, {}) == 5.0f, "Without a pace of ours, Starfield's speed stands");
+
+		// Starfield sneaks at 1.74 m/s, or at 0.72 with the walk toggle and 0.81 in an aim.
+		bool walking = false;
+		const auto sneak = [&](float nativeMps, bool fighting) {
+			const auto pace = resolver.Resolve({ .inputMag = 1.0f, .sneaking = true, .holstered = false,
+				.fighting = fighting, .walking = walking, .vanillaOutSpeed = nativeMps });
+			walking = pace.walking;
+			return DrawnSpeed(nativeMps, pace);
+		};
+		Check(sneak(1.74f, false) == 2.0f && sneak(1.74f, true) == 2.0f && sneak(0.81f, true) == 0.81f, "A fight keeps the sneaking pace and an aim slows it");
+		Check(sneak(0.72f, false) == 1.35f && sneak(0.72f, true) == 1.35f && sneak(0.81f, true) == 1.35f, "A fight keeps a sneaking walk's pace");
+
+		const auto walks = [&](float stick, float nativeMps) {
+			return resolver.Resolve({ .inputMag = stick, .holstered = false, .fighting = true, .walking = true, .vanillaOutSpeed = nativeMps }).walking;
+		};
+		Check(walks(0.0f, 1.09f) && walks(1.0f, 0.0f), "Standing still or held in place in a fight does not forget the walk toggle");
+		Check(!walks(1.0f, 4.4f), "Starfield's run in a fight means the walk toggle is off");
+
+		Check(!StillFighting(false, 3u, false, false), "A weapon that Starfield raised is not a fight");
+		Check(StillFighting(false, 3u, false, true) && StillFighting(true, 3u, false, false), "A fight lasts until the weapon is down again");
+		Check(!StillFighting(true, 3u, true, false) && !StillFighting(true, 0u, false, false), "Lowering or holstering the weapon ends the fight");
 	}
 
 	// Aims, lets go and runs off. Starfield keeps the gun up for ten seconds after the aim unless it is asked to lower it,
@@ -4000,7 +4023,6 @@ namespace
 				.canDriveAdaptive = true,
 				.inFirstPerson = true,
 				.onGround = true,
-				.enableLoweredWeapon360 = true,
 			};
 			Check(FirstPersonBlockers(base) == 0, "Holstered grounded 1P is eligible for Adaptive movement");
 			auto blocked = base; blocked.canDriveAdaptive = false;
@@ -4022,16 +4044,25 @@ namespace
 			Check(FirstPersonBlockers(blocked) != 0, "Blocking OSF scene yields Adaptive 1P");
 			blocked = base; blocked.externalDriveActive = true;
 			Check(FirstPersonBlockers(blocked) != 0, "Active external drive owns movement over Adaptive 1P");
-			blocked = base; blocked.weaponState = 3u; blocked.isWeaponLowered = false;
-			Check(FirstPersonBlockers(blocked) != 0, "Raised combat weapon yields Adaptive 1P to native");
-			blocked = base; blocked.weaponState = 3u; blocked.isWeaponLowered = true;
-			Check(FirstPersonBlockers(blocked) == 0, "Lowered weapon allows Adaptive 1P when LoweredWeapon360 is enabled");
-			blocked.isAiming = true;
-			Check(FirstPersonBlockers(blocked) != 0, "ADS aiming immediately yields Adaptive 1P");
-			blocked.isAiming = false; blocked.combatBusy = true;
-			Check(FirstPersonBlockers(blocked) != 0, "Active combat input immediately yields Adaptive 1P");
-			blocked.combatBusy = false; blocked.enableLoweredWeapon360 = false;
-			Check(FirstPersonBlockers(blocked) != 0, "Disabling LoweredWeapon360 keeps drawn weapon native in 1P");
+
+			// Jog, aim, let go and shoot. Starfield asks for 2.5 m/s in an aim and for 5 otherwise.
+			for (const float aimedMps : { 2.2f, 2.5f, 3.2f }) {
+				GaitSpeedResolver resolver;
+				FirstPersonMover mover;
+				float fastest = 0.0f, slowest = 100.0f, aimed = 0.0f;
+				for (float sec = -1.0f; sec < 3.0f; sec += 1.0f / 60.0f) {
+					const bool aiming = sec >= 0.0f && sec < 1.0f;
+					const float native = aiming ? aimedMps : 5.0f;
+					const auto pace = resolver.Resolve({ .inputMag = 1.0f, .holstered = false, .fighting = sec >= 0.0f, .vanillaOutSpeed = native });
+					const float target = sec < 0.0f ? pace.targetSpeedMps : DrawnSpeed(native, pace);
+					const float speed = mover.Step(0.0f, 1.0f, 0.0f, target, false, pace.effectiveSpeedScale, 1.0f / 60.0f).speed;
+					fastest = std::max(fastest, speed);
+					if (aiming) aimed = speed;
+					if (sec >= 1.5f) slowest = std::min(slowest, speed);
+				}
+				Check(fastest < kJogSpeedMps + 0.05f && slowest > kJogSpeedMps - 0.05f, "A first-person fight keeps the jog's pace");
+				Check(Near(aimed, aimedMps, 0.05f), "Aiming in first person slows the player as Starfield does");
+			}
 		}
 
 		// 6. 1P <-> 3P ViewVelocityCarry handoff and CapsuleVelocityTracker.
@@ -4093,8 +4124,7 @@ int main()
 	TestPairedAnimationHandoff();
 	TestBlockedRunWatch();
 	TestLocomotionGate();
-	TestDrawKeepsPace();
-	TestBusyWeaponKeepsPace();
+	TestWeaponKeepsPace();
 	TestGunLowersOnTheMove();
 	TestHudNotices();
 	for (unsigned mask = 0; mask < 8; ++mask) {

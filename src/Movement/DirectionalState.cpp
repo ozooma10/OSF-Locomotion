@@ -459,7 +459,6 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 		rt.math.Reset();
 		rt.gaitResolver.Reset();
 		rt.lowered360Ctrl.Reset();
-		rt.paceCarry.Reset();
 
 		const bool hadOurOwnership = rt.wasScreenSpaceApplied || rt.was360ActiveIn3P;
 		if (rt.wasScreenSpaceApplied) {
@@ -483,7 +482,6 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 		rt.firstPersonActive.store(false, std::memory_order_relaxed);
 		rt.fpAdaptiveReady.store(false, std::memory_order_relaxed);
 		rt.fpSpecialStateBlocked.store(false, std::memory_order_relaxed);
-		rt.fpWeaponLoweredAllowed.store(false, std::memory_order_relaxed);
 
 		std::scoped_lock l{ rt.stateLock };
 		rt.fpMover.Reset();

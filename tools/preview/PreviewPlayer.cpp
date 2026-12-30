@@ -86,10 +86,11 @@ namespace OSF::Locomotion::Offline
 		m_body.Move(body);
 		if (m_weapon) {
 			const float target = m_body.move.targetSpeed;
-			// The mod tells Starfield its own pace for lowered arms. A pistol keeps the run, which holds it best.
-			const bool matched = !body.strafing && m_weapon->Grip() != WeaponGrip::kPistol && target > 0.0f;
+			// The mod tells Starfield its own pace. A lowered pistol keeps the run, which holds it best.
+			const bool matched = m_weapon->Grip() != WeaponGrip::kPistol && target > 0.0f;
+			const float told = body.strafing ? m_body.strafeMps : matched ? std::min(body.nativeSpeedMps, target) : body.nativeSpeedMps;
 			const float facing = body.strafing ? Math::WrapPi(in.cameraYaw + std::atan2(in.moveX, in.moveY) - m_body.heading) : 0.0f;
-			m_weapon->SetTravel(matched ? std::min(body.nativeSpeedMps, target) : body.nativeSpeedMps, facing, m_body.sprinting);
+			m_weapon->SetTravel(told, facing, m_body.sprinting);
 			const bool active = m_body.selection->mode == DriveMode::kActive;
 			const bool newBank = mode != m_body.Mode();
 			if (newBank) SwitchBank(mode);
@@ -148,12 +149,8 @@ namespace OSF::Locomotion::Offline
 			m_lowered360.NotifySnapAligned();
 			body.snapAlign = false;
 		}
-		body.paceCarry = m_paceCarry.Update({
-			.nowSec = m_timeSec,
-			.weaponState = weaponState,
-			.lowered = m_weapon->Lowered(),
-			.engaged = m_weapon->Aimed(),
-		});
+		body.fighting = m_fighting = Movement::StillFighting(m_fighting, weaponState,
+			m_weapon->Lowered() && !lowered.combatRaiseHeld, m_weapon->Aimed());
 		body.loweredWeapon = m_weapon->Drawn() && m_weapon->Lowered();
 		body.nativeSpeedMps = m_weapon->SpeedMps(in.moveX, in.moveY, body.walk, body.sprint, body.crouch);
 

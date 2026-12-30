@@ -17,7 +17,6 @@
 #include <cmath>
 #include <cstdint>
 #include <optional>
-#include <utility>
 
 namespace OSF::Locomotion::Movement
 {
@@ -396,6 +395,8 @@ namespace OSF::Locomotion::Movement
 			bool  sprinting = false;
 			bool  sneaking = false;
 			bool  holstered = true;
+			bool  fighting = false;          // See StillFighting.
+			bool  walking = false;           // From the last output.
 			float vanillaOutSpeed = 0.0f;
 			float speedScale = 1.0f;         // live Starfield SpeedMult ratio (1.0 when disabled)
 			SurfaceMotion surface{};
@@ -411,6 +412,8 @@ namespace OSF::Locomotion::Movement
 			bool  walkMode = false;
 			bool  movementLocked = false;
 			bool  sprinting = false;
+			bool  walking = false;   // By a walk toggle or too heavy a load, not an aim or a block.
+			bool  slowGait = false;  // Walking, or sneaking by choice. Starfield does both slower than we do.
 			float effectiveSpeedScale = 1.0f;
 			float targetSpeedMps = 0.0f;
 
@@ -428,7 +431,7 @@ namespace OSF::Locomotion::Movement
 
 		[[nodiscard]] Output Resolve(const Input& in) noexcept
 		{
-			Output out{};
+			Output out{ .walking = in.walking };
 			const float mag = std::clamp(in.inputMag, 0.0f, 1.0f);
 			const float nativeScale = (std::isfinite(in.speedScale) && in.speedScale > 0.01f)
 				? std::clamp(in.speedScale, 0.30f, 2.25f)
@@ -458,7 +461,12 @@ namespace OSF::Locomotion::Movement
 			// Classify the engine's speed before applying a held or toggled sprint.
 			// Normalize stick travel once so a partial jog is not mistaken for a walk cap.
 			const float nativeFullSpeed = in.usingGamepadStick ? in.vanillaOutSpeed / mag : in.vanillaOutSpeed;
-			const bool nativeCappedToWalk = nativeFullSpeed < walkCeiling;
+			// Aims and blocks can be as slow as a walk, or faster. Whoever walked before the fight walks until Starfield runs.
+			constexpr float kFasterThanAims = 3.8f;
+			const float fightCeiling = in.sneaking ? walkCeiling : kFasterThanAims * std::max(0.35f, nativeScale);
+			out.walking = in.fighting ? in.walking && nativeFullSpeed < fightCeiling : nativeFullSpeed < walkCeiling;
+			const bool nativeCappedToWalk = out.walking || nativeFullSpeed < walkCeiling;
+			out.slowGait = out.walking || (in.sneaking && !nativeCappedToWalk);
 			out.sprinting = in.sprinting && !in.sneaking && !nativeCappedToWalk;
 
 			const float baseWalk = in.sneaking ? in.crouchWalkSpeedMps : in.walkSpeedMps;
@@ -470,11 +478,7 @@ namespace OSF::Locomotion::Movement
 			if (!in.usingGamepadStick) {
 				m_analogJogLatched = false;
 				out.walkMode = nativeCappedToWalk;
-				const float baseMax = in.sneaking
-					? (out.walkMode ? in.crouchWalkSpeedMps : in.crouchSpeedMps)
-					: (out.sprinting
-						? in.sprintSpeedMps
-						: (out.walkMode ? in.walkSpeedMps : in.jogSpeedMps));
+				const float baseMax = out.sprinting ? in.sprintSpeedMps : (out.walking ? baseWalk : baseJog);
 				const float gaitScale = out.sprinting ? sprintScale : (out.walkMode ? walkScale : jogScale);
 				out.effectiveSpeedScale = gaitScale;
 				out.targetSpeedMps = baseMax * gaitScale * mag;
@@ -503,7 +507,7 @@ namespace OSF::Locomotion::Movement
 
 			out.walkMode = !m_analogJogLatched;
 			out.effectiveSpeedScale = out.walkMode ? walkScale : jogScale;
-			if (nativeCappedToWalk) {
+			if (out.walking) {
 				// Over-encumbered / forced-walk cap: continuous fine crawl-to-walk speed across full stick travel.
 				const float t = std::clamp((mag - 0.08f) / (1.00f - 0.08f), 0.0f, 1.0f);
 				out.targetSpeedMps = baseWalk * walkScale * (0.35f + 0.65f * t);
@@ -584,46 +588,12 @@ namespace OSF::Locomotion::Movement
 			: WeaponDrawnMotionPolicy::kYield;
 	}
 
-	// Starfield raises a weapon by itself while the player draws, swaps or reloads it, and lowers it again. The player
-	// keeps the chosen pace meanwhile. Only aiming or attacking brings Starfield's combat speed.
-	class PaceCarry
+	// A fight starts with an aim or attack and lasts until the weapon is down again. Starfield also raises a weapon by
+	// itself, while the player draws, swaps or reloads it.
+	[[nodiscard]] constexpr bool StillFighting(bool fighting, std::uint8_t weaponState, bool lowered, bool engaged) noexcept
 	{
-	public:
-		struct Input
-		{
-			double       nowSec = 0.0;
-			std::uint8_t weaponState = 0u;
-			bool         busy = false;     // Starfield swaps or reloads the weapon, or raises it for another reason.
-			bool         lowered = false;  // Lowered-weapon movement is back, about half a second after an aim or attack.
-			bool         engaged = false;
-		};
-
-		// Lowering takes up to 1.44 s from the draw. A weapon that is still up after this stays raised.
-		static constexpr double kMaxSec = 1.5;
-
-		void Reset() noexcept { *this = {}; }
-
-		[[nodiscard]] bool Update(const Input& in) noexcept
-		{
-			if (in.weaponState == 0u) {
-				m_holstered = m_unhurried = true;
-				return false;
-			}
-			const bool drawn = std::exchange(m_holstered, false);
-			if (drawn || in.busy) m_untilSec = in.nowSec + kMaxSec;
-			if (in.lowered) {
-				m_unhurried = true;
-				m_untilSec = in.nowSec;
-			}
-			if (in.engaged) m_unhurried = false;
-			return m_unhurried && in.nowSec < m_untilSec;
-		}
-
-	private:
-		bool   m_holstered = false;
-		bool   m_unhurried = false;  // No aim or attack since lowered-weapon movement was last back.
-		double m_untilSec = 0.0;
-	};
+		return weaponState != 0u && (engaged || (fighting && !lowered));
+	}
 
 	// Starfield keeps a gun up for several seconds after aiming, but 360 movement is back much sooner. Lower the gun when
 	// the player runs off, or it points wherever they run.
@@ -648,10 +618,12 @@ namespace OSF::Locomotion::Movement
 		double m_nextSec = 0.0;
 	};
 
-	// Strafing with a drawn weapon follows Starfield's speed.
-	[[nodiscard]] inline float DrawnStrafeSpeed(float nativeSpeedMps, float gaitSpeedMps, bool paceCarry) noexcept
+	// Starfield runs faster with a raised weapon than we jog. The player keeps their own pace, and aims and blocks slow a
+	// jog as in Starfield.
+	[[nodiscard]] inline float DrawnSpeed(float nativeSpeedMps, const GaitSpeedResolver::Output& pace) noexcept
 	{
-		return paceCarry && gaitSpeedMps > 0.0f ? std::min(nativeSpeedMps, gaitSpeedMps) : nativeSpeedMps;
+		if (pace.targetSpeedMps <= 0.0f) return nativeSpeedMps;
+		return pace.slowGait ? pace.targetSpeedMps : std::min(nativeSpeedMps, pace.targetSpeedMps);
 	}
 
 	// Engine-free state machine for Weapon-Lowered Free-360° Exploration:

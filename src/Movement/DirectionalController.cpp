@@ -131,13 +131,10 @@ namespace OSF::Locomotion::Movement
 			}
 
 			bool canDriveFP = false;
-			bool loweredFeatureEnabled = false;
 			{
 				std::scoped_lock l{ rt.stateLock };
 				SelectSettingsLocked(paused);
-				const auto settings = rt.movement.Settings();
 				canDriveFP = rt.movement.CanDriveFirstPerson(State::InterOp::GameplayReady());
-				loweredFeatureEnabled = canDriveFP && settings && settings->profile.enableLoweredWeapon360;
 			}
 
 			auto& bus = API::CharacterBus::GetSingleton();
@@ -183,9 +180,8 @@ namespace OSF::Locomotion::Movement
 			const auto input = Input::ReadSnapshot();
 			const bool specialBlocked = !player || Telemetry::ProbeFirstPersonSpecialStateBlocked(
 				*player, input, rt.sneaking.load(std::memory_order_relaxed), nowNs);
-			bool loweredAllowed = false;
+			bool lowered = false;
 			bool engaged = false;
-			bool busy = false;
 			const std::uint8_t weaponState = player ? State::WeaponState(*player) : std::uint8_t{ 0 };
 			if (weaponState != 0u) {
 				const bool recentCombatInput =
@@ -194,24 +190,16 @@ namespace OSF::Locomotion::Movement
 					(nowNs - input.lastCombatInputNs) <= 150'000'000ull;
 				engaged = WantsToFight(input, ProbePlayerNativeAiming(player), recentCombatInput);
 			}
-			if (weaponState != 0u && loweredFeatureEnabled && !specialBlocked) {
+			if (weaponState != 0u && !specialBlocked) {
 				const auto posture = ProbePlayerWeaponPosture(player, weaponState, false, nowNs);
-				busy = posture.combatGraphBusy || Audio::Footsteps::IsCombatRaiseEventActive();
-				loweredAllowed = !engaged && !busy && posture.isWeaponLowered;
+				const bool busy = posture.combatGraphBusy || Audio::Footsteps::IsCombatRaiseEventActive();
+				lowered = !engaged && !busy && posture.isWeaponLowered;
 			}
-			if (player) {
+			{
 				std::scoped_lock l{ rt.stateLock };
-				const double nowSec = static_cast<double>(nowNs) * 1e-9;
-				loweredAllowed |= rt.paceCarry.Update({
-					.nowSec = nowSec,
-					.weaponState = weaponState,
-					.busy = busy,
-					.lowered = loweredAllowed,
-					.engaged = engaged,
-				}) && loweredFeatureEnabled && !specialBlocked;
+				rt.fighting = StillFighting(rt.fighting, weaponState, lowered, engaged);
 			}
 			rt.fpSpecialStateBlocked.store(specialBlocked, std::memory_order_relaxed);
-			rt.fpWeaponLoweredAllowed.store(loweredAllowed, std::memory_order_relaxed);
 			rt.fpAdaptiveReady.store(true, std::memory_order_release);
 			return;
 		}
@@ -255,7 +243,6 @@ namespace OSF::Locomotion::Movement
 		const bool combatEventNow = Audio::Footsteps::IsCombatRaiseEventActive() || weaponPosture.combatGraphBusy;
 
 		LoweredWeapon360Controller::Output out{};
-		bool paceCarryNow = false;
 		bool snappedOut = false;
 		bool masterEnabled = false;
 		bool enabledNow = false;
@@ -297,13 +284,8 @@ namespace OSF::Locomotion::Movement
 				.isSittingOrSleeping = isSittingOrSleeping,
 				.osfBlocksLocomotion = facingBlocked,
 			});
-			paceCarryNow = rt.paceCarry.Update({
-				.nowSec = nowSec,
-				.weaponState = weaponState,
-				.busy = combatEventNow,
-				.lowered = out.active,
-				.engaged = WantsToFight(input, preIsAiming, recentCombatInput),
-			}) && loweredFeatureEnabled;
+			rt.fighting = StillFighting(rt.fighting, weaponState, weaponPosture.isWeaponLowered && !out.combatRaiseHeld,
+				WantsToFight(input, preIsAiming, recentCombatInput));
 			if (!out.active) {
 				snappedOut = true;
 				if (tpValid) {
@@ -335,7 +317,6 @@ namespace OSF::Locomotion::Movement
 			rt.movement.Update([&](SteeringState& steering, CameraState& camera) {
 				steering.EndTurn();
 				camera.loweredWeapon360 = false;
-				camera.paceCarry = paceCarryNow;
 				camera.freeOrbiting = vanityBlending;
 				camera.combatSnapAlign = aimCatchUpNow && out.combatSnapAlignActive;
 				if (snappedCamWorldYaw) {
@@ -404,7 +385,8 @@ namespace OSF::Locomotion::Movement
 		rt.groundController = 0;
 		rt.groundPosition.Reset();
 		rt.lowered360Ctrl.Reset();
-		rt.paceCarry.Reset();
+		rt.fighting = false;
+		rt.walking = false;
 		rt.raisedGun.Reset();
 		rt.was360ActiveIn3P = false;
 		rt.wasSmoothDriving = false;
@@ -414,7 +396,6 @@ namespace OSF::Locomotion::Movement
 		rt.firstPersonDirty.store(false, std::memory_order_release);
 		rt.fpAdaptiveReady.store(false, std::memory_order_release);
 		rt.fpSpecialStateBlocked.store(false, std::memory_order_relaxed);
-		rt.fpWeaponLoweredAllowed.store(false, std::memory_order_relaxed);
 		rt.active.store(false, std::memory_order_relaxed);
 		rt.combatSmoothActive.store(false, std::memory_order_relaxed);
 		rt.combatAimCatchUpActive.store(false, std::memory_order_relaxed);

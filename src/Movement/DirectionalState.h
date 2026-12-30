@@ -138,7 +138,8 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 		std::atomic_bool             firstPersonDirty{ false };
 		std::atomic_bool             fpAdaptiveReady{ false };
 		std::atomic_bool             fpSpecialStateBlocked{ false };
-		std::atomic_bool             fpWeaponLoweredAllowed{ false };
+		std::atomic_bool             fighting{ false };  // See StillFighting. Written under stateLock.
+		bool                         walking = false;    // See GaitSpeedResolver::Output. Outlives a view switch.
 		std::atomic_bool             osfMovementLocked{ false };
 		std::atomic_bool             sneaking{ false };
 		std::atomic_bool             groundMovementLocked{ false };
@@ -161,7 +162,6 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 		CapsuleVelocityTracker       capsuleVel{};
 		ViewVelocityCarry            viewCarry{};
 		LoweredWeapon360Controller   lowered360Ctrl{};
-		PaceCarry                    paceCarry{};
 		RaisedGunRelease             raisedGun{};
 		BlockedRunWatch              blockedRun{};
 		bool                         wasScreenSpaceApplied = false;

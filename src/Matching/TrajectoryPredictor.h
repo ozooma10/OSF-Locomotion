@@ -931,9 +931,10 @@ namespace OSF::Locomotion::Matching
 			// Compare with the combat clips' own forward speeds: they run and walk faster than the holstered set.
 			const float jogRatio = std::clamp(cfg.jogClipSpeedMps / StrafeClipSpeedForDir(false, false, false, 1.0f), 0.35f, 1.50f);
 			const bool effSprint = !in.isCrouching && in.sprintHeld && isMoving && (moveLocalY > 0.25f);
-			const bool nativeSlow = in.hasNativeSpeed && (in.nativeSpeedMps > 0.10f) && (in.nativeSpeedMps <= 2.45f * jogRatio);
+			// The margin steadies the legs of a gamepad stick held near the limit.
+			m_nativeSlow = in.hasNativeSpeed && in.nativeSpeedMps > 0.10f && in.nativeSpeedMps <= (m_nativeSlow ? 2.70f : 2.45f) * jogRatio;
 			const bool walkOrAds = !in.isCrouching && !effSprint &&
-			                       (in.walkMode || (isMoving && mag < 0.55f) || nativeSlow);
+			                       (in.walkMode || (isMoving && mag < 0.55f) || m_nativeSlow);
 
 			float refDirY = 1.0f;
 			if (isMoving) {
@@ -1507,6 +1508,7 @@ namespace OSF::Locomotion::Matching
 		float                         m_smoothedHeadingYawRateCw = 0.0f;
 		float                         m_prevCamYawRad = 0.0f;
 		bool                          m_hasPrevCamYaw = false;
+		bool                          m_nativeSlow = false;
 		float                         m_smoothedCamYawRateCw = 0.0f;
 		float                         m_prevLocalInputYaw = 0.0f;
 		bool                          m_hasPrevLocalInput = false;

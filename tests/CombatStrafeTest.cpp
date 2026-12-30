@@ -348,20 +348,44 @@ namespace
 				"Strafe retains displacement history when authoritative velocity vanishes");
 		}
 
+		// A gamepad stick held where our pace meets the limit between walking and running legs.
+		for (const float jogRatio : { 1.0f, 0.8f }) {
+			TrajectoryPredictor held;
+			QueryFeatures q{};
+			auto config = WithCombatSpeeds();
+			config.jogClipSpeedMps *= jogRatio;
+			int changes = 0;
+			for (int i = 0; i <= 240; ++i) {
+				const bool walked = q.walkMode;
+				held.UpdateHistoryStrafe({ .timeSec = i / 120.0, .moveY = 0.775f, .hasNativeSpeed = true,
+					.nativeSpeedMps = (i % 4 < 2 ? 2.35f : 2.55f) * jogRatio, .hasAuthVel = true, .authVelY = 2.45f * jogRatio }, q, config);
+				if (i > 0 && q.walkMode != walked) ++changes;
+			}
+			Check(changes <= 1, "A held stick keeps its walking or running legs");
+		}
+
 		TrajectoryPredictor pred;
 		for (float heading : { 0.0f, 1.35f }) {
 			for (const auto& dc : runDirs) {
-				const auto q = SimulateStrafe(pred, heading, dc.mx, dc.my, dc.speed,
-					/*sprint=*/false, /*walk=*/false, /*crouch=*/false,
-					/*hasNativeSpd=*/true, dc.speed);
-				const auto res = MotionMatcher::SearchStrafe(db, q, -1, 0, true);
-				const auto& name = db.clips[res.clipIndex].name;
-				const bool okRun = Contains(name, "Run_") &&
-					(Contains(name, dc.expectedA) || (dc.expectedB && Contains(name, dc.expectedB)));
-				if (!okRun) {
-					std::fprintf(stderr, "  Run %s (H=%.2f) picked unexpected clip '%s'\n", dc.label, heading, name.c_str());
+				for (const float speed : { dc.speed, Movement::kJogSpeedMps }) {
+					const auto q = SimulateStrafe(pred, heading, dc.mx, dc.my, speed,
+						/*sprint=*/false, /*walk=*/false, /*crouch=*/false,
+						/*hasNativeSpd=*/true, speed);
+					const auto res = MotionMatcher::SearchStrafe(db, q, -1, 0, true);
+					const auto& clip = db.clips[res.clipIndex];
+					const auto& name = clip.name;
+					const bool okRun = Contains(name, "Run_") &&
+						(Contains(name, dc.expectedA) || (dc.expectedB && Contains(name, dc.expectedB)));
+					if (!okRun) {
+						std::fprintf(stderr, "  Run %s (H=%.2f, %.2f m/s) picked unexpected clip '%s'\n", dc.label, heading, speed, name.c_str());
+					}
+					Check(okRun, "8-way Hipfire Run strafe selects matching directional Run_Loop");
+
+					const float root = db.frames[clip.startFrameIndex].rootSpeedXY;
+					const float rate = MotionMatcher::ComputeGroundedPlayRate(speed, root, 1.0f, true, false, true, true, 1.0f,
+						false, false, false, false, MotionMatcher::GetGroundedLimits(clip, q, true));
+					Check(std::abs(rate * root - speed) < 0.05f, "A raised weapon runs without longer steps up to a jog in every direction");
 				}
-				Check(okRun, "8-way Hipfire Run strafe selects matching directional Run_Loop");
 			}
 		}
 
