@@ -22,6 +22,30 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 {
 	namespace
 	{
+		[[nodiscard]] MeleeStep ReadMeleeStep(RE::PlayerCharacter& player) noexcept
+		{
+			const auto animation = Runtime().animation.Read();
+			// The native attack itself holds facing as kBlockInteractionEnd.
+			if (!animation.meleeStep.active || !animation.rigCompatible ||
+			    (animation.facingBlockers & ~kBlockInteractionEnd) != 0u ||
+			    State::WeaponState(player) != 3u || State::IsInPairedAnimation(player) ||
+			    !IsInThirdPersonCameraNow() || !IsPlayerOnGround(&player) ||
+			    Input::ReadSnapshot().IsHeld(Input::Action::kJump)) {
+				return {};
+			}
+			const auto* main = RE::Main::GetSingleton();
+			const auto leases = API::CharacterBus::GetSingleton().ActiveLeaseMask();
+			if (!main || main->isGameMenuPaused || (leases & (kOSFLease_YieldMovement | kOSFLease_YieldFullBodyPose)) ||
+			    Audio::Footsteps::IsGravDashActive() || Audio::Footsteps::IsExternalGlideActive()) {
+				return {};
+			}
+
+			// The filter may have yielded before querying the scene while steering was off.
+			const auto query = State::InterOp::QueryOSFPlaybackOn(&player);
+			const auto scene = EvaluateOsfPlayback(query.flags, query.hasDetailedFlags, query.legacyPlaying);
+			return scene.blocksLocomotion || scene.locksMovement ? MeleeStep{} : animation.meleeStep;
+		}
+
 		struct PlayerApplyMovement
 		{
 			static auto& Original()
@@ -33,8 +57,8 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 
 			static std::uint64_t Modified(void* sink, void* motionData)
 			{
-				const auto* player = RE::PlayerCharacter::GetSingleton();
-				if (!player || sink != static_cast<const RE::BSTEventSink<RE::BSTransformDeltaEvent>*>(player) || !State::InterOp::GameplayReady()) {
+				auto* player = RE::PlayerCharacter::GetSingleton();
+				if (!player || !motionData || sink != static_cast<const RE::BSTEventSink<RE::BSTransformDeltaEvent>*>(player) || !State::InterOp::GameplayReady()) {
 					return Original()(sink, motionData);
 				}
 
@@ -49,6 +73,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 						.seated = State::IsSittingOrSleeping(*player),
 						.dt = step.value_or(0.0f),
 					};
+					if (move.active && !move.seated) move.meleeStep = ReadMeleeStep(*player);
 				}
 				const REX::TScopeExit restore{ [&move, previous]() noexcept { move = previous; } };
 				return Original()(sink, motionData);
@@ -95,7 +120,8 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 					auto* player = RE::PlayerCharacter::GetSingleton();
 					if (player && !rt.osfMovementLocked.load(std::memory_order_relaxed)) {
 						const auto& drive = move.ResolveDrive(API::CharacterBus::GetSingleton().Core(), Math::NowSteadyNs());
-						if (drive.active && move.ApplyTranslation(Wrap2Pi(player->data.angle.z + dRot[2]), dPos)) {
+						if ((drive.active && move.ApplyTranslation(Wrap2Pi(player->data.angle.z + dRot[2]), dPos)) ||
+						    move.ApplyMeleeStep(dPos)) {
 							Original()(arbiter, dPos, dRot);
 							return;
 						}
@@ -112,7 +138,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 					const auto animation = rt.animation.Read();
 					auto* player = RE::PlayerCharacter::GetSingleton();
 					const bool specialInput = input.IsHeld(Input::Action::kJump) ||
-					                          animation.nativeMovementOverride ||
+					                          animation.BlocksSteering() ||
 					                          IsExternalMovementYielded();
 
 					if (player && !specialInput) {
@@ -175,7 +201,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 				{
 					OSF_PERF_SCOPE(Telemetry::PerfStage::kHookDirCommitMoveDelta);
 					const auto animation = rt.animation.Read();
-					bool handledExternalDrive = false;
+					bool handledDrive = false;
 					if (!rt.osfMovementLocked.load(std::memory_order_relaxed)) {
 						const auto* player = RE::PlayerCharacter::GetSingleton();
 						if (player && actor == static_cast<const void*>(player)) {
@@ -195,7 +221,9 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 								}
 								move.ApplyTranslation(Wrap2Pi(player->data.angle.z + dRot[2]), dPos);
 								move.smoothGround = false;
-								handledExternalDrive = true;
+								handledDrive = true;
+							} else if (move.ApplyMeleeStep(dPos)) {
+								handledDrive = true;
 							} else if (Audio::Footsteps::IsGravDashActive() &&
 							           rt.active.load(std::memory_order_relaxed) && IsInThirdPersonCameraNow() &&
 							           animation.facingBlockers == 0u &&
@@ -215,7 +243,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 					const bool checkStop = !aiming && canTurn && rt.movement.HasStopHeading();
 					const bool checkCut = !aiming && canTurn && rt.movement.HasCutHeading();
 					bool appliedSmoothThisCall = false;
-					const bool ownsTravel = !handledExternalDrive && !move.seated;
+					const bool ownsTravel = !handledDrive && !move.seated;
 					if (ownsTravel && (!move.appliedDelta || checkStop || checkCut || aimYaw)) {
 						const bool holsteredActive = rt.active.load(std::memory_order_relaxed);
 						const bool combatSmoothActive = !holsteredActive && rt.combatSmoothActive.load(std::memory_order_relaxed);
@@ -224,7 +252,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 							if (player && actor == static_cast<const void*>(player)) {
 								const auto input = Input::ReadSnapshot();
 								const bool specialInput = input.IsHeld(Input::Action::kJump) ||
-								                          animation.nativeMovementOverride ||
+								                          animation.BlocksSteering() ||
 								                          IsExternalMovementYielded();
 								const bool useSmooth =
 									(holsteredActive ? animation.smoothMoverAllowed : animation.combatSmoothAllowed) &&
@@ -608,7 +636,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 				const float measuredVy = animation.capsuleVelY;
 				const float camWorldYaw = camera.worldYaw.value_or(actorHeading);
 				const bool yielded = IsExternalMovementYielded();
-				const bool nativeOverride = animation.nativeMovementOverride || yielded;
+				const bool nativeOverride = animation.BlocksSteering() || yielded;
 				const bool powerTargetAim = holsteredActive && !weaponDrawnNow && animation.powerTargetAimActive;
 				const bool canAim = powerTargetAim && !osfDecision.locksMovement && !osfDecision.blocksLocomotion && !yielded;
 
@@ -883,7 +911,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 				if (thirdPersonReady && !holsteredActive && !combatSmoothActive) {
 					rt.movement.PublishYieldedTick(deltaTime);
 					const auto animation = rt.animation.Read();
-					if (!scene.locksMovement && !scene.blocksLocomotion && !animation.nativeMovementOverride && !IsExternalMovementYielded()) {
+					if (!scene.locksMovement && !scene.blocksLocomotion && !animation.BlocksSteering() && !IsExternalMovementYielded()) {
 						const auto camera = rt.movement.Camera();
 						const auto input = Input::ReadSnapshot();
 						ApplyCombatAimCatchUp(outBytes, camera, camera.worldYaw.value_or(actorHeading), actorHeading, deltaTime,

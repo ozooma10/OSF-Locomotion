@@ -282,6 +282,42 @@ namespace
 			"A broken speed or heading rejects the drive");
 	}
 
+	void TestMeleeStep()
+	{
+		const AnimationHandoff::Clock::time_point start{ 10s };
+		AnimationHandoff animation;
+		AnimationFeedback attack{
+			.combatSmoothAllowed = true,
+			.meleeStep = { true, -12.0f, 16.0f },
+		};
+		(void)animation.Publish(attack, start);
+		animation.ClearRootMotion();
+		const auto held = animation.Read(start + 120ms);
+		Check(held.meleeStep.active && held.meleeStep.rightMps == -6.0f && held.meleeStep.forwardMps == 8.0f,
+			"Clearing turn steering preserves a speed-limited attack in its original direction");
+		Check(!held.AllowsSmoothing(), "A full-body step owns travel even if the combat mover was active");
+		for (const auto now : { start + 121ms, start - 11ms }) {
+			const auto expired = animation.Read(now);
+			Check(!expired.meleeStep.active && expired.AllowsSmoothing(), "An expired step releases travel");
+		}
+		animation.EndSteering();
+		Check(!animation.Read(start).meleeStep.active, "Leaving third person clears attack travel");
+
+		attack.meleeStep = { .active = true };
+		(void)animation.Publish(attack, start);
+		Check(animation.Read(start).meleeStep.active, "An authored pause is still a step");
+		(void)animation.Publish({}, start);
+		Check(!animation.Read(start).meleeStep.active, "The next frame can end a step immediately");
+		for (const MeleeStep bad : { MeleeStep{ true, std::numeric_limits<float>::quiet_NaN(), 1.0f },
+		                             MeleeStep{ true, 0.0f, std::numeric_limits<float>::infinity() } }) {
+			(void)animation.Publish({ .meleeStep = bad }, start);
+			Check(!animation.Read(start).meleeStep.active, "Malformed attack travel yields to native movement");
+		}
+		(void)animation.Publish(attack, start);
+		animation.Reset();
+		Check(!animation.Read(start).meleeStep.active, "A world change discards a planted step");
+	}
+
 	void TestSmoothingPermission()
 	{
 		Check(!AnimationFeedback{}.AllowsSmoothing(), "Smoothing needs permission");
@@ -309,7 +345,8 @@ namespace
 				if (n == 0.0f) continue;
 				const bool even = static_cast<int>(n) % 2 == 0;
 				torn += frame.capsuleVelY != -n || frame.smoothMoverAllowed != even ||
-				        (frame.rootMotion.mode == RootMotionMode::kTurn180) != even || n < last;
+				        (frame.rootMotion.mode == RootMotionMode::kTurn180) != even ||
+				        frame.meleeStep.active == even || n < last;
 				seen += n != last;
 				last = n;
 			}
@@ -322,6 +359,7 @@ namespace
 				.capsuleVelX = n,
 				.capsuleVelY = -n,
 				.rootMotion = { .mode = even ? RootMotionMode::kTurn180 : RootMotionMode::kNone },
+				.meleeStep = { .active = !even },
 			}, now);
 		}
 		done = true;
@@ -341,6 +379,7 @@ int main()
 	TestMovementFramesNeverMixTicks();
 	TestAnimationFeedbackLifetime();
 	TestRootMotionBounds();
+	TestMeleeStep();
 	TestSmoothingPermission();
 	TestAnimationFramesNeverMix();
 	if (g_failures == 0) {

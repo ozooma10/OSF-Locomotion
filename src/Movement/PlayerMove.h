@@ -1,6 +1,7 @@
 #pragma once
 
 #include "API/CharacterBusCore.h"
+#include "Movement/AnimationHandoff.h"
 #include "Movement/DirectionalMath.h"
 
 #include <optional>
@@ -17,6 +18,7 @@ namespace OSF::Locomotion::Movement
 		bool  appliedDelta = false;
 		bool  smoothGround = false;
 		bool  addedZ = false;
+		MeleeStep meleeStep{};
 		std::optional<API::ActiveMovementDriveSnapshot> drive;
 
 		[[nodiscard]] const API::ActiveMovementDriveSnapshot& ResolveDrive(
@@ -24,6 +26,18 @@ namespace OSF::Locomotion::Movement
 		{
 			if (!drive) drive = bus.QueryActiveMovementDrive(nowNs, API::CharacterBusCore::DriveUse::kApply);
 			return *drive;
+		}
+
+		// A native swing can already carry displacement. Replace its XY at both
+		// hooks with the same local step and let the controller resolve contact.
+		bool ApplyMeleeStep(float* delta) noexcept
+		{
+			if (!meleeStep.active || !active || seated || !drive || drive->active) return false;
+			delta[0] = meleeStep.rightMps * dt;
+			delta[1] = meleeStep.forwardMps * dt;
+			appliedDelta = true;
+			smoothGround = false;
+			return true;
 		}
 
 		// Reproject XY after the final heading is known. Additive Z is a displacement

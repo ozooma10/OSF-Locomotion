@@ -80,6 +80,56 @@ namespace
 		}
 	}
 
+	void TestMeleeStep()
+	{
+		constexpr Movement::MeleeStep cut{ true, -0.75f, 2.0f };
+		for (const float dt : { 1.f / 30, 1.f / 60, 1.f / 120, 1.f / 144, 0.05f, 0.0005f }) {
+			for (const bool direct : { false, true }) {
+				API::CharacterBusCore bus;
+				Movement::PlayerMove move{ .active = true, .dt = dt, .smoothGround = true, .meleeStep = cut };
+				float delta[]{ 0.2f, -0.1f, -0.12f };
+				EXPECT(!move.ApplyMeleeStep(delta));  // Check external ownership first.
+				if (!direct) {
+					EXPECT(!move.ResolveDrive(bus, MsToNs(11)).active);
+					EXPECT(move.ApplyMeleeStep(delta));
+					EXPECT(delta[0] == -0.75f * dt && delta[1] == 2.0f * dt);
+				}
+				EXPECT(!move.ResolveDrive(bus, MsToNs(12)).active);
+				EXPECT(move.ApplyMeleeStep(delta));
+				EXPECT(move.appliedDelta && !move.smoothGround);
+				EXPECT(delta[0] == -0.75f * dt && delta[1] == 2.0f * dt && delta[2] == -0.12f);
+			}
+		}
+
+		API::CharacterBusCore bus;
+		constexpr float kDt = 1.f / 60;
+		float delta[]{ 0.2f, 0.3f, 0.05f };
+		Movement::PlayerMove plant{ .active = true, .dt = kDt, .meleeStep = { .active = true } };
+		EXPECT(!plant.ResolveDrive(bus, MsToNs(10)).active);
+		OSFMovementDriveV1 drive{};
+		drive.structSize = sizeof(drive);
+		drive.flags = kOSFMoveDrive_OverrideXY;
+		drive.velWorld[0] = 3;
+		EXPECT(bus.SubmitMovementDrive(&drive, MsToNs(11)));
+		EXPECT(!plant.ResolveDrive(bus, MsToNs(12)).active);
+		EXPECT(plant.ApplyMeleeStep(delta));
+		EXPECT(delta[0] == 0 && delta[1] == 0 && delta[2] == 0.05f);
+
+		Movement::PlayerMove next{ .active = true, .dt = kDt, .meleeStep = cut };
+		EXPECT(next.ResolveDrive(bus, MsToNs(13)).active);
+		EXPECT(!next.ApplyMeleeStep(delta));
+		EXPECT(next.ApplyTranslation(0, delta));
+		EXPECT(delta[0] == 3 * kDt && delta[1] == 0 && delta[2] == 0.05f);
+
+		for (auto skipped : { Movement::PlayerMove{ .meleeStep = cut },
+		                      Movement::PlayerMove{ .active = true, .seated = true, .dt = kDt, .meleeStep = cut },
+		                      Movement::PlayerMove{ .active = true, .dt = kDt } }) {
+			skipped.drive.emplace();
+			EXPECT(!skipped.ApplyMeleeStep(delta) && !skipped.appliedDelta);
+			EXPECT(delta[0] == 3 * kDt && delta[1] == 0 && delta[2] == 0.05f);
+		}
+	}
+
 	void TestBusVersion()
 	{
 		OSFLocomotionAPIv1 api{ .structSize = sizeof(api), .apiVersion = OSF_LOCOMOTION_API_VERSION_1 };
@@ -1446,6 +1496,7 @@ int main()
 {
 	TestLeaseLifecycleAndWorldReset();
 	TestDriveStep();
+	TestMeleeStep();
 	TestBusVersion();
 	TestFirstPersonPoseLease();
 	TestExclusiveActions();

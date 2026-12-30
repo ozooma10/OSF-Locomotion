@@ -13,6 +13,15 @@
 
 namespace OSF::Locomotion::Movement
 {
+	// Actor-local travel of a full-body attack. Zero velocity plants the feet
+	// while an inactive step leaves travel to the game.
+	struct MeleeStep
+	{
+		bool  active = false;
+		float rightMps = 0.0f;
+		float forwardMps = 0.0f;
+	};
+
 	struct AnimationFeedback
 	{
 		bool            rigCompatible = false;
@@ -27,10 +36,16 @@ namespace OSF::Locomotion::Movement
 		float           capsuleVelX = 0.0f;  // Smoothed capsule world velocity (m/s).
 		float           capsuleVelY = 0.0f;
 		RootMotionDrive rootMotion{};        // Live clip speed, apex and yaw for turns and stops.
+		MeleeStep       meleeStep{};
+
+		[[nodiscard]] bool BlocksSteering() const noexcept
+		{
+			return nativeMovementOverride || meleeStep.active;
+		}
 
 		[[nodiscard]] bool AllowsSmoothing() const noexcept
 		{
-			return !nativeMovementOverride && (smoothMoverAllowed || combatSmoothAllowed);
+			return !BlocksSteering() && (smoothMoverAllowed || combatSmoothAllowed);
 		}
 	};
 
@@ -48,6 +63,7 @@ namespace OSF::Locomotion::Movement
 			std::scoped_lock lock{ m_lock };
 			m_feedback = feedback;
 			m_feedback.rootMotion = Bounded(feedback.rootMotion);
+			m_feedback.meleeStep = Bounded(feedback.meleeStep);
 			m_publishTime = now;
 			return m_feedback.rootMotion.mode != RootMotionMode::kNone;
 		}
@@ -59,10 +75,12 @@ namespace OSF::Locomotion::Movement
 			auto out = m_feedback;
 			if (now - m_publishTime < -kClockTolerance || now - m_publishTime > kRootMotionLifetime) {
 				out.rootMotion = {};
+				out.meleeStep = {};
 			}
 			return out;
 		}
 
+		// Steering stops during a full-body attack. Only clear the turn/stop drive here.
 		void ClearRootMotion()
 		{
 			std::scoped_lock lock{ m_lock };
@@ -75,6 +93,7 @@ namespace OSF::Locomotion::Movement
 			std::scoped_lock lock{ m_lock };
 			m_feedback.powerTargetAimActive = false;
 			m_feedback.rootMotion = {};
+			m_feedback.meleeStep = {};
 		}
 
 		void Reset()
@@ -84,12 +103,27 @@ namespace OSF::Locomotion::Movement
 		}
 
 	private:
+		static constexpr float kMaxSpeedMps = 10.0f;
+
+		[[nodiscard]] static MeleeStep Bounded(MeleeStep step) noexcept
+		{
+			if (!step.active) return {};
+			const float speed = std::hypot(step.rightMps, step.forwardMps);
+			if (!std::isfinite(speed)) return {};
+			if (speed > kMaxSpeedMps) {
+				const float scale = kMaxSpeedMps / speed;
+				step.rightMps *= scale;
+				step.forwardMps *= scale;
+			}
+			return step;
+		}
+
 		[[nodiscard]] static RootMotionDrive Bounded(RootMotionDrive drive) noexcept
 		{
 			if (drive.mode == RootMotionMode::kNone || !std::isfinite(drive.speedMps) || !std::isfinite(drive.stopHeadingRad)) {
 				return {};
 			}
-			drive.speedMps = std::clamp(drive.speedMps, 0.0f, 10.0f);
+			drive.speedMps = std::clamp(drive.speedMps, 0.0f, kMaxSpeedMps);
 			drive.hasYawRate = drive.hasYawRate && std::isfinite(drive.yawRateCw);
 			drive.yawRateCw = std::isfinite(drive.yawRateCw) ? std::clamp(drive.yawRateCw, -12.0f, 12.0f) : 0.0f;
 			return drive;
