@@ -40,12 +40,12 @@ function Invoke-FreePlay([string]$InstalledDll) {
     $script:Run.deployedSha256 = (Get-FileHash -LiteralPath $InstalledDll).Hash
     Assert-Test ($loaded.Count -eq 1 -and (Get-FileHash -LiteralPath $loaded[0].FileName).Hash -eq $script:Run.deployedSha256) 'The game runs the installed Locomotion'
 
+    # The player may already be running, so where they end up is not checked.
     # The follower gets in the way. Grenades go in the pack, where the player can equip them.
-    foreach ($command in '00005986.tai', 'player.additem 000115EF 20', "player.additem $($script:GunForms.Heavy) 1", "player.additem $($script:GunForms.Rifle) 1") {
+    foreach ($command in 'player.setpos x -9', 'player.setpos y 8', '00005986.tai', 'player.additem 000115EF 20', "player.additem $($script:GunForms.Heavy) 1", "player.additem $($script:GunForms.Rifle) 1") {
         $null = Invoke-ConsoleCommand $command
     }
     Set-Weapon $script:GunForms.Pistol
-    Move-ToStart -9 8
 
     $dir = Join-Path $script:GameDocuments 'SFSE\Logs\OSF Locomotion'
     $started = [DateTime]::UtcNow
