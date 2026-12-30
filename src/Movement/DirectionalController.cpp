@@ -395,6 +395,7 @@ namespace OSF::Locomotion::Movement
 		rt.groundPosition.Reset();
 		rt.lowered360Ctrl.Reset();
 		rt.drawCarry.Reset();
+		rt.raisedGun.Reset();
 		rt.was360ActiveIn3P = false;
 		rt.wasSmoothDriving = false;
 		rt.fpControl.Reset();

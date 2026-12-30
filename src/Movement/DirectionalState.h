@@ -106,6 +106,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 	struct WeaponPostureProbe
 	{
 		bool isWeaponLowered = false;
+		bool isGunPoseRaised = false;
 		bool combatGraphBusy = false;
 	};
 
@@ -162,6 +163,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 		ViewVelocityCarry            viewCarry{};
 		LoweredWeapon360Controller   lowered360Ctrl{};
 		DrawCarry                    drawCarry{};
+		RaisedGunRelease             raisedGun{};
 		BlockedRunWatch              blockedRun{};
 		bool                         wasScreenSpaceApplied = false;
 		bool                         was360ActiveIn3P = false;

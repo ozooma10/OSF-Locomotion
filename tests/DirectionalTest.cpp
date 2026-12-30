@@ -1,4 +1,5 @@
 #include "Animation/ArmClearance.h"
+#include "Animation/CombatTurnGate.h"
 #include "Animation/LocomotionGate.h"
 #include "Config/LocomotionConfig.h"
 #include "Input/InputBindings.h"
@@ -3587,6 +3588,68 @@ namespace
 		Check(!carry.Update(3.2, 3u, true, false) && !carry.Update(3.3, 3u, false, false), "Raising a lowered weapon is not a draw");
 	}
 
+	// Aims, lets go and runs off. Starfield keeps the gun up for ten seconds after the aim unless it is asked to lower it,
+	// and then blends it down.
+	void TestGunLowersOnTheMove()
+	{
+		struct Run
+		{
+			int    requests = 0;
+			double loweredAt = -1.0;  // Starfield's arms are down.
+			double heldAt = -1.0;     // Our arms take the gun.
+		};
+		constexpr double kAimEnds = 1.0;
+		constexpr double kStarfieldWaitSec = 10.0;
+		const auto aimThenMove = [](double movesAt, double untilSec, bool accepts, double shotEverySec = 0.0) {
+			LoweredWeapon360Controller lowered;
+			RaisedGunRelease raisedGun;
+			InteractionYieldGuard arms;
+			Run run{};
+			std::int32_t pose = 0;
+			double relaxesAt = 1e9;
+			for (double t = 0.0; t < untilSec; t += 1.0 / 60.0) {
+				const bool aiming = t > 0.3 && t < kAimEnds;
+				const bool moving = t >= movesAt;
+				const bool firing = shotEverySec > 0.0 && t < 5.0 && std::fmod(t, shotEverySec) < 0.08;
+				if (aiming || firing) {
+					pose = 1;
+					relaxesAt = t + kStarfieldWaitSec;
+				}
+				if (t >= relaxesAt) pose = 0;
+				const bool raised = OSF::Locomotion::Animation::IsGunPoseRaised(pose);
+				const bool free360 = lowered.Update({
+					.nowSec = 10.0 + t, .featureEnabled = true, .inThirdPerson = true, .weaponState = 3u,
+					.isWeaponLowered = !aiming, .aimHeld = aiming, .attackHeld = firing,
+				}).active;
+				if (raisedGun.Update(10.0 + t, free360 && raised && moving, firing)) {
+					++run.requests;
+					if (accepts) relaxesAt = t;
+				}
+				if (t > kAimEnds && !raised && run.loweredAt < 0.0) run.loweredAt = t;
+				const auto yield = arms.Update({
+					.nowSec = 10.0 + t, .freeArms = free360, .armsBusy = aiming || (free360 && raised), .armsSwinging = moving,
+				});
+				if (t > kAimEnds && free360 && !yield.armsHeld && run.heldAt < 0.0) run.heldAt = t;
+			}
+			return run;
+		};
+		constexpr double kStarfieldBlendSec = 0.5;
+
+		const auto running = aimThenMove(0.0, 5.0, true);
+		Check(running.requests == 1 && running.loweredAt < kAimEnds + 0.6, "A gun comes down as soon as 360 movement is back");
+		Check(running.heldAt >= running.loweredAt + kStarfieldBlendSec, "Our arms wait until Starfield has lowered the gun");
+		const auto later = aimThenMove(3.0, 5.0, true);
+		Check(later.requests == 1 && later.loweredAt >= 3.0 && later.loweredAt < 3.1, "A gun stays up until the player runs off");
+		const auto standing = aimThenMove(100.0, 13.0, true);
+		Check(standing.requests == 0 && standing.loweredAt > kAimEnds + kStarfieldWaitSec - 0.1, "Starfield lowers the gun of a player who stands still");
+		const auto shooting = aimThenMove(0.0, 8.0, true, 1.0);
+		Check(shooting.requests == 1 && shooting.loweredAt > 4.0 + RaisedGunRelease::kAfterAttackSec, "A gun stays up between single shots on the run");
+		const auto refused = aimThenMove(0.0, 5.0, false);
+		Check(refused.requests > 1 && refused.requests <= 8 && refused.heldAt < 0.0, "Our arms never hold a gun that is still raised");
+
+		Check(!OSF::Locomotion::Animation::IsGunPoseRaised(0) && OSF::Locomotion::Animation::IsGunPoseRaised(1) && !OSF::Locomotion::Animation::IsGunPoseRaised(2) && OSF::Locomotion::Animation::IsGunPoseRaised(3), "Only ready and alert hold a gun up");
+	}
+
 	void TestHudNotices()
 	{
 		using OSF::Locomotion::State::HudNotices;
@@ -3963,6 +4026,7 @@ int main()
 	TestBlockedRunWatch();
 	TestLocomotionGate();
 	TestDrawKeepsPace();
+	TestGunLowersOnTheMove();
 	TestHudNotices();
 	for (unsigned mask = 0; mask < 8; ++mask) {
 		int calls = 0;

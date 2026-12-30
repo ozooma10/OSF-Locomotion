@@ -34,6 +34,12 @@ namespace OSF::Locomotion::Animation
 		return in.hasRelaxedReadyAlert && (in.relaxedReadyAlert == 0);
 	}
 
+	// The gun pose Starfield plays (iSyncRelaxReadySneak). It can stay up while the inputs above already say relaxed.
+	[[nodiscard]] constexpr bool IsGunPoseRaised(std::int32_t relaxReadySneak) noexcept
+	{
+		return relaxReadySneak == 1 || relaxReadySneak == 3;  // Ready, Alert. 0 is Relaxed, 2 is Sneak.
+	}
+
 	// Suppress stationary turns during free orbit. With a lowered weapon, wait
 	// for the capsule to turn. Starfield can hold heading until the camera is
 	// about 25 degrees off axis, then wind up in the opposite direction.

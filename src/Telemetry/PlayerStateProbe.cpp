@@ -89,6 +89,7 @@ namespace OSF::Locomotion::Telemetry
 			kSlotIsGunDown,
 			kSlotSyncGunDown,
 			kSlotSyncRelaxedReadyAlert,
+			kSlotSyncRelaxReadySneak,
 			kSlotAttackState,
 			kSlotThrowState,
 			kSlotIsBlocking,
@@ -348,6 +349,9 @@ namespace OSF::Locomotion::Telemetry
 					gunPosture.hasRelaxedReadyAlert = true;
 					gunPosture.relaxedReadyAlert = iv;
 				}
+				s.isGunPoseRaised =
+					g_graphVarCache.ReadInt(kSlotSyncRelaxReadySneak, *holder, vars.syncRelaxReadySneak, iv, gvFrame, weaponChanged, kAbsentSlowReprobePeriod) &&
+					Animation::IsGunPoseRaised(iv);
 				const auto isSet = [&](GraphSlot slot, const RE::BSFixedString& name) {
 					std::int32_t state = 0;
 					return g_graphVarCache.ReadInt(slot, *holder, name, state, gvFrame, weaponChanged, kAbsentSlowReprobePeriod) && state != 0;

@@ -267,6 +267,8 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 				(nowNs - input.lastCombatInputNs) <= 150'000'000ull;
 			const bool combatEventNow = Audio::Footsteps::IsCombatRaiseEventActive() || weaponPosture.combatGraphBusy;
 			const bool powerTargetAimNow = Audio::Footsteps::IsPowerTargetAimActive();
+			const bool attackingNow = input.IsHeld(Input::Action::kPrimaryAttack) ||
+				Audio::Footsteps::SamplePowerCast(nowNs) != PowerCast::State::kIdle;
 
 			const auto animation = rt.animation.Read();
 			const auto facing = ReadFacingHandoff(isSittingOrSleeping, animation, osfDecision);
@@ -274,6 +276,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 			std::uint32_t reportBlockers = 0u;
 			bool lowered360ActiveNow = false;
 			bool drawCarryNow = false;
+			bool lowerGunNow = false;
 			bool combatSmoothGateNow = false;
 			float preCamWorldYaw = 0.0f;
 			{
@@ -336,6 +339,8 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 					if (rt.blockedRun.Update(nowNs, out.activeNow, running, known)) reportBlockers = known;
 				}
 				lowered360ActiveNow = out.activeNow && !holstered && out.lowered360Out.active;
+				lowerGunNow = rt.raisedGun.Update(nowSec, lowered360ActiveNow && animation.carriesGun &&
+					weaponPosture.isGunPoseRaised && HasActiveMoveInput(std::hypot(input.moveX, input.moveY)), attackingNow);
 
 				if (!osfDecision.locksMovement && !osfScene) {
 					rt.osfMovementLocked.store(false, std::memory_order_relaxed);
@@ -386,6 +391,8 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 				}
 				rt.was360ActiveIn3P = out.activeNow;
 			}
+
+			if (lowerGunNow) (void)Audio::Footsteps::NotifyPlayerAnimGraph(player, "RelaxedStart");
 
 			const bool steersPlayer = out.activeNow || combatSmoothGateNow;
 			if (reportBlockers != 0u) {

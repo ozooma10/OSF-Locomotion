@@ -614,6 +614,29 @@ namespace OSF::Locomotion::Movement
 		double m_untilSec = 0.0;
 	};
 
+	// Starfield keeps a gun up for several seconds after aiming, but 360 movement is back much sooner. Lower the gun when
+	// the player runs off, or it points wherever they run.
+	class RaisedGunRelease
+	{
+	public:
+		static constexpr double kRetrySec = 0.5;        // Starfield blends a gun down within this.
+		static constexpr double kAfterAttackSec = 1.5;  // Single shots on the run must not lower the gun in between.
+
+		void Reset() noexcept { *this = {}; }
+
+		// Returns whether to ask Starfield now. Firing and casting raise the gun without an aim.
+		[[nodiscard]] bool Update(double nowSec, bool raisedOnTheMove, bool attacking) noexcept
+		{
+			if (attacking) m_nextSec = nowSec + kAfterAttackSec;
+			if (!raisedOnTheMove || nowSec < m_nextSec) return false;
+			m_nextSec = nowSec + kRetrySec;
+			return true;
+		}
+
+	private:
+		double m_nextSec = 0.0;
+	};
+
 	// Strafing with a drawn weapon follows Starfield's speed.
 	[[nodiscard]] inline float DrawnStrafeSpeed(float nativeSpeedMps, float gaitSpeedMps, bool drawCarry) noexcept
 	{

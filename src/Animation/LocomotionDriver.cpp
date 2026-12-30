@@ -646,11 +646,12 @@ namespace OSF::Locomotion::Animation
 			const bool loweredWeapon360 = ctx.weaponState != 0u && camera.loweredWeapon360;
 			const bool freeArms = ctx.weaponState != 0u && !firstPersonPose && !ctx.isScannerOpen &&
 				m_impl->primaryWeapon.CanSwingArms(loweredWeapon360, m_impl->binding.CanHoldWeapon());
+			m_impl->armsHeldStill = freeArms ? m_impl->primaryWeapon.category.ArmsHeldStill() : 0u;
 			const bool armsBusy = ctx.weaponState != kWeaponDrawn || ctx.isAttackingOrBlocking ||
+				(m_impl->armsHeldStill != 0u && ctx.isGunPoseRaised) ||
 				ctx.isPowerCasting || ctx.animObjActive ||
 				ctx.input.IsHeld(Input::Action::kPrimaryAttack) || ctx.input.IsHeld(Input::Action::kSecondaryAttack) ||
 				ctx.input.IsHeld(Input::Action::kMelee) || ctx.input.IsHeld(Input::Action::kAltAttack);
-			m_impl->armsHeldStill = freeArms ? m_impl->primaryWeapon.category.ArmsHeldStill() : 0u;
 			// Starfield's own arms keep step with ours in a sprint, within 4%.
 			const bool armsSwinging = !ctx.isSneaking && !(m_impl->armsHeldStill != 0u && ctx.isSprinting) &&
 				(rawHasMoveInput || m_impl->trajectory.SmoothedSpeedXY() >= 0.25f);
@@ -1002,7 +1003,9 @@ namespace OSF::Locomotion::Animation
 			feedback.powerTargetAimActive = gate.allowPowerTargetAim;
 			feedback.loweredWeapon360Blocked = gate.blockLowered360Special;
 			feedback.turnForEvade = gate.turnForEvade;
-			feedback.loweredArmsRun = m_impl->armsHeldStill != 0u && m_impl->primaryWeapon.category.type == WeaponType::Pistol;
+			feedback.carriesGun = m_impl->armsHeldStill != 0u;
+			feedback.loweredArmsRun = feedback.carriesGun && !ctx.isGunPoseRaised &&
+				m_impl->primaryWeapon.category.type == WeaponType::Pistol;
 			feedback.facingBlockers = gate.facingBlockers;
 			if (!gate.allowDirectionalStops) {
 				query.stopFacing = {};

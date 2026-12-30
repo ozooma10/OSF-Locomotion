@@ -26,6 +26,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 			RE::BSFixedString isGunDown{ "iIsGunDown" };
 			RE::BSFixedString syncGunDown{ "iSyncGunDown" };
 			RE::BSFixedString syncRelaxedReadyAlert{ "iSyncRelaxedReadyAlert" };
+			RE::BSFixedString syncRelaxReadySneak{ "iSyncRelaxReadySneak" };
 			RE::BSFixedString isReloading{ "bIsReloading" };
 			RE::BSFixedString isEquipping{ "bIsEquipping" };
 			RE::BSFixedString attackState{ "iAttackState" };
@@ -50,6 +51,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 			kPostureIsGunDown,
 			kPostureSyncGunDown,
 			kPostureSyncRelaxedReadyAlert,
+			kPostureSyncRelaxReadySneak,
 			kPostureSlotCount
 		};
 
@@ -213,6 +215,9 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 				posture.relaxedReadyAlert = iv;
 			}
 			out.isWeaponLowered = Animation::IsWeaponLoweredPosture(posture);
+			out.isGunPoseRaised =
+				g_postureVarCache.ReadInt(kPostureSyncRelaxReadySneak, *holder, vars.syncRelaxReadySneak, iv, frame, weaponChanged, kAbsentSlowReprobePeriod) &&
+				Animation::IsGunPoseRaised(iv);
 		}
 		{
 			std::scoped_lock l{ g_postureCache.lock };
