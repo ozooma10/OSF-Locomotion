@@ -80,7 +80,7 @@ namespace
 		float Step(ArmSource source, float dt, bool restart = false, float blendSec = 0.18f, float nudge = 0.0f)
 		{
 			time += dt;
-			handOver.SetSource({ source, blendSec }, restart, shown, history, aboveHips);
+			handOver.SetSource({ source, blendSec }, restart, shown, history.History(), aboveHips);
 			shown = MakePose(Swing(time), (source == ArmSource::kStarfield ? Guard(time) : Swing(time)) + nudge);
 			handOver.Apply(shown, dt);
 			history.RecordFinalDisplayedPose(shown, dt);
@@ -132,6 +132,36 @@ namespace
 		static_assert(is({ .carriesWeapon = true, .heldStill = 1 }, kHeldRight, 0.25f));
 		static_assert(is({ .carriesWeapon = true, .heldStill = 2 }, kHeldBoth, 0.25f));
 		static_assert(is({ .lowerBodyOnly = true, .carriesWeapon = true, .heldStill = 1 }, kStarfield, 0.18f));
+	}
+
+	void TestJumps()
+	{
+		using enum ArmSource;
+		static_assert(!ArmsJump(kClip, false, false, true) && !ArmsJump(kStarfield, false, false, true), "Nothing happened");
+		static_assert(ArmsJump(kClip, true, false, true) && ArmsJump(kHeldRight, true, false, true), "A new bank starts another clip");
+		static_assert(!ArmsJump(kStarfield, true, false, true), "Starfield's arms know nothing of our banks");
+		static_assert(ArmsJump(kClip, false, true, true) && ArmsJump(kCarried, false, true, false), "Our clips start anew after a yield");
+		static_assert(ArmsJump(kStarfield, true, true, true), "A yield cut short still shows some of our arms");
+		static_assert(!ArmsJump(kStarfield, true, true, false), "It had Starfield's arms all along");
+	}
+
+	// A punch while the guard comes up.
+	void TestStrikesHurry()
+	{
+		for (const float fps : kFrameRates) {
+			const float dt = 1.0f / fps;
+			Arms arms;
+			Jerkiness jerkiness;
+			for (int i = 0; i * dt < 1.0f; ++i) jerkiness.Add(arms.Step(ArmSource::kClip, dt), dt);
+			for (int i = 0; i * dt < 0.05f; ++i) jerkiness.Add(arms.Step(ArmSource::kStarfield, dt, false, 0.25f), dt);
+			float hurriedSec = 0.0f;
+			for (; arms.handOver.IsActive() && hurriedSec < 1.0f; hurriedSec += dt) jerkiness.Add(arms.Step(ArmSource::kStarfield, dt, false, 0.12f), dt);
+			Check(hurriedSec < 0.12f + 1.5f * dt, "A strike hurries a slower hand-over once");
+			for (int i = 0; i * dt < 0.2f; ++i) jerkiness.Add(arms.Step(ArmSource::kStarfield, dt, false, 0.12f), dt);
+			Check(!arms.handOver.IsActive(), "Arms that have arrived stay");
+			std::printf("  Hurried at %.0f fps: at most %.0f rad/s2\n", fps, jerkiness.Worst());
+			Check(jerkiness.Worst() < 900.0f, "Hurrying keeps the arm smooth");
+		}
 	}
 
 	void TestHandOverIsSmooth()
@@ -273,7 +303,7 @@ namespace
 		for (int i = 0; i < 30; ++i) (void)arms.Step(ArmSource::kClip, 1.0f / 60.0f);
 		const auto before = g_allocations;
 		for (int i = 0; i < 60; ++i) {
-			arms.handOver.SetSource({ i % 7 < 3 ? ArmSource::kStarfield : ArmSource::kHeldRight, 0.18f }, i % 11 == 0, arms.shown, arms.history, arms.aboveHips);
+			arms.handOver.SetSource({ i % 7 < 3 ? ArmSource::kStarfield : ArmSource::kHeldRight, 0.18f }, i % 11 == 0, arms.shown, arms.history.History(), arms.aboveHips);
 			arms.handOver.Apply(pose, 1.0f / 60.0f);
 			arms.history.RecordFinalDisplayedPose(pose, 1.0f / 60.0f, &arms.aboveHips);
 		}
@@ -285,6 +315,8 @@ int main()
 {
 	std::printf("=== OSF Locomotion Arm Hand-Over Tests ===\n");
 	TestPlan();
+	TestJumps();
+	TestStrikesHurry();
 	TestHandOverIsSmooth();
 	TestInterruptions();
 	TestOwnersThatStay();

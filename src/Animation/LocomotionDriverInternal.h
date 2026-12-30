@@ -214,7 +214,8 @@ namespace OSF::Locomotion::Animation
 		WallReach                      wallReach;
 		WallStep                       wallStep;
 		ArmHandOver                    arms;
-		Matching::Inertializer         strides;  // The history of hips and legs before the feet meet the ground.
+		Matching::PoseHistory          strides;  // Hips and legs before the feet meet the ground.
+		bool                           legsMovedLate = false;  // After `strides`, at a wall or as another mod gave the body back.
 		WeaponCarry                    weaponCarry;
 		std::uint8_t                   armsHeldStill = 0;  // PackEquipment::Category::ArmsHeldStill while we carry the weapon.
 		AdditiveLeanLibrary            leanLib;

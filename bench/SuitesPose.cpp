@@ -246,7 +246,7 @@ namespace OSF::Locomotion::Bench
 		int frame = 0;
 		runner.Measure("sampling_blend", "ArmHandOver::SetSource+Apply", [&]() {
 			wbPose = fx.poseRunB;
-			arms.SetSource({ ArmSource::kStarfield, 0.18f }, frame++ % 10 == 0, fx.poseRunA, iner, fx.aboveHips);
+			arms.SetSource({ ArmSource::kStarfield, 0.18f }, frame++ % 10 == 0, fx.poseRunA, iner.History(), fx.aboveHips);
 			arms.Apply(wbPose, dt);
 			DoNotOptimize(wbPose[static_cast<std::size_t>(fx.waistBridge.chest)].rot[3]);
 		}, static_cast<double>(fx.aboveHips.Count()), "bone", "weapon draw, a new blend every 10 frames");

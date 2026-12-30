@@ -132,7 +132,7 @@ namespace OSF::Locomotion::Offline
 		std::vector<std::uint8_t>                      m_isDriven;
 		Matching::PoseHistoryJoints                    m_hipsAndLegs;
 		Matching::PoseHistoryJoints                    m_aboveHips;
-		Matching::Inertializer                         m_strides;  // The history of hips and legs before the feet meet the ground.
+		Matching::PoseHistory                          m_strides;  // Hips and legs before the feet meet the ground.
 		Animation::WaistBridgeIndices                  m_waist{};
 		Animation::FootPoseHistory                     m_starfieldFeet{};
 		Animation::ArmHandOver                         m_handOver;

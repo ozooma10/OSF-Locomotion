@@ -74,6 +74,9 @@ namespace OSF::Locomotion::Animation::PackEquipment
 		{
 			return id == 0u || (id != kUnknownWeapon && lowered && category.carried && canHoldWeapon);
 		}
+
+		// Fists and blades block where guns aim.
+		[[nodiscard]] bool Blocks() const noexcept { return id == 0u || category.type == WeaponType::Melee; }
 	};
 
 	// Publish ID and category together. A reset or timed-out request retires

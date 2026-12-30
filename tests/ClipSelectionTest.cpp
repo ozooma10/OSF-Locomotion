@@ -281,6 +281,9 @@ namespace
 			m_recordJoints.Bind(indices);
 		}
 
+		const Matching::PoseHistory*       entryHistory = nullptr;
+		const Matching::PoseHistoryJoints* entryJoints = nullptr;
+
 		[[nodiscard]] const Matching::ClipEntry* Step(const Frame& in)
 		{
 			m_nowSec += kDt;
@@ -476,6 +479,8 @@ namespace
 				.wallPlanted = in.handsOnWall,
 				.firstPersonPose = m_firstPerson,
 				.entryPose = &m_vanillaPose,
+				.entryHistory = entryHistory,
+				.entryJoints = entryJoints,
 				.recordJoints = &m_recordJoints,
 			};
 			return SelectAndSampleClips(state, input, query, sampled);
@@ -575,6 +580,46 @@ namespace
 
 	// Turning clips carry the body along their own path. That must stop when the camera
 	// makes the turn, or the body slides across the screen while the view swings.
+	// After a change of bank the legs leave the pose they had before it met the ground, with the speed it had. The other
+	// joints show the new clip at once, because ArmHandOver blends them.
+	void TestEntryFromAnotherHistory(const Banks& banks)
+	{
+		constexpr float kLiftM = 0.10f, kStepM = 0.01f;
+		Player player(banks, FeelPreset::kNatural, /*combat=*/false);
+		auto& state = player.state;
+		for (int i = 0; i < 90; ++i) {
+			if (!player.Step({ .moveY = 1.0f })) return Fail("entry history: no clip");
+		}
+		constexpr std::array<std::uint16_t, 3> kLegs{ 1, 2, 3 };
+		Matching::PoseHistoryJoints legs;
+		legs.Bind(kLegs);
+		Matching::PoseHistory ground;
+		ground.Resize(state.displayedPose.size());
+		auto pose = state.displayedPose;
+		for (auto& joint : pose) joint.pos[2] += kLiftM - kStepM;
+		ground.Record(pose, kDt);
+		for (auto& joint : pose) joint.pos[2] += kStepM;
+		ground.Record(pose, kDt);
+
+		player.entryHistory = &ground;
+		player.entryJoints = &legs;
+		if (!player.Step({ .moveY = 1.0f, .release = true })) return Fail("entry history: no clip after the change");
+		const auto off = [&](std::size_t joint) { return state.displayedPose[joint].pos[2] - pose[joint].pos[2]; };
+		for (const auto joint : kLegs) {
+			// A frame of the speed, less a little that the new clip already takes.
+			if (off(joint) < 0.5f * kStepM || off(joint) > 1.1f * kStepM) {
+				return Fail("entry history: leg joint " + std::to_string(joint) + " moved " + std::to_string(off(joint) * 100.0f) + " cm");
+			}
+		}
+		for (std::size_t i = 4; i < state.displayedPose.size(); ++i) {
+			if (std::memcmp(&state.displayedPose[i], &state.targetPose[i], sizeof(state.displayedPose[i])) != 0) {
+				return Fail("entry history: joint " + std::to_string(i) + " is not in the new clip");
+			}
+		}
+		for (int i = 0; i < 30; ++i) (void)player.Step({ .moveY = 1.0f });
+		if (state.inertializer.IsActive()) Fail("entry history: the blend never ends");
+	}
+
 	void TestTurnTravelStaysOffCameraTurns(const Banks& banks)
 	{
 		constexpr float kTurnSec = 1.7f;
@@ -900,6 +945,7 @@ int main(int argc, char** argv)
 		for (const auto& [preset, name] : presets) Run(banks, scenario, preset, name, dump, traces);
 	}
 
+	TestEntryFromAnotherHistory(banks);
 	TestTurnTravelStaysOffCameraTurns(banks);
 	TestCameraCutsTurnTheRightWay(banks);
 	TestStrafesStraightenOut(banks);

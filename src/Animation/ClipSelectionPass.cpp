@@ -74,7 +74,7 @@ namespace OSF::Locomotion::Animation
 		}
 
 		// Not after a yield, which showed Starfield's pose in between.
-		const bool changesBank = !fromVanilla && strides.HasHistory();
+		const bool changesBank = !fromVanilla && strides.HasPose();
 
 		std::optional<float> entryBlendSec;
 		if (useExternalHandback) {
@@ -114,7 +114,8 @@ namespace OSF::Locomotion::Animation
 			.firstPersonPose = lastStampedFirstPerson,
 			.entryPose = useExternalHandback ? &handback.pose : &livePose,
 			.entryBlendSec = entryBlendSec,
-			.entryHistory = changesBank ? &strides : nullptr,
+			// Nothing adds a late correction again, so the leg would jump out of it.
+			.entryHistory = changesBank && !legsMovedLate ? &strides : nullptr,
 			.entryJoints = fromVanilla ? nullptr : &binding.hipsAndLegs,  // ArmHandOver has the rest.
 			.recordJoints = IsLowerBodyOnlyBankMode(activeBankMode)
 				? &binding.lowerHistory

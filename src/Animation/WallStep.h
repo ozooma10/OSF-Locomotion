@@ -15,6 +15,7 @@ namespace OSF::Locomotion::Animation
 	{
 	public:
 		void Reset() noexcept { *this = {}; }
+		[[nodiscard]] bool Active() const noexcept { return m_side >= 0; }
 
 		void Apply(std::vector<Matching::InertialPoseJoint>& pose, const LegChainIndices& left,
 			const LegChainIndices& right, const RigMath::Transform& root, bool eligible, bool planted,

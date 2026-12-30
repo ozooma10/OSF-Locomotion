@@ -771,7 +771,8 @@ namespace OSF::Locomotion::Animation
 					.yielded = interactYield.YieldsUpperBody(),
 					.striking = ctx.isAttackingOrBlocking || ctx.isPowerCasting || ctx.animObjActive ||
 						ctx.input.IsHeld(Input::Action::kPrimaryAttack) || ctx.input.IsHeld(Input::Action::kMelee) ||
-						ctx.input.IsHeld(Input::Action::kAltAttack),
+						ctx.input.IsHeld(Input::Action::kAltAttack) ||
+						(m_impl->primaryWeapon.Blocks() && ctx.input.IsHeld(Input::Action::kSecondaryAttack)),
 					.busy = armsBusy,
 					.holstering = ctx.weaponState > kWeaponDrawn,
 					.carriesWeapon = m_impl->CarriesWeapon(ctx),
@@ -782,10 +783,8 @@ namespace OSF::Locomotion::Animation
 				} else if (prevMode == DriveMode::kInactive) {
 					arms.Cut(plan.source);  // The first clip blends the whole body out of Starfield's pose.
 				} else {
-					// A clip of ours starts anew in a new bank and after a yield. Starfield's arms run on.
-					const bool jumps = plan.source != ArmSource::kStarfield ? newBank || prevMode == DriveMode::kReleasing :
-						prevMode == DriveMode::kReleasing && m_impl->lastStampedUpperBody;
-					arms.SetSource(plan, jumps, m_impl->displayedPose, m_impl->inertializer, m_impl->binding.aboveHips);
+					const bool jumps = ArmsJump(plan.source, newBank, prevMode == DriveMode::kReleasing, m_impl->lastStampedUpperBody);
+					arms.SetSource(plan, jumps, m_impl->displayedPose, m_impl->inertializer.History(), m_impl->binding.aboveHips);
 				}
 			}
 

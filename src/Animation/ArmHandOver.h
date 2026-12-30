@@ -1,8 +1,8 @@
 #pragma once
 
 // Eases everything above the hips from one owner of the arms to the next: Starfield, our clips, or our clips with a
-// weapon in hand. It runs after every correction to the pose, so it starts from exactly what is on screen and keeps the
-// speed it had. The new pose stays live throughout.
+// weapon in hand. It runs after every correction to the arms but the reach for a wall, so it starts from exactly what is on
+// screen and keeps the speed it had. The new pose stays live throughout.
 
 #include "Matching/Inertializer.h"
 
@@ -32,8 +32,8 @@ namespace OSF::Locomotion::Animation
 	{
 		bool         lowerBodyOnly = false;
 		bool         yielded = false;    // Starfield poses the arms of a full-body bank.
-		bool         striking = false;   // Attacking, throwing, casting or using a prop.
-		bool         busy = false;       // Also aiming, blocking and drawing.
+		bool         striking = false;   // Attacking, blocking, throwing, casting or using a prop.
+		bool         busy = false;       // Also aiming and drawing.
 		bool         holstering = false;
 		bool         carriesWeapon = false;
 		std::uint8_t heldStill = 0;      // PackEquipment::Category::ArmsHeldStill
@@ -53,6 +53,13 @@ namespace OSF::Locomotion::Animation
 		return { in.heldStill == 2u ? ArmSource::kHeldBoth : in.heldStill == 1u ? ArmSource::kHeldRight : ArmSource::kCarried, kEaseSec };
 	}
 
+	// Whether the arms leave the pose they had, even if they stay with this source. Our clips start anew in a new bank and
+	// after a yield. Starfield's arms run on, and only a yield that began with ours on screen hands over to them.
+	[[nodiscard]] constexpr bool ArmsJump(ArmSource source, bool newBank, bool released, bool ownArmsShown) noexcept
+	{
+		return source == ArmSource::kStarfield ? released && ownArmsShown : newBank || released;
+	}
+
 	class ArmHandOver
 	{
 	public:
@@ -68,13 +75,14 @@ namespace OSF::Locomotion::Animation
 			Stop();
 		}
 
-		// Call before the pose on screen is overwritten. `restart` blends even to the same source, when its pose jumps.
+		// Call before the pose on screen is overwritten. `restart` blends even to the same source, when its pose jumps. A plan
+		// that is quicker than what is left, such as a punch while the guard comes up, hurries the arms along.
 		// `history` holds the latest poses and may lack what was added to `shown` last. `joints` must outlive the blend.
 		void SetSource(const ArmPlan& plan, bool restart, const std::vector<Math::PoseJoint>& shown,
-			const Matching::Inertializer& history, const Matching::PoseHistoryJoints& joints) noexcept
+			const Matching::PoseHistory& history, const Matching::PoseHistoryJoints& joints) noexcept
 		{
 			const bool changed = std::exchange(m_source, plan.source) != plan.source;
-			if (!changed && !restart) return;
+			if (!changed && !restart && plan.blendSec >= m_blend.RemainingSec()) return;
 			Stop();
 			// A jogging arm turns at up to 13 rad/s.
 			m_blend.StartFrom(history, shown, plan.blendSec, { .maxRotVelRadPerSec = 14.0f }, &joints);

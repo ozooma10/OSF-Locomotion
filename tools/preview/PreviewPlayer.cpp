@@ -92,13 +92,15 @@ namespace OSF::Locomotion::Offline
 			const auto plan = PlanArms({
 				.lowerBodyOnly = IsLowerBodyOnlyBankMode(mode),
 				.yielded = m_yield.YieldsUpperBody(),
+				.striking = m_weapon->Aimed() && m_weapon->Grip() >= WeaponGrip::kMelee,
 				.busy = m_armsBusy,
 				.holstering = m_weapon->State() > kWeaponDrawn,
 				.carriesWeapon = WeaponDrawn() && Carried(),
 				.heldStill = static_cast<std::uint8_t>(HeldInBothHands() ? 2 : HeldStill() ? 1 : 0),
 			});
 			if (active) {
-				m_handOver.SetSource(plan, newBank && plan.source != ArmSource::kStarfield, m_body.Pose(), m_body.selection->inertializer, m_aboveHips);
+				m_handOver.SetSource(plan, ArmsJump(plan.source, newBank, /*released=*/false, /*ownArmsShown=*/false),
+					m_body.Pose(), m_body.selection->inertializer.History(), m_aboveHips);
 			} else {
 				m_handOver.Cut(plan.source);
 			}
@@ -242,7 +244,7 @@ namespace OSF::Locomotion::Offline
 					m_body.airStep.isAirbornePose ? 0.45f : 1.0f, false, 0.0f, 0.0f, 0.0f, sampled.offsetRootCw);
 			}
 		}
-		if (m_weapon) m_strides.RecordFinalDisplayedPose(pose, in.dt, &m_hipsAndLegs);
+		if (m_weapon) m_strides.Record(pose, in.dt, &m_hipsAndLegs);
 		if (!selection.lowerBodyOnly) {
 			if (m_assets.hills.slopeRad != 0.0f) LeanWithSlope(in.dt);
 			m_armClearance.UpdateAndApply(pose, m_armChain, false, in.dt, m_arms, m_body.query.actualSpeedXY);

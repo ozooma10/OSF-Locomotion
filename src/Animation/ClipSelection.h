@@ -205,7 +205,7 @@ namespace OSF::Locomotion::Animation
 		std::optional<float>           entryBlendSec;
 		// What an entry blends out of, instead of the pose on screen. After a change of bank this is the pose before it
 		// met the ground, because the ground is still there and moves the feet again.
-		const Matching::Inertializer*      entryHistory = nullptr;
+		const Matching::PoseHistory*       entryHistory = nullptr;
 		const Matching::PoseHistoryJoints* entryJoints = nullptr;  // The joints that blend. Without it all of them.
 		// Joints that keep pose history for dead blending.
 		const Matching::PoseHistoryJoints* recordJoints = nullptr;

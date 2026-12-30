@@ -552,6 +552,7 @@ namespace OSF::Locomotion::Animation
 				canBrace && ctx.hasPreRoot && !query.slopeState && ikDbg.flatWallFloor,
 				reaching && self.wall.CanStep(sprintReach), pass.deltaTime, stepTrace,
 				sprintReach && approaching, reaching && self.wall.Braking(), !sprintReach && approaching);
+			self.legsMovedLate = self.wallStep.Active() || self.handbackFeet.Active();
 			{
 				OSF_PERF_SCOPE(Telemetry::PerfStage::kDriverInertializerRecord);
 				self.inertializer.RecordFinalDisplayedPose(self.displayedPose, pass.deltaTime, &self.binding.fullHistory);
@@ -612,7 +613,7 @@ namespace OSF::Locomotion::Animation
 		float offsetRootPosM = 0.0f;
 		ApplyRootPoseAndTranslationWarp(*this, pass, query, activeClip, sampled, offsetRootCw, postVisualHeading, offsetRootPosM);
 		ApplyAdditiveLeansAndLook(*this, pass, query, activeClip, sampled, postVisualHeading, offsetRootCw);
-		strides.RecordFinalDisplayedPose(displayedPose, pass.deltaTime, &binding.hipsAndLegs);
+		strides.Record(displayedPose, pass.deltaTime, &binding.hipsAndLegs);
 
 		GroundedBodyDynamicsOutput gbdOut{};
 		ApplyBodyDynamicsAndArmClearance(*this, pass, query, activeClip, postVisualHeading, offsetRootCw, gbdOut);
