@@ -68,9 +68,10 @@ namespace OSF::Locomotion::Audio::Footsteps
 	// Safety clear for passive Glide state on confirmed grounded touchdown.
 	void ClearExternalGlide() noexcept;
 
-	// True for a brief window (~450ms) after an observed weapon-raise / fire / ADS / reload /
-	// bash / throw graph event so Weapon-Lowered Free-360 snaps straight into 8-way combat strafe.
-	[[nodiscard]] bool IsCombatRaiseEventActive() noexcept;
+	// The player graph aimed, fired, swung or threw within the last 450 ms.
+	[[nodiscard]] bool IsAttackEventActive() noexcept;
+	// The same for raising the weapon without an attack, such as for a reload.
+	[[nodiscard]] bool IsWeaponHandlingEventActive() noexcept;
 
 	void OnWorldReset() noexcept;
 }

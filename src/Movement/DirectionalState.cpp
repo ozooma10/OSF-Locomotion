@@ -197,15 +197,14 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 		    (g_postureVarCache.ReadInt(kPostureIsSighted, *holder, vars.isSighted, iv, frame, weaponChanged, kAbsentSlowReprobePeriod) && iv != 0) ||
 		    (g_postureVarCache.ReadInt(kPostureSightedRequested, *holder, vars.sightedRequested, iv, frame, weaponChanged, kAbsentSlowReprobePeriod) && iv != 0)) {
 			posture.isSighted = true;
-			out.combatGraphBusy = true;
 		}
-		if ((g_postureVarCache.ReadBool(kPostureIsReloading, *holder, vars.isReloading, bv, frame, weaponChanged, kAbsentSlowReprobePeriod) && bv) ||
-		    (g_postureVarCache.ReadBool(kPostureIsEquipping, *holder, vars.isEquipping, bv, frame, weaponChanged, kAbsentSlowReprobePeriod) && bv) ||
-		    (g_postureVarCache.ReadInt(kPostureAttackState, *holder, vars.attackState, iv, frame, weaponChanged, kAbsentSlowReprobePeriod) && iv != 0) ||
-		    (g_postureVarCache.ReadInt(kPostureIsBlindFiring, *holder, vars.isBlindFiring, iv, frame, weaponChanged, kAbsentSlowReprobePeriod) && iv != 0)) {
-			out.combatGraphBusy = true;
-		}
-		if (!out.combatGraphBusy) {
+		out.attacking = posture.isSighted || Audio::Footsteps::IsAttackEventActive() ||
+			(g_postureVarCache.ReadInt(kPostureAttackState, *holder, vars.attackState, iv, frame, weaponChanged, kAbsentSlowReprobePeriod) && iv != 0) ||
+			(g_postureVarCache.ReadInt(kPostureIsBlindFiring, *holder, vars.isBlindFiring, iv, frame, weaponChanged, kAbsentSlowReprobePeriod) && iv != 0);
+		out.handling = Audio::Footsteps::IsWeaponHandlingEventActive() ||
+			(g_postureVarCache.ReadBool(kPostureIsReloading, *holder, vars.isReloading, bv, frame, weaponChanged, kAbsentSlowReprobePeriod) && bv) ||
+			(g_postureVarCache.ReadBool(kPostureIsEquipping, *holder, vars.isEquipping, bv, frame, weaponChanged, kAbsentSlowReprobePeriod) && bv);
+		if (!out.attacking && !out.handling) {
 			if ((g_postureVarCache.ReadInt(kPostureIsGunDown, *holder, vars.isGunDown, iv, frame, weaponChanged, kAbsentSlowReprobePeriod) && iv > 0) ||
 			    (g_postureVarCache.ReadInt(kPostureSyncGunDown, *holder, vars.syncGunDown, iv, frame, weaponChanged, kAbsentSlowReprobePeriod) && iv > 0)) {
 				posture.isGunDown = true;

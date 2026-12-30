@@ -7,7 +7,7 @@ OSF Locomotion uses motion matching to pick the animation that best fits your ch
 ## What it adds
 
 - **Motion-matched movement** for walking, jogging, sprinting, pivots and stops.
-- **360° movement** in any direction relative to the camera, including with a lowered weapon.
+- **360° movement** in any direction relative to the camera, also with a drawn weapon until you aim or attack.
 - **Combat footwork** while moving with a drawn weapon.
 - **[Female animations](#female-animations)** with their own posture, stance and arm carriage.
 - **Jumps, landings and wall bracing** that carry your momentum.

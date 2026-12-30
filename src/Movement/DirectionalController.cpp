@@ -192,8 +192,7 @@ namespace OSF::Locomotion::Movement
 			}
 			if (weaponState != 0u && !specialBlocked) {
 				const auto posture = ProbePlayerWeaponPosture(player, weaponState, false, nowNs);
-				const bool busy = posture.combatGraphBusy || Audio::Footsteps::IsCombatRaiseEventActive();
-				lowered = !engaged && !busy && posture.isWeaponLowered;
+				lowered = !engaged && posture.isWeaponLowered;
 			}
 			{
 				std::scoped_lock l{ rt.stateLock };
@@ -240,7 +239,6 @@ namespace OSF::Locomotion::Movement
 			(tpValid && (*reinterpret_cast<const std::uint8_t*>(reinterpret_cast<const std::byte*>(tpState) + kTpIsAimingOffset) != 0u)) ||
 			ProbePlayerNativeAiming(player);
 		const auto weaponPosture = ProbePlayerWeaponPosture(player, weaponState, preIsAiming, nowNs);
-		const bool combatEventNow = Audio::Footsteps::IsCombatRaiseEventActive() || weaponPosture.combatGraphBusy;
 
 		LoweredWeapon360Controller::Output out{};
 		bool snappedOut = false;
@@ -271,6 +269,7 @@ namespace OSF::Locomotion::Movement
 				.inThirdPerson = true,
 				.paused = paused,
 				.weaponState = weaponState,
+				.fighting = rt.fighting,
 				.isWeaponLowered = weaponPosture.isWeaponLowered,
 				.isAimingNative = preIsAiming,
 				.aimHeld = input.IsHeld(Input::Action::kSecondaryAttack),
@@ -278,14 +277,14 @@ namespace OSF::Locomotion::Movement
 				.meleeHeld = input.IsHeld(Input::Action::kMelee),
 				.altAttackHeld = input.IsHeld(Input::Action::kAltAttack),
 				.recentCombatInput = recentCombatInput,
-				.combatEventActive = combatEventNow,
+				.attackEventActive = weaponPosture.attacking,
+				.handlingWeapon = weaponPosture.handling,
 				.blockedBySpecialState = animation.loweredWeapon360Blocked,
 				.powerTargetAim = Audio::Footsteps::IsPowerTargetAimActive(),
 				.isSittingOrSleeping = isSittingOrSleeping,
 				.osfBlocksLocomotion = facingBlocked,
 			});
-			rt.fighting = StillFighting(rt.fighting, weaponState, weaponPosture.isWeaponLowered && !out.combatRaiseHeld,
-				WantsToFight(input, preIsAiming, recentCombatInput));
+			rt.fighting = out.fighting;
 			if (!out.active) {
 				snappedOut = true;
 				if (tpValid) {

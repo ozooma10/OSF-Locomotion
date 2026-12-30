@@ -104,9 +104,10 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 
 	struct WeaponPostureProbe
 	{
-		bool isWeaponLowered = false;
-		bool isGunPoseRaised = false;
-		bool combatGraphBusy = false;
+		bool isWeaponLowered = false;  // Never while attacking or handling.
+		bool isGunPoseRaised = false;  // The same.
+		bool attacking = false;        // Aims, attacks or throws.
+		bool handling = false;         // Draws, swaps or reloads.
 	};
 
 	// Shared directional movement runtime state.

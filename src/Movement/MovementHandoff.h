@@ -61,7 +61,9 @@ namespace OSF::Locomotion::Movement
 	struct CameraState
 	{
 		bool                 directionalEnabled = false;
-		bool                 loweredWeapon360 = false;
+		bool                 loweredWeapon360 = false;  // Drawn, and not in a fight.
+		bool                 drawKeeps360 = false;      // Holstered, for the one pose with the weapon coming out that precedes the next camera update.
+		bool                 weaponAtRest = false;      // Nobody draws, swaps, reloads or uses it.
 		bool                 combatSnapAlign = false;
 		bool                 freeOrbiting = false;  // Free orbit or vanity camera, detached from actor facing.
 		bool                 scannerOpen = false;

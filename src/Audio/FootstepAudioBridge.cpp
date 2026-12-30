@@ -113,10 +113,9 @@ namespace OSF::Locomotion::Audio
 				RE::BSFixedString{ "Equip" },
 			};
 
-			[[nodiscard]] bool IsCombatRaiseTag(const RE::BSFixedString& tag) const noexcept
+			[[nodiscard]] bool IsAttackTag(const RE::BSFixedString& tag) const noexcept
 			{
 				return tag == sightedStart ||
-				       tag == reloadStart ||
 				       tag == fireSingle ||
 				       tag == fireAutoStart ||
 				       tag == weaponFire ||
@@ -131,7 +130,13 @@ namespace OSF::Locomotion::Audio
 				       tag == preHitFrame ||
 				       tag == hitFrame ||
 				       tag == partialCoverStart ||
-				       tag == throwStart ||
+				       tag == throwStart;
+			}
+
+			// Starfield raises the weapon without an attack.
+			[[nodiscard]] bool IsHandlingTag(const RE::BSFixedString& tag) const noexcept
+			{
+				return tag == reloadStart ||
 				       tag == gunReady ||
 				       tag == gunAlert;
 			}
@@ -192,7 +197,9 @@ namespace OSF::Locomotion::Audio
 		Power g_power;
 		std::atomic<Power::State> g_castState{ Power::State::kIdle };
 		std::atomic_bool           g_externalGlideActive{ false };
-		std::atomic<std::uint64_t> g_combatRaiseEventUntilNs{ 0 };
+		constexpr std::uint64_t    kWeaponEventNs = 450'000'000ull;
+		std::atomic<std::uint64_t> g_attackEventUntilNs{ 0 };
+		std::atomic<std::uint64_t> g_handlingEventUntilNs{ 0 };
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 		std::atomic<std::uint32_t> g_suppressedLogCount{ 0 };
 		std::atomic<std::uint32_t> g_emittedLogCount{ 0 };
@@ -227,8 +234,10 @@ namespace OSF::Locomotion::Audio
 				g_externalGlideActive.store(true, std::memory_order_release);
 			} else if (tag == g_cachedTags->orlGlideOff || tag == g_cachedTags->jumpLand) {
 				g_externalGlideActive.store(false, std::memory_order_release);
-			} else if (g_cachedTags->IsCombatRaiseTag(tag)) {
-				g_combatRaiseEventUntilNs.store(Math::NowSteadyNs() + 450'000'000ull, std::memory_order_relaxed);
+			} else if (g_cachedTags->IsAttackTag(tag)) {
+				g_attackEventUntilNs.store(Math::NowSteadyNs() + kWeaponEventNs, std::memory_order_relaxed);
+			} else if (g_cachedTags->IsHandlingTag(tag)) {
+				g_handlingEventUntilNs.store(Math::NowSteadyNs() + kWeaponEventNs, std::memory_order_relaxed);
 			} else {
 				return false;
 			}
@@ -505,10 +514,14 @@ namespace OSF::Locomotion::Audio
 		g_externalGlideActive.store(false, std::memory_order_release);
 	}
 
-	bool Footsteps::IsCombatRaiseEventActive() noexcept
+	bool Footsteps::IsAttackEventActive() noexcept
 	{
-		const auto until = g_combatRaiseEventUntilNs.load(std::memory_order_relaxed);
-		return until != 0ull && Math::NowSteadyNs() < until;
+		return Math::NowSteadyNs() < g_attackEventUntilNs.load(std::memory_order_relaxed);
+	}
+
+	bool Footsteps::IsWeaponHandlingEventActive() noexcept
+	{
+		return Math::NowSteadyNs() < g_handlingEventUntilNs.load(std::memory_order_relaxed);
 	}
 
 	void Footsteps::OnWorldReset() noexcept
@@ -522,7 +535,8 @@ namespace OSF::Locomotion::Audio
 		}
 		ObservePower(Power::Event::kEnd);
 		g_externalGlideActive.store(false, std::memory_order_release);
-		g_combatRaiseEventUntilNs.store(0ull, std::memory_order_relaxed);
+		g_attackEventUntilNs.store(0ull, std::memory_order_relaxed);
+		g_handlingEventUntilNs.store(0ull, std::memory_order_relaxed);
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 		g_suppressedLogCount.store(0u, std::memory_order_relaxed);
 		g_emittedLogCount.store(0u, std::memory_order_relaxed);

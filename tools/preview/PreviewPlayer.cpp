@@ -140,6 +140,7 @@ namespace OSF::Locomotion::Offline
 			.featureEnabled = feel.enableDirectional && feel.enableLoweredWeapon360,
 			.inThirdPerson = true,
 			.weaponState = weaponState,
+			.fighting = m_fighting,
 			.isWeaponLowered = m_weapon->Lowered(),
 			.isAimingNative = m_weapon->Aimed(),
 			.aimHeld = m_weapon->Aimed(),
@@ -149,8 +150,7 @@ namespace OSF::Locomotion::Offline
 			m_lowered360.NotifySnapAligned();
 			body.snapAlign = false;
 		}
-		body.fighting = m_fighting = Movement::StillFighting(m_fighting, weaponState,
-			m_weapon->Lowered() && !lowered.combatRaiseHeld, m_weapon->Aimed());
+		body.fighting = m_fighting = lowered.fighting;
 		body.loweredWeapon = m_weapon->Drawn() && m_weapon->Lowered();
 		body.nativeSpeedMps = m_weapon->SpeedMps(in.moveX, in.moveY, body.walk, body.sprint, body.crouch);
 
@@ -161,6 +161,7 @@ namespace OSF::Locomotion::Offline
 			.nowSec = m_timeSec,
 			.freeArms = freeArms,
 			.armsBusy = m_armsBusy,
+			.weaponAtRest = lowered.atRest || !Carried(),
 			.armsSwinging = !body.crouch && !(HeldStill() && m_body.sprinting) &&
 				(hasInput || state.trajectory.SmoothedSpeedXY() >= 0.25f),
 		});

@@ -265,10 +265,8 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 				input.lastCombatInputNs != 0ull &&
 				nowNs >= input.lastCombatInputNs &&
 				(nowNs - input.lastCombatInputNs) <= 150'000'000ull;
-			const bool combatEventNow = Audio::Footsteps::IsCombatRaiseEventActive() || weaponPosture.combatGraphBusy;
 			const bool powerTargetAimNow = Audio::Footsteps::IsPowerTargetAimActive();
-			const bool attackingNow = input.IsHeld(Input::Action::kPrimaryAttack) ||
-				Audio::Footsteps::SamplePowerCast(nowNs) != PowerCast::State::kIdle;
+			const bool castingNow = Audio::Footsteps::SamplePowerCast(nowNs) != PowerCast::State::kIdle;
 
 			const auto animation = rt.animation.Read();
 			const auto facing = ReadFacingHandoff(isSittingOrSleeping, animation, osfDecision);
@@ -297,6 +295,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 					.inThirdPerson = out.inThirdPersonNow,
 					.paused = out.paused,
 					.weaponState = out.weaponState,
+					.fighting = rt.fighting,
 					.isWeaponLowered = weaponPosture.isWeaponLowered,
 					.isAimingNative = preIsAiming,
 					.aimHeld = input.IsHeld(Input::Action::kSecondaryAttack),
@@ -304,16 +303,15 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 					.meleeHeld = input.IsHeld(Input::Action::kMelee),
 					.altAttackHeld = input.IsHeld(Input::Action::kAltAttack),
 					.recentCombatInput = recentCombatInput,
-					.combatEventActive = combatEventNow,
+					.attackEventActive = weaponPosture.attacking,
+					.handlingWeapon = weaponPosture.handling,
 					.blockedBySpecialState = animation.loweredWeapon360Blocked,
 					.powerTargetAim = powerTargetAimNow,
 					.isSittingOrSleeping = isSittingOrSleeping,
 					.osfBlocksLocomotion = out.facingBlocked,
 				});
 
-				rt.fighting = StillFighting(rt.fighting, out.weaponState,
-					weaponPosture.isWeaponLowered && !out.lowered360Out.combatRaiseHeld,
-					WantsToFight(input, preIsAiming, recentCombatInput));
+				rt.fighting = out.lowered360Out.fighting;
 
 				const auto gate = EvaluateDirectionalGate({
 					.enabled = out.enabledNow,
@@ -339,8 +337,9 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 					if (rt.blockedRun.Update(nowNs, out.activeNow, running, known)) reportBlockers = known;
 				}
 				lowered360ActiveNow = out.activeNow && !holstered && out.lowered360Out.active;
-				lowerGunNow = rt.raisedGun.Update(nowSec, lowered360ActiveNow && animation.carriesGun &&
-					weaponPosture.isGunPoseRaised && HasActiveMoveInput(std::hypot(input.moveX, input.moveY)), attackingNow);
+				lowerGunNow = rt.raisedGun.Update(nowSec, lowered360ActiveNow && out.lowered360Out.atRest && animation.carriesGun &&
+					weaponPosture.isGunPoseRaised && HasActiveMoveInput(std::hypot(input.moveX, input.moveY)),
+					castingNow || (rt.fighting && input.IsHeld(Input::Action::kPrimaryAttack)));
 
 				if (!osfDecision.locksMovement && !osfScene) {
 					rt.osfMovementLocked.store(false, std::memory_order_relaxed);
@@ -422,6 +421,8 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 			rt.movement.Update([&](SteeringState& steering, CameraState& camera) {
 				camera.directionalEnabled = out.enabledNow;
 				camera.loweredWeapon360 = lowered360ActiveNow;
+				camera.drawKeeps360 = out.activeNow && out.lowered360Out.drawKeeps360;
+				camera.weaponAtRest = out.lowered360Out.atRest;
 				camera.scannerOpen = scannerOpen;
 				if (out.inThirdPersonNow && !camera.worldYaw) {
 					camera.worldYaw = preCamWorldYaw;

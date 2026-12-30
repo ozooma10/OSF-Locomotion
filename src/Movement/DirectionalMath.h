@@ -589,7 +589,7 @@ namespace OSF::Locomotion::Movement
 	}
 
 	// A fight starts with an aim or attack and lasts until the weapon is down again. Starfield also raises a weapon by
-	// itself, while the player draws, swaps or reloads it.
+	// itself, while the player draws, swaps or reloads it. That changes neither the player's pace nor where the body faces.
 	[[nodiscard]] constexpr bool StillFighting(bool fighting, std::uint8_t weaponState, bool lowered, bool engaged) noexcept
 	{
 		return weaponState != 0u && (engaged || (fighting && !lowered));
@@ -626,11 +626,12 @@ namespace OSF::Locomotion::Movement
 		return pace.slowGait ? pace.targetSpeedMps : std::min(nativeSpeedMps, pace.targetSpeedMps);
 	}
 
-	// Engine-free state machine for Weapon-Lowered Free-360° Exploration:
-	//   - Allows free 360° roaming while carrying a fully drawn (or sheathing) weapon in Starfield's
-	//     Relaxed / GunDown posture (`isWeaponLowered == true`).
+	// Engine-free state machine for 360° movement with a drawn weapon:
+	//   - Allows free 360° roaming until the player starts a fight. Drawing, swapping, reloading and sheathing keep the
+	//     body on its travel, although Starfield raises the weapon for them. Turning to the camera for that second would
+	//     twist the body there and back.
 	//   - Snaps with 0-frame latency straight into 8-way combat strafe the moment the player aims,
-	//     fires, bashes/melees, throws a grenade, raises the weapon, enters cover/slide/Zero-G/swim/ladder,
+	//     fires, bashes/melees, throws a grenade, enters cover/slide/Zero-G/swim/ladder,
 	//     or casts an aimed Starborn Power.
 	//   - Latches a brief raise hold (~450ms) on combat input/event taps so quick single-shot clicks
 	//     never flicker back to 360° before Starfield's Havok graph updates `iSyncRelaxedReadyAlert`.
@@ -647,6 +648,7 @@ namespace OSF::Locomotion::Movement
 			bool         inThirdPerson = false;
 			bool         paused = false;
 			std::uint8_t weaponState = 0u;             // 0=holstered, 1/2=drawing, 3=drawn, 4/5=sheathing
+			bool         fighting = false;             // The last output, from either view.
 			bool         isWeaponLowered = false;      // Relaxed (iSyncRelaxedReadyAlert==0) or GunDown (>0), and !iIsSighted
 			bool         isAimingNative = false;       // middleHigh+0x518 != 0 or ThirdPersonState+0x290 != 0
 			bool         aimHeld = false;              // SecondaryAttack (RMB / LT)
@@ -654,12 +656,13 @@ namespace OSF::Locomotion::Movement
 			bool         meleeHeld = false;            // Melee (V / RThumb)
 			bool         altAttackHeld = false;        // AltAttack (G / RB throwable)
 			bool         recentCombatInput = false;    // 1-frame tap guard via lastCombatInputNs
-			bool         combatEventActive = false;    // SightedStart / ReloadStart / WeaponFire / BashStart / ThrowStart / GunReady / GunAlert
+			bool         attackEventActive = false;    // SightedStart / WeaponFire / BashStart / ThrowStart, or an attack state in the graph
+			bool         handlingWeapon = false;       // Drawing, swapping, reloading, or GunReady / GunAlert
 			bool         blockedBySpecialState = false;// cover, slide, Zero-G, swimming, ladder
 			bool         powerTargetAim = false;       // aimed Starborn Power cast window
 			bool         isSittingOrSleeping = false;
 			bool         osfBlocksLocomotion = false;
-			double       enterConfirmSec = 0.08;       // brief continuous-lowered confirmation on Raised -> Lowered360
+			double       restConfirmSec = 0.08;        // brief continuous-lowered confirmation before a fight ends
 			double       combatRaiseHoldSec = 0.45;    // anti-flicker hold after combat input/event tap
 			double       snapAlignWindowSec = 0.45;    // post-exit crosshair snap alignment ceiling
 		};
@@ -670,19 +673,14 @@ namespace OSF::Locomotion::Movement
 			bool justSnappedToCombat = false;
 			bool combatSnapAlignActive = false;
 			bool combatRaiseHeld = false;
+			bool fighting = false;  // See StillFighting.
+			bool atRest = false;    // Out and lowered, and nobody has used or handled it for a moment.
+			bool drawKeeps360 = false;  // Holstered, and a draw now would leave 360 movement on.
 		};
 
 		void Reset() noexcept
 		{
-			m_active = false;
-			m_hasLoweredSince = false;
-			m_loweredSinceSec = 0.0;
-			m_hasRaiseHold = false;
-			m_raiseHoldUntilSec = 0.0;
-			m_hasSnapAlign = false;
-			m_snapAlignUntilSec = 0.0;
-			m_hasLastNow = false;
-			m_lastNowSec = 0.0;
+			*this = {};
 		}
 
 		void NotifySnapAligned() noexcept
@@ -700,82 +698,69 @@ namespace OSF::Locomotion::Movement
 			m_hasLastNow = true;
 			m_lastNowSec = in.nowSec;
 
-			const double confirmSec = std::clamp(in.enterConfirmSec, 0.0, 0.50);
+			const double confirmSec = std::clamp(in.restConfirmSec, 0.0, 0.50);
 			const double raiseHoldSec = std::clamp(in.combatRaiseHoldSec, 0.0, 1.50);
 			const double snapAlignSec = std::clamp(in.snapAlignWindowSec, 0.0, 1.50);
 
-			const bool combatTriggerNow =
+			// The attack button also draws a weapon that is away, and the weapon is out before an ordinary click ends. So
+			// that press attacks only if it goes on for longer. Starfield tells when it fires or swings sooner.
+			constexpr double kDrawClickSec = 0.35;
+			const bool drawing = in.weaponState == 1u || in.weaponState == 2u;
+			const bool away = !drawing && in.weaponState != 3u;
+			const bool attackPressed = in.attackHeld || in.recentCombatInput;
+			const bool newPress = in.attackHeld && !m_attackWasHeld;
+			if (!attackPressed) {
+				m_drawPressSec.reset();
+			} else if (away || m_wasAway) {
+				if (!m_drawPressSec || newPress) m_drawPressSec = in.nowSec;
+			} else if (newPress) {
+				m_drawPressSec.reset();
+			}
+			m_attackWasHeld = in.attackHeld;
+			m_wasAway = away;
+			const bool onlyDraws = m_drawPressSec &&
+				(!in.attackHeld || in.weaponState != 3u || in.nowSec - *m_drawPressSec < kDrawClickSec);
+
+			const bool engaged =
 				in.isAimingNative ||
 				in.aimHeld ||
-				in.attackHeld ||
 				in.meleeHeld ||
 				in.altAttackHeld ||
-				in.recentCombatInput ||
-				in.combatEventActive;
+				(in.attackEventActive && !drawing) ||
+				(attackPressed && !onlyDraws);
 
-			if (combatTriggerNow) {
+			if (engaged || drawing || in.handlingWeapon) {
 				m_hasRaiseHold = true;
 				m_raiseHoldUntilSec = in.nowSec + raiseHoldSec;
 			} else if (m_hasRaiseHold && in.nowSec >= m_raiseHoldUntilSec) {
 				m_hasRaiseHold = false;
 			}
-			const bool combatRaiseHeld = combatTriggerNow || m_hasRaiseHold;
+			const bool combatRaiseHeld = m_hasRaiseHold;
 
-			// Holstered (weaponState == 0): clear cleanly without firing a combat snap.
-			if (in.weaponState == 0u) {
-				m_active = false;
-				m_hasLoweredSince = false;
-				m_hasSnapAlign = false;
-				return {
-					.active = false,
-					.justSnappedToCombat = false,
-					.combatSnapAlignActive = false,
-					.combatRaiseHeld = combatRaiseHeld,
-				};
+			if (in.weaponState != 3u || !in.isWeaponLowered || combatRaiseHeld) {
+				m_loweredSinceSec.reset();
+			} else if (!m_loweredSinceSec) {
+				m_loweredSinceSec = in.nowSec;
 			}
+			const bool atRest = m_loweredSinceSec && in.nowSec - *m_loweredSinceSec >= confirmSec;
+			const bool fighting = StillFighting(in.fighting, in.weaponState, atRest, engaged);
 
-			// Out of 3P, paused, disabled, sitting, or OSF-blocked: deactivate cleanly without combat snap.
-			if (!in.featureEnabled || !in.inThirdPerson || in.paused ||
+			// Holstered, out of 3P, paused, disabled, sitting, or OSF-blocked: deactivate cleanly without combat snap.
+			if (in.weaponState == 0u || !in.featureEnabled || !in.inThirdPerson || in.paused ||
 			    in.isSittingOrSleeping || in.osfBlocksLocomotion) {
 				m_active = false;
-				// A weapon that was lowered before a pause needs no confirming after it.
-				if (!in.paused) m_hasLoweredSince = false;
 				m_hasSnapAlign = false;
 				return {
-					.active = false,
-					.justSnappedToCombat = false,
-					.combatSnapAlignActive = false,
 					.combatRaiseHeld = combatRaiseHeld,
+					.fighting = fighting,
+					.atRest = atRest,
+					.drawKeeps360 = in.weaponState == 0u && in.featureEnabled && in.inThirdPerson && !in.paused && !engaged &&
+						!in.isSittingOrSleeping && !in.osfBlocksLocomotion && !in.blockedBySpecialState && !in.powerTargetAim,
 				};
 			}
 
-			// Fully drawn (3) with lowered posture enters/maintains Lowered-360°.
-			// Sheathing (4/5) preserves an ALREADY active Lowered-360° state smoothly into holster
-			// even if Havok clears iIsGunDown/iSyncRelaxedReadyAlert mid-holster, while preventing
-			// raised-combat sheathing or fresh draws (1/2) from flickering into 360°.
-			const bool isSheathing = (in.weaponState == 4u || in.weaponState == 5u);
-			const bool canStayWhileSheathing = m_active && isSheathing;
-			const bool loweredEligible =
-				((in.weaponState == 3u && in.isWeaponLowered) || canStayWhileSheathing) &&
-				!combatRaiseHeld &&
-				!in.blockedBySpecialState &&
-				!in.powerTargetAim;
-
 			const bool wasActive = m_active;
-			bool nextActive = false;
-			if (!loweredEligible) {
-				m_hasLoweredSince = false;
-				nextActive = false;
-			} else if (wasActive) {
-				nextActive = true;
-			} else {
-				if (!m_hasLoweredSince) {
-					m_hasLoweredSince = true;
-					m_loweredSinceSec = in.nowSec;
-				}
-				nextActive = ((in.nowSec - m_loweredSinceSec) >= confirmSec);
-			}
-
+			const bool nextActive = !fighting && !in.blockedBySpecialState && !in.powerTargetAim;
 			const bool justSnappedToCombat = wasActive && !nextActive;
 			if (justSnappedToCombat) {
 				m_hasSnapAlign = true;
@@ -790,19 +775,23 @@ namespace OSF::Locomotion::Movement
 				.justSnappedToCombat = justSnappedToCombat,
 				.combatSnapAlignActive = !m_active && m_hasSnapAlign,
 				.combatRaiseHeld = combatRaiseHeld,
+				.fighting = fighting,
+				.atRest = atRest,
 			};
 		}
 
 	private:
 		bool   m_active = false;
-		bool   m_hasLoweredSince = false;
-		double m_loweredSinceSec = 0.0;
+		bool   m_wasAway = false;
+		bool   m_attackWasHeld = false;
 		bool   m_hasRaiseHold = false;
 		double m_raiseHoldUntilSec = 0.0;
 		bool   m_hasSnapAlign = false;
 		double m_snapAlignUntilSec = 0.0;
 		bool   m_hasLastNow = false;
 		double m_lastNowSec = 0.0;
+		std::optional<double> m_drawPressSec;
+		std::optional<double> m_loweredSinceSec;
 	};
 
 	// Release-hysteresis guard for transient graph and actor interaction states.
@@ -824,6 +813,7 @@ namespace OSF::Locomotion::Movement
 			bool   bleedingOut = false;
 			bool   freeArms = false;        // Fists, or a lowered weapon that our arms take along.
 			bool   armsBusy = false;        // Attacking, blocking, throwing, casting, drawing or holstering.
+			bool   weaponAtRest = true;     // Nobody handles the weapon that the arms would take along. No hold follows.
 			bool   armsSwinging = false;    // Travelling upright, so the arms can swing with the stride.
 			double holdSec = 0.20;
 			double powerCastHoldSec = 0.12;
@@ -886,7 +876,7 @@ namespace OSF::Locomotion::Movement
 				.animObjHeld = animObjNow || (m_animObjHoldUntil > 0.0 && in.nowSec < m_animObjHoldUntil),
 				.powerCastHeld = powerCastNow || (m_powerCastHoldUntil > 0.0 && in.nowSec < m_powerCastHoldUntil),
 				.fullBodyActionHeld = fullBodyNow || (m_fullBodyHoldUntil > 0.0 && in.nowSec < m_fullBodyHoldUntil),
-				.armsHeld = in.freeArms && in.nowSec < m_armsHoldUntil,
+				.armsHeld = in.freeArms && (!in.weaponAtRest || in.nowSec < m_armsHoldUntil),
 			};
 		}
 

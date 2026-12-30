@@ -22,6 +22,7 @@
 #include <limits>
 #include <cstdint>
 #include <cstdio>
+#include <vector>
 
 namespace
 {
@@ -2532,6 +2533,13 @@ namespace
 			Check(held(true, false, false, 0.1), "Standing still brings the guard back");
 			Check(held(true, false, true, 0.2) && !held(true, false, true, 0.2), "A short step finishes the guard before it swings");
 			Check(!held(false, true, false, 0.1), "Holstered or armed hands never use the fist yield");
+
+			InteractionYieldGuard carried;
+			const auto carry = [&](double nowSec, bool atRest) {
+				return carried.Update({ .nowSec = nowSec, .freeArms = true, .weaponAtRest = atRest, .armsSwinging = true }).armsHeld;
+			};
+			Check(carry(60.0, false) && carry(61.0, false), "Starfield keeps the arms until the weapon is drawn or reloaded");
+			Check(!carry(61.02, true), "The arms swing as soon as it is");
 		}
 
 		// 4. Aimed Starborn Power (CastTarget) crosshair yaw steering (smooth, overshoot-free, converges <= 350ms).
@@ -2787,10 +2795,21 @@ namespace
 		}
 
 		// 3. LoweredWeapon360Controller full lifecycle:
-		//    drawing -> raised -> lowered confirmation -> active 360 -> 0-frame fire/aim/melee/throw snap-out
+		//    fight -> lowered confirmation -> active 360 -> 0-frame fire/aim/melee/throw snap-out
 		//    -> 450ms anti-flicker tap latch -> re-lower -> sheathing continuity -> clean holster.
 		{
 			LoweredWeapon360Controller ctrl;
+			bool fighting = false;
+			const auto step = [&](LoweredWeapon360Controller::Input in) {
+				in.fighting = fighting;
+				const auto out = ctrl.Update(in);
+				fighting = out.fighting;
+				return out;
+			};
+			const auto restart = [&](bool inFight) {
+				ctrl.Reset();
+				fighting = inFight;
+			};
 			auto makeBase = [](double t) {
 				LoweredWeapon360Controller::Input in{};
 				in.nowSec = t;
@@ -2801,65 +2820,59 @@ namespace
 				return in;
 			};
 
-			// Weapon drawing (weaponState == 2): NEVER activates lowered-360 even if isWeaponLowered==true.
-			auto drawIn = makeBase(1.00);
-			drawIn.weaponState = 2u;
-			auto rDraw = ctrl.Update(drawIn);
-			Check(!rDraw.active && !rDraw.justSnappedToCombat && !rDraw.combatSnapAlignActive,
-				"Weapon drawing (weaponState==2) never enters Lowered-Weapon 360");
-
-			// Raised weapon (weaponState == 3, isWeaponLowered == false): stays in 8-way combat strafe.
+			// A weapon that is still raised after a fight stays in 8-way combat strafe.
+			restart(true);
 			auto raisedIn = makeBase(1.05);
 			raisedIn.isWeaponLowered = false;
-			auto rRaised = ctrl.Update(raisedIn);
-			Check(!rRaised.active && !rRaised.justSnappedToCombat,
-				"Raised weapon stays in 8-way combat strafe");
+			auto rRaised = step(raisedIn);
+			Check(!rRaised.active && !rRaised.justSnappedToCombat && rRaised.fighting,
+				"A weapon raised in a fight stays in 8-way combat strafe");
 
 			// Lowered weapon confirmation window (80ms): brief 40ms dip must NOT chatter into 360.
-			auto rLow0 = ctrl.Update(makeBase(2.00));
-			auto rLow1 = ctrl.Update(makeBase(2.04));
+			auto rLow0 = step(makeBase(2.00));
+			auto rLow1 = step(makeBase(2.04));
 			Check(!rLow0.active && !rLow1.active,
 				"LoweredWeapon360Controller waits through 80ms confirmation window before entering 360");
 
-			auto rLow2 = ctrl.Update(makeBase(2.09));
+			auto rLow2 = step(makeBase(2.09));
 			Check(rLow2.active && !rLow2.justSnappedToCombat && !rLow2.combatSnapAlignActive,
 				"Continuous lowered posture enters Lowered-Weapon Free-360 cleanly after 80ms");
 
 			// Quick 1-frame LMB fire tap: 0-frame snap-out + arms snapAlign + holds 450ms anti-flicker latch!
 			auto fireTap = makeBase(2.50);
 			fireTap.attackHeld = true;
-			auto rFire = ctrl.Update(fireTap);
+			auto rFire = step(fireTap);
 			Check(!rFire.active && rFire.justSnappedToCombat && rFire.combatSnapAlignActive && rFire.combatRaiseHeld,
 				"Fire input snaps out of Lowered-Weapon 360 on frame 0 and arms crosshair snap alignment");
 
 			// Frame after release (before Havok graph updates iSyncRelaxedReadyAlert): MUST NOT flicker back!
-			auto rAfterTap1 = ctrl.Update(makeBase(2.55));
-			auto rAfterTap2 = ctrl.Update(makeBase(2.85));
+			auto rAfterTap1 = step(makeBase(2.55));
+			auto rAfterTap2 = step(makeBase(2.85));
 			Check(!rAfterTap1.active && rAfterTap1.combatRaiseHeld && !rAfterTap2.active && rAfterTap2.combatRaiseHeld,
 				"Quick fire tap latch keeps 8-way combat strafe locked for 450ms with zero 360 flicker");
 
 			// Early alignment notification disarms moving snap alignment immediately.
 			ctrl.NotifySnapAligned();
-			auto rAligned = ctrl.Update(makeBase(2.90));
+			auto rAligned = step(makeBase(2.90));
 			Check(!rAligned.combatSnapAlignActive,
 				"NotifySnapAligned disarms moving crosshair snap-alignment immediately once aligned");
 
 			// After 450ms latch expires + 80ms lowered confirmation, re-enters Lowered-360 smoothly.
-			auto rRe0 = ctrl.Update(makeBase(2.96));
-			auto rRe1 = ctrl.Update(makeBase(3.05));
+			auto rRe0 = step(makeBase(2.96));
+			auto rRe1 = step(makeBase(3.05));
 			Check(!rRe0.active && rRe1.active,
 				"Re-enters Lowered-Weapon Free-360 smoothly once raise latch expires and lowered posture holds");
 
 			// Test every instant snap-out trigger from active Lowered-360:
 			auto verifyInstantSnap = [&](const char* label, auto&& mutate) {
 				// Re-enter active state cleanly.
-				ctrl.Reset();
-				(void)ctrl.Update(makeBase(10.00));
-				const auto entered = ctrl.Update(makeBase(10.10));
+				restart(false);
+				(void)step(makeBase(10.00));
+				const auto entered = step(makeBase(10.10));
 				Check(entered.active, label);
 				auto trig = makeBase(10.20);
 				mutate(trig);
-				const auto snapped = ctrl.Update(trig);
+				const auto snapped = step(trig);
 				Check(!snapped.active && snapped.justSnappedToCombat && snapped.combatSnapAlignActive, label);
 			};
 			verifyInstantSnap("RMB/LT Aim snaps out of Lowered-360 on frame 0", [](auto& i) { i.aimHeld = true; });
@@ -2867,58 +2880,177 @@ namespace
 			verifyInstantSnap("Melee/Bash input snaps out on frame 0", [](auto& i) { i.meleeHeld = true; });
 			verifyInstantSnap("AltAttack/Grenade input snaps out on frame 0", [](auto& i) { i.altAttackHeld = true; });
 			verifyInstantSnap("1-frame combat tap pulse (recentCombatInput) snaps out on frame 0", [](auto& i) { i.recentCombatInput = true; });
-			verifyInstantSnap("AnimGraph combat event (Sighted/Reload/Fire) snaps out on frame 0", [](auto& i) { i.combatEventActive = true; });
-			verifyInstantSnap("Weapon raised (isWeaponLowered=false) snaps out on frame 0", [](auto& i) { i.isWeaponLowered = false; });
+			verifyInstantSnap("AnimGraph attack event (Sighted/Fire) snaps out on frame 0", [](auto& i) { i.attackEventActive = true; });
 			verifyInstantSnap("Cover/Slide/Zero-G/Swim/Ladder special state exits Lowered-360 on frame 0", [](auto& i) { i.blockedBySpecialState = true; });
 			verifyInstantSnap("Aimed Starborn Power cast exits Lowered-360 on frame 0", [](auto& i) { i.powerTargetAim = true; });
 
 			// Sheathing (weaponState 3 -> 4 -> 5 -> 0) stays continuous in 360 even if Havok clears
 			// isWeaponLowered mid-holster, and holsters cleanly WITHOUT a spurious combat snap!
-			ctrl.Reset();
-			(void)ctrl.Update(makeBase(20.00));
-			Check(ctrl.Update(makeBase(20.10)).active, "Active lowered-360 before sheathing");
+			restart(false);
+			(void)step(makeBase(20.00));
+			Check(step(makeBase(20.10)).active, "Active lowered-360 before sheathing");
 			auto sh4 = makeBase(20.20); sh4.weaponState = 4u; sh4.isWeaponLowered = false;
 			auto sh5 = makeBase(20.30); sh5.weaponState = 5u; sh5.isWeaponLowered = false;
 			auto hol0 = makeBase(20.50); hol0.weaponState = 0u; hol0.isWeaponLowered = false;
-			Check(ctrl.Update(sh4).active && ctrl.Update(sh5).active,
+			Check(step(sh4).active && step(sh5).active,
 				"Sheathing a lowered weapon (weaponState 4/5) stays seamlessly in 360 even if isWeaponLowered drops mid-holster");
-			const auto rHol = ctrl.Update(hol0);
+			const auto rHol = step(hol0);
 			Check(!rHol.active && !rHol.justSnappedToCombat && !rHol.combatSnapAlignActive,
 				"Completing holster (weaponState==0) clears Lowered-360 cleanly with zero spurious combat snap");
 
 			// Raised combat -> sheathing must NOT flicker into Lowered-360 mid-sheathe, and
 			// firing/aiming mid-sheathe from Lowered-360 still snaps immediately to combat.
-			ctrl.Reset();
+			restart(true);
 			auto shRaised = makeBase(21.00); shRaised.weaponState = 4u; shRaised.isWeaponLowered = true;
-			(void)ctrl.Update(shRaised);
+			(void)step(shRaised);
 			shRaised.nowSec = 21.20;
-			Check(!ctrl.Update(shRaised).active,
+			Check(!step(shRaised).active,
 				"Sheathing from raised combat never flickers into Lowered-360 mid-sheathe");
 
-			ctrl.Reset();
-			(void)ctrl.Update(makeBase(22.00));
-			Check(ctrl.Update(makeBase(22.10)).active, "Active lowered-360 before mid-sheathe combat cancel");
+			restart(false);
+			(void)step(makeBase(22.00));
+			Check(step(makeBase(22.10)).active, "Active lowered-360 before mid-sheathe combat cancel");
 			auto shCancel = makeBase(22.20); shCancel.weaponState = 4u; shCancel.isWeaponLowered = false; shCancel.aimHeld = true;
-			const auto rCancel = ctrl.Update(shCancel);
+			const auto rCancel = step(shCancel);
 			Check(!rCancel.active && rCancel.justSnappedToCombat && rCancel.combatSnapAlignActive,
 				"Aiming/firing mid-sheathe cancels Lowered-360 on frame 0 and snaps to combat");
 
-			// A menu interrupts a lowered weapon without a second confirmation, unless something changed meanwhile.
-			for (const bool raisedMeanwhile : { false, true }) {
-				ctrl.Reset();
-				(void)ctrl.Update(makeBase(23.00));
-				(void)ctrl.Update(makeBase(23.10));
-				for (const double t : { 23.20, 23.30, 25.00 }) {
+			// A menu interrupts neither 360 movement nor a fight.
+			for (const bool inFight : { false, true }) {
+				restart(inFight);
+				auto before = makeBase(23.00);
+				before.aimHeld = inFight;
+				Check(step(before).active == !inFight, "Only a fight faces the camera");
+				for (const double t : { 23.05, 23.10 }) {
 					auto menu = makeBase(t);
 					menu.paused = true;
-					const auto rMenu = ctrl.Update(menu);
+					const auto rMenu = step(menu);
 					Check(!rMenu.active && !rMenu.justSnappedToCombat, "A pause leaves Lowered-360 without a combat snap");
 				}
-				auto resumed = makeBase(25.02);
-				resumed.isWeaponLowered = !raisedMeanwhile;
-				Check(ctrl.Update(resumed).active == !raisedMeanwhile, "A lowered weapon is back in Lowered-360 on the first frame after a pause");
-				Check(ctrl.Update(makeBase(25.04)).active == !raisedMeanwhile, "A weapon raised after a pause confirms being lowered again");
+				Check(step(makeBase(23.15)).active == !inFight, "The first frame after a pause goes on as before it");
 			}
+		}
+		{
+			// Draws, swaps and reloads while running somewhere else than the camera looks. The body must not turn there and back.
+			struct Stage
+			{
+				double       until = 0.0;
+				std::uint8_t weaponState = 0u;
+				bool         handling = false;
+				bool         lowered = true;
+			};
+			struct Buttons
+			{
+				bool aim = false;
+				bool attack = false;
+				bool melee = false;
+				bool attackEvent = false;
+			};
+			struct Seen
+			{
+				double facedCameraAt = -1.0;
+				double facedTravelAt = -1.0;  // Again.
+				double atRestAt = -1.0;
+				bool   snapped = false;
+			};
+			const auto play = [](const std::vector<Stage>& stages, auto&& buttons) {
+				LoweredWeapon360Controller ctrl;
+				Seen seen{};
+				bool fighting = false;
+				double heldAt = -10.0;
+				for (double t = -0.5; t < stages.back().until; t += 1.0 / 60.0) {
+					const auto stage = std::ranges::find_if(stages, [t](const Stage& s) { return t < s.until; });
+					const Buttons held = buttons(t);
+					if (held.aim || held.attack || held.melee) heldAt = t;
+					const auto out = ctrl.Update({
+						.nowSec = 10.0 + t, .featureEnabled = true, .inThirdPerson = true, .weaponState = stage->weaponState,
+						.fighting = fighting, .isWeaponLowered = stage->lowered && !stage->handling, .aimHeld = held.aim, .attackHeld = held.attack,
+						.meleeHeld = held.melee, .recentCombatInput = t - heldAt <= 0.15, .attackEventActive = held.attackEvent,
+						.handlingWeapon = stage->handling,
+					});
+					fighting = out.fighting;
+					seen.snapped |= out.justSnappedToCombat;
+					const bool facesTravel = stage->weaponState == 0u || out.active;
+					if (!facesTravel && seen.facedCameraAt < 0.0) seen.facedCameraAt = t;
+					if (facesTravel && seen.facedCameraAt >= 0.0 && seen.facedTravelAt < 0.0) seen.facedTravelAt = t;
+					if (out.atRest && t >= 0.0 && seen.atRestAt < 0.0) seen.atRestAt = t;
+				}
+				return seen;
+			};
+			const auto nothing = [](double) { return Buttons{}; };
+			// The draw begins at 0.05 s. Starfield reports the weapon as out 0.13 to 0.2 s later, and keeps it raised for a second.
+			for (const double drawSec : { 0.13, 0.17, 0.2, 0.45 }) {
+				const double outAt = 0.05 + drawSec;
+				const std::vector<Stage> draw{ { 0.05, 0u }, { 0.1, 1u, true }, { outAt, 2u, true }, { 0.8, 3u, true }, { 1.5, 3u, false, false }, { 4.0, 3u } };
+				const auto drawn = play(draw, nothing);
+				Check(drawn.facedCameraAt < 0.0 && !drawn.snapped, "A draw on the move never turns the body to the camera");
+				Check(drawn.atRestAt > 1.55 && drawn.atRestAt < 1.65, "A drawn weapon is at rest once Starfield has lowered it");
+
+				for (const double clickSec : { 0.02, 0.06, 0.1, 0.15, 0.3 }) {
+					for (const double clicksAt : { 0.0, 0.05 }) {  // Starfield can begin the draw in the same frame.
+						const auto clicked = play(draw, [&](double t) { return Buttons{ .attack = t >= clicksAt && t < clicksAt + clickSec }; });
+						Check(clicked.facedCameraAt < 0.0 && !clicked.snapped, "The click that draws the weapon does not turn the body");
+					}
+				}
+				const auto drawEvent = play(draw, [&](double t) { return Buttons{ .attackEvent = t >= 0.05 && t < outAt - 0.02 }; });
+				Check(drawEvent.facedCameraAt < 0.0 && !drawEvent.snapped, "An attack state that Starfield sets for the draw does not turn the body");
+				const auto kept = play(draw, [](double t) { return Buttons{ .attack = t >= 0.0 && t < 1.0 }; });
+				const double keptFrom = std::max(outAt, 0.35);
+				Check(kept.facedCameraAt > keptFrom - 0.02 && kept.facedCameraAt < keptFrom + 0.03, "Holding the click turns the body once the weapon is out");
+				const auto keptFiring = play(draw, [&](double t) { return Buttons{ .attack = t >= 0.0 && t < 1.0, .attackEvent = t >= outAt + 0.05 && t < 1.0 }; });
+				Check(keptFiring.facedCameraAt < outAt + 0.08, "A shot turns the body, however short the click");
+				const auto again = play(draw, [](double t) { return Buttons{ .attack = (t >= 0.0 && t < 0.1) || (t >= 0.2 && t < 0.3) }; });
+				Check(again.facedCameraAt >= 0.19 && again.facedCameraAt < 0.23 && again.facedTravelAt > 1.5, "A second click is an attack");
+				const auto aimed = play(draw, [](double t) { return Buttons{ .aim = t >= 0.0 && t < 1.0 }; });
+				Check(aimed.facedCameraAt >= 0.05 && aimed.facedCameraAt < 0.08, "Aiming turns the body at once, also during a draw");
+				const auto bashed = play(draw, [](double t) { return Buttons{ .melee = t >= 0.1 && t < 0.2 }; });
+				Check(bashed.facedCameraAt >= 0.09 && bashed.facedCameraAt < 0.13, "A swing turns the body at once, also during a draw");
+			}
+			// A click brings a weapon back that is just being put away. Starfield then goes straight from holstered to out.
+			const auto redrawn = play({ { 0.0, 3u }, { 0.2, 5u }, { 0.34, 0u }, { 1.5, 3u, false, false }, { 4.0, 3u } },
+				[](double t) { return Buttons{ .attack = t >= 0.15 && t < 0.25 }; });
+			Check(redrawn.facedCameraAt < 0.0 && !redrawn.snapped, "The click that brings a weapon back does not turn the body");
+
+			const std::vector<Stage> swap{ { 0.1, 3u }, { 0.234, 2u, true }, { 0.8, 3u, true }, { 1.6, 3u, false, false }, { 4.0, 3u } };
+			const std::vector<Stage> reload{ { 0.1, 3u }, { 2.4, 3u, true }, { 3.0, 3u, false, false }, { 5.0, 3u } };
+			for (const auto& stages : { swap, reload }) {
+				const auto busy = play(stages, nothing);
+				Check(busy.facedCameraAt < 0.0 && !busy.snapped, "A swap or reload on the move never turns the body to the camera");
+				// In a fight the body goes on facing the camera, also when the button stays down.
+				for (const double firesSec : { 0.08, 1.2 }) {
+					const auto fight = play(stages, [&](double t) { return Buttons{ .attack = t >= 0.0 && t < firesSec }; });
+					Check(fight.facedCameraAt >= 0.0 && fight.facedCameraAt < 0.02 && fight.facedTravelAt > stages.end()[-2].until,
+						"A swap or reload in a fight does not turn the body away");
+				}
+			}
+
+			// Starfield can report a weapon as lowered at once, while its arms still finish the reload.
+			const auto atOnce = play({ Stage{ 0.1, 3u, true }, Stage{ 1.0, 3u } }, nothing);
+			Check(atOnce.atRestAt > 0.6 && atOnce.atRestAt < 0.67, "A handled weapon is at rest half a second later");
+			const auto plain = play({ { 0.05, 0u }, { 0.18, 2u }, { 2.0, 3u } }, nothing);
+			Check(plain.atRestAt > 0.68 && plain.atRestAt < 0.75, "So is a drawn one");
+
+			// Another mod or an unknown button can attack as well.
+			const auto event = play({ Stage{ 4.0, 3u } }, [](double t) { return Buttons{ .attackEvent = t >= 1.0 && t < 1.45 }; });
+			Check(event.facedCameraAt >= 0.99 && event.facedCameraAt < 1.03 && event.facedTravelAt > 1.9 && event.facedTravelAt < 2.1,
+				"An attack that no button explains turns the body too");
+
+			// The body is posed once with the weapon coming out before the camera notices the draw.
+			LoweredWeapon360Controller::Input holstered{ .nowSec = 1.0, .featureEnabled = true, .inThirdPerson = true };
+			const auto keeps360 = [](const LoweredWeapon360Controller::Input& in) { return LoweredWeapon360Controller{}.Update(in).drawKeeps360; };
+			Check(keeps360(holstered), "A draw leaves 360 movement on");
+			auto other = holstered;
+			other.weaponState = 3u;
+			Check(!keeps360(other), "Only a holstered weapon can still be drawn");
+			for (const auto member : { &LoweredWeapon360Controller::Input::aimHeld, &LoweredWeapon360Controller::Input::blockedBySpecialState,
+					 &LoweredWeapon360Controller::Input::powerTargetAim, &LoweredWeapon360Controller::Input::paused }) {
+				other = holstered;
+				other.*member = true;
+				Check(!keeps360(other), "An aim, cover, a power or a menu keeps a draw out of 360 movement");
+			}
+			other = holstered;
+			other.featureEnabled = false;
+			Check(!keeps360(other), "With the setting off a draw faces the camera");
 		}
 
 		// 4. Moving crosshair snap-alignment after exiting Lowered-360 while running toward camera (180 deg off-axis):
@@ -3582,10 +3714,10 @@ namespace
 				const bool down = weaponState == 3u && t >= scene.lowersAt && !busy && !firing && !aiming;
 				const auto carried = lowered.Update({
 					.nowSec = 10.0 + t, .featureEnabled = scene.lowered360, .inThirdPerson = true, .weaponState = weaponState,
-					.isWeaponLowered = down, .aimHeld = aiming, .attackHeld = firing, .combatEventActive = busy,
+					.fighting = fighting, .isWeaponLowered = down, .aimHeld = aiming, .attackHeld = firing, .handlingWeapon = busy,
 				});
 				const bool free360 = carried.active || weaponState == 0u;
-				fighting = StillFighting(fighting, weaponState, down && !carried.combatRaiseHeld, aiming || firing);
+				fighting = carried.fighting;
 				const float native = aiming ? scene.aimedMps : firing && scene.shotMps > 0.0f ? scene.shotMps :
 					t >= scene.walksFrom ? kVanillaWalkSpeedMps : scene.nativeMps;
 				const auto pace = resolver.Resolve({ .inputMag = 1.0f, .holstered = weaponState == 0u, .fighting = fighting,
@@ -3607,13 +3739,16 @@ namespace
 		};
 		constexpr double kNever = 100.0;
 
-		Check(run({ .drawsAt = 0.0, .lowersAt = 0.79, .ownPace = false }).fastest > 4.7f, "Starfield's speed alone rushes the player through a draw");
-		// Recorded draws lower the weapon after 0.79 to 1.36 s. Some weapons stay up.
-		for (const double lowersAt : { 0.79, 1.36, kNever }) {
-			Check(run({ .drawsAt = 0.0, .lowersAt = lowersAt }).Keeps(kJogSpeedMps), "A draw on the move keeps the jog's pace");
-		}
-		for (const double busySec : { 0.5, 0.9, 3.5 }) {
-			Check(run({ .busy = { { 0.0, busySec } } }).Keeps(kJogSpeedMps), "A swap or reload on the move keeps the jog's pace");
+		Check(run({ .drawsAt = 0.0, .lowersAt = 0.79, .lowered360 = false, .ownPace = false }).fastest > 4.7f,
+			"Starfield's speed alone rushes the player through a draw");
+		for (const bool lowered360 : { false, true }) {
+			// Recorded draws lower the weapon after 0.79 to 1.36 s. Some weapons stay up.
+			for (const double lowersAt : { 0.79, 1.36, kNever }) {
+				Check(run({ .drawsAt = 0.0, .lowersAt = lowersAt, .lowered360 = lowered360 }).Keeps(kJogSpeedMps), "A draw on the move keeps the jog's pace");
+			}
+			for (const double busySec : { 0.5, 0.9, 3.5 }) {
+				Check(run({ .busy = { { 0.0, busySec } }, .lowered360 = lowered360 }).Keeps(kJogSpeedMps), "A swap or reload on the move keeps the jog's pace");
+			}
 		}
 		Check(run({ .shots = { { 0.0, 0.1 }, { 0.4, 0.5 }, { 2.0, 3.5 } } }).Keeps(kJogSpeedMps), "Shooting from the hip keeps the jog's pace");
 		Check(run({ .busy = { { 0.3, 2.8 } }, .shots = { { 0.0, 0.2 }, { 3.0, 3.1 } } }).Keeps(kJogSpeedMps), "A reload in a fight keeps the jog's pace");
@@ -3626,9 +3761,9 @@ namespace
 		}
 
 		// A walk toggle. Starfield walks at 1.09 m/s and we at 1.69.
-		Check(run({ .drawsAt = 0.0, .lowersAt = 0.79, .nativeMps = 1.09f }).Keeps(kWalkSpeedMps), "A draw on the move keeps the walk's pace");
-		Check(run({ .busy = { { 0.0, 0.9 } }, .nativeMps = 1.09f }).Keeps(kWalkSpeedMps), "A swap or reload on the move keeps the walk's pace");
 		for (const bool lowered360 : { false, true }) {
+			Check(run({ .drawsAt = 0.0, .lowersAt = 0.79, .nativeMps = 1.09f, .lowered360 = lowered360 }).Keeps(kWalkSpeedMps), "A draw on the move keeps the walk's pace");
+			Check(run({ .busy = { { 0.0, 0.9 } }, .nativeMps = 1.09f, .lowered360 = lowered360 }).Keeps(kWalkSpeedMps), "A swap or reload on the move keeps the walk's pace");
 			for (const float walkMps : { 0.7f, kWalkSpeedMps }) {
 				Check(run({ .shots = { { 0.0, 0.1 }, { 1.0, 1.1 }, { 2.0, 3.0 } }, .nativeMps = 1.09f, .walkMps = walkMps,
 					.lowered360 = lowered360 }).Keeps(walkMps), "Shooting from the hip keeps the walk's pace");
@@ -3696,6 +3831,7 @@ namespace
 			RaisedGunRelease raisedGun;
 			InteractionYieldGuard arms;
 			Run run{};
+			bool fighting = false;
 			std::int32_t pose = 0;
 			double relaxesAt = 1e9;
 			for (double t = 0.0; t < untilSec; t += 1.0 / 60.0) {
@@ -3708,17 +3844,20 @@ namespace
 				}
 				if (t >= relaxesAt) pose = 0;
 				const bool raised = OSF::Locomotion::Animation::IsGunPoseRaised(pose);
-				const bool free360 = lowered.Update({
+				const auto carried = lowered.Update({
 					.nowSec = 10.0 + t, .featureEnabled = true, .inThirdPerson = true, .weaponState = 3u,
-					.isWeaponLowered = !aiming, .aimHeld = aiming, .attackHeld = firing,
-				}).active;
-				if (raisedGun.Update(10.0 + t, free360 && raised && moving, firing)) {
+					.fighting = fighting, .isWeaponLowered = !aiming, .aimHeld = aiming, .attackHeld = firing,
+				});
+				const bool free360 = carried.active;
+				fighting = carried.fighting;
+				if (raisedGun.Update(10.0 + t, free360 && carried.atRest && raised && moving, firing)) {
 					++run.requests;
 					if (accepts) relaxesAt = t;
 				}
 				if (t > kAimEnds && !raised && run.loweredAt < 0.0) run.loweredAt = t;
 				const auto yield = arms.Update({
-					.nowSec = 10.0 + t, .freeArms = free360, .armsBusy = aiming || (free360 && raised), .armsSwinging = moving,
+					.nowSec = 10.0 + t, .freeArms = free360, .armsBusy = aiming || (free360 && raised),
+					.weaponAtRest = carried.atRest, .armsSwinging = moving,
 				});
 				if (t > kAimEnds && free360 && !yield.armsHeld && run.heldAt < 0.0) run.heldAt = t;
 			}
