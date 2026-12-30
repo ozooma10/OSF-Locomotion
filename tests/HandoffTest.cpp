@@ -312,6 +312,14 @@ namespace
 		attack.meleeStep.travelYaw = 0.5f;
 		(void)animation.Publish(attack, start);
 		Check(animation.Read(start).AllowsSmoothing(), "Camera-relative steps keep the gait resolver alive");
+		Check(!animation.Read(start).meleeStep.ExitVelocity(), "Ordinary travel keeps the current strafe velocity");
+		attack.meleeStep.forwardMps = -3.5f;
+		attack.meleeStep.carryVelocity = true;
+		(void)animation.Publish(attack, start);
+		const auto exit = animation.Read(start).meleeStep.ExitVelocity();
+		Check(exit && std::abs(exit->x + 3.5f * std::sin(.5f)) < .001f &&
+			std::abs(exit->y + 3.5f * std::cos(.5f)) < .001f, "A pivot returns its velocity in world space");
+		Check(!animation.Read(start + 121ms).meleeStep.ExitVelocity(), "A stale pivot cannot restart travel");
 		attack.meleeStep.travelYaw = std::numeric_limits<float>::quiet_NaN();
 		(void)animation.Publish(attack, start);
 		Check(!animation.Read(start).meleeStep.active, "Invalid step heading reached the controller");

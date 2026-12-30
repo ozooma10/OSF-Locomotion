@@ -131,7 +131,10 @@ starts, turns and stops. At steady pace the mover supplies it. The sampler inter
 adjacent sectors, then between ready, walk and run at their authored speeds. It blends the complete
 pose and both foot contacts before ground IK. The opener takes five frames to blend in and four to
 hand back to the destination loop, which is aligned to its landing foot. The mover supplies all XY
-travel during the strike, even while the hit marker holds. A dodge's new block lock discards the light.
+travel during the strike, even while the hit marker holds. During the last 50 ms of a moving step
+under the opener, the strafe mover takes the step's world velocity. Otherwise a reversal can slow
+again after the push-off. Movement locks, external exit velocity and teleport carry take priority.
+A dodge's new block lock discards the light.
 
 For the other two lights, and all v2 lights, the regular combat matcher and travel steps supply the legs.
 After foot IK, compensate C_Spine and C_Waist for the difference between the moving COM and the attack COM.

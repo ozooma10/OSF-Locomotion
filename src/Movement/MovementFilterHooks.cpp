@@ -745,6 +745,11 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 								camWorldYaw, actorHeading, deltaTime, moverCfg, sneaking, rmDrive,
 								gaitOut.effectiveSpeedScale, gaitOut.SpeedOverride());
 						} else {
+							if (const auto exit = animation.meleeStep.ExitVelocity();
+								exit && !pendingExitVel.hasVelocity && !teleportCarry.active && !teleportCarry.hasVelocity &&
+								!gaitOut.movementLocked && !earlyRelease && HasActiveMoveInput(inputMag)) {
+								rt.smoothMover.SeedVelocity(exit->x, exit->y);
+							}
 							const float strafeSurf = NativeSurfaceScale(surface, vanillaOutSpeed);
 							const float strafeSpeed = animation.CombatPace(vanillaOutSpeed * strafeSurf,
 								weaponDrawnNow && !sneaking && !gaitOut.walkMode && !gaitOut.sprinting);

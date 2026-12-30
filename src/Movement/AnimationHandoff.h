@@ -3,6 +3,7 @@
 // What animation tells movement. The pose driver publishes one finished frame, so a filter
 // tick never sees this frame's permissions with the previous frame's clip drive.
 
+#include "Math/Vec2.h"
 #include "Movement/SmoothMover.h"
 
 #include <algorithm>
@@ -24,6 +25,13 @@ namespace OSF::Locomotion::Movement
 		// Armed travel keeps steering alive. Its axes follow the camera,
 		// while the attack uses the body's own facing.
 		std::optional<float> travelYaw;
+		bool carryVelocity = false;
+
+		[[nodiscard]] std::optional<Math::Vec2> ExitVelocity() const noexcept
+		{
+			if (!active || !carryVelocity || !travelYaw) return {};
+			return Math::Turned({ rightMps, forwardMps }, *travelYaw);
+		}
 	};
 
 	struct AnimationFeedback

@@ -1281,7 +1281,11 @@ namespace OSF::Locomotion::Animation
 								sampled.disableAdditiveLeans = 1.f;
 								sampled.rootMotion = {};
 								if (step.a && !step.settling) {
-									feedback.meleeStep = { true, step.velocity.x, step.velocity.y, ctx.cameraYawRad };
+									// The strafe mover can still be braking the old heading when
+									// the pivot has already pushed off into the receiving stride.
+									const bool carryVelocity = strike.a && rawHasMoveInput &&
+										step.remainingSec <= std::max(.05f, clampedDt);
+									feedback.meleeStep = { true, step.velocity.x, step.velocity.y, ctx.cameraYawRad, carryVelocity };
 								}
 							}
 						}
