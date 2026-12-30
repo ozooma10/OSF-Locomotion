@@ -100,6 +100,11 @@ namespace
 					EXPECT(facing.active && !facing.aim && !facing.committed);
 					const float turn = facing.Turn(in.heading, dt);
 					EXPECT(std::abs(turn) <= 4.001f * Math::kPi * dt);
+					if (sector == 4 && tick == 0) {
+						EXPECT(turn > 0.f && turn < 4.f * Math::kPi * dt);
+						EXPECT(steering.TravelYaw() == *facing.target);
+						EXPECT(facing.Turn(in.heading, dt) == turn);
+					}
 					in.heading = Math::Wrap2Pi(in.heading + turn);
 					in.entering = false;
 				}

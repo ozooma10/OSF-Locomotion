@@ -146,7 +146,46 @@ namespace
 			Require(hit.frame == 7.f && b.Sample(velocity, hit.frame, out, hit.previous, hit.previousFrame).weight == 1.f,
 				"B entry changed contact");
 		}
+		for (float previous : { 10.f, 12.f, 12.5f, 15.f, 18.f }) {
+			float phase = DirectionalLight::SpinPhase(1.5f, previous);
+			Require(phase == std::clamp(previous - 12.f, 0.f, 3.f), "spin skipped the outgoing stride");
+			for (int tick = 1; tick <= 38; ++tick) {
+				const float frame = 1.5f + .25f * tick;
+				const float next = DirectionalLight::SpinPhase(frame, previous);
+				Require(next > phase && next - phase <= .32f, "spin reversed or jumped");
+				phase = next;
+			}
+			Require(phase == 11.f, "spin shifted the strike clock");
+			const auto velocity = Math::Vec2{ 0.f, 3.83f };
+			StepFrame expected{};
+			const auto& c = motions.lights[2];
+			(void)c.Sample(velocity, 11.f, expected);
+			const auto strike = c.Sample(velocity, 11.f, out, &motions.lights[1], previous, true);
+			Require(strike.weight == 1.f && out.com[0] == expected.com[0] && out.contact[1] == expected.contact[1],
+				"rephasing the spin changed the hit stance");
+		}
 		Require(motions.guard.frames.size() == 21, "missing guard transition");
+		if (motions.faceTravel) {
+			const auto& b = motions.lights[1];
+			const auto& c = motions.lights[2];
+			for (const float hz : { 30.f, 60.f, 144.f }) {
+				for (const float last : { 17.f, 18.f, 22.f }) {
+					const auto velocity = Math::Vec2{ 0.f, 3.83f };
+					const float first = MeleePlayback::kLeadFrame + 30.f / hz;
+					StepFrame from{}, to{};
+					const auto outgoing = b.Sample(velocity, last, from);
+					(void)c.Sample(velocity, DirectionalLight::SpinPhase(first, last), to);
+					const auto handoff = c.Sample(velocity, first, out, &b, last, true);
+					const float weight = Math::Smoothstep(0.f, 3.f, 30.f / hz);
+					const float total = std::lerp(outgoing.weight, 1.f, weight);
+					Require(std::abs(handoff.weight - total) < .0001f, "delayed spin dropped the outgoing gait");
+					for (unsigned axis = 0; axis < 3; ++axis) {
+						const float expected = std::lerp(from.com[axis], to.com[axis], weight / total);
+						Require(std::abs(out.com[axis] - expected) < .0001f, "delayed spin jumped into C");
+					}
+				}
+			}
+		}
 		std::array<int, kDrivenLocomotionBones.size()> indices{};
 		std::vector<Math::PoseJoint> pose(indices.size());
 		for (unsigned i = 0; i < indices.size(); ++i) {

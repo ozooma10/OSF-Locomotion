@@ -258,7 +258,7 @@ namespace OSF::Locomotion::Animation
 	class MeleePlayback
 	{
 	public:
-		static constexpr float kLeadFrame = 1.5f;
+		static constexpr float kLeadFrame = kMeleeLeadFrame;
 
 		// Advance once per simulation tick. AFX sets the lead on frame one and
 		// replaces it at contact. Two power attacks share tail 6, never start on a tail.

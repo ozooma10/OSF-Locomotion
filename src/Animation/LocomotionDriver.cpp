@@ -1299,8 +1299,10 @@ namespace OSF::Locomotion::Animation
 								const auto travel = step.a && !step.settling ? Math::Turned(step.velocity, stepYaw - body) :
 									Math::Turned({ authMotion.velX, authMotion.velY }, -body);
 								const auto stride = m_impl->lightTravel.Update(travel, stepDt);
+								const bool spinHandoff = pass.turnOnBall && attack.clip->lead == 13 &&
+									attack.previous == motions->Directional(12);
 								strike = directional->Sample(stride, attack.frame, footwork,
-									attack.previous, attack.previousFrame);
+									attack.previous, attack.previousFrame, spinHandoff);
 								pass.fullBodyLight = strike.a != nullptr;
 								if (attack.entering && !pass.turnOnBall) m_impl->footLock.SoftReleasePins();
 							}

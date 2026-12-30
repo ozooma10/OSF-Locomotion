@@ -127,7 +127,8 @@ contact and the free frame ends the pose. A cleared windup, guard or an external
 The graph still owns the actual attack and its hit events.
 
 OSFM v5 adds independent facing in third person with 360 movement on. The camera can orbit a stationary
-character. The body turns toward camera-relative movement at up to 720°/s, including during lights.
+character. The body accelerates toward camera-relative movement over 50 ms at up to 720°/s,
+including during lights. The travel axis changes immediately. Turning slows near the target.
 Guard and lights started at rest aim along the view at up to 1080°/s. Releasing movement during a moving
 cut holds the current heading. Committed attacks keep their launch direction, including while the camera
 orbits. A stationary heavy uses the initial view. A sprint released just before its lead keeps its last travel axis.
@@ -140,18 +141,30 @@ screen-space hook unavailable, the pack plays with v4 facing.
 During a v5 travel-facing carry the last blended contacts drive the same ground solver through
 starts, tap-stops, light attacks and their exits. A low boot can plant at 65% contact and release
 below 35%, on lift or at its reach limit. A world-space forefoot anchor lets the heel rise.
-The solver seats the sole before fitting the terrain and shifts the hips laterally by up to 2 cm.
+On a fast descent the solver estimates touchdown from the last two steps of toe travel. Within
+65 ms of landing it can lead the incoming toe by up to 7 cm and then brake it. A reversal cancels
+that prediction. The solver seats the sole before fitting the terrain and shifts the hips laterally by up to 2 cm.
 During a fast change of body heading it keeps one support, favoring the inside foot on a tie,
-rolls the heel and clears the free boot. A 20 cm horizontal limit prevents dragging a plant
-through a reversal. The pivot reads the actual actor turn, independently of the camera and
+rolls the heel and clears the free boot. It favors a new support beyond 14 cm of correction.
+During hit holds the ball stays put until lift, loss of contact, reach or a 25 cm limit.
+The departing boot inherits the correction velocity needed to leave that plant smoothly.
+The pivot reads the actual actor turn, independently of the camera and
 animated spins. The mover and attack clocks keep their existing authority.
+
+For the private 441-frame capture, run `osf-locomotion-footlock-test --replay-saber <bones_20261230_143059.bin>`.
+This replays the recorded pre-IK legs through the production solver on level ground with estimated
+contacts from lock flags. It scores toe motion, landing and takeoff. It cannot evaluate new source
+clips or steering because the original pre-IK poses and root path are inputs to the replay.
 
 OSFM v4 and v5 use full-body poses for the complete light chain (11–13). The travel step supplies local velocity during
 starts, turns and stops. At steady pace the mover supplies it. The sampler interpolates between
 adjacent sectors, then between ready, walk and run at their authored speeds. It blends the complete
 pose and both foot contacts before ground IK. The opener blends from frame 0.75 through frame 6. The return cut starts
 its blend at the graph entry (frame 1.5), reaching full weight at the left plant on frame 5 ahead of contact at 7.
-The finisher blends through frame 3. Each handoff carries the outgoing pose and retains any
+The finisher normally blends through frame 3. During a v5 B-to-C chain, B12 matches C0.
+The outgoing B phase offsets the incoming pose by up to 1.5 frames. That offset vanishes
+by C10, before C11 contact. Late chains after B15 extend the blend as far as C4.5.
+Each handoff carries the outgoing pose and retains any
 gait already visible in a late recovery. Each cut releases over four frames into the loop aligned to the landing foot.
 The spin belongs to the authored skeleton. The camera and travel axes stay independent.
 The mover supplies all XY

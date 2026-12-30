@@ -4,6 +4,8 @@
 
 namespace OSF::Locomotion::Animation
 {
+	inline constexpr float kMeleeLeadFrame = 1.5f;
+
 	// Each light has Ready, eight walks and eight runs in StepTracks slot order.
 	// Travel already comes from the camera-relative mover, including direction
 	// changes. The timed root paths give the speed at which each pose fits.
@@ -47,16 +49,28 @@ namespace OSF::Locomotion::Animation
 			return { low, high, across, gait, across < .5f ? closest : Next(closest) };
 		}
 
+		// B12 and C0 share a stance. The graph has already advanced the
+		// incoming clip by 1.5 frames when the first pose is requested.
+		// Recover that small phase difference before C's hit on frame 11.
+		[[nodiscard]] static float SpinPhase(float frame, float outgoing) noexcept
+		{
+			constexpr float kJoin = 12.f;
+			const float offset = std::clamp(outgoing - kJoin - kMeleeLeadFrame, -kMeleeLeadFrame, kMeleeLeadFrame);
+			return std::max(0.f, frame + offset * (1.f - Math::Smoothstep(kMeleeLeadFrame, 10.f, frame)));
+		}
+
 		// Mix whole poses before foot IK, with one weight for the hips, both
 		// legs, spine and hands. The strike never contributes a second stride.
-		[[nodiscard]] StepSample Sample(Math::Vec2 velocity, float frame, StepFrame& result, const DirectionalLight* previous = nullptr, float previousFrame = 0.f) const noexcept
+		[[nodiscard]] StepSample Sample(Math::Vec2 velocity, float frame, StepFrame& result,
+			const DirectionalLight* previous = nullptr, float previousFrame = 0.f, bool spinHandoff = false) const noexcept
 		{
 			if (tracks.empty() || !(frame >= 0 && frame < end)) return {};
 			const auto s = Select(velocity);
-			const auto i = static_cast<unsigned>(frame);
+			const float phase = spinHandoff && previous ? SpinPhase(frame, previousFrame) : frame;
+			const auto i = static_cast<unsigned>(phase);
 			const auto at = [&](unsigned index, StepFrame& pose) {
 				const auto& f = tracks[index].frames;
-				Mix(f[i], f[i+1], frame - i, pose);
+				Mix(f[i], f[i+1], phase - i, pose);
 			};
 			const auto direction = [&](unsigned index, StepFrame& pose) {
 				at(index, pose);
@@ -76,11 +90,14 @@ namespace OSF::Locomotion::Animation
 					Mix(result, other, s.gait, result);
 				}
 			}
-			float weight = Math::Smoothstep(entryStart, entryEnd, frame) *
+			// Past B15 the passing leg is already on its way back to gait.
+			// Give a late cut its full blend interval after the graph lead.
+			const float delay = spinHandoff && previous ? kMeleeLeadFrame * Math::Smoothstep(15.f, 17.f, previousFrame) : 0.f;
+			float weight = Math::Smoothstep(entryStart + delay, entryEnd + delay, frame) *
 				(1.f - Math::Smoothstep(end - 4.f, static_cast<float>(end), frame));
 			// Stay on the outgoing full body through a buffered combo, even
 			// when the next marker falls between two steps of a turn.
-			if (previous && frame < entryEnd) {
+			if (previous && frame < entryEnd + delay) {
 				StepFrame outgoing;
 				if (const auto from = previous->Sample(velocity, previousFrame, outgoing); from.a) {
 					// A late input can arrive while the outgoing cut is already

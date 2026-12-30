@@ -16,14 +16,23 @@ namespace OSF::Locomotion::Movement
 		bool aim = false;
 		bool committed = false;
 		std::optional<float> target;
+		float previousTurn = 0.f;
 
 		[[nodiscard]] float Turn(float heading, float dt) const noexcept
 		{
 			if (!active || !target || !(dt > 0.f && dt <= .1f) || !std::isfinite(heading)) return 0.f;
-			const float limit = (aim || committed ? 6.f : 4.f) * Math::kPi * dt;
-			const float error = Math::WrapPi(*target - heading);
+			float error = Math::WrapPi(*target - heading);
 			// Exact reversals must choose the same side on either side of north.
-			if (std::abs(error) >= Math::kPi - .0001f) return limit;
+			if (std::abs(error) >= Math::kPi - .0001f) error = Math::kPi;
+			if (aim || committed) return std::clamp(error, -6.f * Math::kPi * dt, 6.f * Math::kPi * dt);
+
+			// Only ease the body. The mover gets the new travel axis immediately.
+			// Both movement consumers read the same last observed turn.
+			constexpr float kTopRate = 4.f * Math::kPi;
+			constexpr float kAccel = kTopRate / .05f;
+			const float previous = std::max(0.f, previousTurn * std::copysign(1.f, error));
+			const float brake = std::max(kAccel * dt, std::sqrt(2.f * kAccel * std::abs(error)));
+			const float limit = std::min({ kTopRate * dt, previous + kAccel * dt * dt, brake * dt });
 			return std::clamp(error, -limit, limit);
 		}
 	};
@@ -61,6 +70,8 @@ namespace OSF::Locomotion::Movement
 				m_travelYaw = in.heading;
 			}
 			if (in.moving) m_travelYaw = Math::Wrap2Pi(in.camera + in.stick.Heading());
+			const float turn = m_previousHeading ? Math::WrapPi(in.heading - *m_previousHeading) : 0.f;
+			m_previousHeading.reset();
 			if (in.committed) {
 				// Sprint can consume the movement input a tick before its lead.
 				if (in.entering || !m_lock) m_lock = in.moving || in.sprintAttack ? m_travelYaw : in.camera;
@@ -72,7 +83,10 @@ namespace OSF::Locomotion::Movement
 			if (in.entering || !in.light) m_aimLight = in.light && !in.moving;
 			if (in.moving) m_aimLight = false;
 			if (in.guarding || m_aimLight) return { .active = true, .aim = true, .target = in.camera };
-			if (in.moving) return { .active = true, .target = m_travelYaw };
+			if (in.moving) {
+				m_previousHeading = in.heading;
+				return { .active = true, .target = m_travelYaw, .previousTurn = turn };
+			}
 			return { .active = true };
 		}
 
@@ -95,6 +109,7 @@ namespace OSF::Locomotion::Movement
 		float m_travelYaw = 0.f;
 		std::optional<float> m_lock;
 		std::optional<float> m_launchYaw;
+		std::optional<float> m_previousHeading;
 		bool m_aimLight = false;
 	};
 }
