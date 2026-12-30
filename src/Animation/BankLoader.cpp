@@ -301,6 +301,13 @@ namespace OSF::Locomotion::Animation
 			}
 			for (int k = 0; k < 4; ++k) m_impl->armClearanceChain.chestBindW[k] = bindW[k];
 		}
+		if (m_impl->upperBodyChain.Valid()) {
+			const auto& rest = hClips.restPose;
+			float       hipsRest[4];
+			Math::QuatMul(rest[static_cast<std::size_t>(m_impl->upperBodyChain.com)].rot,
+				rest[static_cast<std::size_t>(m_impl->upperBodyChain.hips)].rot, hipsRest);
+			m_impl->torsoLean.Bind({ .body = m_impl->upperBodyChain, .arms = m_impl->armClearanceChain, .waist = m_impl->waistBridge.waist }, hipsRest);
+		}
 		m_impl->groundedBodyChain = {
 			.com = m_impl->upperBodyChain.com,
 			.spine = m_impl->upperBodyChain.spine,

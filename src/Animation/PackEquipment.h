@@ -17,6 +17,11 @@ namespace OSF::Locomotion::Animation::PackEquipment
 		{
 			return type == WeaponType::Pistol ? 1u : type == WeaponType::Heavy ? 2u : 0u;
 		}
+
+		[[nodiscard]] constexpr bool IsGun() const noexcept
+		{
+			return type == WeaponType::Pistol || type == WeaponType::Rifle || type == WeaponType::Shotgun || type == WeaponType::Heavy;
+		}
 	};
 
 	// Starfield.esm KYWD local IDs, independent of individual WEAP records.

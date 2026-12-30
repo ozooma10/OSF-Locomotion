@@ -361,6 +361,7 @@ namespace OSF::Locomotion::Telemetry
 		}
 
 		s.isWeaponLowered = Animation::IsWeaponLoweredPosture(gunPosture);
+		s.isSighted = gunPosture.isSighted;
 		s.isGravDashing = cast == CastState::kDash;
 		s.isPowerCasting = s.gvIsCasting || cast == CastState::kCasting || cast == CastState::kAiming;
 		s.isPowerTargetAim = cast == CastState::kAiming;

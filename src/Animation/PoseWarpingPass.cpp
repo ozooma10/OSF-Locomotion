@@ -513,8 +513,9 @@ namespace OSF::Locomotion::Animation
 						self.displayedPose[joint] = self.livePose[joint];
 					}
 				}
+				self.LeanTorso(ctx, pass.deltaTime);
 				self.arms.Apply(self.displayedPose, pass.deltaTime);
-				outStampUpperBody = self.arms.OnScreen();
+				outStampUpperBody = self.arms.OnScreen() || self.torsoLean.Active();
 			}
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 			if (pass.lowerBodyOnly && !self.diag.loggedCombatEntry) {

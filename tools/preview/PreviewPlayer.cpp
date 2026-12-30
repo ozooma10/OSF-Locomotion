@@ -56,6 +56,10 @@ namespace OSF::Locomotion::Offline
 			.com = find("com"), .hips = find("c_hips"), .waist = find("c_waist"),
 			.spine0 = find("c_spine"), .spine1 = find("c_spine1"), .spine2 = find("c_spine2"), .chest = find("c_chest"),
 		};
+		const auto& rest = assets.holstered.Clips().restPose;
+		float       hipsRest[4];
+		Math::QuatMul(rest[m_upperBody.com].rot, rest[m_upperBody.hips].rot, hipsRest);
+		m_torsoLean.Bind({ .body = m_upperBody, .arms = m_armChain, .waist = m_waist.waist }, hipsRest);
 		std::ranges::transform(WeaponCarry::kBoneNames, m_carryJoints.begin(), [&](std::string_view name) { return static_cast<std::size_t>(find(name)); });
 		m_handOver.BindSkeleton(m_joints.size());
 		m_strides.Resize(m_joints.size());
@@ -341,11 +345,14 @@ namespace OSF::Locomotion::Offline
 			for (std::size_t i = 0; i < pose.size(); ++i) {
 				if (m_isDriven[i] && !m_isLower[i]) pose[i] = starfield[i];
 			}
+			const bool aims = WeaponDrawn() && m_weapon->Grip() < WeaponGrip::kMelee;
+			m_torsoLean.Apply(pose, starfield, !aims ? 0.0f : m_weapon->Aimed() ? TorsoLean::kAimedShare : TorsoLean::kShare, dt);
 		} else if (source != ArmSource::kClip) {
 			for (const auto& [name, joint] : m_joints) {
 				if (IsFingerBoneName(name, 'r') || (bothHands && IsFingerBoneName(name, 'l'))) pose[joint] = starfield[joint];
 			}
 		}
+		if (source != ArmSource::kStarfield) m_torsoLean.Reset();
 		m_handOver.Apply(pose, dt);
 		state.inertializer.RecordFinalDisplayedPose(pose, dt, &m_body.allJoints);
 	}
@@ -355,7 +362,7 @@ namespace OSF::Locomotion::Offline
 		const auto& starfield = StarfieldJoints();
 		for (std::size_t i = 0; i < m_shown.size(); ++i) {
 			if (m_isLower[i]) continue;
-			if (!OwnArms() || !m_isDriven[i]) m_shown[i] = starfield[i];
+			if (!(OwnArms() || m_torsoLean.Active()) || !m_isDriven[i]) m_shown[i] = starfield[i];
 		}
 	}
 
@@ -363,7 +370,7 @@ namespace OSF::Locomotion::Offline
 	PoseJoint PreviewPlayer::WeaponInHand() const
 	{
 		const auto& weapon = m_weapon->Pose().Weapon();
-		if (!WeaponDrawn() || !OwnArms() || !Carried()) return weapon;
+		if (!WeaponDrawn() || !(OwnArms() || m_torsoLean.Active())) return weapon;
 		PoseJoint starfieldHand, shownHand;
 		for (const int joint : { m_armChain.rClavicle, m_armChain.rBiceps, m_armChain.rForearm, m_armChain.rWrist }) {
 			starfieldHand = Compose(starfieldHand, StarfieldJoints()[joint]);

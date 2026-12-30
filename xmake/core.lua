@@ -16,6 +16,7 @@ local kCoreSources = {
     "src/Animation/PelvisDynamics.cpp",
     "src/Animation/WalkStopPlant.cpp",
     "src/Animation/WeaponWeight.cpp",
+    "src/Animation/TorsoLean.cpp",
     "src/Animation/FootLockController.cpp",
     "src/Matching/MotionMatcherRules.cpp",
     "src/Matching/MotionMatcherScoring.cpp",

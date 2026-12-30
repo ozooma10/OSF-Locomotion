@@ -293,6 +293,7 @@ namespace OSF::Locomotion::Animation
 		stopRotation = {};
 		weaponCarry.Reset();
 		weaponWeight.Reset();
+		torsoLean.Reset();
 		Audio::Footsteps::SetLocomotionActive(false);
 		footstepCtrl.Reset();
 		const bool preserveYieldedAir =
@@ -520,6 +521,7 @@ namespace OSF::Locomotion::Animation
 		m_impl->primaryWeapon = {};
 		m_impl->weaponCarry.Reset();
 		m_impl->weaponWeight.Reset();
+		m_impl->torsoLean.Reset();
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 		m_impl->diag.Reset();
 #endif
@@ -777,7 +779,7 @@ namespace OSF::Locomotion::Animation
 						(m_impl->primaryWeapon.Blocks() && ctx.input.IsHeld(Input::Action::kSecondaryAttack)),
 					.busy = armsBusy,
 					.holstering = ctx.weaponState > kWeaponDrawn,
-					.carriesWeapon = m_impl->CarriesWeapon(ctx),
+					.carriesWeapon = m_impl->primaryWeapon.category.carried && m_impl->WeaponFollowsHand(ctx),
 					.heldStill = m_impl->armsHeldStill,
 				});
 				if ((ctx.externalLeaseMask & kOSFLease_YieldUpperBody) != 0u) {

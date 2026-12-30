@@ -21,6 +21,7 @@
 #include "Animation/SlopeEstimator.h"
 #include "Animation/TerrainProbe.h"
 #include "Animation/WallReach.h"
+#include "Animation/TorsoLean.h"
 #include "Animation/WallResponse.h"
 #include "Animation/WallStep.h"
 #include "Animation/WeaponCarry.h"
@@ -219,6 +220,7 @@ namespace OSF::Locomotion::Animation
 		bool                           legsMovedLate = false;  // After `strides`, at a wall or as another mod gave the body back.
 		WeaponCarry                    weaponCarry;
 		WeaponWeight                   weaponWeight;
+		TorsoLean                      torsoLean;
 		std::uint8_t                   armsHeldStill = 0;  // PackEquipment::Category::ArmsHeldStill while we carry the weapon.
 		AdditiveLeanLibrary            leanLib;
 		AdditiveAimOffsetLibrary       aimOffsetLib;
@@ -324,7 +326,8 @@ namespace OSF::Locomotion::Animation
 		bool EnsureBound(const RE::BGSModelNode* model, bool allowIncompatibleNotice);
 		void CaptureLivePose(const float* localBuf) noexcept;
 		void CaptureExternalHandbackSnapshot(const float* localBuf, double nowSec, float deltaTime) noexcept;
-		[[nodiscard]] bool CarriesWeapon(const FrameContext& ctx) const noexcept;
+		[[nodiscard]] bool WeaponFollowsHand(const FrameContext& ctx) const noexcept;
+		void LeanTorso(const FrameContext& ctx, float deltaTime) noexcept;
 		void HoldWeapon(const FrameContext& ctx, const float* localBuf, bool stampUpperBody) noexcept;
 		void TakeGrip(const FrameContext& ctx, const float* localBuf, float deltaTime) noexcept;
 		bool StampDisplayedPose(const RE::BGSModelNode* model, float* localBuf,

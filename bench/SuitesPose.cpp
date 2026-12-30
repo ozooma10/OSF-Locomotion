@@ -10,6 +10,7 @@
 #include "Animation/FootLockIK.h"
 #include "Animation/LowerBodyMask.h"
 #include "Animation/PoseWarping.h"
+#include "Animation/TorsoLean.h"
 #include "Animation/WeaponWeight.h"
 #include "Audio/FootstepController.h"
 #include "Matching/Inertializer.h"
@@ -254,12 +255,12 @@ namespace OSF::Locomotion::Bench
 	}
 
 	// =========================================================================
-	// Suite 6: Pose Warping (OffsetRootBone, OrientationWarper, Lean/AimOffset, ArmClearance, WeaponWeight)
+	// Suite 6: Pose Warping (OffsetRootBone, OrientationWarper, Lean/AimOffset, ArmClearance, WeaponWeight, TorsoLean)
 	// =========================================================================
 	void RunSuitePoseWarping(BenchRunner& runner, const BenchFixture& fx)
 	{
 		if (!runner.ShouldRunSuite("pose_warping")) return;
-		runner.BeginSuite("pose_warping", "OffsetRootBone, OrientationWarper, AdditiveLean (.mmlp), AimOffset (.mmao), ArmClearance & WeaponWeight");
+		runner.BeginSuite("pose_warping", "OffsetRootBone, OrientationWarper, AdditiveLean (.mmlp), AimOffset (.mmao), ArmClearance, WeaponWeight & TorsoLean");
 
 		const float dt = 1.0f / 60.0f;
 		auto pose = fx.poseRunA;
@@ -370,6 +371,20 @@ namespace OSF::Locomotion::Bench
 			weight.Apply(pose, fx.armClearanceChain, { .headingRad = 0.4f, .velY = speed, .deltaTime = dt, .bothArms = true });
 			DoNotOptimize(pose[static_cast<std::size_t>(fx.armClearanceChain.lBiceps)].rot[3]);
 		}, 1.0, "frame", "chest FK + two arms of IK");
+
+		// 8. TorsoLean
+		TorsoLean   lean;
+		const float hipsRest[4]{ 0.0f, 0.0f, 0.0f, 1.0f };
+		int         frame = 0;
+		auto        starfield = fx.poseRunA;
+		lean.Bind({ .body = fx.upperBodyChain, .arms = fx.armClearanceChain }, hipsRest);
+		runner.Measure("pose_warping", "TorsoLean::Apply(raised gun)", [&]() {
+			pose = fx.poseRunA;
+			frame = (frame + 1) % 60;
+			Math::QuatPitchX(frame < 30 ? 0.2f : -0.2f, starfield[static_cast<std::size_t>(fx.upperBodyChain.hips)].rot);
+			lean.Apply(pose, starfield, TorsoLean::kShare, dt);
+			DoNotOptimize(pose[static_cast<std::size_t>(fx.armClearanceChain.lBiceps)].rot[3]);
+		}, 1.0, "frame", "spine + head + two arms of IK");
 	}
 
 	// =========================================================================

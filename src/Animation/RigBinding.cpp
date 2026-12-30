@@ -403,11 +403,22 @@ namespace OSF::Locomotion::Animation
 	}
 
 	// Guns in first person stay where Starfield has them.
-	bool LocomotionDriver::Impl::CarriesWeapon(const FrameContext& ctx) const noexcept
+	bool LocomotionDriver::Impl::WeaponFollowsHand(const FrameContext& ctx) const noexcept
 	{
 		const auto& weapon = primaryWeapon.category;
-		return ctx.weaponState != 0u && weapon.carried && binding.CanHoldWeapon() &&
-			!(weapon.ArmsHeldStill() != 0u && lastStampedFirstPerson);
+		return ctx.weaponState != 0u && (weapon.carried || weapon.IsGun()) && binding.CanHoldWeapon() &&
+			!(weapon.IsGun() && lastStampedFirstPerson);
+	}
+
+	// A mod that leases the upper body gets it unchanged.
+	void LocomotionDriver::Impl::LeanTorso(const FrameContext& ctx, float deltaTime) noexcept
+	{
+		if (arms.Ours() || lastStampedFirstPerson || (ctx.externalLeaseMask & kOSFLease_YieldUpperBody) != 0u) {
+			torsoLean.Reset();
+			return;
+		}
+		const bool leans = primaryWeapon.category.IsGun() && WeaponFollowsHand(ctx);
+		torsoLean.Apply(displayedPose, livePose, !leans ? 0.0f : ctx.isSighted ? TorsoLean::kAimedShare : TorsoLean::kShare, deltaTime);
 	}
 
 	// Starfield hangs the weapon from the chest and animates the hand to meet it. Moves it with the hand on screen.
@@ -415,7 +426,7 @@ namespace OSF::Locomotion::Animation
 	void LocomotionDriver::Impl::HoldWeapon(const FrameContext& ctx, const float* localBuf, bool stampUpperBody) noexcept
 	{
 		heldWeapon.reset();
-		if (!stampUpperBody || !CarriesWeapon(ctx)) return;
+		if (!stampUpperBody || !WeaponFollowsHand(ctx)) return;
 
 		const auto readLocal = [localBuf](std::uint16_t rigIndex) noexcept {
 			return RigMath::ReadNiTransform(localBuf + static_cast<std::size_t>(rigIndex) * 16u);
