@@ -121,8 +121,9 @@ An absent or invalid track falls back to the native attack.
 #### Travel transitions
 
 A matching optional `MyPack.steps` adds short full-body starts, stops and direction or gait changes for
-the same drawn melee set. The player stays camera-relative. The transition selects the lower supporting
-ankle, or the trailing leg at rest, and sets horizontal travel from successive root samples. The ordinary
+the same drawn melee set. The player stays camera-relative. The transition matches the current vector from
+left to right ankle against both support poses. Ties use the lower ankle or trailing leg. Successive root
+samples set horizontal travel. The ordinary
 matcher keeps running through the handoff. The transition supplies joint rotations, COM and both contact
 curves before terrain and foot IK. New input can redirect a step immediately. Attacks, air, crouch and
 external movement take priority. A missing or rejected file leaves regular locomotion and attacks intact.
@@ -131,8 +132,8 @@ OSFT v1 is little-endian. Its header contains `OSFT`, version 1, joint count and
 values, then the same 32-byte joint names as OSFM. There are 20 states. State 0 is ready, 1–8 walk and
 9–16 run clockwise from forward. States 17–19 sprint forward, forward right and forward left. Every ordered
 pair of different states has two records. Each stores four uint32 values (from, to, support 0 left or 1 right,
-frame count), one float32 landing phase in [0, 1) and 30 Hz samples of root XY, two foot weights, COM XYZ
-and 71 parent-local xyzw rotations
+frame count), a float32 landing phase in [0, 1), three float32 values for the initial ankle vector in actor
+space, and 30 Hz samples of root XY, two foot weights, COM XYZ and 71 parent-local xyzw rotations
 (291 float32 values per sample). Root starts at zero, in metres with +Y forward. Clips and the reference
 viewer are generated together in OSF Melee from the same supplied poses. While the step fully covers the
 primary loop, its clock is aligned so the opposite foot receives the weight at the authored phase.

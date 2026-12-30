@@ -51,6 +51,9 @@ namespace
 					for (unsigned foot : {0u, 1u}) {
 						for (auto value : {i, j, foot, 10u}) write(value);
 						write(.25f);
+						write(.2f);
+						write(foot ? .4f : -.4f);
+						write(0.f);
 						for (unsigned k = 0; k < 10; ++k) {
 							frame.root[1] = k * .07f;
 							write(frame);
@@ -106,6 +109,12 @@ namespace
 		stop.speed = 0.f;
 		Require(player.Update(stop).velocity.Length() == 0.f, "braked through an obstacle");
 		if (!supplied) {
+			StepPlayer crossing;
+			(void)crossing.Update(input(9, 0, .02f));
+			auto pivot = input(11, 0, .02f);
+			pivot.ankleSpan = Math::Vec2{ .2f, .4f };
+			Require(crossing.Update(pivot).a == tracks.clips[StepTracks::Index(9, 11, true)].frames.data(),
+				"ignored crossing stance");
 			std::ofstream(path, std::ios::app).put('x');
 			Require(!tracks.Load(path), "trailing step data accepted");
 			fs::resize_file(path, 32);

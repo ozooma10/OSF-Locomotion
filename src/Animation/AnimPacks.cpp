@@ -242,6 +242,7 @@ namespace OSF::Locomotion::Animation
 			    from == to || !reader.Read(foot) || foot > 1 || !reader.Read(frames) || frames < 3 || frames > 31) return false;
 			auto& clip = tracks[Index(from, to, foot != 0)];
 			if (!reader.Read(clip.landingPhase) || !(clip.landingPhase >= 0.f && clip.landingPhase < 1.f)) return false;
+			if (!reader.Read(clip.ankleSpan) || !BoundedPosition(clip.ankleSpan)) return false;
 			auto& track = clip.frames;
 			if (!track.empty()) return false;
 			track.resize(frames);

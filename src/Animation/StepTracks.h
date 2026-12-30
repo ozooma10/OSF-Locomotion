@@ -34,6 +34,7 @@ namespace OSF::Locomotion::Animation
 		{
 			std::vector<StepFrame> frames;
 			float landingPhase = 0.f;
+			float ankleSpan[3]{};
 		};
 		static constexpr std::array<std::string_view, kStates> kSlots{
 			"combat.idle.standing",
@@ -111,6 +112,7 @@ namespace OSF::Locomotion::Animation
 			float speed = 0.f;
 			float leftZ = 0.f;
 			float rightZ = 0.f;
+			std::optional<Math::Vec2> ankleSpan;
 		};
 
 		[[nodiscard]] static unsigned State(const Input& in) noexcept
@@ -139,9 +141,23 @@ namespace OSF::Locomotion::Animation
 			const bool entering = m_state != next;
 			if (entering) {
 				// On level double support push from the trailing foot.
-				const bool right = std::abs(in.leftZ - in.rightZ) > .025f ?
+				bool right = std::abs(in.leftZ - in.rightZ) > .025f ?
 					in.rightZ < in.leftZ : in.stick.x < in.stick.y;
-				const auto index = StepTracks::Index(m_state, next, right);
+				const auto first = StepTracks::Index(m_state, next, false);
+				if (m_state && in.ankleSpan && first + 1 < m_tracks->clips.size()) {
+					// At a crossing both ankles can be low. Match the stance
+					// in all three axes before committing to the new support.
+					const auto error = [&](const StepTracks::Clip& clip) {
+						const auto* span = clip.ankleSpan;
+						const float dx = in.ankleSpan->x - span[0];
+						const float dy = in.ankleSpan->y - span[1];
+						const float dz = in.rightZ - in.leftZ - span[2];
+						return dx * dx + dy * dy + dz * dz;
+					};
+					const float diff = error(m_tracks->clips[first]) - error(m_tracks->clips[first + 1]);
+					if (std::abs(diff) > .0025f) right = diff > 0.f;
+				}
+				const auto index = first + right;
 				m_state = next;
 				m_clip = index < m_tracks->clips.size() ? &m_tracks->clips[index] : nullptr;
 				m_frame = 0.f;

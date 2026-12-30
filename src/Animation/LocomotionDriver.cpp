@@ -1178,6 +1178,8 @@ namespace OSF::Locomotion::Animation
 				.speed = query.actualSpeedXY,
 				.leftZ = feet.valid ? feet.lFoot.z : 0.f,
 				.rightZ = feet.valid ? feet.rFoot.z : 0.f,
+				.ankleSpan = feet.valid ? std::optional{ Math::Vec2{
+					feet.rFoot.x - feet.lFoot.x, feet.rFoot.y - feet.lFoot.y } } : std::nullopt,
 			});
 			query.loopsOnly |= step.a != nullptr;
 			const Matching::ClipEntry* sampledClip = nullptr;
