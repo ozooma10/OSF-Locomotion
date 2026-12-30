@@ -36,13 +36,6 @@ namespace OSF::Locomotion::Animation
 			Math::QuatNormalize(local.rot);
 			frame = Compose(parent, local);
 		}
-
-		[[nodiscard]] bool SameRotation(const float a[4], const float b[4]) noexcept
-		{
-			constexpr float kTiny = 1e-5f;
-			const float     sign = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3] < 0.0f ? -1.0f : 1.0f;
-			return std::equal(a, a + 4, b, [sign](float x, float y) { return std::abs(x - sign * y) < kTiny; });
-		}
 	}
 
 	void TorsoLean::Bind(const Joints& joints, const float hipsRest[4]) noexcept
@@ -108,7 +101,7 @@ namespace OSF::Locomotion::Animation
 		if (!CanLean(std::min(pose.size(), starfield.size()))) return;
 		const auto hips = m_joints.body.hips;
 		// Until Starfield writes a new pose, the rig holds the one we made. Leaning that again would fold the torso.
-		if (!SameRotation(starfield[hips].rot, m_state.shownHips)) {
+		if (!Math::SameRotation(starfield[hips].rot, m_state.shownHips)) {
 			Advance(HipsLean(pose), HipsLean(starfield), share, deltaTime);
 			if (Active()) Lean(pose);
 		}
