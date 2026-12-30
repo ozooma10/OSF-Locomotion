@@ -523,6 +523,10 @@ namespace OSF::Locomotion::RigMath
 		std::int32_t  gvSprintState = -1;
 		std::int32_t  gvIdleLocomotion = -1;
 		std::int32_t  gvIsFirstPerson = -1;
+		std::int32_t  gvGunReady = -1;
+		std::int32_t  gvGunPose = -1;
+		std::int32_t  gvGunDown = -1;
+		std::int32_t  gvSighted = -1;
 
 		// Post-compose foot/hips world positions & actor-local foot positions
 		Vec3          lFootWorld{};
@@ -591,6 +595,7 @@ namespace OSF::Locomotion::RigMath
 		",wall_brace,wall_blocked"
 		",ws_dist,ws_request,ws_facing,ws_weight,ws_take,ws_left,ws_right,ws_lz,ws_rz,ws_nx,ws_ny,ws_gap,ws_in,ws_along,ws_keep,ws_plant,step_side,step_t,step_hold,step_dz,step_toe,step_other,ws_suit,ws_mantle,ws_weapon,ws_flat,ws_braking,air_phase,air_yaw,air_vx,air_vy,visual_yaw"
 		",steps_emitted,steps_suppressed,steps_forwarded,steps_bus"
+		",gv_gun_ready,gv_gun_pose,gv_gun_down,gv_sighted"
 #endif
 		"\n";
 
@@ -622,6 +627,7 @@ namespace OSF::Locomotion::RigMath
 			",%.4f,%d"
 			",%.5f,%.0f,%.4f,%.5f,%.0f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.0f,%.0f,%.5f,%.5f,%.5f,%.5f"
 			",%u,%u,%u,%u"
+			",%d,%d,%d,%d"
 #endif
 			"\n",
 			r.frame, r.timeSec, r.dt, r.marker,
@@ -673,6 +679,7 @@ namespace OSF::Locomotion::RigMath
 			  r.wallStudy.airPhase, r.wallStudy.airYaw, r.wallStudy.airVelX, r.wallStudy.airVelY,
 			  r.wallStudy.visualYaw,
 			  r.steps.emitted, r.steps.suppressed, r.steps.forwarded, r.steps.bus
+			, r.gvGunReady, r.gvGunPose, r.gvGunDown, r.gvSighted
 #endif
 		);
 		if (n <= 0 || static_cast<std::size_t>(n) >= buffer.size()) return {};

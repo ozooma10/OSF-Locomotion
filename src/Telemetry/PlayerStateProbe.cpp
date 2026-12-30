@@ -408,6 +408,10 @@ namespace OSF::Locomotion::Telemetry
 		if (holder->GetGraphVariableImplFloat(vars.directionSmoothed, fv)) row.gvDirectionSmoothed = fv;
 		if (holder->GetGraphVariableImplInt(vars.sprintState, iv))         row.gvSprintState = iv;
 		if (holder->GetGraphVariableImplInt(vars.idleLocomotion, iv))      row.gvIdleLocomotion = iv;
+		if (holder->GetGraphVariableImplInt(vars.syncRelaxedReadyAlert, iv)) row.gvGunReady = iv;
+		if (holder->GetGraphVariableImplInt(vars.syncRelaxReadySneak, iv)) row.gvGunPose = iv;
+		if (holder->GetGraphVariableImplInt(vars.isGunDown, iv))           row.gvGunDown = iv;
+		if (holder->GetGraphVariableImplInt(vars.isSighted, iv))           row.gvSighted = iv;
 	}
 #endif
 }
