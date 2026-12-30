@@ -873,7 +873,7 @@ namespace OSF::Locomotion::Animation
 				!ctx.osfBlocksLocomotion && !extDriveActive &&
 				!(ctx.externalLeaseMask & (kOSFLease_YieldMovement | kOSFLease_YieldFullBodyPose |
 					kOSFLease_YieldUpperBody | kOSFLease_YieldHeadNeck | kOSFLease_YieldAirbornePose));
-			const auto attack = m_impl->meleePlayback.Update(attackAllowed ? motions : nullptr,
+			auto attack = m_impl->meleePlayback.Update(attackAllowed ? motions : nullptr,
 				static_cast<unsigned>(packState.player), packState.weapon, marker, blockLock,
 				authMotion.hasSimDt ? authMotion.simDt : clampedDt);
 			gateIn.fullBodyActionHeld |= attack.clip != nullptr;
@@ -1010,6 +1010,7 @@ namespace OSF::Locomotion::Animation
 							.isCrouching = ctx.isSneaking,
 							.hasNativeSpeed = ctx.hasNativeSpeed,
 							.nativeSpeedMps = combatRun > 0.0f ? std::min(ctx.nativeSpeed, combatRun) : ctx.nativeSpeed,
+							.runClipSpeedMps = combatRun,
 							.offsetRootYawCw = m_impl->StrafeQueryOffsetCw(ctx.headingRad, firstPersonPose, likelyStationaryCombat),
 							.hasAuthVel = authMotion.hasVelocity,
 							.authVelX = authMotion.velX,
@@ -1129,9 +1130,10 @@ namespace OSF::Locomotion::Animation
 			const std::int8_t rawSlopeState = m_impl->UpdateSlopeGrade(
 				ctx, clampedDt, airStep.phase != AirbornePhase::kSlide && (airStep.isAirbornePose || airStep.isLandingPose));
 			query.slopeState = combatMode ? 0 : rawSlopeState;
-			// Side and back runs without matching starts would spend most of
-			// a short strafe in an unrelated start animation.
-			query.loopsOnly = firstPersonPose || (combatRun > 0.0f && ctx.input.moveY < 0.5f * rawMoveMag);
+			// Keep the pack's carry through a strafe and back into its idle.
+			// This also releases the draw pose's pins as the stance settles.
+			const bool meleeIdle = attackAllowed && combatMode && !rawHasMoveInput && !ctx.isSneaking && !airStep.ownsPose;
+			query.loopsOnly = firstPersonPose || meleeIdle || (combatRun > 0.0f && ctx.input.moveY < 0.5f * rawMoveMag);
 
 			const LocomotionGateDecision gate = EvaluateLocomotionGate(
 				gateIn, bankGate, airStep, blocked, activeDb.hasDirectionalStops);

@@ -492,6 +492,28 @@ namespace
 		state.spacesuit = true;
 		Require(!packs.Select(state).melee, "losing provider drove movement");
 		state.spacesuit = false;
+		const auto plantStep = [](FootPositions from, FootPositions to, float dt) {
+			MeleePlant plant;
+			plant.Begin(from, to);
+			float total = 0.0f;
+			for (int tick = 0; tick < 60; ++tick) {
+				MeleeSample step{};
+				plant.Apply(step, dt);
+				total += step.forwardMps * dt;
+			}
+			return total;
+		};
+		FootPositions from{ .left = { 0, 0, 0.2f }, .right = { 0, 0.35f, 0.12f } };
+		FootPositions to{ .left = { 0, 0, 0.17f }, .right = { 0, 0.18f, 0.13f } };
+		for (const float dt : { 1.0f / 30, 1.0f / 60, 1.0f / 144 }) {
+			Require(std::abs(plantStep(from, to, dt) - 0.17f) < 0.0001f, "lost or doubled the planted step");
+		}
+		to.right.z = 0.18f;
+		Require(plantStep(from, to, 0.016f) == 0, "drove an airborne foot");
+		to.right.z = 0.12f;
+		to.right.y = -0.42f;
+		Require(plantStep(from, to, 0.016f) == 0, "accepted a mismatched stance");
+
 		MeleePlayback playback;
 		auto sample = [&](int code, int lock) { return playback.Update(motions, 1u, state.weapon, code, lock, 1.0f / 60); };
 		Require(!sample(1, 1).clip && !sample(0, 2).clip, "guessed attack from tail or lock");

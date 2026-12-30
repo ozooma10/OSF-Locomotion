@@ -474,7 +474,7 @@ namespace OSF::Locomotion::Animation
 	}
 
 	bool LocomotionDriver::Impl::StampAttack(const RE::BGSModelNode* model, float* localBuf, const FrameContext& ctx,
-		const MeleeSample& sample, float deltaTime) noexcept
+		MeleeSample& sample, float deltaTime) noexcept
 	{
 		const auto& clip = *sample.clip;
 		const auto frame = static_cast<unsigned>(sample.frame);
@@ -500,12 +500,17 @@ namespace OSF::Locomotion::Animation
 			}
 		}
 		if (sample.entering) {
+			meleePlant = {};
 			if (mode != DriveMode::kMelee) {
 				ResetTransientBankState(ctx.headingRad, ctx.capsulePos, true);
 				inertializer.SeedDisplayed(livePose);
+			} else if (leftLegChain.Valid() && rightLegChain.Valid()) {
+				meleePlant.Begin(ComputeFootPositions(displayedPose, leftLegChain, rightLegChain),
+					ComputeFootPositions(targetPose, leftLegChain, rightLegChain));
 			}
-			inertializer.TriggerTransition(targetPose, 0.085f);
+			inertializer.TriggerTransition(targetPose, MeleePlant::kBlendSec);
 		}
+		meleePlant.Apply(sample, deltaTime);
 		inertializer.Update(targetPose, deltaTime, displayedPose);
 		float q[4], rows[12];
 		Math::QuatSlerp(a.gripRot, b.gripRot, t, q);

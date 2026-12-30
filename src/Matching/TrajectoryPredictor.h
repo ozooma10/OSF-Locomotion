@@ -160,6 +160,7 @@ namespace OSF::Locomotion::Matching
 			bool   isCrouching = false;
 			bool   hasNativeSpeed = false;
 			float  nativeSpeedMps = 0.0f;
+			float  runClipSpeedMps = 0.0f;  // Measured in the selected direction. Zero uses the base ratios.
 			float  offsetRootYawCw = 0.0f;
 			bool   hasAuthVel = false;
 			float  authVelX = 0.0f;
@@ -958,6 +959,12 @@ namespace OSF::Locomotion::Matching
 				const float speed = in.isCrouching ? clips->crouch : effSprint ? clips->sprint : walkOrAds ? clips->walk : clips->jog;
 				dirClipSpeed = std::lerp(dirClipSpeed, speed, ahead);
 				strideScale *= std::lerp(1.0f, clips->walkStride, ahead);
+			}
+			// A replacement can have equally fast forward and backward runs.
+			// Scaling the stock backward loop by its forward ratio can turn a
+			// full-speed retreat into a walk at the matcher's gait threshold.
+			if (!in.isCrouching && !effSprint && !walkOrAds && in.runClipSpeedMps > 0.0f) {
+				dirClipSpeed = in.runClipSpeedMps;
 			}
 			float physRefSpeed = in.nativeSpeedMps;
 			if (!(isMoving && in.hasNativeSpeed && physRefSpeed >= 0.65f)) {

@@ -264,6 +264,7 @@ namespace OSF::Locomotion::Animation
 		Movement::InteractionYieldGuard         interactionGuard;
 		MeleeAttackWindow                      meleeAttack;
 		MeleePlayback                          meleePlayback;
+		MeleePlant                             meleePlant;
 		std::array<int, kDrivenLocomotionBones.size()> meleeJoints{};
 		Movement::InteractionYieldGuard::Output curInteractYield{};
 		bool                                    wasActiveLastFrame = false;
@@ -342,7 +343,7 @@ namespace OSF::Locomotion::Animation
 		void HoldWeapon(const FrameContext& ctx, const float* localBuf, bool stampUpperBody,
 			const RigMath::Transform* grip = nullptr) noexcept;
 		[[nodiscard]] bool StampAttack(const RE::BGSModelNode* model, float* localBuf, const FrameContext& ctx,
-			const MeleeSample& sample, float deltaTime) noexcept;
+			MeleeSample& sample, float deltaTime) noexcept;
 		bool StampDisplayedPose(const RE::BGSModelNode* model, float* localBuf,
 			bool stampUpperBody, bool stampHeadNeck,
 			const OSFLocomotionBlackboardV1* replay = nullptr) const noexcept;

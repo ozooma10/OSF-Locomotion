@@ -1600,6 +1600,32 @@ namespace
 			Check(root * limits.maxRate * limits.maxStrideScale >= 4.4f, "Armed legs keep up with Starfield's backward run");
 		}
 		Check(backward > 0, "Find a backward run");
+
+		auto packQuery = [](float loopSpeed, bool walk = false, float stick = -1.0f) {
+			TrajectoryPredictor pred;
+			TrajectoryPredictor::Config cfg{};
+			cfg.jogClipSpeedMps = 3.83f;
+			QueryFeatures q{};
+			for (int tick = 0; tick < 60; ++tick) {
+				const float t = tick / 60.0f;
+				pred.UpdateAndPredictStrafe({ .timeSec = t, .capY = -3.64f * t, .moveY = stick,
+					.walkMode = walk, .hasNativeSpeed = true, .nativeSpeedMps = 3.64f,
+					.runClipSpeedMps = loopSpeed }, q, cfg);
+			}
+			q.loopsOnly = true;
+			return q;
+		};
+		const auto retreat = packQuery(3.64f);
+		Check(std::abs(retreat.desiredSpeedXY - 3.64f) < 0.001f &&
+			std::abs(retreat.smoothedSpeedXY - 3.64f) < 0.02f, "Retreat uses the pack's backward speed for both pose and travel");
+		Check(std::ranges::any_of(db.clips, [&](const ClipEntry& c) {
+			return c.gait == ClipGait::kRunLoop && c.isLoop && Contains(c.name, "_Loop_B") &&
+				MotionMatcher::IsClipAllowedForStrafe(c, retreat, false, 0u, &db);
+		}), "A backward run must survive the strafe gait filter");
+		Check(packQuery(3.64f, true).walkMode && packQuery(3.64f, false, -0.30f).walkMode,
+			"An authored run must respect walking and a partial stick");
+		Check(std::abs(packQuery(0).desiredSpeedXY - 3.07f * 3.83f / 5.11f) < 0.001f,
+			"A missing loop keeps the base directional ratio");
 	}
 
 	void TestCombatStrafeSmoothMover()

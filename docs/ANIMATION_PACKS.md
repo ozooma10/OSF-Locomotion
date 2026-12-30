@@ -102,11 +102,17 @@ For third-person attacks that turn the hips with the swing, place an empty file 
 
 To drive the swing and its stride together, install `MyPack.melee` alongside the marker. This is an opt-in for the
 Genesis player graph. The matching provider uses camera-relative combat travel and can pose the arms on its own
-travel clips. Its directional run speed limits faster native strafes when that pack also supplies the run loop. The attack starts on a new `bTailAttack` lead with the block lock held. The lead selects the light
+travel clips. When the pack supplies the run loop, Locomotion uses its speed in the requested direction to
+select the gait and limit faster native strafes. Releasing movement on the ground blends the standing player
+back into the pack's ready stance so the saber keeps its carry through the stop.
+
+The attack starts on a new `bTailAttack` lead with the block lock held. The lead selects the light
 chain (11, 12, 13), standing power (16), forward power (22) or sprint (17). A shared power tail of 6 never starts a
 new attack. The graph's hit marker synchronizes contact. A follow-up can take over before the outgoing free frame.
 The movement controller replaces the native planar delta with the local clip step and preserves height, turning
-and collision. Blocked travel is never repaid. Guard, scene, external movement and pose owners take precedence.
+and collision. If consecutive cuts share exactly one planted foot, the controller aligns the two clips over
+the 85 ms pose blend. Both poses must put that ankle below 15 cm with at most 24 cm between its horizontal
+positions. Blocked travel is never repaid. Guard, scene, external movement and pose owners take precedence.
 An absent or invalid track falls back to the native attack.
 
 The private exporter in OSF Melee reads the final AF and AFX aliases and both player rigs. OSFM v1 is little-endian.

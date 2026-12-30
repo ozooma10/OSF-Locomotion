@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Animation/ClipLoader.h"
+#include "Animation/TwoBoneLegIK.h"
 
 #include <algorithm>
 #include <array>
@@ -65,6 +66,40 @@ namespace OSF::Locomotion::Animation
 		float rightMps = 0.0f;
 		float forwardMps = 0.0f;
 		bool entering = false;
+	};
+
+	// Consecutive clips have independent origins. If both poses share a
+	// single planted foot, align their origins over the same blend as the
+	// limbs. Never correct a swing foot or repay travel blocked by collision.
+	class MeleePlant
+	{
+	public:
+		static constexpr float kBlendSec = 0.085f;
+
+		void Begin(const FootPositions& from, const FootPositions& to) noexcept
+		{
+			*this = {};
+			constexpr float kLowAnkleM = 0.15f;
+			const bool left = from.left.z < kLowAnkleM && to.left.z < kLowAnkleM;
+			const bool right = from.right.z < kLowAnkleM && to.right.z < kLowAnkleM;
+			if (left == right) return;
+			const auto drift = left ? from.left - to.left : from.right - to.right;
+			if (drift.IsFinite() && RigMath::LengthXY(drift) <= 0.24f) m_offset = drift;
+		}
+
+		void Apply(MeleeSample& sample, float dt) noexcept
+		{
+			if (m_elapsed >= kBlendSec || dt <= 0.0001f) return;
+			const float start = Math::QuinticSmoothstep(m_elapsed / kBlendSec);
+			m_elapsed = std::min(m_elapsed + dt, kBlendSec);
+			const float velocity = (Math::QuinticSmoothstep(m_elapsed / kBlendSec) - start) / dt;
+			sample.rightMps += m_offset.x * velocity;
+			sample.forwardMps += m_offset.y * velocity;
+		}
+
+	private:
+		RigMath::Vec3 m_offset{};
+		float m_elapsed = 0.0f;
 	};
 
 	class MeleePlayback
