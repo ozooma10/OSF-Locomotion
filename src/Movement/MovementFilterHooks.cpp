@@ -3,6 +3,7 @@
 #include "API/CharacterBus.h"
 #include "Audio/FootstepAudioBridge.h"
 #include "State/ActorState.h"
+#include "State/HookInstall.h"
 #include "State/InterOp.h"
 #include "Telemetry/DiagLog.h"
 #include "Telemetry/RuntimeProfiler.h"
@@ -14,6 +15,7 @@
 #endif
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -127,6 +129,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 							const float cmdVy = rt.cmdVelY.load(std::memory_order_relaxed);
 							SmoothMover::WorldDeltaToActorLocal(
 								cmdVx * dt, cmdVy * dt, actorHeading, dPos[0], dPos[1]);
+							move.ownTravel = true;
 							Telemetry::DiagLog::Count(Telemetry::DiagLog::kMoveApplied);
 						} else if (holsteredActive && !rt.osfMovementLocked.load(std::memory_order_relaxed)) {
 							const float stepDist = std::hypot(dPos[0], dPos[1]);
@@ -139,6 +142,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 									dPos[0] = std::sin(headingErr) * stepDist;
 									dPos[1] = std::cos(headingErr) * stepDist;
 								}
+								move.ownTravel = true;
 							}
 						}
 					}
@@ -154,8 +158,24 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 		};
 
 		// Touchdown can commit motion directly without passing through the delta arbiter.
+		// SHiFT steers its rolls, its approach to cover and its mirrored left shoulder from this call. It installs at
+		// kPostDataLoad and gives all three up unless the call still reads as Starfield's, so we go in after it.
 		struct CommitMovementDelta
 		{
+			inline static bool shiftBelow = false;
+
+			static void Commit(const PlayerMove& move,
+				void* actor, void* moveCtrl, float deltaTime, float* dPos, float* dRot, void* unk6)
+			{
+				// SHiFT flips sideways root motion to match the mirrored pose. Ours already goes the right way.
+				if (shiftBelow && move.ownTravel) {
+					static const REL::Relocation<decltype(Modified)> native{ kCommitMovementDeltaId };
+					native(actor, moveCtrl, deltaTime, dPos, dRot, unk6);
+				} else {
+					Original()(actor, moveCtrl, deltaTime, dPos, dRot, unk6);
+				}
+			}
+
 			static auto& Original()
 			{
 				static REL::THook hook{ "[Directional] ApplyMovement::CommitMovementDelta (CALL5)",
@@ -249,6 +269,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 										const float cmdVy = rt.cmdVelY.load(std::memory_order_relaxed);
 										SmoothMover::WorldDeltaToActorLocal(
 											cmdVx * dt, cmdVy * dt, actorHeading, dPos[0], dPos[1]);
+										move.ownTravel = true;
 										Telemetry::DiagLog::Count(Telemetry::DiagLog::kMoveApplied);
 									}
 								}
@@ -303,7 +324,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 					}
 				}
 #endif
-				Original()(actor, moveCtrl, deltaTime, dPos, dRot, unk6);
+				Commit(move, actor, moveCtrl, deltaTime, dPos, dRot, unk6);
 			}
 		};
 
@@ -851,6 +872,11 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 		out.push_back(&FilterCanPickIdle::Original());
 		out.push_back(&PlayerApplyMovement::Original());
 		out.push_back(&ArbiterSetDelta::Original());
-		out.push_back(&CommitMovementDelta::Original());
+	}
+
+	bool InstallCommitMovementHook()
+	{
+		CommitMovementDelta::shiftBelow = REX::W32::GetModuleHandleW(L"Shift.dll") != nullptr;
+		return State::InstallMovementHooks(std::array<REL::IHook*, 1>{ &CommitMovementDelta::Original() });
 	}
 }

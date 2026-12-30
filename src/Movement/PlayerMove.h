@@ -15,6 +15,7 @@ namespace OSF::Locomotion::Movement
 		bool  seated = false;
 		float dt = 0.0f;
 		bool  appliedDelta = false;
+		bool  ownTravel = false;  // XY is where we steer, not Starfield's root motion.
 		bool  smoothGround = false;
 		bool  addedZ = false;
 		std::optional<API::ActiveMovementDriveSnapshot> drive;
@@ -35,6 +36,7 @@ namespace OSF::Locomotion::Movement
 			if (!(flags & (kOSFMoveDrive_OverrideXY | kOSFMoveDrive_OverrideZ | kOSFMoveDrive_AdditiveZ))) return false;
 			if (flags & kOSFMoveDrive_OverrideXY) {
 				Math::WorldDeltaToActorLocal(drive->velWorld[0] * dt, drive->velWorld[1] * dt, heading, delta[0], delta[1]);
+				ownTravel = true;
 			}
 			if (flags & kOSFMoveDrive_OverrideZ) {
 				delta[2] = drive->velWorld[2] * dt;

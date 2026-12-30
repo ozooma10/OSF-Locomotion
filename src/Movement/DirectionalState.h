@@ -56,6 +56,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 	inline constexpr REL::ID        kTpCameraNodeUpdateId{ 113343 };
 	inline constexpr REL::ID        kGraphVarsUpdateId{ 102724 };
 	inline constexpr REL::ID        kApplyMovementId{ 82091 };
+	inline constexpr REL::ID        kCommitMovementDeltaId{ 82089 };
 	inline constexpr std::ptrdiff_t kApplyMoveShouldTurnReturn = 0x4AA;
 	inline constexpr std::ptrdiff_t kMotionDataDeltaTimeOffset = 0x80;   // 0x1412b03a1
 
@@ -213,5 +214,6 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 	void CollectCameraSteeringHooks(std::vector<REL::IHook*>& out);
 	[[nodiscard]] bool InstallCameraEntries();
 	void CollectMovementFilterHooks(std::vector<REL::IHook*>& out);
+	[[nodiscard]] bool InstallCommitMovementHook();
 	void CollectHavokTraversalHooks(std::vector<REL::IHook*>& out);
 }

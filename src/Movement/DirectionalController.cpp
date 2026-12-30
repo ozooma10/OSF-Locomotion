@@ -40,6 +40,13 @@ namespace OSF::Locomotion::Movement
 		return true;
 	}
 
+	void Directional::InstallLateHooks()
+	{
+		if (!InstallCommitMovementHook()) {
+			REX::WARN("[Directional] Landings and hard stops keep Starfield's movement");
+		}
+	}
+
 	void Directional::Start()
 	{
 		auto& rt = Runtime();
