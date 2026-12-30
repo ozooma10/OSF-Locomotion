@@ -247,6 +247,20 @@ namespace
 				Check(Length(fk.footPos - ankle) <= 0.261f, "Handback tether bounded");
 				if (t > 0.21f) Check(Length(fk.footPos - ankle) < 1e-5f, "Pin expired");
 			}
+			for (bool right : {false, true}) {
+				pins.BeginStep(right);
+				root = {};
+				auto blend = rest;
+				pins.Apply(blend, leg, {}, root, dt);
+				root.pos.y = -.18f;
+				pins.Apply(blend, leg, {}, root, dt);
+				const auto expected = right ? ankle : InversePoint(root, ankle);
+				Check(Length(ComputeLegFk(blend, leg).footPos - expected) < .001f, "Pin only the low support ankle");
+				pins.CancelStep();
+				blend = rest;
+				pins.Apply(blend, leg, {}, root, dt);
+				Check(Length(ComputeLegFk(blend, leg).footPos - ankle) < .001f, "Cancelled step kept a pin");
+			}
 			for (int scenario = 0; scenario < 4; ++scenario) {
 				pins.Begin(scenario == 0 ? 0.0f : 0.2f);
 				root = {};

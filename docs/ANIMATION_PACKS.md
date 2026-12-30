@@ -123,8 +123,9 @@ An absent or invalid track falls back to the native attack.
 A matching optional `MyPack.steps` adds short full-body starts, stops and direction or gait changes for
 the same drawn melee set. The player stays camera-relative. The transition matches the current vector from
 left to right ankle against both support poses. Ties use the lower ankle or trailing leg. Successive root
-samples set horizontal travel. The ordinary
-matcher keeps running through the handoff. The transition supplies joint rotations, COM and both contact
+samples set horizontal travel. For a change while moving, the low support ankle keeps its outgoing world
+position through the first two frames. The pin fades out by 180 ms or releases as the boot rises.
+The matcher keeps running through the handoff. The transition supplies joint rotations, COM and both contact
 curves before terrain and foot IK. New input can redirect a step immediately. Attacks, air, crouch and
 external movement take priority. A missing or rejected file leaves regular locomotion and attacks intact.
 

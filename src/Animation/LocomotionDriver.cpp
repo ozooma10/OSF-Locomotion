@@ -1181,6 +1181,8 @@ namespace OSF::Locomotion::Animation
 				.ankleSpan = feet.valid ? std::optional{ Math::Vec2{
 					feet.rFoot.x - feet.lFoot.x, feet.rFoot.y - feet.lFoot.y } } : std::nullopt,
 			});
+			const bool supportRight = feet.valid && feet.rFoot.z < feet.lFoot.z;
+			if (!step.a) m_impl->handbackFeet.CancelStep();
 			query.loopsOnly |= step.a != nullptr;
 			const Matching::ClipEntry* sampledClip = nullptr;
 			if (gate.wantsActive) {
@@ -1218,7 +1220,11 @@ namespace OSF::Locomotion::Animation
 						if (index < bindings.size() && bindings[index].provider == motions->provider) {
 							pass.lowerBodyOnly = false;
 							if (step.a) {
-								if (step.entering) m_impl->footLock.SoftReleasePins();
+								if (step.entering) {
+									m_impl->footLock.SoftReleasePins();
+									m_impl->handbackFeet.CancelStep();
+									if (step.movingEntry) m_impl->handbackFeet.BeginStep(supportRight);
+								}
 								for (auto& slot : m_impl->blendStack.MutableSlots()) {
 									if (!slot.active || !slot.isPrimary || !slot.isLoop ||
 									    slot.poseIndex != m_impl->currentClip) continue;

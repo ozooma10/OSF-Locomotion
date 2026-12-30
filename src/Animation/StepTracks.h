@@ -62,6 +62,7 @@ namespace OSF::Locomotion::Animation
 		float weight = 0.0f;
 		Math::Vec2 velocity{};
 		bool entering = false;
+		bool movingEntry = false;
 		std::string_view destination;
 		float landingPhase = 0.f;
 		float remainingSec = 0.f;
@@ -139,6 +140,7 @@ namespace OSF::Locomotion::Animation
 				if (in.speed > .50f) m_state = next;
 			}
 			const bool entering = m_state != next;
+			const bool movingEntry = entering && m_state != 0;
 			if (entering) {
 				// On level double support push from the trailing foot.
 				bool right = std::abs(in.leftZ - in.rightZ) > .025f ?
@@ -193,7 +195,7 @@ namespace OSF::Locomotion::Animation
 			// The normal motion matcher keeps advancing underneath the step.
 			// Overlap the first two and final three frames with that pose.
 			const float weight = Math::QuinticSmoothstep(std::clamp(std::min(at * .5f, (end - at) / 3.f), 0.f, 1.f));
-			return { &frames[lo], &frames[lo + 1], at - lo, weight, { speed(0), speed(1) }, entering,
+			return { &frames[lo], &frames[lo + 1], at - lo, weight, { speed(0), speed(1) }, entering, movingEntry,
 				StepTracks::kSlots[next], m_clip->landingPhase, (end - at) / StepTracks::kFps };
 		}
 
