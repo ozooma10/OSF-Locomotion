@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Animation/ClipLoader.h"
+#include "Animation/StepTracks.h"
 #include "Animation/TwoBoneLegIK.h"
 
 #include <algorithm>
@@ -47,6 +48,7 @@ namespace OSF::Locomotion::Animation
 	{
 		std::string provider;
 		std::vector<MeleeClip> clips;
+		StepTracks steps;
 
 		[[nodiscard]] bool Load(const std::filesystem::path& path);
 		[[nodiscard]] const MeleeClip* Find(unsigned audience, unsigned lead) const noexcept

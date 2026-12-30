@@ -309,6 +309,13 @@ namespace
 		attack.meleeStep = { .active = true };
 		(void)animation.Publish(attack, start);
 		Check(animation.Read(start).meleeStep.active, "An authored pause is still a step");
+		attack.meleeStep.travelYaw = 0.5f;
+		(void)animation.Publish(attack, start);
+		Check(animation.Read(start).AllowsSmoothing(), "Camera-relative steps keep the gait resolver alive");
+		attack.meleeStep.travelYaw = std::numeric_limits<float>::quiet_NaN();
+		(void)animation.Publish(attack, start);
+		Check(!animation.Read(start).meleeStep.active, "Invalid step heading reached the controller");
+		attack.meleeStep.travelYaw.reset();
 		(void)animation.Publish({}, start);
 		Check(!animation.Read(start).meleeStep.active, "The next frame can end a step immediately");
 		for (const MeleeStep bad : { MeleeStep{ true, std::numeric_limits<float>::quiet_NaN(), 1.0f },

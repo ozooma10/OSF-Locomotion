@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstdint>
 #include <mutex>
+#include <optional>
 
 namespace OSF::Locomotion::Movement
 {
@@ -20,6 +21,9 @@ namespace OSF::Locomotion::Movement
 		bool  active = false;
 		float rightMps = 0.0f;
 		float forwardMps = 0.0f;
+		// Armed travel keeps steering alive. Its axes follow the camera,
+		// while the attack uses the body's own facing.
+		std::optional<float> travelYaw;
 	};
 
 	struct AnimationFeedback
@@ -46,7 +50,7 @@ namespace OSF::Locomotion::Movement
 
 		[[nodiscard]] bool BlocksSteering() const noexcept
 		{
-			return nativeMovementOverride || meleeStep.active;
+			return nativeMovementOverride || (meleeStep.active && !meleeStep.travelYaw);
 		}
 
 		[[nodiscard]] bool AllowsSmoothing() const noexcept
@@ -115,7 +119,7 @@ namespace OSF::Locomotion::Movement
 
 		[[nodiscard]] static MeleeStep Bounded(MeleeStep step) noexcept
 		{
-			if (!step.active) return {};
+			if (!step.active || (step.travelYaw && !std::isfinite(*step.travelYaw))) return {};
 			const float speed = std::hypot(step.rightMps, step.forwardMps);
 			if (!std::isfinite(speed)) return {};
 			if (speed > kMaxSpeedMps) {

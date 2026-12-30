@@ -265,6 +265,7 @@ namespace OSF::Locomotion::Animation
 		MeleeAttackWindow                      meleeAttack;
 		MeleePlayback                          meleePlayback;
 		MeleePlant                             meleePlant;
+		StepPlayer                             stepPlayer;
 		std::array<int, kDrivenLocomotionBones.size()> meleeJoints{};
 		Movement::InteractionYieldGuard::Output curInteractYield{};
 		bool                                    wasActiveLastFrame = false;

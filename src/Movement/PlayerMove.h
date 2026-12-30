@@ -1,6 +1,7 @@
 #pragma once
 
 #include "API/CharacterBusCore.h"
+#include "Math/Vec2.h"
 #include "Movement/AnimationHandoff.h"
 #include "Movement/DirectionalMath.h"
 
@@ -30,11 +31,13 @@ namespace OSF::Locomotion::Movement
 
 		// A native swing can already carry displacement. Replace its XY at both
 		// hooks with the same local step and let the controller resolve contact.
-		bool ApplyMeleeStep(float* delta) noexcept
+		bool ApplyMeleeStep(float* delta, float heading = 0.f) noexcept
 		{
 			if (!meleeStep.active || !active || seated || !drive || drive->active) return false;
-			delta[0] = meleeStep.rightMps * dt;
-			delta[1] = meleeStep.forwardMps * dt;
+			Math::Vec2 velocity{ meleeStep.rightMps, meleeStep.forwardMps };
+			if (meleeStep.travelYaw) velocity = Math::Turned(velocity, *meleeStep.travelYaw - heading);
+			delta[0] = velocity.x * dt;
+			delta[1] = velocity.y * dt;
 			appliedDelta = true;
 			smoothGround = false;
 			return true;

@@ -118,6 +118,7 @@ namespace OSF::Locomotion::Animation
 		{
 			std::vector<std::string> loaded;
 			std::vector<std::string> warnings;
+			unsigned transitions = 0;
 		};
 
 		struct Selection

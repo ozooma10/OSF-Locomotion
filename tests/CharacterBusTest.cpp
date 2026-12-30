@@ -98,6 +98,11 @@ namespace
 				EXPECT(move.ApplyMeleeStep(delta));
 				EXPECT(move.appliedDelta && !move.smoothGround);
 				EXPECT(delta[0] == -0.75f * dt && delta[1] == 2.0f * dt && delta[2] == -0.12f);
+				move.meleeStep = { true, 0.f, 2.f, 1.57079633f };
+				EXPECT(move.ApplyMeleeStep(delta, 0.f));
+				EXPECT(std::abs(delta[0] - 2.f * dt) < .00001f && std::abs(delta[1]) < .00001f);
+				EXPECT(move.ApplyMeleeStep(delta, 1.57079633f));
+				EXPECT(delta[0] == 0.f && delta[1] == 2.f * dt && delta[2] == -.12f);
 			}
 		}
 

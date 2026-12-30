@@ -616,6 +616,7 @@ namespace OSF::Locomotion::Animation
 		m_impl->interactionGuard.Reset();
 		m_impl->meleeAttack = {};
 		m_impl->meleePlayback = {};
+		m_impl->stepPlayer = {};
 		m_impl->curInteractYield = {};
 		m_impl->primaryWeapon = {};
 #if OSF_LOCOMOTION_DEV_TELEMETRY
@@ -703,6 +704,7 @@ namespace OSF::Locomotion::Animation
 				Movement::Directional::ResetSettingsPose();
 				m_impl->meleeAttack = {};
 				m_impl->meleePlayback = {};
+				m_impl->stepPlayer = {};
 				m_impl->wall.Reset();
 				m_impl->jumpHandoff = {};
 				m_impl->wallReach.Reset();
@@ -1158,6 +1160,26 @@ namespace OSF::Locomotion::Animation
 				m_impl->stopRotation = {};
 			}
 
+			// Keep the combat matcher, terrain adaptation and footsteps live
+			// throughout a step. The step owns just one planar delta per tick.
+			const bool carry = attackAllowed && !nativeAttack && !attack.clip && combatMode && !ctx.isSneaking &&
+				!armsBusy && !airStep.ownsPose && m_impl->primaryWeapon.category.swings;
+			const bool useSteps = carry && gate.wantsActive && gate.allowCombatSmooth && !blocked &&
+				!gate.realNativeOverride && !gate.facingBlockers && !motions->steps.clips.empty();
+			const auto& feet = m_impl->poseHistory;
+			const auto step = m_impl->stepPlayer.Update({
+				.tracks = useSteps ? &motions->steps : nullptr,
+				.weapon = packState.weapon,
+				.stick = { ctx.input.moveX, ctx.input.moveY },
+				.moving = rawHasMoveInput,
+				.walk = walkMode || rawMoveMag < .55f,
+				.sprint = effectiveSprint || steering.sprinting,
+				.dt = authMotion.hasSimDt ? authMotion.simDt : clampedDt,
+				.speed = query.actualSpeedXY,
+				.leftZ = feet.valid ? feet.lFoot.z : 0.f,
+				.rightZ = feet.valid ? feet.rFoot.z : 0.f,
+			});
+			query.loopsOnly |= step.a != nullptr;
 			const Matching::ClipEntry* sampledClip = nullptr;
 			if (gate.wantsActive) {
 				Impl::PosePassInput pass{
@@ -1188,12 +1210,30 @@ namespace OSF::Locomotion::Animation
 				if (sampledClip) {
 					// The pack supplies its own saber carry on travel loops. Preserve
 					// the native grip, guard and any replacement owned by another set.
-					if (motions && attackAllowed && !ctx.isSneaking && !armsBusy && !airStep.ownsPose &&
-						combatMode && m_impl->primaryWeapon.category.swings) {
+					if (carry) {
 						const auto bindings = activeBank.Motion().Bindings();
 						const auto index = static_cast<std::size_t>(m_impl->currentClip);
 						if (index < bindings.size() && bindings[index].provider == motions->provider) {
 							pass.lowerBodyOnly = false;
+							if (step.a) {
+								if (step.entering) m_impl->footLock.SoftReleasePins();
+								for (auto& slot : m_impl->blendStack.MutableSlots()) {
+									if (!slot.active || !slot.isPrimary || !slot.isLoop ||
+									    slot.poseIndex != m_impl->currentClip) continue;
+									if (const auto time = step.LoopTime(bindings[index].slot, slot.durationSec, slot.playRate)) {
+										slot.localTimeSec = *time;
+									}
+								}
+								step.Blend(m_impl->displayedPose, m_impl->meleeJoints, m_impl->comOzzIndex,
+									sampled.contactL, sampled.contactR);
+								const float pace = step.velocity.Length();
+								sampled.effectiveRootSpeed = pace;
+								sampled.clipRootSpeed = pace;
+								sampled.orientWarpCw = 0.f;
+								sampled.disableAdditiveLeans = 1.f;
+								sampled.rootMotion = {};
+								feedback.meleeStep = { true, step.velocity.x, step.velocity.y, ctx.cameraYawRad };
+							}
 						}
 					}
 					pendingFootstep = m_impl->ApplyPoseWarpingAndIK(pass, query, *sampledClip, sampled);

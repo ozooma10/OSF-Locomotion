@@ -187,49 +187,101 @@ namespace OSF::Locomotion::Animation
 		};
 	}
 
+	namespace
+	{
+		struct TrackReader
+		{
+			MappedReadOnlyFile file;
+			std::span<const std::byte> data;
+			unsigned count = 0;
+
+			bool Read(auto& value)
+			{
+				if (data.size() < sizeof(value)) return false;
+				std::memcpy(&value, data.data(), sizeof(value));
+				data = data.subspan(sizeof(value));
+				return true;
+			}
+
+			bool Open(const std::filesystem::path& path, const char* tag, std::size_t limit)
+			{
+				if (!file.Open(path, 16, limit)) return false;
+				data = std::as_bytes(std::span{ file.Data(), file.Size() });
+				char magic[4];
+				unsigned version, bones;
+				if (!Read(magic) || std::memcmp(magic, tag, 4) || !Read(version) || version != 1 ||
+				    !Read(bones) || bones != kDrivenLocomotionBones.size() || !Read(count)) return false;
+				for (const auto expected : kDrivenLocomotionBones) {
+					char name[32];
+					if (!Read(name) || name[31] || expected != name) return false;
+				}
+				return true;
+			}
+		};
+
+		bool UnitRotation(const float* q)
+		{
+			const float norm = q[0]*q[0] + q[1]*q[1] + q[2]*q[2] + q[3]*q[3];
+			return std::abs(norm - 1.0f) < 0.002f;
+		}
+
+		bool BoundedPosition(const auto& v)
+		{
+			return std::ranges::all_of(v, [](float x) { return std::abs(x) <= 4.0f; });
+		}
+	}
+
+	bool StepTracks::Load(const std::filesystem::path& path)
+	{
+		TrackReader reader;
+		if (!reader.Open(path, "OSFT", 32u * 1024u * 1024u) || reader.count != kCount) return false;
+		std::vector<Clip> tracks(2 * kStates * kStates);
+		for (unsigned i = 0; i < kCount; ++i) {
+			unsigned from, to, foot, frames;
+			if (!reader.Read(from) || from >= kStates || !reader.Read(to) || to >= kStates ||
+			    from == to || !reader.Read(foot) || foot > 1 || !reader.Read(frames) || frames < 3 || frames > 31) return false;
+			auto& clip = tracks[Index(from, to, foot != 0)];
+			if (!reader.Read(clip.landingPhase) || !(clip.landingPhase >= 0.f && clip.landingPhase < 1.f)) return false;
+			auto& track = clip.frames;
+			if (!track.empty()) return false;
+			track.resize(frames);
+			Math::Vec2 previous{};
+			for (auto& f : track) {
+				if (!reader.Read(f) || !BoundedPosition(f.root) || !BoundedPosition(f.com) ||
+				    !std::ranges::all_of(f.contact, [](float x) { return x >= 0.f && x <= 1.f; }) ||
+				    !std::ranges::all_of(f.rotations, UnitRotation)) return false;
+				const Math::Vec2 root{ f.root[0], f.root[1] };
+				if ((root - previous).Length() * kFps > 8.f) return false;
+				previous = root;
+			}
+			if (track.front().root[0] != 0.f || track.front().root[1] != 0.f) return false;
+		}
+		if (!reader.data.empty()) return false;
+		clips = std::move(tracks);
+		return true;
+	}
+
 	bool MeleeMotions::Load(const std::filesystem::path& path)
 	{
-		MappedReadOnlyFile file;
-		if (!file.Open(path, 16, 8u * 1024u * 1024u)) return false;
-		auto data = std::span{ file.Data(), file.Size() };
-		auto read = [&](auto& value) {
-			if (data.size() < sizeof(value)) return false;
-			std::memcpy(&value, data.data(), sizeof(value));
-			data = data.subspan(sizeof(value));
-			return true;
-		};
-		char magic[4];
-		unsigned version, bones, count;
-		if (!read(magic) || std::memcmp(magic, "OSFM", 4) || !read(version) || version != 1 ||
-			!read(bones) || bones != kDrivenLocomotionBones.size() || !read(count) || !count || count > 12) return false;
-		for (const auto expected : kDrivenLocomotionBones) {
-			char name[32];
-			if (!read(name) || name[31] || expected != name) return false;
-		}
-		auto unit = [](const float* q) {
-			const auto norm = q[0]*q[0] + q[1]*q[1] + q[2]*q[2] + q[3]*q[3];
-			return std::abs(norm - 1.0f) < 0.002f;
-		};
-		auto bounded = [](const auto& v) {
-			return std::ranges::all_of(v, [](float x) { return std::abs(x) <= 4.0f; });
-		};
+		TrackReader reader;
+		if (!reader.Open(path, "OSFM", 8u * 1024u * 1024u) || !reader.count || reader.count > 12) return false;
 		MeleeMotions next;
-		for (unsigned i = 0; i < count; ++i) {
+		for (unsigned i = 0; i < reader.count; ++i) {
 			MeleeClip clip;
 			unsigned frames;
-			if (!read(clip.audience) || clip.audience < 1 || clip.audience > 2 ||
-				!read(clip.lead) || !((clip.lead >= 11 && clip.lead <= 13) || clip.lead == 16 || clip.lead == 17 || clip.lead == 22) ||
-				next.Find(clip.audience, clip.lead) || !read(frames) || frames > 300 ||
-				!read(clip.hit) || !read(clip.free) || clip.hit < 2 || clip.hit >= clip.free || clip.free >= frames ||
-				!read(clip.fps) || clip.fps != 30.0f || clip.free > 90) return false;
+			if (!reader.Read(clip.audience) || clip.audience < 1 || clip.audience > 2 ||
+				!reader.Read(clip.lead) || !((clip.lead >= 11 && clip.lead <= 13) || clip.lead == 16 || clip.lead == 17 || clip.lead == 22) ||
+				next.Find(clip.audience, clip.lead) || !reader.Read(frames) || frames > 300 ||
+				!reader.Read(clip.hit) || !reader.Read(clip.free) || clip.hit < 2 || clip.hit >= clip.free || clip.free >= frames ||
+				!reader.Read(clip.fps) || clip.fps != 30.0f || clip.free > 90) return false;
 			clip.frames.resize(frames);
 			for (auto& f : clip.frames) {
-				if (!read(f) || !bounded(f.root) || !bounded(f.com) || !bounded(f.gripPos) ||
-					!unit(f.gripRot) || !std::ranges::all_of(f.rotations, unit)) return false;
+				if (!reader.Read(f) || !BoundedPosition(f.root) || !BoundedPosition(f.com) || !BoundedPosition(f.gripPos) ||
+					!UnitRotation(f.gripRot) || !std::ranges::all_of(f.rotations, UnitRotation)) return false;
 			}
 			next.clips.push_back(std::move(clip));
 		}
-		if (!data.empty()) return false;
+		if (!reader.data.empty()) return false;
 		*this = std::move(next);
 		return true;
 	}
@@ -371,6 +423,16 @@ namespace OSF::Locomotion::Animation
 								const auto motionSize = std::filesystem::file_size(marker, ec);
 								MeleeMotions motions;
 								if (!ec && motionSize <= kMaxTotalBytes - bytes - size && motions.Load(marker)) {
+									marker.replace_extension(".steps");
+									if (std::filesystem::is_regular_file(marker, ec)) {
+										const auto stepSize = std::filesystem::file_size(marker, ec);
+										if (!ec && stepSize <= kMaxTotalBytes - bytes - size - motionSize && motions.steps.Load(marker)) {
+											bytes += stepSize;
+											report.transitions += StepTracks::kCount;
+										} else {
+											report.warnings.push_back(marker.filename().string() + ": invalid transitions, using ordinary matching");
+										}
+									}
 									motions.provider = pack.id;
 									m_melee.emplace(pack.id, std::move(motions));
 									bytes += motionSize;

@@ -29,6 +29,91 @@ namespace
 		if (!ok) throw std::runtime_error(message);
 	}
 
+	void CheckTransitions(const fs::path& path, bool supplied)
+	{
+		if (!supplied) {
+			std::ofstream out(path, std::ios::binary);
+			const auto write = [&](const auto& value) { out.write(reinterpret_cast<const char*>(&value), sizeof(value)); };
+			out.write("OSFT", 4);
+			write(1u);
+			write(static_cast<unsigned>(kDrivenLocomotionBones.size()));
+			write(StepTracks::kCount);
+			for (const auto bone : kDrivenLocomotionBones) {
+				char name[32]{};
+				std::memcpy(name, bone.data(), bone.size());
+				write(name);
+			}
+			StepFrame frame{};
+			for (auto& q : frame.rotations) q[3] = 1.f;
+			for (unsigned i = 0; i < StepTracks::kStates; ++i) {
+				for (unsigned j = 0; j < StepTracks::kStates; ++j) {
+					if (i == j) continue;
+					for (unsigned foot : {0u, 1u}) {
+						for (auto value : {i, j, foot, 10u}) write(value);
+						write(.25f);
+						for (unsigned k = 0; k < 10; ++k) {
+							frame.root[1] = k * .07f;
+							write(frame);
+						}
+					}
+				}
+			}
+		}
+		StepTracks tracks;
+		Require(tracks.Load(path), "invalid step tracks");
+		const auto input = [&](unsigned state, unsigned foot, float dt) {
+			const int direction = state < 17 ? (static_cast<int>(state) - 1) % 8 : state == 19 ? -1 : state - 17;
+			return StepPlayer::Input{ .tracks = &tracks, .weapon = 1,
+				.stick = Math::Ahead(direction * std::numbers::pi_v<float> / 4.f), .moving = state != 0,
+				.walk = state <= 8, .sprint = state >= 17, .dt = dt, .speed = 7.f,
+				.leftZ = foot ? .24f : .115f, .rightZ = foot ? .115f : .24f };
+		};
+		for (const float dt : {1.f / 30, 1.f / 60, 1.f / 144}) {
+			for (unsigned i = 0; i < StepTracks::kStates; ++i) {
+				for (unsigned j = 0; j < StepTracks::kStates; ++j) {
+					if (i == j) continue;
+					for (unsigned foot : {0u, 1u}) {
+						StepPlayer player;
+						(void)player.Update(input(i, foot, dt));
+						const auto& track = tracks.clips[StepTracks::Index(i, j, foot != 0)];
+						const auto& clip = track.frames;
+						Math::Vec2 distance{};
+						for (int k = 0; k <= 150; ++k) {
+							const auto step = player.Update(input(j, foot, dt));
+							if (!k) Require(step.entering && step.a == clip.data(), "wrong foot or direction");
+							if (!step.a) break;
+							if (step.weight == 1.f) {
+								const auto time = step.LoopTime(StepTracks::kSlots[j], .7f, 1.1f);
+								// A loop landing at zero can round to just below its duration.
+								Require(time && std::abs(std::remainder(*time + 1.1f * step.remainingSec -
+									track.landingPhase * .7f, .7f)) < 1e-5f, "lost receiving foot phase");
+								Require(!step.LoopTime(StepTracks::kSlots[i], .7f, 1.f), "retimed unrelated loop");
+							}
+							distance = distance + step.velocity * dt;
+						}
+						Require(std::abs(distance.x - clip.back().root[0]) < .0001f &&
+							std::abs(distance.y - clip.back().root[1]) < .0001f, "lost or repeated travel");
+					}
+				}
+			}
+		}
+		StepPlayer player;
+		(void)player.Update(input(0, 0, .02f));
+		Require(player.Update(input(9, 1, .02f)).entering && player.Update(input(13, 0, .02f)).entering,
+			"reversal did not interrupt launch");
+		Require(!player.Update({}).a && !player.Update(input(13, 0, .02f)).a, "replayed a yielded step");
+		auto stop = input(0, 1, .02f);
+		stop.speed = 0.f;
+		Require(player.Update(stop).velocity.Length() == 0.f, "braked through an obstacle");
+		if (!supplied) {
+			std::ofstream(path, std::ios::app).put('x');
+			Require(!tracks.Load(path), "trailing step data accepted");
+			fs::resize_file(path, 32);
+			Require(!tracks.Load(path), "truncated steps accepted");
+		}
+		std::cout << "760 combat transitions matched at 30, 60 and 144 Hz\n";
+	}
+
 	void CheckSkeletonCompatibility()
 	{
 		using namespace ozz::animation::offline;
@@ -1294,7 +1379,7 @@ namespace
 	}
 }
 
-int main() try
+int main(int argc, char** argv) try
 {
 	const auto path = fs::temp_directory_path() /
 		("osf-pack-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".ozzpack");
@@ -1305,6 +1390,12 @@ int main() try
 	std::string error;
 	LocomotionPack pack;
 	Require(!pack.Load(path, error), "missing pack accepted");
+	if (argc == 2) {
+		CheckTransitions(argv[1], true);
+		return 0;
+	}
+	CheckTransitions(path, false);
+	fs::remove(path);
 	Require(BuildLocomotionPack("assets", path, error), error);
 	Require(pack.Load(path, error), error);
 	Require(pack.leans.IsReady() && pack.aimOffset.IsReady(), "unbound additives");

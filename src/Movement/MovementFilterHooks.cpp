@@ -27,6 +27,8 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 			const auto animation = Runtime().animation.Read();
 			// The native attack itself holds facing as kBlockInteractionEnd.
 			if (!animation.meleeStep.active || !animation.rigCompatible ||
+			    (animation.meleeStep.travelYaw && (!animation.combatSmoothAllowed || animation.nativeMovementOverride ||
+			        Runtime().groundMovementLocked.load(std::memory_order_relaxed))) ||
 			    (animation.facingBlockers & ~kBlockInteractionEnd) != 0u ||
 			    State::WeaponState(player) != 3u || State::IsInPairedAnimation(player) ||
 			    !IsInThirdPersonCameraNow() || !IsPlayerOnGround(&player) ||
@@ -121,7 +123,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 					if (player && !rt.osfMovementLocked.load(std::memory_order_relaxed)) {
 						const auto& drive = move.ResolveDrive(API::CharacterBus::GetSingleton().Core(), Math::NowSteadyNs());
 						if ((drive.active && move.ApplyTranslation(Wrap2Pi(player->data.angle.z + dRot[2]), dPos)) ||
-						    move.ApplyMeleeStep(dPos)) {
+						    move.ApplyMeleeStep(dPos, player->data.angle.z + dRot[2])) {
 							Original()(arbiter, dPos, dRot);
 							return;
 						}
@@ -222,7 +224,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 								move.ApplyTranslation(Wrap2Pi(player->data.angle.z + dRot[2]), dPos);
 								move.smoothGround = false;
 								handledDrive = true;
-							} else if (move.ApplyMeleeStep(dPos)) {
+							} else if (move.ApplyMeleeStep(dPos, player->data.angle.z + dRot[2])) {
 								handledDrive = true;
 							} else if (Audio::Footsteps::IsGravDashActive() &&
 							           rt.active.load(std::memory_order_relaxed) && IsInThirdPersonCameraNow() &&

@@ -174,6 +174,7 @@ namespace OSF::Locomotion::Animation
 					REX::WARN("[Locomotion] Animation packs ({}): {}", folder, message);
 				for (const auto& id : report.loaded)
 					REX::INFO("[Locomotion] Loaded animation pack '{}' from {}", id, folder);
+				if (report.transitions) REX::INFO("[Locomotion] Loaded {} combat transitions from {}", report.transitions, folder);
 				return std::move(report.loaded);
 			};
 			[[maybe_unused]] const auto loaded = load(m_impl->packs, "Packs");
@@ -248,6 +249,7 @@ namespace OSF::Locomotion::Animation
 			m_impl->meleeJoints[i] = findJoint(kDrivenLocomotionBones[i].data());
 		}
 		m_impl->meleePlayback = {};
+		m_impl->stepPlayer = {};
 		m_impl->waistBridge = {
 			.com = findJoint("com"),
 			.hips = findJoint("c_hips"),
