@@ -96,7 +96,7 @@ Locomotion picks the highest-priority match **for each slot**. At equal priority
 
 A `rifle/` set can play with a rifle holstered. For a rifle strafe set, use slots such as `combat.idle.standing`, `combat.walk.forward` and `combat.run.forward`. To require a drawn rifle, combine `"weaponType": "rifle"` and `"weaponDrawn": true` in [the same condition block](../tools/pack/examples/README.md#conditions). The [drawn pistol example](../tools/pack/examples/pistol-walk.json) uses the same pattern.
 
-### Full-body melee attacks
+### Melee attacks
 
 For third-person attacks that turn the hips with the swing, place an empty file named `MyPack.fullbody` beside `MyPack.ozzpack` and restart the game. This applies only when the pack supplies `combat.idle.standing` for the drawn melee weapon. Starfield poses the whole body while `iAttackState0` is active or the clip sets the integer `bDontAllowBlock` above zero. The latter covers Genesis attacks that leave the attack state at zero. Locomotion waits 200 ms after the last signal to bridge gaps between cuts. Changing weapon or leaving third person cancels that delay. The steering assist for the five original Genesis cuts stays off for these packs.
 
@@ -108,7 +108,7 @@ back into the pack's ready stance so the saber keeps its carry through the stop.
 full-body combat run, a planted foot can stay put as the knee bends. Reach limits still release the
 foot if the player travels too far away.
 
-The attack starts on a new `bTailAttack` lead with the block lock held. The lead selects the light
+A committed attack starts on a new `bTailAttack` lead with the block lock held. The lead selects the light
 chain (11, 12, 13), standing power (16), forward power (22) or sprint (17). A shared power tail of 6 never starts a
 new attack. The graph's hit marker synchronizes contact. A follow-up can take over before the outgoing free frame.
 The movement controller uses the local step from the displayed pose to the next pose and preserves height,
@@ -117,6 +117,27 @@ If consecutive cuts share exactly one planted foot, the controller aligns the tw
 the 85 ms pose blend. Both poses must put that ankle below 15 cm with at most 24 cm between its horizontal
 positions. Blocked travel is never repaid. Guard, scene, external movement and pose owners take precedence.
 An absent or invalid track falls back to the native attack.
+
+#### Free movement during lights
+
+OSFM v2 or v3 opts the matching pack into free movement during the three grounded player lights (leads 11–13).
+The graph must allow guard throughout those clips. Keep the original movement exit in the graph, since
+advancing it can end a swing before contact. The lead starts the upper body, the tail resynchronizes it to
+contact and the free frame ends the pose. A cleared windup, guard or an external pose owner releases the light.
+The graph still owns the actual attack and its hit events.
+
+OSFM v3 uses a full-body opening cut (11). The travel step supplies camera-local velocity during
+starts, turns and stops. At steady pace the mover supplies it. The sampler interpolates between
+adjacent sectors, then between ready, walk and run at their authored speeds. It blends the complete
+pose and both foot contacts before ground IK. The opener takes five frames to blend in and four to
+hand back to the destination loop, which is aligned to its landing foot. The mover supplies all XY
+travel during the strike, even while the hit marker holds. A dodge's new block lock discards the light.
+
+For the other two lights, and all v2 lights, the regular combat matcher and travel steps supply the legs.
+After foot IK, compensate C_Spine and C_Waist for the difference between the moving COM and the attack COM.
+The arm pose carries the wrist-relative grip. No light stride or plant correction enters the controller.
+Standing power, moving power and sprint attacks (16, 22 and 17) retain the full-body path above.
+OSFM v1 continues to use it for all six.
 
 #### Travel transitions
 
@@ -162,9 +183,15 @@ two-support selection.
 
 #### Attack data
 
-The private exporter in OSF Melee reads the final AF and AFX aliases and both player rigs. OSFM v1 is little-endian.
-The header contains the four bytes `OSFM`, version 1, bone count and clip count (three uint32 values), followed by
+The private exporter in OSF Melee reads the final AF and AFX aliases and both player rigs. All OSFM versions are little-endian.
+The header contains the four bytes `OSFM`, version 1, 2 or 3, bone count and clip count (three uint32 values), followed by
 32-byte NUL-padded names in `kDrivenLocomotionBones` order. Each clip has five uint32 values (audience 1 male or
 2 female, lead, sample count, hit frame, free frame) and a float32 rate of 30. Each sample has 296 float32 values
 in order, root XY, COM XYZ, wrist-relative grip XYZ and xyzw, then 71 local xyzw rotations. Distances use metres,
-+Y forward. Regenerate with the graph files. Do not combine tracks from different moveset revisions.
++Y forward. In v3 both audiences must have lead 11 with hit 12 and release 30. After the last clip
+come 17 shared tracks in the same order as the first 17 travel states. Each contains one float32
+landing phase [0,1) and 31 OSFT StepFrame samples with root XY, contact weights, COM and rotations.
+Each one-second path starts at zero and ends at its nominal velocity in metres per second.
+Run `osf-locomotion-pack-test <path.melee>` to exercise the v3 loader and directional sampler.
+
+Regenerate with the graph files. Do not combine tracks from different moveset revisions.

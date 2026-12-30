@@ -109,6 +109,7 @@ namespace OSF::Locomotion::Animation
 			.wallBlocked = wall.Blocked(),
 			.wallPlanted = wall.Planted() && wall.CanReach(),
 			.firstPersonPose = lastStampedFirstPerson,
+			.landingLoop = pass.landingLoop,
 			.entryPose = useExternalHandback ? &handback.pose : &livePose,
 			.entryBlendSec = entryBlendSec,
 			.recordJoints = IsLowerBodyOnlyBankMode(activeBankMode)

@@ -230,6 +230,23 @@ namespace OSF::Locomotion::Animation
 		{
 			return std::ranges::all_of(v, [](float x) { return std::abs(x) <= 4.0f; });
 		}
+
+		bool ReadFootwork(TrackReader& reader, StepTracks::Clip& clip, unsigned frames)
+		{
+			auto& track = clip.frames;
+			if (!track.empty()) return false;
+			track.resize(frames);
+			Math::Vec2 previous{};
+			for (auto& f : track) {
+				if (!reader.Read(f) || !BoundedPosition(f.root) || !BoundedPosition(f.com) ||
+				    !std::ranges::all_of(f.contact, [](float x) { return x >= 0.f && x <= 1.f; }) ||
+				    !std::ranges::all_of(f.rotations, UnitRotation)) return false;
+				const Math::Vec2 root{ f.root[0], f.root[1] };
+				if ((root - previous).Length() * StepTracks::kFps > 8.f) return false;
+				previous = root;
+			}
+			return track.front().root[0] == 0.f && track.front().root[1] == 0.f;
+		}
 	}
 
 	bool StepTracks::Load(const std::filesystem::path& path)
@@ -260,19 +277,7 @@ namespace OSF::Locomotion::Animation
 			if (!reader.Read(clip.landingPhase) || !(clip.landingPhase >= 0.f && clip.landingPhase < 1.f)) return false;
 			if (!reader.Read(clip.ankleSpan) || !BoundedPosition(clip.ankleSpan)) return false;
 			if (reader.version >= 2 && (!reader.Read(clip.midpoint) || !BoundedPosition(clip.midpoint))) return false;
-			auto& track = clip.frames;
-			if (!track.empty()) return false;
-			track.resize(frames);
-			Math::Vec2 previous{};
-			for (auto& f : track) {
-				if (!reader.Read(f) || !BoundedPosition(f.root) || !BoundedPosition(f.com) ||
-				    !std::ranges::all_of(f.contact, [](float x) { return x >= 0.f && x <= 1.f; }) ||
-				    !std::ranges::all_of(f.rotations, UnitRotation)) return false;
-				const Math::Vec2 root{ f.root[0], f.root[1] };
-				if ((root - previous).Length() * kFps > 8.f) return false;
-				previous = root;
-			}
-			if (track.front().root[0] != 0.f || track.front().root[1] != 0.f) return false;
+			if (!ReadFootwork(reader, clip, frames)) return false;
 		}
 		if (!reader.data.empty() || primary != kCount) return false;
 		*this = std::move(next);
@@ -282,8 +287,9 @@ namespace OSF::Locomotion::Animation
 	bool MeleeMotions::Load(const std::filesystem::path& path)
 	{
 		TrackReader reader;
-		if (!reader.Open(path, "OSFM", 8u * 1024u * 1024u) || !reader.count || reader.count > 12) return false;
+		if (!reader.Open(path, "OSFM", 8u * 1024u * 1024u, 3) || !reader.count || reader.count > 12) return false;
 		MeleeMotions next;
+		next.freeformLights = reader.version >= 2;
 		for (unsigned i = 0; i < reader.count; ++i) {
 			MeleeClip clip;
 			unsigned frames;
@@ -298,6 +304,21 @@ namespace OSF::Locomotion::Animation
 					!UnitRotation(f.gripRot) || !std::ranges::all_of(f.rotations, UnitRotation)) return false;
 			}
 			next.clips.push_back(std::move(clip));
+		}
+		if (reader.version == 3) {
+			for (unsigned audience : { 1u, 2u }) {
+				const auto* a = next.Find(audience, 11);
+				if (!a || a->free != DirectionalOpener::kEnd || a->hit != 12) return false;
+			}
+			next.opener.tracks.resize(DirectionalOpener::kTracks);
+			for (unsigned i = 0; auto& clip : next.opener.tracks) {
+				if (!reader.Read(clip.landingPhase) || !(clip.landingPhase >= 0.f && clip.landingPhase < 1.f) ||
+				    !ReadFootwork(reader, clip, DirectionalOpener::kEnd + 1)) return false;
+				const auto& v = clip.frames.back().root;
+				const auto speed = std::hypot(v[0], v[1]);
+				if (i == 0 ? speed != 0.f : i <= 8 ? (speed < .1f || speed > 2.f) : speed < 2.1f) return false;
+				++i;
+			}
 		}
 		if (!reader.data.empty()) return false;
 		*this = std::move(next);

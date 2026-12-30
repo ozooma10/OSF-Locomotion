@@ -29,6 +29,42 @@ namespace
 		if (!ok) throw std::runtime_error(message);
 	}
 
+	void CheckOpener(const fs::path& path)
+	{
+		MeleeMotions motions;
+		Require(motions.Load(path) && motions.freeformLights, "could not read the directional attack pack");
+		const auto& opener = motions.opener;
+		Require(opener.tracks.size() == 17, "missing directional openers");
+		StepFrame out{};
+		for (unsigned i = 0; i < opener.tracks.size(); ++i) {
+			const auto& clip = opener.tracks[i];
+			const auto& root = clip.frames.back().root;
+			const Math::Vec2 velocity{ root[0], root[1] };
+			const auto hit = opener.Sample(velocity, 12.f, out);
+			Require(hit.a && hit.destination == StepTracks::kSlots[i] && hit.landingPhase == clip.landingPhase &&
+				hit.weight == 1.f && hit.LoopTime(hit.destination, 1.f, 1.f), "strike lost its exit foot or direction");
+			for (unsigned bone : { 0, 1, 3, 6, 11, 14, 17, 20, 40 }) {
+				for (unsigned k = 0; k < 4; ++k) {
+					Require(std::abs(out.rotations[bone][k] - clip.frames[12].rotations[bone][k]) < .002f,
+						"direction or whole-body sample differs at contact");
+				}
+			}
+			for (float hz : { 30.f, 60.f, 144.f }) {
+				for (unsigned n = 0; n < hz; ++n) {
+					const float t = n / hz;
+					const auto strike = opener.Sample(Math::Turned(velocity, t * 6.283185f) * std::abs(1.f - 2*t), 30*t, out);
+					Require(strike.a && strike.weight >= 0 && strike.weight <= 1, "bad fractional strike");
+					for (const auto& q : out.rotations) {
+						const float norm = q[0]*q[0] + q[1]*q[1] + q[2]*q[2] + q[3]*q[3];
+						Require(std::abs(norm - 1.f) < .002f, "turning produced an invalid pose");
+					}
+				}
+			}
+			Require(!opener.Sample(velocity, 30.f, out).a, "opener failed to hand off to locomotion");
+		}
+		std::cout << "17 full-body openers, contact poses, steering and exits matched at 30, 60 and 144 Hz\n";
+	}
+
 	void CheckTransitions(const fs::path& path, bool supplied)
 	{
 		if (!supplied) {
@@ -558,7 +594,8 @@ namespace
 			Require(BuildAddon(manifest, "assets/gasp_holstered/holstered.mmdb", dir / filename, error), error);
 		};
 		build("style.ozzpack", R"({"id":"swings","sets":[{"when":{"weaponDrawn":true,"equippedWeapon":"Test.esm:1234"},
-			"overrides":{"combat.idle.standing":"M_Relaxed_Stand_Idle_Loop","combat.walk.forward":"M_Relaxed_Walk_Loop_F"}}]})");
+			"overrides":{"combat.idle.standing":"M_Relaxed_Stand_Idle_Loop","combat.walk.forward":"M_Relaxed_Walk_Loop_F",
+			"combat.run.forward":"M_Relaxed_Run_Loop_F"}}]})");
 		build("other.ozzpack", R"({"id":"other","priority":20,"spacesuit":{"combat.idle.standing":"M_Relaxed_Stand_Idle_Loop"}})");
 		AnimPacks packs;
 		auto reload = [&] {
@@ -630,13 +667,13 @@ namespace
 			out.write("OSFM", 4);
 			write(1u);
 			write(static_cast<unsigned>(kDrivenLocomotionBones.size()));
-			write(2u);
+			write(6u);
 			for (const auto bone : kDrivenLocomotionBones) {
 				char name[32]{};
 				std::memcpy(name, bone.data(), bone.size());
 				write(name);
 			}
-			for (unsigned lead : { 11u, 12u }) {
+			for (unsigned lead : { 11u, 12u, 13u, 16u, 17u, 22u }) {
 				for (unsigned field : { 1u, lead, 31u, 12u, 30u }) write(field);
 				write(30.0f);
 				MeleeFrame pose{};
@@ -649,6 +686,10 @@ namespace
 			}
 		}
 		reload();
+		const auto* travel = packs.Select(state).combat;
+		Require(travel && travel->CombatRunLoop(0, 1) == static_cast<int>(combat.FindSlot("combat.run.forward").value()) &&
+			travel->CombatRunLoop(-1, -1) == -1 && travel->CombatRunLoop(0, 0) == -1,
+			"light exit forced a loop from a different provider or a stationary input");
 		const auto* motions = packs.Select(state).melee;
 		Require(motions && motions->Find(1, 11) && !motions->Find(2, 11), "clips not resolved per audience");
 		state.spacesuit = true;
@@ -697,6 +738,50 @@ namespace
 		Require(sample(11, 1).clip && sample(1, 1).clip, "attack did not restart");
 		for (int i = 0; i < 35; ++i) Require(sample(0, 0).clip, "lost recovery before free movement");
 		Require(!sample(0, 0).clip, "root still owned after free movement");
+		{
+			std::fstream file(track, std::ios::in | std::ios::out | std::ios::binary);
+			file.seekp(4);
+			file.put(2);
+		}
+		MeleeMotions layered;
+		Require(layered.Load(track) && layered.freeformLights && !motions->freeformLights, "light policy leaked between packs");
+		for (const float dt : { 1.f / 30, 1.f / 60, 1.f / 144 }) {
+			MeleePlayback combo;
+			const auto play = [&](int code, int lock = 0, bool guard = false) {
+				return combo.Update(&layered, 1, state.weapon, code, lock, dt, guard);
+			};
+			Require(play(11).entering && !play(11, 1).clip && !play(11).clip, "dodge lock did not interrupt a stale lead");
+			(void)play(0);
+			for (int lead : { 11, 12, 13 }) {
+				const auto open = play(lead);
+				Require(open.freeLight && open.entering && open.rightMps == 0 && open.forwardMps == 0, "light took the root");
+				Require(!play(lead, 0, true).clip && !play(lead).clip && !play(lead - 10).clip, "cancelled light restarted");
+				Require(play(lead).entering && !play(0).clip, "cleared light windup persisted");
+				Require(play(lead).entering, "light failed to chain");
+				const auto hit = play(lead - 10);
+				Require(hit.freeLight && hit.frame == 12 && hit.forwardMps == 0, "contact drove travel");
+				std::array<int, kDrivenLocomotionBones.size()> joints{};
+				for (std::size_t j = 0; j < joints.size(); ++j) joints[j] = static_cast<int>(j);
+				std::vector<Math::PoseJoint> shown(joints.size());
+				shown[0] = { { .3f, .2f, 1.0f }, { 0, 0, .6f, .8f } };
+				for (const auto j : { 1, 11, 15, 22, 23, 40 }) shown[j].rot[2] = .5f;
+				hit.LayerLight(shown, joints);
+				for (const auto j : { 2, 3 }) {
+					float actor[4];
+					Math::QuatMul(shown[0].rot, shown[j].rot, actor);
+					Require(std::abs(actor[2]) < .001f && actor[3] > .999f, "moving COM rotated the blade");
+				}
+				Require(shown[0].pos[0] == .3f && shown[0].rot[2] == .6f && shown[1].rot[2] == .5f &&
+					shown[11].rot[2] == .5f && shown[15].rot[2] == .5f && shown[22].rot[2] == .5f &&
+					shown[23].rot[2] == 0 && shown[40].rot[2] == 0, "incorrect moving light mask");
+				Require(!play(lead - 10, 0, true).clip, "guard could not interrupt recovery");
+			}
+			for (int lead : { 16, 17, 22 }) {
+				const auto heavy = play(lead, 1, true);
+				Require(heavy.clip && !heavy.freeLight && heavy.forwardMps > 0 && play(lead, 1, true).clip,
+					"power attack lost commitment");
+			}
+		}
 		std::ofstream(track, std::ios::app).put('x');
 		MeleeMotions malformed;
 		Require(!malformed.Load(track), "accepted trailing melee data");
@@ -1468,7 +1553,8 @@ int main(int argc, char** argv) try
 	LocomotionPack pack;
 	Require(!pack.Load(path, error), "missing pack accepted");
 	if (argc == 2) {
-		CheckTransitions(argv[1], true);
+		if (fs::path(argv[1]).extension() == ".melee") CheckOpener(argv[1]);
+		else CheckTransitions(argv[1], true);
 		return 0;
 	}
 	CheckTransitions(path, false);

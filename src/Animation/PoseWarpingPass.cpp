@@ -701,7 +701,13 @@ namespace OSF::Locomotion::Animation
 		bool stampUpperBody = true;
 		bool externalHeadNeckYield = false;
 		ApplyUpperBodyWaistAndWallBracing(*this, pass, query, activeClip, ikDbg, stampUpperBody, externalHeadNeckYield);
-		HoldWeapon(pass.ctx, pass.localBuf, stampUpperBody);
+		if (stampUpperBody && pass.light.freeLight) {
+			if (!pass.fullBodyLight) pass.light.LayerLight(displayedPose, meleeJoints);
+			const auto grip = pass.light.Grip();
+			HoldWeapon(pass.ctx, pass.localBuf, true, &grip);
+		} else {
+			HoldWeapon(pass.ctx, pass.localBuf, stampUpperBody);
+		}
 		PlanSaberSteps(*this, pass);
 
 		wasActiveLastFrame = true;

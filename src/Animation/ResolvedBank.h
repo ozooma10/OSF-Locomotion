@@ -38,6 +38,15 @@ namespace OSF::Locomotion::Animation
 			return m_combatRuns[(sector + 8) % 8];
 		}
 
+		// The same provider check as CombatRunSpeed. A directional strike can
+		// hide a change of gait through a reversal and land straight on this loop.
+		[[nodiscard]] int CombatRunLoop(float right, float forward) const noexcept
+		{
+			if (CombatRunSpeed(right, forward) <= 0.f) return -1;
+			const auto sector = std::lround(std::atan2(right, forward) * (4.0f / std::numbers::pi_v<float>));
+			return m_combatRunLoops[(sector + 8) % 8];
+		}
+
 		// Only a first-person bank has these. Its other directions keep the pace in ClipSpeeds().
 		[[nodiscard]] const std::optional<Matching::GaitClipSpeeds>& ForwardClips() const noexcept { return m_forwardClips; }
 
@@ -242,6 +251,7 @@ namespace OSF::Locomotion::Animation
 				for (std::size_t i = 0; i < slots.size(); ++i) {
 					if (const auto index = FindSlot(slots[i]); index && m_bindings[*index].provider == m_bindings[*idle].provider) {
 						m_combatRuns[i] = meanSpeed(slots[i], {}, 0.0f);
+						m_combatRunLoops[i] = static_cast<int>(*index);
 					}
 				}
 			}
@@ -261,6 +271,7 @@ namespace OSF::Locomotion::Animation
 		std::vector<ClipBinding> m_bindings;
 		Matching::GaitClipSpeeds m_clipSpeeds{};
 		std::array<float, 8>     m_combatRuns{};
+		std::array<int, 8>       m_combatRunLoops{};
 		std::optional<Matching::GaitClipSpeeds> m_forwardClips;
 	};
 }

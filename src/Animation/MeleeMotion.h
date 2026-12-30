@@ -1,7 +1,7 @@
 #pragma once
 
 #include "Animation/ClipLoader.h"
-#include "Animation/StepTracks.h"
+#include "Animation/DirectionalOpener.h"
 #include "Animation/TwoBoneLegIK.h"
 
 #include <algorithm>
@@ -13,8 +13,8 @@
 
 namespace OSF::Locomotion::Animation
 {
-	// OSFM v1. The graph still owns attack selection, buffering, damage and cancellation.
-	// Only the pose and the local planar stride are sampled here.
+	// OSFM v2 keeps v1's layout. The graph owns selection, buffering, damage
+	// and cancellation. Only the light chain in v2 leaves the feet to the mover.
 	struct MeleeFrame
 	{
 		float root[2]{};
@@ -49,6 +49,13 @@ namespace OSF::Locomotion::Animation
 		std::string provider;
 		std::vector<MeleeClip> clips;
 		StepTracks steps;
+		DirectionalOpener opener;
+		bool freeformLights = false;
+
+		[[nodiscard]] bool IsFreeLight(int marker) const noexcept
+		{
+			return freeformLights && marker >= 11 && marker <= 13;
+		}
 
 		[[nodiscard]] bool Load(const std::filesystem::path& path);
 		[[nodiscard]] const MeleeClip* Find(unsigned audience, unsigned lead) const noexcept
@@ -68,6 +75,55 @@ namespace OSF::Locomotion::Animation
 		float rightMps = 0.0f;
 		float forwardMps = 0.0f;
 		bool entering = false;
+		bool freeLight = false;
+
+		[[nodiscard]] RigMath::Transform Grip() const noexcept
+		{
+			const auto i = static_cast<unsigned>(frame);
+			const auto& a = clip->frames[i];
+			const auto& b = clip->frames[i + 1];
+			const float t = frame - i;
+			float q[4], rows[12];
+			Math::QuatSlerp(a.gripRot, b.gripRot, t, q);
+			RigMath::QuatToMatrix3x3(q, rows);
+			return {
+				.row0 = { rows[0], rows[1], rows[2] },
+				.row1 = { rows[4], rows[5], rows[6] },
+				.row2 = { rows[8], rows[9], rows[10] },
+				.pos = { std::lerp(a.gripPos[0], b.gripPos[0], t), std::lerp(a.gripPos[1], b.gripPos[1], t),
+					std::lerp(a.gripPos[2], b.gripPos[2], t) },
+			};
+		}
+
+		// After locomotion, turns and foot IK. C_Spine and C_Waist both hang
+		// directly from COM. Preserve their attack-space orientation without
+		// rotating the hips, translating the body or changing the planted leg.
+		void LayerLight(std::vector<Math::PoseJoint>& pose,
+			const std::array<int, kDrivenLocomotionBones.size()>& joints) const noexcept
+		{
+			if (!freeLight || joints[0] < 0) return;
+			const auto i = static_cast<unsigned>(frame);
+			const auto& a = clip->frames[i];
+			const auto& b = clip->frames[i + 1];
+			const float t = frame - i;
+			const float weight = Math::QuinticSmoothstep(frame / (clip->fps * 0.07f)) *
+				Math::QuinticSmoothstep((clip->free - frame) / 4.0f);
+			const auto& com = pose[joints[0]].rot;
+			const float inverse[4]{ -com[0], -com[1], -com[2], com[3] };
+			float attackCom[4], relative[4];
+			Math::QuatSlerp(a.rotations[0], b.rotations[0], t, attackCom);
+			Math::QuatMul(inverse, attackCom, relative);
+			static_assert(kDrivenLocomotionBones[2] == "c_waist" && kDrivenLocomotionBones[3] == "c_spine" &&
+				kDrivenLocomotionBones[11] == "l_thigh" && kDrivenLocomotionBones[23] == "l_clavicle");
+			for (std::size_t bone = 2; bone < joints.size(); ++bone) {
+				if (joints[bone] < 0 || (bone >= 11 && bone < 23)) continue;
+				auto& shown = pose[joints[bone]].rot;
+				float local[4], compensated[4];
+				Math::QuatSlerp(a.rotations[bone], b.rotations[bone], t, local);
+				if (bone <= 3) Math::QuatMul(relative, local, compensated);
+				Math::QuatSlerp(shown, bone <= 3 ? compensated : local, weight, shown);
+			}
+		}
 	};
 
 	// Consecutive clips have independent origins. If both poses share a
@@ -110,7 +166,7 @@ namespace OSF::Locomotion::Animation
 		// Advance once per simulation tick. AFX sets the lead on frame one and
 		// replaces it at contact. Two power attacks share tail 6, never start on a tail.
 		[[nodiscard]] MeleeSample Update(const MeleeMotions* motions, unsigned audience, unsigned weapon,
-			int marker, int lock, float dt) noexcept
+			int marker, int lock, float dt, bool guard = false) noexcept
 		{
 			if (motions != m_motions || audience != m_audience || weapon != m_weapon) {
 				*this = {};
@@ -120,12 +176,13 @@ namespace OSF::Locomotion::Animation
 			}
 			if (!motions || !weapon) return {};
 			const bool locked = lock > 0 && lock <= 2;
-			const bool lead = marker > 10 && locked && marker != m_lastMarker;
+			const bool lead = marker > 10 && (locked || motions->IsFreeLight(marker)) && marker != m_lastMarker;
 			m_lastMarker = marker;
 			const bool entering = lead && (m_clip = motions->Find(audience, marker));
 			if (!m_clip) return {};
 			const auto& clip = *m_clip;
-			if (!std::isfinite(dt) || dt < 0 || dt > 0.1f || marker < 0 ||
+			const bool freeLight = motions->IsFreeLight(clip.lead);
+			if ((freeLight && (guard || locked)) || !std::isfinite(dt) || dt < 0 || dt > 0.1f || marker < 0 ||
 				(marker != 0 && marker != static_cast<int>(clip.lead) && marker != static_cast<int>(clip.Tail()))) {
 				m_clip = nullptr;
 				return {};
@@ -145,7 +202,7 @@ namespace OSF::Locomotion::Animation
 			}
 			// A cleared wind-up was cancelled. Recovery can outlast both the
 			// tail event and the lock; return movement at the authored free frame.
-			if ((!m_contact && (!locked || marker == 0 || m_frame > clip.hit + 3)) || m_frame >= clip.free) {
+			if ((!m_contact && ((!locked && !freeLight) || marker == 0 || m_frame > clip.hit + 3)) || m_frame >= clip.free) {
 				m_clip = nullptr;
 				return {};
 			}
@@ -153,6 +210,7 @@ namespace OSF::Locomotion::Animation
 			// The strike is dispatched before the following compose can see
 			// the new tail. Show contact on the last wind-up tick as well.
 			const float pose = m_contact ? m_frame : std::min(m_frame + step, static_cast<float>(clip.hit));
+			if (freeLight) return { &clip, pose, m_rate, 0.f, 0.f, entering, true };
 			// ApplyMovement consumes this after compose, before the next pose.
 			// Approach the hit, hold with the pose, then send the first recovery
 			// stride as soon as the tail arrives. Never repay a marker jump.

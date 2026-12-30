@@ -512,16 +512,7 @@ namespace OSF::Locomotion::Animation
 		}
 		meleePlant.Apply(sample, deltaTime);
 		inertializer.Update(targetPose, deltaTime, displayedPose);
-		float q[4], rows[12];
-		Math::QuatSlerp(a.gripRot, b.gripRot, t, q);
-		RigMath::QuatToMatrix3x3(q, rows);
-		const RigMath::Transform grip{
-			.row0 = { rows[0], rows[1], rows[2] },
-			.row1 = { rows[4], rows[5], rows[6] },
-			.row2 = { rows[8], rows[9], rows[10] },
-			.pos = { std::lerp(a.gripPos[0], b.gripPos[0], t), std::lerp(a.gripPos[1], b.gripPos[1], t),
-				std::lerp(a.gripPos[2], b.gripPos[2], t) },
-		};
+		const auto grip = sample.Grip();
 		HoldWeapon(ctx, localBuf, true, &grip);
 		if (!heldWeapon || !StampDisplayedPose(model, localBuf, true, true)) return false;
 		lastStampedUpperBody = true;

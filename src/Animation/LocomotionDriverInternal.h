@@ -325,6 +325,9 @@ namespace OSF::Locomotion::Animation
 			bool                       lowerBodyOnly = false;
 			bool                       isFemalePlayer = false;
 			float                      bodyBulk = 0.0f;
+			MeleeSample                light{};
+			bool                       fullBodyLight = false;
+			int                        landingLoop = -1;
 			SaberFootwork::Body        saberBody{};
 			const Movement::CutSteps*  cutSteps = nullptr;  // While SaberAssist steers.
 		};

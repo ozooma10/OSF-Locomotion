@@ -838,7 +838,7 @@ namespace OSF::Locomotion::Animation
 				.isBleedingOut = ctx.isBleedingOut,
 				.isStaggered = ctx.isStaggered,
 				.isParalyzed = paralyzed,
-				.fullBodyActionHeld = interactYield.fullBodyActionHeld || nativeAttack,
+				.fullBodyActionHeld = interactYield.fullBodyActionHeld,
 				.animObjHeld = interactYield.animObjHeld,
 				.powerCastHeld = interactYield.powerCastHeld,
 				.isPowerTargetAim = ctx.isPowerTargetAim,
@@ -877,9 +877,13 @@ namespace OSF::Locomotion::Animation
 					kOSFLease_YieldUpperBody | kOSFLease_YieldHeadNeck | kOSFLease_YieldAirbornePose));
 			auto attack = m_impl->meleePlayback.Update(attackAllowed ? motions : nullptr,
 				static_cast<unsigned>(packState.player), packState.weapon, marker, blockLock,
-				authMotion.hasSimDt ? authMotion.simDt : clampedDt);
-			gateIn.fullBodyActionHeld |= attack.clip != nullptr;
-			if (!attack.clip && m_impl->mode == DriveMode::kMelee) {
+				authMotion.hasSimDt ? authMotion.simDt : clampedDt, ctx.input.IsHeld(Input::Action::kSecondaryAttack));
+			// A v2 light has no block lock. Leave the matcher and the step player
+			// running even between combo markers and on the input tick before lead.
+			const bool committed = attack.clip && !attack.freeLight;
+			const bool freeTravel = motions && motions->freeformLights && !committed && blockLock == 0;
+			gateIn.fullBodyActionHeld |= committed || (nativeAttack && !freeTravel && !attack.freeLight);
+			if (!committed && m_impl->mode == DriveMode::kMelee) {
 				m_impl->mode = DriveMode::kReleasing;
 				m_impl->heldWeapon.reset();
 			}
@@ -1162,8 +1166,10 @@ namespace OSF::Locomotion::Animation
 
 			// Keep the combat matcher, terrain adaptation and footsteps live
 			// throughout a step. The step owns just one planar delta per tick.
-			const bool carry = attackAllowed && !nativeAttack && !attack.clip && combatMode && !ctx.isSneaking &&
-				!armsBusy && !airStep.ownsPose && m_impl->primaryWeapon.category.swings;
+			const bool lightCarry = attack.freeLight || (freeTravel && !ctx.isPowerCasting && !ctx.animObjActive &&
+				!ctx.input.IsHeld(Input::Action::kSecondaryAttack));
+			const bool carry = attackAllowed && combatMode && !ctx.isSneaking && !airStep.ownsPose &&
+				m_impl->primaryWeapon.category.swings && (lightCarry || (!nativeAttack && !attack.clip && !armsBusy));
 			const bool useSteps = carry && gate.wantsActive && gate.allowCombatSmooth && !blocked &&
 				!gate.realNativeOverride && !gate.facingBlockers && !motions->steps.clips.empty();
 			const auto& feet = m_impl->poseHistory;
@@ -1189,7 +1195,8 @@ namespace OSF::Locomotion::Animation
 			});
 			const bool supportRight = feet.valid && feet.rFoot.z < feet.lFoot.z;
 			if (!step.a) m_impl->handbackFeet.CancelStep();
-			query.loopsOnly |= step.a && !step.settling;
+			const bool opener = attack.freeLight && attack.clip->lead == 11 && !motions->opener.tracks.empty();
+			query.loopsOnly |= opener || (step.a && !step.settling);
 			const Matching::ClipEntry* sampledClip = nullptr;
 			if (gate.wantsActive) {
 				Impl::PosePassInput pass{
@@ -1215,6 +1222,13 @@ namespace OSF::Locomotion::Animation
 					.saberBody = saberBody,
 					.cutSteps = cutSteps,
 				};
+				// A reversal can leave the matcher on a walk even after the mover
+				// is running again. Switch under cover of the cut, then seek the
+				// receiving foot before the pose fades out.
+				if (opener && carry && !blocked && !gate.facingBlockers && combatRun > 0.f &&
+					attack.frame >= 16.f && query.actualSpeedXY > .65f * combatRun) {
+					pass.landingLoop = activeBank.Motion().CombatRunLoop(ctx.input.moveX, ctx.input.moveY);
+				}
 				SampledFrame sampled{};
 				sampledClip = m_impl->SelectClip(pass, query, sampled);
 				if (sampledClip) {
@@ -1225,7 +1239,17 @@ namespace OSF::Locomotion::Animation
 						const auto index = static_cast<std::size_t>(m_impl->currentClip);
 						if (index < bindings.size() && bindings[index].provider == motions->provider) {
 							pass.lowerBodyOnly = false;
-							if (step.a) {
+							if (attack.freeLight) pass.light = attack;
+							StepFrame footwork;
+							StepSample strike;
+							if (opener) {
+								const auto travel = step.a && !step.settling ? step.velocity :
+									Math::Turned({ authMotion.velX, authMotion.velY }, -ctx.cameraYawRad);
+								strike = motions->opener.Sample(travel, attack.frame, footwork);
+								pass.fullBodyLight = strike.a != nullptr;
+								if (attack.entering) m_impl->footLock.SoftReleasePins();
+							}
+							if (step.a || strike.a) {
 								if (step.entering) {
 									m_impl->handbackFeet.CancelStep();
 									if (step.matchedBrake) {
@@ -1238,20 +1262,25 @@ namespace OSF::Locomotion::Animation
 								for (auto& slot : m_impl->blendStack.MutableSlots()) {
 									if (!slot.active || !slot.isPrimary || !slot.isLoop ||
 									    slot.poseIndex != m_impl->currentClip) continue;
-									if (const auto time = step.LoopTime(bindings[index].slot, slot.durationSec, slot.playRate)) {
+									const auto& landing = strike.a ? strike : step;
+									if (const auto time = landing.LoopTime(bindings[index].slot, slot.durationSec, slot.playRate)) {
 										slot.localTimeSec = *time;
 									}
 								}
-								step.Blend(m_impl->displayedPose, m_impl->meleeJoints, m_impl->comOzzIndex,
-									sampled.contactL, sampled.contactR);
-								const float pace = step.velocity.Length();
+								const auto blend = [&](const StepSample& pose) {
+									pose.Blend(m_impl->displayedPose, m_impl->meleeJoints, m_impl->comOzzIndex,
+										sampled.contactL, sampled.contactR);
+								};
+								if (step.a) blend(step);
+								if (strike.a) blend(strike);
+								const float pace = strike.a ? strike.velocity.Length() : step.velocity.Length();
 								sampled.matchedBrake = step.matchedBrake;
 								sampled.effectiveRootSpeed = pace;
 								sampled.clipRootSpeed = pace;
 								sampled.orientWarpCw = 0.f;
 								sampled.disableAdditiveLeans = 1.f;
 								sampled.rootMotion = {};
-								if (!step.settling) {
+								if (step.a && !step.settling) {
 									feedback.meleeStep = { true, step.velocity.x, step.velocity.y, ctx.cameraYawRad };
 								}
 							}
@@ -1283,7 +1312,7 @@ namespace OSF::Locomotion::Animation
 #endif
 				}
 			}
-			if (attack.clip && m_impl->StampAttack(modelNode, localBuf, ctx, attack, clampedDt)) {
+			if (committed && m_impl->StampAttack(modelNode, localBuf, ctx, attack, clampedDt)) {
 				feedback.meleeStep = { true, attack.rightMps, attack.forwardMps };
 				Audio::Footsteps::SetLocomotionActive(false);
 				m_impl->footstepCtrl.Reset();

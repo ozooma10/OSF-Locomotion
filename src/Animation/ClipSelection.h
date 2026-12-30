@@ -201,6 +201,7 @@ namespace OSF::Locomotion::Animation
 		bool                       wallBlocked = false;
 		bool                       wallPlanted = false;  // Hands are planted on a wall within reach.
 		bool                       firstPersonPose = false;  // The body turns with ClipSelectionState::travelFacing.
+		int                        landingLoop = -1;
 		// Read only when entering from vanilla (DriveMode::kInactive).
 		const std::vector<Matching::InertialPoseJoint>* entryPose = nullptr;
 		std::optional<float>           entryBlendSec;
