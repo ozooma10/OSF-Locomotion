@@ -238,6 +238,7 @@ namespace OSF::Locomotion::Movement
 			bool  inReversalPivot = false;
 			float committedTurnSign = 0.0f; // +1 right (CW), -1 left (CCW) while inReversalPivot, 0 otherwise
 			float activeTurnSign = 0.0f;    // +1 right (CW), -1 left (CCW) whenever turning or reversing, 0 when straight/idle
+			float strideScale = 1.0f;
 		};
 
 		// Lightweight snapshot of SmoothMover's internal kinematic & smoothing state so
@@ -589,6 +590,7 @@ namespace OSF::Locomotion::Movement
 			float                  targetSpeedOverrideMps = -1.0f) noexcept
 		{
 			StepOutput out{};
+			m_strafeScale = 1.f;
 			const float dt = std::clamp(deltaTime, 0.0f, 0.1f);
 			const bool usePreExp = (preExp != nullptr) && preExp->valid && (std::abs(preExp->dt - dt) < 1e-5f) &&
 			                       (preExp->crouchMode == crouchMode);
@@ -1252,7 +1254,8 @@ namespace OSF::Locomotion::Movement
 			float                  deltaTime,
 			const Config&          cfg = {},
 			bool                   crouchMode = false,
-			const RootMotionDrive& rm = {}) noexcept
+			const RootMotionDrive& rm = {},
+			float                  strideScale = 1.f) noexcept
 		{
 			StepOutput out{};
 			const float dt = std::clamp(deltaTime, 0.0f, 0.1f);
@@ -1263,6 +1266,15 @@ namespace OSF::Locomotion::Movement
 				Reset();
 				return out;
 			}
+			// Wall feedback and releases use last tick's physical speed.
+			// Steer at the underlying gait so a plant cannot compound into
+			// a stall or slow a change of direction.
+			if (m_strafeScale != 1.f && HasActiveMoveInput(inputMag) && nativeTargetSpeedMps > .05f &&
+				rm.mode == RootMotionMode::kNone && dt > 1e-5f) {
+				m_vx /= m_strafeScale;
+				m_vy /= m_strafeScale;
+			}
+			m_strafeScale = 1.f;
 			const float speedBefore = FastHypot2D(m_vx, m_vy);
 
 			m_inReversalPivot = false;
@@ -1385,6 +1397,12 @@ namespace OSF::Locomotion::Movement
 			m_vy = desY * vFwd + vLatY;
 
 			out.speed = LimitTurnSpeed(m_vx, m_vy, speedBefore, targetSpeed);
+			if (strideScale != 1.f && strideScale >= .2f && strideScale <= 1.3f && rm.mode == RootMotionMode::kNone) {
+				out.strideScale = m_strafeScale = strideScale;
+				m_vx *= strideScale;
+				m_vy *= strideScale;
+				out.speed *= strideScale;
+			}
 			out.velX = m_vx;
 			out.velY = m_vy;
 			out.targetSpeed = targetSpeed;
@@ -1449,6 +1467,7 @@ namespace OSF::Locomotion::Movement
 	private:
 		void ClearTransientMotion() noexcept
 		{
+			m_strafeScale = 1.f;
 			m_brake = {};
 			m_smoothedAccelX = 0.0f;
 			m_smoothedAccelY = 0.0f;
@@ -1478,6 +1497,7 @@ namespace OSF::Locomotion::Movement
 
 		float m_vx = 0.0f;
 		float m_vy = 0.0f;
+		float m_strafeScale = 1.f;
 		BrakeSpring m_brake{};
 		float m_smoothedAccelX = 0.0f;
 		float m_smoothedAccelY = 0.0f;

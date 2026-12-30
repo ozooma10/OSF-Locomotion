@@ -268,6 +268,17 @@ namespace OSF::Locomotion::Animation
 				const auto lastHit = std::max(clip.hit, light.secondHit);
 				if (lastHit > clip.free || clip.free - lastHit < 4) return false;
 			}
+			if (reader.version >= 7) {
+				auto& travel = light.travelFrames;
+				travel.resize(light.end + 1);
+				if (!reader.Read(travel.front()) || travel.front() != 0.f) return false;
+				for (unsigned i = 1; i <= light.end; ++i) {
+					if (!reader.Read(travel[i])) return false;
+					const float pace = travel[i] - travel[i - 1];
+					if (!(pace >= .1999f && pace <= 1.3001f)) return false;
+					if ((i == 1 || i == light.end) && std::abs(pace - 1.f) > .0001f) return false;
+				}
+			}
 			if (light.releaseMask) light.chainEntry = Entry::kTransfer;
 			return true;
 		}
@@ -330,7 +341,7 @@ namespace OSF::Locomotion::Animation
 	bool MeleeMotions::Load(const std::filesystem::path& path)
 	{
 		TrackReader reader;
-		if (!reader.Open(path, "OSFM", 8u * 1024u * 1024u, 6) || !reader.count || reader.count > 12) return false;
+		if (!reader.Open(path, "OSFM", 8u * 1024u * 1024u, 7) || !reader.count || reader.count > 12) return false;
 		MeleeMotions next;
 		next.freeformLights = reader.version >= 2;
 		next.faceTravel = reader.version >= 5;
@@ -359,9 +370,14 @@ namespace OSF::Locomotion::Animation
 			for (unsigned i = 0; auto& clip : light.tracks) {
 				if (!reader.Read(clip.landingPhase) || !(clip.landingPhase >= 0.f && clip.landingPhase < 1.f) ||
 				    !ReadFootwork(reader, clip, light.end + 1)) return false;
-				const auto& v = clip.frames.back().root;
-				const auto speed = std::hypot(v[0], v[1]) * StepTracks::kFps / light.end;
+				const auto velocity = light.NominalVelocity(clip);
+				const auto speed = velocity.Length();
 				if (i == 0 ? speed != 0.f : i <= 8 ? (speed < .1f || speed > 2.f) : speed < 2.1f) return false;
+				for (std::size_t j = 0; j < light.travelFrames.size(); ++j) {
+					const auto& root = clip.frames[j].root;
+					const auto expected = velocity * (light.travelFrames[j] / StepTracks::kFps);
+					if ((Math::Vec2{ root[0], root[1] } - expected).Length() > .001f) return false;
+				}
 				++i;
 			}
 			if (next.timedLights) light.MeasureSpin(male->hit);

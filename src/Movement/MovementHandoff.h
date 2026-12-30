@@ -27,6 +27,7 @@ namespace OSF::Locomotion::Movement
 		bool                         hasVelocity = false;
 		float                        velX = 0.0f;
 		float                        velY = 0.0f;
+		float                        strideScale = 1.f;  // Applied to this velocity, independent of the next pose.
 		StopHeading                  stopHeading{};
 		bool                         hasSimDt = false;
 		float                        simDt = 0.0f;
@@ -104,6 +105,7 @@ namespace OSF::Locomotion::Movement
 			out.motion = m_motion;
 			if (!m_smoothing || nativeOverride) {
 				out.motion.hasVelocity = false;
+				out.motion.strideScale = 1.f;
 				out.motion.hasMoverState = false;
 			}
 			return out;

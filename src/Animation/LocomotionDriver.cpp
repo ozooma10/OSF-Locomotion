@@ -1310,14 +1310,24 @@ namespace OSF::Locomotion::Animation
 								const float body = independent ? ctx.headingRad : ctx.cameraYawRad;
 								const auto travel = step.a && !step.settling ? Math::Turned(step.velocity, stepYaw - body) :
 									Math::Turned({ authMotion.velX, authMotion.velY }, -body);
-								const auto stride = m_impl->lightTravel.Update(travel, stepDt);
+								// A planted interval still uses the running footwork.
+								// Undo only the scale that travelled with this filter sample.
+								const bool authoredStep = step.a && !step.settling && !redirect;
+								const float scale = authoredStep ? 1.f : authMotion.strideScale;
+								const auto stride = m_impl->lightTravel.Update(travel * (1.f / scale), stepDt);
 								const auto entry = pass.turnOnBall ? motions->LightEntry(attack.clip->lead, attack.previous) :
 									DirectionalLight::Entry::kNormal;
 								strike = directional->Sample(stride, attack.frame, footwork,
 									attack.previous, attack.previousFrame, entry);
 								// The wrist-relative grip follows the same phase as the hand.
 								pass.light.frame = DirectionalLight::PoseFrame(entry, attack.frame, attack.previousFrame);
-								if (strike.a) pass.fullBodyLight = directional;
+								if (strike.a) {
+									pass.fullBodyLight = directional;
+									if (rawHasMoveInput && !firstPersonPose && !effectiveSprint && !steering.sprinting &&
+										!step.matchedBrake && !step.settling && gate.allowCombatSmooth && !blocked) {
+										feedback.lightPace = directional->TravelPace(attack.frame, stepDt);
+									}
+								}
 								if (attack.entering && !pass.turnOnBall) m_impl->footLock.SoftReleasePins();
 							}
 							if (step.a || strike.a) {
@@ -1344,7 +1354,7 @@ namespace OSF::Locomotion::Animation
 									m_impl->comOzzIndex, sampled.contactL, sampled.contactR);
 								m_impl->stepFeet.Update(m_impl->displayedPose, m_impl->leftLegChain,
 									m_impl->rightLegChain, stepDt);
-								const float pace = strike.a ? strike.velocity.Length() : step.velocity.Length();
+								const float pace = strike.a ? strike.velocity.Length() * feedback.lightPace : step.velocity.Length();
 								sampled.matchedBrake = step.matchedBrake;
 								sampled.effectiveRootSpeed = pace;
 								sampled.clipRootSpeed = pace;

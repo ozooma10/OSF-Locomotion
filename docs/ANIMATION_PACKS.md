@@ -120,13 +120,13 @@ An absent or invalid track falls back to the native attack.
 
 #### Free movement during lights
 
-OSFM v2 through v6 opt the matching pack into free movement during the three grounded player lights (leads 11–13).
+OSFM v2 through v7 opt the matching pack into free movement during the three grounded player lights (leads 11–13).
 The graph must allow guard throughout those clips. Keep the original movement exit in the graph, since
 advancing it can end a swing before contact. The lead starts the pose, the tail resynchronizes it to
 contact and the free frame ends the pose. A cleared windup, guard or an external pose owner releases the light.
 The graph still owns the actual attack and its hit events.
 
-OSFM v5 and v6 support independent facing in third person with 360 movement on. The camera can orbit a stationary
+OSFM v5 through v7 support independent facing in third person with 360 movement on. The camera can orbit a stationary
 character. Outside attacks the body accelerates toward camera-relative movement over 50 ms at up to 720°/s.
 The travel axis changes immediately. Turning slows near the target. Guard follows the camera.
 Each light turns the whole body toward camera yaw during wind-up, accelerating over 33 ms at up to 1080°/s.
@@ -164,7 +164,7 @@ This replays the recorded pre-IK legs through the production solver on level gro
 contacts from lock flags. It scores toe motion, landing and takeoff. It cannot evaluate new source
 clips or steering because the original pre-IK poses and root path are inputs to the replay.
 
-OSFM v4 through v6 use full-body poses for the complete light chain (11–13). The travel step supplies local velocity during
+OSFM v4 through v7 use full-body poses for the complete light chain (11–13). The travel step supplies local velocity during
 starts, turns and stops. At steady pace the mover supplies it. The sampler interpolates between
 adjacent sectors, then between ready, walk and run at their authored speeds. It blends the complete
 pose and both foot contacts before ground IK. In v4 and v5 the opener blends from frame 0.75 through frame 6. The return cut starts
@@ -190,14 +190,22 @@ the higher foot steps first. With camera-facing footwork the second cut uses its
 lands on the right. Each ankle stays pinned in world space through a held hit marker and releases
 as the boot lifts.
 
-In v6 each light specifies its own entry window and which feet must be free during a direct follow-up.
+In v6 and v7 each light specifies its own entry window and which feet must be free during a direct follow-up.
 Release fades in from 0.10 to 0.50 m/s. Any turn into a spin is already in the samples. A second
 HitFrame shares the first hit's aim and recovery clock. It neither relaunches the attack nor
 generates an extra strike. The graph dispatches both hits. If 360 movement is off, the contact
 weights pick the supporting foot around each impact. The dedicated single-saber handoff timing
 remains confined to the earlier format.
 
-For v6, integrate the clockwise heading of the hip axis on the ready track up to the first hit.
+In v7 each cut also supplies one speed curve across the 17 tracks. While steering a grounded light,
+the mover multiplies the walk or jog velocity by the average pace over the upcoming simulation tick.
+It samples from the displayed frame so a held contact keeps its impact speed, and a marker jump
+never triggers catch-up travel. A scripted start or turn uses the same factor on its own displacement.
+Pose selection, landing phase and steering use the underlying gait. Capsule feedback and release
+braking use physical speed. Releasing input, guarding or dodging ends the speed override. Standing
+attacks add no displacement. Sprint and power cuts retain their own paths.
+
+For v6 and v7, integrate the clockwise heading of the hip axis on the ready track up to the first hit.
 A net turn of at least 270° identifies a spin. Distribute steering over the remaining windup.
 If the initial aim error would add over 108° in the spin direction, take the equivalent path around
 the other side. Track changes to the endpoint across the angle wrap. Movement still uses the
@@ -209,17 +217,18 @@ Run `osf-locomotion-pack-test <path.melee>` from this checkout with the combat r
 It checks the moving A-to-B handoff through foot IK at 60 Hz, the direct spin at four frame rates,
 the ordinary chain, its cancels and the landing phases. The synthetic forward run assumes level ground
 and steady 3.83 m/s travel. The character bus test checks steering and controller travel separately.
-For v6 the test also exercises late transitions, skipped middle cuts, second hits, guard lengths,
+For v6 and v7 the test also exercises late transitions, skipped middle cuts, second hits, guard lengths,
 malformed timing data and committed travel on both rigs. At 60 Hz it checks a first step under
 10 cm after each plant releases in the fully weighted part of each directional cut.
+For v7 the mover must follow each exported root within 1 mm on level ground at 30, 60, 120 and 144 Hz.
 
 For B and C in v3, and all lights in v2, the regular combat matcher and travel steps supply the legs.
 After foot IK, compensate C_Spine and C_Waist for the difference between the moving COM and the attack COM.
 The arm pose carries the wrist-relative grip. No light stride or plant correction enters the controller.
 Standing power, moving power and sprint attacks (16, 22 and 17) retain the full-body path above.
 All three advance at the weapon rate of 1.25×. The sprint uses the hit and release keys from its
-own clip. Entry takes 85 ms, extended to 150 ms for v6 sprints with at least 200 ms from lead to
-contact. A v6 sprint retains its authored pose through the last recovery key. The next gait takes
+own clip. Entry takes 85 ms, extended to 150 ms for v6 and v7 sprints with at least 200 ms from lead to
+contact. These sprint tracks retain their authored pose through the last recovery key. The next gait takes
 over directly from the displayed landing with the grounded ankle and toe clearance guards for
 160 ms. Mixing the vanilla sprint into those last keys can pull a planted boot through the floor.
 If a graph interruption gives control
@@ -284,11 +293,11 @@ two-support selection.
 #### Attack data
 
 The private exporter in OSF Melee reads the final AF and AFX aliases and both player rigs. All OSFM versions are little-endian.
-The header contains the four bytes `OSFM`, version 1 through 6, bone count and clip count (three uint32 values), followed by
+The header contains the four bytes `OSFM`, version 1 through 7, bone count and clip count (three uint32 values), followed by
 32-byte NUL-padded names in `kDrivenLocomotionBones` order. Each clip has five uint32 values (audience 1 male or
 2 female, lead, sample count, hit frame, free frame) and a float32 rate of 30. Each sample has 296 float32 values
 in order, root XY, COM XYZ, wrist-relative grip XYZ and xyzw, then 71 local xyzw rotations. Distances use metres,
-+Y forward. After the last clip, v3 appends 17 shared tracks for lead 11. Versions 4 through 6 append all
++Y forward. After the last clip, v3 appends 17 shared tracks for lead 11. Versions 4 through 7 append all
 three sets in lead order. Both audiences must agree on hit and release. Versions 3 through 5 use these fixed frames.
 
 | Lead | Hit | Release | Samples per track |
@@ -299,10 +308,11 @@ three sets in lead order. Both audiences must agree on hit and release. Versions
 
 Each set follows the first 17 travel states. Each track contains one float32 landing phase in [0,1)
 and OSFT StepFrame samples with root XY, contact weights, COM and rotations. Divide the final
-displacement by the track duration in seconds to recover its nominal speed. After the third set v4 and v5
+displacement by the equivalent travel time in seconds to recover its nominal speed. Through v6 this is
+the track duration. After the third set v4 and v5
 end with 21 guard-entry samples, each in the same 296-float layout as a regular attack frame.
 
-Version 6 takes each light's first hit and release from the matching clips. Each of the three
+Versions 6 and 7 take each light's first hit and release from the matching clips. Each of the three
 sets starts with a 16-byte record before the first landing phase.
 
 | Field | Type | Constraint |
@@ -310,6 +320,12 @@ sets starts with a 16-byte record before the first landing phase.
 | Entry start and end | Two float32 frames | Start at or above zero, end after start and no later than the first hit |
 | Release mask | uint32 | Bit 0 frees the left foot and bit 1 the right. Zero on the opener. Applies only from the preceding cut. |
 | Second hit | uint32 | Zero or a frame after the first hit. The last hit leaves at least four frames before release. |
+
+Version 7 inserts release frame + 1 float32 values immediately after each 16-byte record and before
+the first landing phase. These are cumulative frames of travel at nominal speed. Start at zero,
+advance by 0.20 to 1.30 per interval and use 1.0 for the first and last intervals. Divide the final
+value by 30 to get equivalent travel time. Each root key must match its nominal velocity times
+the corresponding travel value divided by 30 within 1 mm. Interpolate linearly between keys.
 
 Each track contains release frame + 1 samples. Root paths start at zero and travel at most 8 m/s per
 interval. Cumulative travel may exceed 4 m on long cuts. The third set is followed by a uint32 guard

@@ -24,6 +24,30 @@ namespace OSF::Locomotion::Animation
 		Entry chainEntry = Entry::kNormal;
 		Support support = Support::kContact;
 		std::vector<StepTracks::Clip> tracks;
+		// Cumulative travel in frames at the ordinary gait speed. All
+		// directions share one clock, even during a mid-cut reversal.
+		std::vector<float> travelFrames;
+
+		[[nodiscard]] Math::Vec2 NominalVelocity(const StepTracks::Clip& track) const noexcept
+		{
+			const auto& root = track.frames.back().root;
+			const float duration = travelFrames.empty() ? static_cast<float>(end) : travelFrames.back();
+			return { root[0] * StepTracks::kFps / duration, root[1] * StepTracks::kFps / duration };
+		}
+
+		// Integrate over the upcoming movement tick. Any part past the
+		// release belongs to ordinary locomotion, with no distance to repay.
+		[[nodiscard]] float TravelPace(float frame, float dt) const noexcept
+		{
+			if (travelFrames.empty() || !(frame >= 0.f && frame < end && dt > .0001f && dt <= .1f)) return 1.f;
+			const auto at = [&](float f) {
+				if (f >= end) return travelFrames.back() + (f - end);
+				const auto i = static_cast<unsigned>(f);
+				return std::lerp(travelFrames[i], travelFrames[i + 1], f - i);
+			};
+			const float span = dt * StepTracks::kFps;
+			return std::clamp((at(frame + span) - at(frame)) / span, .2f, 1.3f);
+		}
 
 		// The lateral axis of the pelvis is local Z on both rigs. Integrate
 		// it once on the ready track, in clockwise actor heading space.
@@ -73,10 +97,7 @@ namespace OSF::Locomotion::Animation
 			const float across = sector - base;
 			const unsigned walk = 1 + (base + 8) % 8;
 			const unsigned run = walk + 8;
-			const auto pace = [&](unsigned i) {
-				const auto& v = tracks[i].frames.back().root;
-				return std::hypot(v[0], v[1]) * StepTracks::kFps / end;
-			};
+			const auto pace = [&](unsigned i) { return NominalVelocity(tracks[i]).Length(); };
 			const auto nominal = [&](unsigned i) { return std::lerp(pace(i), pace(Next(i)), across); };
 			const float walking = nominal(walk);
 			const bool slow = speed <= walking;

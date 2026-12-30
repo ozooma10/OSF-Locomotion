@@ -52,6 +52,20 @@ namespace OSF::Locomotion::Movement
 		MeleeStep       meleeStep{};
 		MeleeFacing     meleeFacing{};
 		float           combatRunMps = 0.0f;
+		float           lightPace = 1.f;
+
+		// The step overrides strafe completely. Scale only the copy used
+		// for displacement so its exit can still seed the nominal gait.
+		[[nodiscard]] MeleeStep DrivenStep(bool moving, bool cancelled) const noexcept
+		{
+			auto step = meleeStep;
+			if (!step.travelYaw || lightPace == 1.f) return step;
+			if (!moving) return {};  // Let the mover brake from the physical speed.
+			if (cancelled) return step;
+			step.rightMps *= lightPace;
+			step.forwardMps *= lightPace;
+			return step;
+		}
 
 		[[nodiscard]] float CombatPace(float native, bool running) const noexcept
 		{
@@ -83,7 +97,8 @@ namespace OSF::Locomotion::Movement
 			std::scoped_lock lock{ m_lock };
 			m_feedback = feedback;
 			m_feedback.rootMotion = Bounded(feedback.rootMotion);
-			m_feedback.meleeStep = Bounded(feedback.meleeStep);
+			if (!(feedback.lightPace >= .2f && feedback.lightPace <= 1.3f)) m_feedback.lightPace = 1.f;
+			m_feedback.meleeStep = Bounded(feedback.meleeStep, m_feedback.lightPace);
 			m_publishTime = now;
 			return m_feedback.rootMotion.mode != RootMotionMode::kNone;
 		}
@@ -98,6 +113,7 @@ namespace OSF::Locomotion::Movement
 				out.meleeStep = {};
 				out.meleeFacing = {};
 				out.combatRunMps = 0.0f;
+				out.lightPace = 1.f;
 			}
 			return out;
 		}
@@ -118,6 +134,7 @@ namespace OSF::Locomotion::Movement
 			m_feedback.meleeStep = {};
 			m_feedback.meleeFacing = {};
 			m_feedback.combatRunMps = 0.0f;
+			m_feedback.lightPace = 1.f;
 		}
 
 		void Reset()
@@ -129,7 +146,7 @@ namespace OSF::Locomotion::Movement
 	private:
 		static constexpr float kMaxSpeedMps = 10.0f;
 
-		[[nodiscard]] static MeleeStep Bounded(MeleeStep step) noexcept
+		[[nodiscard]] static MeleeStep Bounded(MeleeStep step, float& lightPace) noexcept
 		{
 			if (!step.active || (step.travelYaw && !std::isfinite(*step.travelYaw))) return {};
 			const float speed = std::hypot(step.rightMps, step.forwardMps);
@@ -139,6 +156,8 @@ namespace OSF::Locomotion::Movement
 				step.rightMps *= scale;
 				step.forwardMps *= scale;
 			}
+			if (step.travelYaw && lightPace > 1.f && speed * lightPace > kMaxSpeedMps)
+				lightPace = kMaxSpeedMps / std::min(speed, kMaxSpeedMps);
 			return step;
 		}
 

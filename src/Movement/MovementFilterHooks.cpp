@@ -30,10 +30,11 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 			if ((!animation.meleeStep.active && !animation.meleeFacing.active) || !animation.rigCompatible ||
 			    (animation.facingBlockers & ~kBlockInteractionEnd) != 0u ||
 			    State::WeaponState(player) != 3u || State::IsInPairedAnimation(player) ||
-			    !IsInThirdPersonCameraNow() || !IsPlayerOnGround(&player) ||
-			    Input::ReadSnapshot().IsHeld(Input::Action::kJump)) {
+			    !IsInThirdPersonCameraNow() || !IsPlayerOnGround(&player)) {
 				return;
 			}
+			const auto input = Input::ReadSnapshot();
+			if (input.IsHeld(Input::Action::kJump)) return;
 			const auto* main = RE::Main::GetSingleton();
 			const auto leases = API::CharacterBus::GetSingleton().ActiveLeaseMask();
 			if (!main || main->isGameMenuPaused || (leases & (kOSFLease_YieldMovement | kOSFLease_YieldFullBodyPose)) ||
@@ -51,6 +52,10 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 			if (animation.meleeStep.travelYaw && (!animation.combatSmoothAllowed || animation.nativeMovementOverride ||
 				rt.groundMovementLocked.load(std::memory_order_relaxed))) return;
 			move.meleeStep = animation.meleeStep;
+			if (animation.lightPace != 1.f && move.meleeStep.travelYaw) {
+				move.meleeStep = animation.DrivenStep(HasActiveMoveInput(std::hypot(input.moveX, input.moveY)),
+					input.IsHeld(Input::Action::kSecondaryAttack) || State::IsSprinting(player));
+			}
 		}
 
 		struct PlayerApplyMovement
@@ -663,6 +668,9 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 				// Expiry can deliver a foreign action callback. Keep bus calls outside stateLock.
 				const auto teleportCarry = smoothAllowed ? bus.QueryTeleportCarry(true) : API::TeleportCarrySnapshot{};
 				const auto pendingExitVel = smoothAllowed ? bus.ConsumePendingExitVelocity() : API::ExitVelocitySnapshot{};
+				const bool followLight = animation.lightPace != 1.f && driving && !holsteredActive &&
+					weaponState == 3u && !sneaking && !nativeSprinting && !input.IsHeld(Input::Action::kSecondaryAttack) &&
+					!teleportCarry.active && !teleportCarry.hasVelocity && !pendingExitVel.hasVelocity && IsPlayerOnGround(&player);
 				SmoothMover::StepOutput smoothOut{};
 				GaitSpeedResolver::Output gaitOut{};
 				MotionSample sample{};
@@ -763,7 +771,8 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 								input.moveX, input.moveY,
 								gaitOut.movementLocked ? 0.0f :
 									DrawnStrafeSpeed(strafeSpeed, gaitOut.targetSpeedMps, weaponDrawnNow && camera.drawCarry),
-								camWorldYaw, deltaTime, moverCfg, sneaking, rmDrive);
+								camWorldYaw, deltaTime, moverCfg, sneaking, rmDrive,
+								followLight && !gaitOut.sprinting ? animation.lightPace : 1.f);
 						}
 						rt.wasSmoothDriving = true;
 					} else {
@@ -794,6 +803,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 						sample.braking = earlyRelease || (inputMag <= 0.08f && smoothOut.speed > 0.08f);
 						sample.velX = smoothOut.velX;
 						sample.velY = smoothOut.velY;
+						sample.strideScale = smoothOut.strideScale;
 						sample.stopHeading = smoothOut.stopHeading;
 						sample.releasedKey = earlyRelease ? key : 0;
 						if (holsteredActive && !powerTargetAim && !sample.cutHeading) {

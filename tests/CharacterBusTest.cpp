@@ -185,6 +185,56 @@ namespace
 		}
 	}
 
+	void TestLightTravel()
+	{
+		using namespace std::chrono_literals;
+		Movement::AnimationHandoff bus;
+		const auto now = Movement::AnimationHandoff::Clock::now();
+		Movement::AnimationFeedback pose{ .meleeStep = { true, 0.f, 4.f, 0.f, true }, .lightPace = .35f };
+		(void)bus.Publish(pose, now);
+		const auto feedback = bus.Read(now);
+		EXPECT(feedback.DrivenStep(true, false).forwardMps == 1.4f);
+		EXPECT(feedback.DrivenStep(true, true).forwardMps == 4.f);
+		EXPECT(!feedback.DrivenStep(false, false).active);
+		const auto exit = feedback.meleeStep.ExitVelocity();
+		EXPECT(exit && exit->y == 4.f);
+		EXPECT(bus.Read(now + 121ms).lightPace == 1.f);
+		bus.EndSteering();
+		EXPECT(bus.Read(now).lightPace == 1.f);
+		pose.meleeStep.forwardMps = 9.f;
+		pose.lightPace = 1.3f;
+		(void)bus.Publish(pose, now);
+		EXPECT(bus.Read(now).DrivenStep(true, false).forwardMps <= 10.00001f);
+		pose.lightPace = std::numeric_limits<float>::quiet_NaN();
+		(void)bus.Publish(pose, now);
+		EXPECT(bus.Read(now).lightPace == 1.f);
+
+		for (const float dt : { 1.f / 30, 1.f / 60, 1.f / 120, 1.f / 144 }) {
+			Movement::SmoothMover paced, ordinary;
+			float x = 0.f, y = 0.f;
+			for (auto* mover : { &paced, &ordinary }) mover->SyncFromActual(0.f, 0.f, 0.f, 3.83f);
+			for (unsigned i = 0; i < 110; ++i) {
+				const float sideways = i >= 80 ? 1.f : 0.f;
+				const float forward = i < 36 ? 1.f : i < 80 ? -1.f : 0.f;
+				const float pace = i < 60 ? .35f : i < 95 ? .75f : 1.f;
+				const auto base = ordinary.StepStrafe(sideways, forward, 3.83f, 0.f, dt);
+				const auto move = paced.StepStrafe(sideways, forward, 3.83f, 0.f, dt, {}, false, {}, pace);
+				EXPECT(std::abs(move.velX - base.velX * pace) < .0001f);
+				EXPECT(std::abs(move.velY - base.velY * pace) < .0001f);
+				EXPECT(move.inReversalBrake == base.inReversalBrake);
+				x += move.velX * dt;
+				y += move.velY * dt;
+				paced.ObserveCapsulePosition(x, y, dt);
+			}
+			paced.SeedVelocity(0.f, 3.83f);
+			const auto plant = paced.StepStrafe(0.f, 1.f, 3.83f, 0.f, dt, {}, false, {}, .35f);
+			const auto release = paced.StepStrafe(0.f, 0.f, 0.f, 0.f, dt, {}, false, {}, .35f);
+			EXPECT(release.strideScale == 1.f && release.speed < plant.speed);
+			paced.SeedVelocity(0.f, 3.83f);
+			EXPECT(paced.StepStrafe(0.f, 1.f, 0.f, 0.f, dt, {}, false, {}, .35f).speed == 0.f);
+		}
+	}
+
 	void TestMeleeStep()
 	{
 		constexpr Movement::MeleeStep cut{ true, -0.75f, 2.0f };
@@ -1608,6 +1658,7 @@ int main()
 	TestDriveStep();
 	TestMeleeFacing();
 	TestMeleeStep();
+	TestLightTravel();
 	TestBusVersion();
 	TestFirstPersonPoseLease();
 	TestExclusiveActions();

@@ -11,6 +11,7 @@
 #include "Matching/MotionMatcher.h"
 #include "Matching/Inertializer.h"
 #include "Movement/MeleeFacing.h"
+#include "Movement/SmoothMover.h"
 #include "PackBuilder.h"
 
 #include <nlohmann/json.hpp>
@@ -79,13 +80,14 @@ namespace
 			for (const auto& track : light.tracks) {
 				FootLockController feet;
 				RigMath::Transform root{};
-				const auto& distance = track.frames.back().root;
-				const Math::Vec2 velocity{ distance[0] * 30.f / light.end, distance[1] * 30.f / light.end };
+				const auto velocity = light.NominalVelocity(track);
 				RigMath::Vec3 ankle[2]{};
 				bool locked[2]{};
 				for (float frame = light.entryEnd; frame <= light.end - 4.f; frame += .5f) {
 					StepFrame body;
-					const auto result = advance(feet, root, light.Sample(velocity, frame, body));
+					auto strike = light.Sample(velocity, frame, body);
+					strike.velocity = strike.velocity * light.TravelPace(frame - dt * StepTracks::kFps, dt);
+					const auto result = advance(feet, root, strike);
 					const auto fk = ComputeLegPairFk(pose, left, right);
 					for (unsigned j : { 0u, 1u }) {
 						const auto position = RigMath::TransformPoint(root, fk[j].footPos);
@@ -163,9 +165,21 @@ namespace
 			reject(offset + 4, light.entryStart);
 			reject(offset + 8, 4u);
 			reject(offset + 12, light.end - 1);
-			reject(offset + 20 + sizeof(StepFrame), std::numeric_limits<float>::infinity());
-			reject(offset + 20 + sizeof(StepFrame), .5f);
-			offset += 16 + light.tracks.size() * (4 + (light.end + 1) * sizeof(StepFrame));
+			offset += 16;
+			if (!light.travelFrames.empty()) {
+				reject(offset, .1f);
+				reject(offset + 4, .8f);
+				reject(offset + 8, std::numeric_limits<float>::quiet_NaN());
+				reject(offset + 8, .9f);
+				reject(offset + 8, 2.4f);
+				reject(offset + 4 * light.end, light.travelFrames.back() - .1f);
+				offset += light.travelFrames.size() * sizeof(float);
+				// A legal speed on the idle track, but off the shared path.
+				reject(offset + 4 + sizeof(StepFrame), .01f);
+			}
+			reject(offset + 4 + sizeof(StepFrame), std::numeric_limits<float>::infinity());
+			reject(offset + 4 + sizeof(StepFrame), .5f);
+			offset += light.tracks.size() * (4 + (light.end + 1) * sizeof(StepFrame));
 		}
 		reject(offset, 9u);
 		reject(offset, 91u);
@@ -305,8 +319,7 @@ namespace
 					DirectionalLight::Entry::kTransfer : DirectionalLight::Entry::kNormal), "wrong transfer policy");
 				float peak = 0.f;
 				for (const auto& track : light.tracks) {
-					const auto& root = track.frames.back().root;
-					const Math::Vec2 travel{ root[0] * 30.f / light.end, root[1] * 30.f / light.end };
+					const auto travel = light.NominalVelocity(track);
 					for (float last = static_cast<float>(from->end) - 10.f; last <= from->end - 4.f; last += .5f) {
 						StepFrame previous{};
 						(void)from->Sample(travel, last, previous);
@@ -335,6 +348,41 @@ namespace
 		}
 	}
 
+	// Compare the mover's integrated displacement with the exported root
+	// at every tick, including a fractional exit at the end of the clip.
+	void CheckLightTravel(const DirectionalLight& light, unsigned slot, float hz)
+	{
+		const auto& track = light.tracks[slot];
+		const auto velocity = light.NominalVelocity(track);
+		const auto speed = velocity.Length();
+		const auto axis = speed > 0.f ? velocity * (1.f / speed) : Math::Vec2{};
+		Movement::SmoothMover mover;
+		mover.SyncFromActual(0.f, 0.f, velocity.x, velocity.y);
+		Math::Vec2 pos{};
+		const float dt = 1.f / hz;
+		const float span = dt * StepTracks::kFps;
+		for (unsigned tick = 0; tick * span < light.end + 1.f; ++tick) {
+			const float frame = tick * span;
+			const float pace = light.TravelPace(frame, dt);
+			if (light.travelFrames.empty() || frame >= light.end)
+				Require(pace == 1.f, "paced an old pack or continued past release");
+			const auto move = mover.StepStrafe(axis.x, axis.y, speed, 0.f, dt, {}, false, {}, pace);
+			const Math::Vec2 actual{ move.velX, move.velY };
+			Require(light.Select(actual * (1.f / move.strideScale)).landing == slot, "plant changed the landing gait");
+			pos = pos + actual * dt;
+			mover.ObserveCapsulePosition(pos.x, pos.y, dt);
+			if (light.travelFrames.empty()) continue;
+			const float next = frame + span;
+			const unsigned i = std::min(static_cast<unsigned>(next), light.end - 1);
+			const auto root = [&](unsigned j) {
+				return std::lerp(track.frames[i].root[j], track.frames[i + 1].root[j], std::min(1.f, next - i));
+			};
+			const auto expected = Math::Vec2{ root(0), root(1) } +
+				velocity * (std::max(0.f, next - light.end) / StepTracks::kFps);
+			Require((pos - expected).Length() < .001f, "mover drifted from the attack root");
+		}
+	}
+
 	void CheckLights(const fs::path& path, const fs::path& scratch)
 	{
 		MeleeMotions motions;
@@ -348,8 +396,7 @@ namespace
 			Require(light.tracks.size() == 17, "missing directional lights");
 			for (unsigned i = 0; i < light.tracks.size(); ++i) {
 				const auto& clip = light.tracks[i];
-				const auto& root = clip.frames.back().root;
-				const Math::Vec2 velocity{ root[0] * 30.f / light.end, root[1] * 30.f / light.end };
+				const auto velocity = light.NominalVelocity(clip);
 				const auto hit = light.Sample(velocity, static_cast<float>(clipInfo->hit), out);
 				Require(hit.a && hit.destination == StepTracks::kSlots[i] && hit.landingPhase == clip.landingPhase &&
 					hit.weight == 1.f && hit.LoopTime(hit.destination, 1.f, 1.f), "strike lost its exit foot or direction");
@@ -366,6 +413,7 @@ namespace
 						"lost second strike or its landing");
 				}
 				for (float hz : { 30.f, 60.f, 120.f, 144.f }) {
+					CheckLightTravel(light, i, hz);
 					for (unsigned n = 0; n < hz; ++n) {
 						const float t = n / hz;
 						const auto strike = light.Sample(Math::Turned(velocity, t * 6.283185f) * std::abs(1.f - 2*t), light.end*t, out);
