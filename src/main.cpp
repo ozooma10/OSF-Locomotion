@@ -141,9 +141,6 @@ namespace
 				Config::SettingsBridge::Refresh();
 				OnDataLoaded();
 				break;
-			case SFSE::MessagingInterface::kPostPostDataLoad:
-				if (g_hooksInstalled) Movement::Directional::InstallLateHooks();
-				break;
 			}
 		} catch (const std::exception& error) {
 			REX::ERROR("[Boot] Initialization failed at message {}: {}", msg->type, error.what());

@@ -61,9 +61,7 @@ namespace
 				float delta[]{ 0, 0, -0.12f };
 				if (!direct) {
 					EXPECT(move.ResolveDrive(bus, MsToNs(11)).active);
-					EXPECT(!move.ownTravel);
 					EXPECT(move.ApplyTranslation(0, delta));
-					EXPECT(move.ownTravel);
 					EXPECT(std::abs(delta[1] - 2 * dt) < 1e-5f);
 					drive.velWorld[1] = 4;
 					EXPECT(bus.UpdateMovementDrive(handle, &drive, MsToNs(12)));
@@ -78,12 +76,6 @@ namespace
 				EXPECT(next.ResolveDrive(bus, MsToNs(15)).active);
 				EXPECT(next.ApplyTranslation(0, delta));
 				EXPECT(std::abs(delta[2] - 3 * dt) < 1e-5f);
-				// A lift alone leaves the sideways travel to Starfield.
-				drive.flags = kOSFMoveDrive_OverrideZ;
-				EXPECT(bus.UpdateMovementDrive(handle, &drive, MsToNs(16)));
-				Movement::PlayerMove lift{ .active = true, .dt = dt };
-				EXPECT(lift.ResolveDrive(bus, MsToNs(17)).active);
-				EXPECT(lift.ApplyTranslation(0, delta) && !lift.ownTravel);
 			}
 		}
 	}

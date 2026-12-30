@@ -30,7 +30,7 @@ Requires [SFSE](https://www.nexusmods.com/starfield/mods/106) and [Address Libra
 
 - **Stride and other 360 movement mods** - If another mod controls facing, turn off **360 movement** (`DirectionalMovement = false`). Locomotion leaves it enabled until you change it.
 - **Tactical Cover** - Leave its camera enabled (`bFraming=1` in `TacticalCover.ini`) for shoulder swaps. While aiming around a corner, Tactical Cover holds the camera on the open side. Release aim to swap. If swaps also fail in the open, check `TacticalCover.log` for `COMPATIBILITY MODE` and the name of the conflicting camera mod.
-- **SHiFT - Combat Reimagined** - Locomotion hands your character over while SHiFT plays a roll or holds you in cover, and takes over again afterwards.
+- **SHiFT - Combat Reimagined** - Locomotion hands your character over while SHiFT plays a roll and takes over again afterwards. SHiFT 1.2.0 turns off its cover and its roll steering when another mod hooks the same movement call, as Locomotion does. That needs a SHiFT update.
 - **SFHeels** - Use its SFSE version. Its lift and foot adjustments are applied on top of Locomotion's movement. The Creations version raises the vanilla animations, which Locomotion replaces, so heels sink into the ground.
 - **OSF Animation** - Locomotion yields when a scene takes control of your character and resumes when the scene ends.
 

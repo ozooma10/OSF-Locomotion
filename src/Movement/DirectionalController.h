@@ -10,7 +10,6 @@
 namespace OSF::Locomotion::Movement::Directional
 {
 	[[nodiscard]] bool InstallHooks();  // At plugin load. The 1.16.244 hooks pass through until GameplayReady.
-	void InstallLateHooks();            // At kPostPostDataLoad, once other mods have installed theirs.
 	void Start();                       // Takes the initial state from the settings. Call once, before MarkGameplayReady.
 
 	// Hands one finished pose frame to movement. Call once per frame, after clip selection.
