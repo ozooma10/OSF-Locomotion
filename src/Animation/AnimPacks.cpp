@@ -315,8 +315,8 @@ namespace OSF::Locomotion::Animation
 			light.end = kEnds[cut];
 			// The graph enters B partway through its wind-up. Starting the
 			// blend at zero would apply 74% of B on the first 60 Hz tick.
-			light.entryStart = cut == 1 ? MeleePlayback::kLeadFrame : 0.f;
-			light.entryEnd = cut == 2 ? 3.f : 5.f;
+			light.entryStart = cut == 1 ? MeleePlayback::kLeadFrame : cut == 0 ? .75f : 0.f;
+			light.entryEnd = cut == 2 ? 3.f : cut == 0 ? 6.f : 5.f;
 			for (unsigned audience : { 1u, 2u }) {
 				const auto* clip = next.Find(audience, 11 + cut);
 				if (!clip || clip->free != light.end || clip->hit != kHits[cut]) return false;

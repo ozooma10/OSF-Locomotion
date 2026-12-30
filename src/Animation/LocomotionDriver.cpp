@@ -1243,11 +1243,14 @@ namespace OSF::Locomotion::Animation
 					.saberBody = saberBody,
 					.cutSteps = cutSteps,
 				};
-				// A reversal can leave the matcher on a walk even after the mover
-				// is running again. Switch under cover of the cut, then seek the
-				// receiving foot before the pose fades out.
-				if (directional && carry && !blocked && !gate.facingBlockers && combatRun > 0.f &&
+				// Keep the walk loop while the stick stays held. A new search
+				// after a light can select a base turn and drop the saber carry.
+				if (useSteps && walkMode && rawHasMoveInput) {
+					pass.landingLoop = activeBank.Motion().CombatWalkLoop(ctx.input.moveX, ctx.input.moveY);
+					query.loopsOnly |= pass.landingLoop >= 0;
+				} else if (directional && carry && !blocked && !gate.facingBlockers && combatRun > 0.f &&
 					attack.frame >= attack.clip->hit + 3.f && query.actualSpeedXY > .65f * combatRun) {
+					// A reversal can leave a running player on a walk. Switch under cover of the cut.
 					pass.landingLoop = activeBank.Motion().CombatRunLoop(ctx.input.moveX, ctx.input.moveY);
 				}
 				SampledFrame sampled{};

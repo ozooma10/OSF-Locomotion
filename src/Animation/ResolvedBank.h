@@ -2,6 +2,7 @@
 
 #include "Animation/BaseCatalog.h"
 #include "Animation/ClipLoader.h"
+#include "Animation/StepTracks.h"
 #include "Matching/MotionDatabase.h"
 
 #include <array>
@@ -45,6 +46,13 @@ namespace OSF::Locomotion::Animation
 			if (CombatRunSpeed(right, forward) <= 0.f) return -1;
 			const auto sector = std::lround(std::atan2(right, forward) * (4.0f / std::numbers::pi_v<float>));
 			return m_combatRunLoops[(sector + 8) % 8];
+		}
+
+		[[nodiscard]] int CombatWalkLoop(float right, float forward) const noexcept
+		{
+			if (!std::isfinite(right) || !std::isfinite(forward) || (right == 0 && forward == 0)) return -1;
+			const auto sector = std::lround(std::atan2(right, forward) * (4.0f / std::numbers::pi_v<float>));
+			return m_combatWalkLoops[(sector + 8) % 8].value_or(-1);
 		}
 
 		// Only a first-person bank has these. Its other directions keep the pace in ClipSpeeds().
@@ -243,14 +251,16 @@ namespace OSF::Locomotion::Animation
 				return (std::isfinite(avg) && avg > 0.25f) ? avg : fallback;
 			};
 			m_combatRuns = {};
+			m_combatWalkLoops = {};
 			if (const auto idle = FindSlot("combat.idle.standing"); idle && m_bindings[*idle].provider != "base") {
-				constexpr std::array<std::string_view, 8> slots{
-					"combat.run.forward", "combat.run.forward_right", "combat.run.right", "combat.run.back_right",
-					"combat.run.back", "combat.run.back_left", "combat.run.left", "combat.run.forward_left"
-				};
-				for (std::size_t i = 0; i < slots.size(); ++i) {
-					if (const auto index = FindSlot(slots[i]); index && m_bindings[*index].provider == m_bindings[*idle].provider) {
-						m_combatRuns[i] = meanSpeed(slots[i], {}, 0.0f);
+				for (std::size_t i = 0; i < m_combatRuns.size(); ++i) {
+					const auto walk = FindSlot(StepTracks::kSlots[1 + i]);
+					if (walk && m_bindings[*walk].provider == m_bindings[*idle].provider) {
+						m_combatWalkLoops[i] = static_cast<int>(*walk);
+					}
+					const auto run = StepTracks::kSlots[9 + i];
+					if (const auto index = FindSlot(run); index && m_bindings[*index].provider == m_bindings[*idle].provider) {
+						m_combatRuns[i] = meanSpeed(run, {}, 0.0f);
 						m_combatRunLoops[i] = static_cast<int>(*index);
 					}
 				}
@@ -272,6 +282,7 @@ namespace OSF::Locomotion::Animation
 		Matching::GaitClipSpeeds m_clipSpeeds{};
 		std::array<float, 8>     m_combatRuns{};
 		std::array<int, 8>       m_combatRunLoops{};
+		std::array<std::optional<int>, 8> m_combatWalkLoops{};
 		std::optional<Matching::GaitClipSpeeds> m_forwardClips;
 	};
 }

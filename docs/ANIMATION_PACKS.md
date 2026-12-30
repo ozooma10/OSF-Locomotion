@@ -129,7 +129,7 @@ The graph still owns the actual attack and its hit events.
 OSFM v4 uses full-body poses for the complete light chain (11–13). The travel step supplies camera-local velocity during
 starts, turns and stops. At steady pace the mover supplies it. The sampler interpolates between
 adjacent sectors, then between ready, walk and run at their authored speeds. It blends the complete
-pose and both foot contacts before ground IK. The opener blends through frame 5. The return cut starts
+pose and both foot contacts before ground IK. The opener blends from frame 0.75 through frame 6. The return cut starts
 its blend at the graph entry (frame 1.5), reaching full weight at the left plant on frame 5 ahead of contact at 7.
 The finisher blends through frame 3. Each handoff carries the outgoing pose and retains any
 gait already visible in a late recovery. Each cut releases over four frames into the loop aligned to the landing foot.
@@ -169,6 +169,8 @@ A launch cut short in its first 160 ms brakes toward the ready stance with trave
 current momentum. An early reversal pushes off in the new direction. During a light attack, limit
 changes in the velocity used to select the directional pose to 38 m/s². This keeps opposite strides
 from swapping in a single tick. Controller travel and hit timing still follow their original clocks.
+While walking with a step-enabled weapon, keep the matching directional loop from the same provider
+as the ready pose. This preserves the saber carry when the finisher releases its last foot plant.
 
 Where extra entry phases are available, compare both ankle positions relative to the hips, including their
 height. With at most 12 cm RMS entry error the matched step controls the pose through the final interval.

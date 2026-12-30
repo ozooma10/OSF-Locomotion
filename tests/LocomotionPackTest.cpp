@@ -810,7 +810,9 @@ namespace
 		reload();
 		const auto* travel = packs.Select(state).combat;
 		Require(travel && travel->CombatRunLoop(0, 1) == static_cast<int>(combat.FindSlot("combat.run.forward").value()) &&
-			travel->CombatRunLoop(-1, -1) == -1 && travel->CombatRunLoop(0, 0) == -1,
+			travel->CombatRunLoop(-1, -1) == -1 && travel->CombatRunLoop(0, 0) == -1 &&
+			travel->CombatWalkLoop(0, 1) == static_cast<int>(combat.FindSlot("combat.walk.forward").value()) &&
+			travel->CombatWalkLoop(1, 0) == -1 && travel->CombatWalkLoop(0, 0) == -1,
 			"light exit forced a loop from a different provider or a stationary input");
 		const auto* motions = packs.Select(state).melee;
 		Require(motions && motions->Find(1, 11) && !motions->Find(2, 11), "clips not resolved per audience");
