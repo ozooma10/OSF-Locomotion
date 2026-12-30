@@ -1153,11 +1153,7 @@ namespace OSF::Locomotion::Animation
 					sig.effectiveReversal || (activeClip.isTurn && (activeClip.isTurn180 ||
 						(query.springStops && activeClip.gait == Matching::ClipGait::kWalk))) || activeClip.isStart);
 				const float curveLagFrac = pass.feelCfg.CurveLag(!isIdleOrStopping && out.hasMoveInput, query.actualSpeedXY);
-				auto offRootCfg = pass.feelCfg.RootRotation(activeClip, self.stopRotation.plan, sprintPlant, self.localTimeSec - self.stopRotation.startTime);
-				if (pass.lowerBodyOnly) {
-					offRootCfg.maxOffsetTurnRad = std::min(offRootCfg.maxOffsetTurnRad, 0.88f);
-					offRootCfg.maxOffsetNormalRad = std::min(offRootCfg.maxOffsetNormalRad, 0.62f);
-				}
+				const auto offRootCfg = pass.feelCfg.RootRotation(activeClip, self.stopRotation.plan, sprintPlant, self.localTimeSec - self.stopRotation.startTime);
 				out.offsetRootCw = self.offsetRoot.UpdateBlended(
 					pass.headingRad,
 					rootYaw.authoredRateCcw,
@@ -1176,10 +1172,8 @@ namespace OSF::Locomotion::Animation
 			auto& slots = self.blendStack.MutableSlots();
 			OSF_PERF_SCOPE(Telemetry::PerfStage::kDriverOffsetRootAndOrientWarp);
 			OrientationWarper::Config slotOrientCfg{};
-			// The upper body belongs to the game while a weapon is out, so the body stays close to the capsule.
-			const bool followTurns = !sig.entering && !pass.combatMode && !pass.lowerBodyOnly && !pass.airStep.ownsPose && !pass.wallBlocked;
+			const bool followTurns = !sig.entering && !pass.combatMode && !pass.airStep.ownsPose && !pass.wallBlocked;
 			if (pass.combatMode) slotOrientCfg.maxWarpRad = 0.26f;
-			else if (pass.lowerBodyOnly) slotOrientCfg.maxWarpRad = 0.45f;
 			for (std::size_t slotIdx = 0; slotIdx < BlendStack::kMaxSlots; ++slotIdx) {
 				if (!slotsState.slotFeat[slotIdx].movement) continue;
 				const auto& sc = *slotsState.slotFeat[slotIdx].movement;
@@ -1195,7 +1189,7 @@ namespace OSF::Locomotion::Animation
 					sprintSlot ? 0.0f : slotsState.slotFeat[slotIdx].dispX,
 					sprintSlot ? 1.0f : slotsState.slotFeat[slotIdx].dispY,
 					slotOrientWeight, pass.deltaTime, slotOrientCfg, &slots[slotIdx].hipWarpCw,
-					!pass.combatMode && !pass.lowerBodyOnly && !pass.airStep.ownsPose &&
+					!pass.combatMode && !pass.airStep.ownsPose &&
 						slots[slotIdx].UseHipWarp(query.cameraSteering, query.steerSprint && sc.isTurn));
 				const float tangent = sprintSlot ? bank.sprintCurve.HeadingCw(slots[slotIdx].clipIndex,
 					slots[slotIdx].localTimeSec * sc.fps) : 0.0f;

@@ -8,6 +8,7 @@
 #include "StarfieldWeapon.h"
 
 #include "Animation/ArmHandOver.h"
+#include "Animation/ChestFacing.h"
 #include "Animation/CrouchLift.h"
 #include "Animation/HipBounce.h"
 #include "Animation/LocomotionPack.h"
@@ -143,6 +144,8 @@ namespace OSF::Locomotion::Offline
 		Animation::WeaponCarry                         m_weaponCarry;
 		Animation::WeaponWeight                        m_weaponWeight;
 		Animation::TorsoLean                           m_torsoLean;
+		Animation::ChestFacing                         m_chestFacing;
+		std::vector<Math::PoseJoint>                   m_starfieldPose;  // Turned with our body.
 		Animation::WeaponCarry::Joints                 m_carryJoints{};
 		Movement::LoweredWeapon360Controller           m_lowered360;
 		Movement::InteractionYieldGuard                m_yieldGuard;

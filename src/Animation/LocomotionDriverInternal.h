@@ -10,6 +10,7 @@
 #include "Animation/AnimPacks.h"
 #include "Animation/ArmHandOver.h"
 #include "Animation/BodyDynamics.h"
+#include "Animation/ChestFacing.h"
 #include "Animation/ClipSelection.h"
 #include "Animation/CrouchLift.h"
 #include "Animation/GroundContact.h"
@@ -221,6 +222,7 @@ namespace OSF::Locomotion::Animation
 		WeaponCarry                    weaponCarry;
 		WeaponWeight                   weaponWeight;
 		TorsoLean                      torsoLean;
+		ChestFacing                    chestFacing;
 		std::uint8_t                   armsHeldStill = 0;  // PackEquipment::Category::ArmsHeldStill while we carry the weapon.
 		AdditiveLeanLibrary            leanLib;
 		AdditiveAimOffsetLibrary       aimOffsetLib;

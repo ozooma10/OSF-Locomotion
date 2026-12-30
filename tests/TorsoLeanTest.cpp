@@ -1,4 +1,5 @@
 #include "Animation/ArmIK.h"
+#include "Animation/ChestFacing.h"
 #include "Animation/TorsoLean.h"
 #include "Math/JointMath.h"
 
@@ -260,10 +261,64 @@ namespace
 		for (int i = 0; i < 15; ++i) (void)body.Step({ .front = Pulse(i * dt) }, {}, dt);
 		Check(Same(body.before, body.pose), "A rig without wrists keeps Starfield's torso");
 	}
+
+	// Clockwise, as the chest of a pose faces.
+	float ChestCw(const Pose& pose)
+	{
+		const auto forward = RigMath::QuatRotate(pose[kCom].rot, { 0.0f, 1.0f, 0.0f });
+		return std::atan2(forward.x, forward.y);
+	}
+
+	void TestChestTurnsWithTheBody()
+	{
+		constexpr auto kLowered = BankMode::kWeaponLowered360LowerBody;
+		const auto     isNear = [](float a, float b) { return std::abs(Math::WrapPi(a - b)) < 0.01f; };
+		const Pose     starfield = MakePose({});
+		const Pose     ours = MakePose({ .front = 0.2f });
+		for (const int hz : kFrameRates) {
+			const float dt = 1.0f / hz;
+			const auto  shown = [&](ChestFacing& chest) {
+				Pose pose = starfield;
+				chest.Turn(pose, ours, kCom, kHips);
+				return pose;
+			};
+
+			ChestFacing chest;
+			for (int i = 0; i < hz; ++i) chest.Update(kLowered, 0.0f, 0.0f, dt);
+			(void)shown(chest);
+			// The capsule turns back at once and the body stays behind.
+			for (const float body : { -2.4f, -3.1f, 3.1f, 1.0f }) {
+				chest.Update(kLowered, 3.0f, body, dt);
+				Pose pose = shown(chest);
+				Check(isNear(ChestCw(pose), body), "A lowered weapon turns with the body");
+
+				// Starfield has written nothing since, so the rig holds our hips and our chest.
+				pose[kHips] = ours[kHips];
+				chest.Turn(pose, ours, kCom, kHips);
+				Check(isNear(ChestCw(pose), body), "Our own chest is not turned again");
+			}
+
+			// Raising the weapon brings the chest round to the view without a jump.
+			float last = ChestCw(shown(chest));
+			for (int i = 0; i < hz; ++i) {
+				chest.Update(BankMode::kCombatLowerBody, 3.0f, 1.0f, dt);
+				const float now = ChestCw(shown(chest));
+				Check(now < last + 1e-4f && last - now < 12.0f * dt, "The chest eases over to the view");
+				last = now;
+			}
+			Check(isNear(last, 0.0f), "A raised weapon keeps the chest on the view");
+
+			// A body that is turned already when we take over.
+			chest.Reset();
+			chest.Update(kLowered, 0.0f, 1.0f, dt);
+			Check(ChestCw(shown(chest)) < 12.0f * dt, "The chest starts from Starfield's");
+		}
+	}
 }
 
 int main()
 {
+	TestChestTurnsWithTheBody();
 	TestStart();
 	TestStarfieldLeansToo();
 	TestShares();

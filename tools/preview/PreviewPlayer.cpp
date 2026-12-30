@@ -325,7 +325,10 @@ namespace OSF::Locomotion::Offline
 	{
 		auto& state = *m_body.selection;
 		auto& pose = state.displayedPose;
-		const auto& starfield = StarfieldJoints();
+		m_chestFacing.Update(state.activeBankMode, m_body.heading, state.offsetRoot.VisualWorldHeading(m_body.heading) - m_body.heading, dt);
+		m_starfieldPose = StarfieldJoints();
+		m_chestFacing.Turn(m_starfieldPose, pose, m_waist.com, m_waist.hips);
+		const auto& starfield = m_starfieldPose;
 		const auto source = m_handOver.Source();
 		const bool bothHands = source == ArmSource::kHeldBoth;
 		if (m_handOver.IsActive() || (source != ArmSource::kHeldRight && !bothHands)) m_weaponCarry.Reset();

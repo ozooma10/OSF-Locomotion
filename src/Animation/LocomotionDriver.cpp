@@ -294,6 +294,7 @@ namespace OSF::Locomotion::Animation
 		weaponCarry.Reset();
 		weaponWeight.Reset();
 		torsoLean.Reset();
+		if (mode == DriveMode::kInactive) chestFacing.Reset();
 		Audio::Footsteps::SetLocomotionActive(false);
 		footstepCtrl.Reset();
 		const bool preserveYieldedAir =
@@ -412,7 +413,9 @@ namespace OSF::Locomotion::Animation
 			// Arms that were still easing over to Starfield fade out with the rest.
 			const bool stampUpper = lastStampedUpperBody && (ctx.externalLeaseMask & kOSFLease_YieldUpperBody) == 0u;
 			const bool stampHeadNeck = !yieldHeadNeck;
+			chestFacing.Update(BankMode::kNone, ctx.headingRad, 0.0f, deltaTime);
 			if (!stampUpper) {
+				chestFacing.Turn(livePose, displayedPose, waistBridge.com, waistBridge.hips);
 				ApplyUpperBodyPreservation(displayedPose, livePose, waistBridge, 0.30f);
 			} else if (additiveFlightEligible && airDynOut.IsNonZero()) {
 				AerialBodyDynamicsController::ApplyToPose(
@@ -522,6 +525,7 @@ namespace OSF::Locomotion::Animation
 		m_impl->weaponCarry.Reset();
 		m_impl->weaponWeight.Reset();
 		m_impl->torsoLean.Reset();
+		m_impl->chestFacing.Reset();
 #if OSF_LOCOMOTION_DEV_TELEMETRY
 		m_impl->diag.Reset();
 #endif

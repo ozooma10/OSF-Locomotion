@@ -505,8 +505,11 @@ namespace OSF::Locomotion::Animation
 			{
 				OSF_PERF_SCOPE(Telemetry::PerfStage::kDriverWaistBridgeAndRelease);
 				self.TakeGrip(ctx, pass.localBuf, pass.deltaTime);
+				self.chestFacing.Update(self.activeBankMode, ctx.headingRad,
+					self.offsetRoot.VisualWorldHeading(ctx.headingRad) - ctx.headingRad, pass.deltaTime);
 				if (!self.arms.Ours()) {
 					self.CaptureLivePose(pass.localBuf);
+					self.chestFacing.Turn(self.livePose, self.displayedPose, self.waistBridge.com, self.waistBridge.hips);
 					ApplyUpperBodyPreservation(self.displayedPose, self.livePose, self.waistBridge, 0.30f);
 					for (std::size_t i = self.binding.lowerWaistEnd; i < self.binding.bones.size(); ++i) {
 						const auto joint = self.binding.bones[i].ozzIndex;

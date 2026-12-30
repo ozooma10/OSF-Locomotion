@@ -6157,6 +6157,57 @@ namespace
 		Check(turns.size() == 4 && late == 1, "Walking reversals cover both feet and sides, one of which turns after its plant");
 	}
 
+	// Turning back at speed, holstered or with Starfield's arms on a lowered weapon. The body pivots over its boots
+	// instead of scraping them round.
+	void TestHalfTurnSupport(const ResolvedBank& bank)
+	{
+		const auto feel = OSF::Locomotion::Config::FeelProfile::MakePreset(OSF::Locomotion::Config::FeelPreset::kNatural);
+		const auto joints = JointsByName(bank.Clips());
+		const auto chain = [&](const char* thigh, const char* calf, const char* foot, const char* toe) {
+			return LegChainIndices{ joints.at("com"), joints.at("c_hips"), joints.at(thigh), joints.at(calf), joints.at(foot), joints.at(toe) };
+		};
+		const LegChainIndices legs[]{ chain("l_thigh", "l_calf", "l_foot", "l_toe"), chain("r_thigh", "r_calf", "r_foot", "r_toe") };
+		for (const auto& [name, mode, sprint] : { std::tuple{ "holstered sprint", BankMode::kHolsteredFullBody, true },
+				{ "holstered jog", BankMode::kHolsteredFullBody, false }, { "armed sprint", BankMode::kWeaponLowered360LowerBody, true },
+				{ "armed jog", BankMode::kWeaponLowered360LowerBody, false } }) {
+			std::vector<float> scrapes;
+			for (const int hz : { 30, 60, 120 }) {
+				const float dt = 1.0f / hz;
+				for (const float side : { -0.03f, 0.03f }) {
+					for (float approach = 2.0f; approach < 2.65f; approach += 0.1f) {
+						Body player(bank, feel);
+						player.selection->activeBankMode = mode;
+						struct { bool low = false; float scrape = 0.0f; Vec3 toe{}; } boots[2];
+						float longest = 0.0f;
+						for (int i = 0; i * dt < approach + 1.5f; ++i) {
+							const bool back = i * dt >= approach;
+							if (!player.Select({ .timeSec = i * double(dt), .dt = dt, .moveX = back ? side : 0.0f, .moveY = back ? -1.0f : 1.0f, .sprint = sprint }))
+								return Check(false, "A half turn gave no pose");
+							auto& state = *player.selection;
+							const auto placed = PlaceOnGround(state, player.brake, player.SelectionInput(), player.query, player.Clip(), player.sampled);
+							for (const int foot : { 0, 1 }) {
+								auto& boot = boots[foot];
+								const auto fk = ComputeLegFk(state.displayedPose, legs[foot]);
+								const auto toe = WorldToe(placed.actorWorld, fk, state.displayedPose[legs[foot].toe]);
+								// A boot that lands during the skid may still slide to a halt.
+								const bool low = back && toe.z < 0.03f && fk.footPos.z < 0.17f && player.query.actualSpeedXY < 4.0f;
+								boot.scrape = low && boot.low ? boot.scrape + LengthXY(toe - boot.toe) : 0.0f;
+								longest = std::max(longest, boot.scrape);
+								boot.low = low;
+								boot.toe = toe;
+							}
+						}
+						scrapes.push_back(longest);
+					}
+				}
+			}
+			std::ranges::sort(scrapes);
+			const float typical = scrapes[scrapes.size() / 2];
+			std::printf("  Half turns, %s: a boot scrapes %.0f cm, %.0f cm at worst\n", name, 100.0f * typical, 100.0f * scrapes.back());
+			Check(typical < (sprint ? 0.10f : 0.13f) && scrapes.back() < (sprint ? 0.20f : 0.40f), "A half turn at speed does not scrape a boot round with the body");
+		}
+	}
+
 	void TestWalkLooks(const ResolvedBank& bank)
 	{
 		using namespace OSF::Locomotion::Math;
@@ -6437,6 +6488,7 @@ namespace
 		TestReversalMomentum(bank);
 		TestMoverHalfTurns(bank);
 		TestWalkHalfTurns(bank);
+		TestHalfTurnSupport(bank);
 		TestWalkLooks(bank);
 		TestPivotTiming(bank);
 		TestPivotRelease(bank);

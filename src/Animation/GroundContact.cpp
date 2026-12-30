@@ -197,7 +197,7 @@ namespace OSF::Locomotion::Animation
 				state.stopRotation.plan.SprintPivot());
 		} else if (activeClip.isMicroStep || activeClip.isTurn || activeClip.isPivot || activeClip.isBoxCut) {
 			ConfigurePivotFootLock(cfg, activeClip, query, primaryWeight);
-			if (isTurn180 && !in.combatMode && !in.lowerBodyOnly) {
+			if (isTurn180 && !in.combatMode) {
 				ConfigureSteeredPivot(cfg, db, activeClip, query, state.blendStack);
 			}
 		}
