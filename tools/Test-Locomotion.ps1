@@ -18,7 +18,9 @@
     films another workbench build on the same route for comparison. Use -Walk
     instead of -Combat to film holstered walks, a jog and a sprint. -TurnLean
     sets that slider. -Idle without -Packed films the installed mod standing still.
-    -Guns without -Packed films it with a pistol, a rifle and a heavy weapon. -Wall checks four side-on contacts from the pinned
+    -Guns without -Packed films it with a pistol, a rifle and a heavy weapon.
+    -FreePlay hands the installed mod to the player with those guns and records until
+    Starfield closes. -Wall checks four side-on contacts from the pinned
     fixture. See docs/internal/WORKBENCH.md.
 
     -MeasureFeel Vanilla|Natural|Snappy|Weighted uses an independent
@@ -49,6 +51,7 @@ param(
     [switch]$Walk,
     [switch]$Idle,
     [switch]$Guns,
+    [switch]$FreePlay,
     [ValidateRange(0,125)][int]$TurnLean = 100,
     [switch]$WithAnimation,
     [switch]$BundledFixtures,
@@ -75,6 +78,10 @@ $ErrorActionPreference = 'Stop'
 if ($Handoffs -and (!$SkipBuild -or $Packed -or $Workbench -or $Stress -or $SprintCurves -or $Combat -or $Walk -or
     $Wall -or $AttachDevSession -or $KeepGame -or $WithAnimation -or $MeasureFeel -or $Powers)) {
     throw 'Use -Handoffs with -Interactive -SkipBuild alone for the deployed DLL and private step probe.'
+}
+if ($FreePlay -and (!$SkipBuild -or $Handoffs -or $Packed -or $Workbench -or $Stress -or $SprintCurves -or $Combat -or $Walk -or $Idle -or
+    $Guns -or $Wall -or $AttachDevSession -or $KeepGame -or $WithAnimation -or $MeasureFeel -or $Powers -or $CaptureId)) {
+    throw 'Use -FreePlay with -Interactive -SkipBuild alone.'
 }
 if ($Powers -and (!$Packed -or $Workbench -or $Stress -or $Combat -or $Wall -or $SprintCurves -or $WithAnimation -or $MeasureFeel -or $FeelArchive)) {
     throw 'Use -Powers with the standalone packed release.'
@@ -282,6 +289,11 @@ if ($Handoffs) {
     if (!(Test-Path -LiteralPath $probe -PathType Leaf)) { throw '[blocked] Build ZLocomotionStepProbe first.' }
     Add-Type -Path (Join-Path $PSScriptRoot 'workbench\MovementInput.cs')
     . (Join-Path $PSScriptRoot 'workbench\Handoffs.ps1')
+}
+if ($FreePlay) {
+    $scenarioName = 'LocomotionFreePlay'
+    . (Join-Path $PSScriptRoot 'workbench\RunLive.ps1')
+    . (Join-Path $PSScriptRoot 'workbench\FreePlay.ps1')
 }
 if ($Powers) {
     $scenarioName = "LocomotionPowers$Powers"
@@ -651,7 +663,7 @@ try {
     if ($WithAnimation -and !$BundledFixtures) { $enabledMods += 'OSF Animation' }
     $sourceLines = @(Get-Content -LiteralPath (Join-Path $sourceProfileDir 'modlist.txt'))
     $standalone = $Packed -and -not $WithAnimation
-    $isolated = $standalone -or $BundledFixtures -or $Handoffs -or $Idle -or $Guns
+    $isolated = $standalone -or $BundledFixtures -or $Handoffs -or $Idle -or $Guns -or $FreePlay
     if ($isolated) {
         # MO2 folder names vary by archive version. Keep the enabled runtime provider.
         $libraries = @(foreach ($line in $sourceLines) {
@@ -799,6 +811,9 @@ try {
         Invoke-HandoffCourse
         $outcome = 'passed'
         $message = 'Deployed movement handoffs passed. See handoffs.json.'
+    } elseif ($FreePlay) {
+        $message = Invoke-FreePlay (Join-Path $PayloadSource 'SFSE\Plugins\OSF Locomotion.dll')
+        $outcome = 'passed'
     } elseif ($Powers) {
         Invoke-PowerCourse
         $outcome = 'passed'
