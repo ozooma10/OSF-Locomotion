@@ -55,6 +55,7 @@ namespace OSF::Locomotion::Animation
 		bool freeformLights = false;
 		bool faceTravel = false;
 		bool timedLights = false;
+		bool travelPivots = false;
 
 		[[nodiscard]] const DirectionalLight* Directional(unsigned lead) const noexcept
 		{

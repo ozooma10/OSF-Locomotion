@@ -147,14 +147,14 @@ namespace OSF::Locomotion::Animation
 			const auto i = static_cast<unsigned>(phase);
 			const auto at = [&](unsigned index, StepFrame& pose) {
 				const auto& f = tracks[index].frames;
-				Mix(f[i], f[i+1], phase - i, pose);
+				StepFrame::Mix(f[i], f[i+1], phase - i, pose);
 			};
 			const auto direction = [&](unsigned index, StepFrame& pose) {
 				at(index, pose);
 				if (index && s.across > .001f) {
 					StepFrame neighbour;
 					at(Next(index), neighbour);
-					Mix(pose, neighbour, s.across, pose);
+					StepFrame::Mix(pose, neighbour, s.across, pose);
 				}
 			};
 			if (s.gait >= .999f) {
@@ -164,7 +164,7 @@ namespace OSF::Locomotion::Animation
 				if (s.gait > .001f) {
 					StepFrame other;
 					direction(s.high, other);
-					Mix(result, other, s.gait, result);
+					StepFrame::Mix(result, other, s.gait, result);
 				}
 			}
 			// Past B15 the passing leg is already on its way back to gait.
@@ -183,7 +183,7 @@ namespace OSF::Locomotion::Animation
 					// A late input can arrive while the outgoing cut is already
 					// fading into gait. Preserve that gait share through the mix.
 					const float total = std::lerp(from.weight, 1.f, weight);
-					if (total > 0.f) Mix(outgoing, result, weight / total, result);
+					if (total > 0.f) StepFrame::Mix(outgoing, result, weight / total, result);
 					// The two cuts can have different footprints for the same
 					// foot. Let it pass between them without pinning it midair.
 					if (entry == Entry::kTransfer && frame > start) {
@@ -209,14 +209,6 @@ namespace OSF::Locomotion::Animation
 		[[nodiscard]] static unsigned Next(unsigned i) noexcept
 		{
 			return i == 0 ? 0u : (i % 8 ? i + 1 : i - 7);
-		}
-
-		static void Mix(const StepFrame& a, const StepFrame& b, float t, StepFrame& out) noexcept
-		{
-			for (unsigned axis = 0; axis < 3; ++axis) out.com[axis] = std::lerp(a.com[axis], b.com[axis], t);
-			for (unsigned foot = 0; foot < 2; ++foot) out.contact[foot] = std::lerp(a.contact[foot], b.contact[foot], t);
-			for (std::size_t j = 0; j < kDrivenLocomotionBones.size(); ++j)
-				Math::QuatSlerp(a.rotations[j], b.rotations[j], t, out.rotations[j]);
 		}
 	};
 }

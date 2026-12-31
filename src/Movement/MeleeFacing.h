@@ -20,11 +20,15 @@ namespace OSF::Locomotion::Movement
 		float previousTurn = 0.f;
 		float spinError = 0.f;
 		float windupSec = 0.f;
+		bool pivot = false;
 
 		[[nodiscard]] float Turn(float heading, float dt) const noexcept
 		{
 			if (!active || !target || !(dt > 0.f && dt <= .1f) || !std::isfinite(heading)) return 0.f;
 			float error = Math::WrapPi(*target - heading);
+			// A pivot already supplies an eased absolute target for this
+			// interval. Applying the usual steering spring would lag the feet.
+			if (pivot) return std::clamp(error, -5.f * Math::kPi * dt, 5.f * Math::kPi * dt);
 			if (windupSec > 0.f) {
 				// The movement consumer can read a more recent heading.
 				const float remaining = spinError + Math::WrapPi(error - spinError);

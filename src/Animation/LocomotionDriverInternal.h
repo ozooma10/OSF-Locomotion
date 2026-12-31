@@ -20,6 +20,7 @@
 #include "Animation/SaberFootwork.h"
 #include "Animation/SlopeEstimator.h"
 #include "Animation/TerrainProbe.h"
+#include "Animation/TravelPivot.h"
 #include "Animation/WallReach.h"
 #include "Animation/WallResponse.h"
 #include "Animation/WallStep.h"
@@ -271,6 +272,7 @@ namespace OSF::Locomotion::Animation
 		LightGuardBlend                        guardBlend;
 		HandbackFootIK                         strikeSupport;
 		StepPlayer                             stepPlayer;
+		TravelPivot                            travelPivot;
 		StepHandoff                            stepHandoff;
 		FootPoseHistory                        stepFeet;
 		LightTravel                            lightTravel;
@@ -279,6 +281,7 @@ namespace OSF::Locomotion::Animation
 		{
 			meleeSteering = {};
 			stepPlayer = {};
+			travelPivot.Reset();
 			stepHandoff.Reset();
 			stepFeet.Reset();
 			lightTravel.Reset();

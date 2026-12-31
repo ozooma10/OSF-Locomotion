@@ -22,6 +22,16 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 {
 	namespace
 	{
+		// Input can beat the next pose by a tick. Drop both the step and
+		// its facing before either the strafe mover or ApplyMovement sees it.
+		[[nodiscard]] bool InterruptsPivot(const Input::Snapshot& input) noexcept
+		{
+			return !HasActiveMoveInput(std::hypot(input.moveX, input.moveY)) ||
+				input.IsHeld(Input::Action::kJump) || input.IsHeld(Input::Action::kPrimaryAttack) ||
+				input.IsHeld(Input::Action::kSecondaryAttack) || input.IsHeld(Input::Action::kMelee) ||
+				input.IsHeld(Input::Action::kAltAttack);
+		}
+
 		void ReadMeleeMotion(RE::PlayerCharacter& player, PlayerMove& move) noexcept
 		{
 			auto& rt = Runtime();
@@ -35,6 +45,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 			}
 			const auto input = Input::ReadSnapshot();
 			if (input.IsHeld(Input::Action::kJump)) return;
+			if (animation.meleeFacing.pivot && InterruptsPivot(input)) return;
 			const auto* main = RE::Main::GetSingleton();
 			const auto leases = API::CharacterBus::GetSingleton().ActiveLeaseMask();
 			if (!main || main->isGameMenuPaused || (leases & (kOSFLease_YieldMovement | kOSFLease_YieldFullBodyPose)) ||
@@ -645,6 +656,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 			void ThirdPerson(std::byte* outBytes, bool holsteredActive, bool aimCatchUpActive)
 			{
 				const auto animation = rt.animation.Read();
+				const bool stalePivot = animation.meleeFacing.pivot && InterruptsPivot(input);
 				const float measuredVx = animation.capsuleVelX;
 				const float measuredVy = animation.capsuleVelY;
 				const float camWorldYaw = camera.worldYaw.value_or(actorHeading);
@@ -760,7 +772,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 								gaitOut.effectiveSpeedScale, gaitOut.SpeedOverride());
 						} else {
 							if (const auto exit = animation.meleeStep.ExitVelocity();
-								exit && !pendingExitVel.hasVelocity && !teleportCarry.active && !teleportCarry.hasVelocity &&
+								exit && !stalePivot && !pendingExitVel.hasVelocity && !teleportCarry.active && !teleportCarry.hasVelocity &&
 								!gaitOut.movementLocked && !earlyRelease && HasActiveMoveInput(inputMag)) {
 								rt.smoothMover.SeedVelocity(exit->x, exit->y);
 							}
@@ -832,7 +844,7 @@ namespace OSF::Locomotion::Movement::DirectionalDetail
 						std::min(vanillaOutSpeed, gaitOut.targetSpeedMps);
 				}
 
-				if (camera.meleeOrbit && animation.meleeFacing.active && !yielded &&
+				if (camera.meleeOrbit && animation.meleeFacing.active && !stalePivot && !yielded &&
 					!osfDecision.locksMovement && !osfDecision.blocksLocomotion) {
 					*reinterpret_cast<float*>(outBytes + kMovementOutputAngVelZOffset) =
 						animation.meleeFacing.Turn(actorHeading, deltaTime) / deltaTime;

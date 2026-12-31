@@ -556,6 +556,8 @@ namespace OSF::Locomotion::Animation
 										}
 									}
 									motions.provider = pack.id;
+									// Only this pack opts into paired, travel-facing pivots.
+									motions.travelPivots = motions.faceTravel && pack.id == "osf_single_saber_survivor";
 									m_melee.emplace(pack.id, std::move(motions));
 									bytes += motionSize;
 								} else {

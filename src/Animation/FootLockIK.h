@@ -188,6 +188,16 @@ namespace OSF::Locomotion::Animation
 			const LegChainIndices&                          chain,
 			const LegFkSnapshot&                            fk) const noexcept;
 
+		[[nodiscard]] std::optional<bool> SingleSupportRight() const noexcept
+		{
+			const auto planted = [](const auto& foot) {
+				return foot.locked && foot.hasWorldPin && !foot.softReleasePending;
+			};
+			const bool left = planted(m_feet[0]);
+			const bool right = planted(m_feet[1]);
+			return left != right ? std::optional{ right } : std::nullopt;
+		}
+
 		// Returns the active world-space XY pin for a locked stance foot so terrain raycasts
 		// probe the exact stair tread the foot is standing on.
 		[[nodiscard]] bool TryGetLockedFootWorldXY(std::size_t idx, float& outX, float& outY) const noexcept

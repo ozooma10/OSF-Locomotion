@@ -248,6 +248,20 @@ The matcher keeps running through the handoff. The transition supplies joint rot
 curves before terrain and foot IK. New input can redirect a step immediately. Attacks, air, crouch and
 external movement take priority. A missing or rejected file leaves regular locomotion and attacks intact.
 
+With the Survivor single saber drawn in third-person 360° travel, a sharp change within the same gait
+can pair two existing steps. `TravelPivot` requires a 45° change against recent intent and at least
+67.5° against incoming motion. The minimum entry speeds are 0.8 m/s walking, 1.6 running and 2.5 sprinting.
+Braking starts on release. A quick key change or stick crossing retains intent for up to 80 ms.
+
+The outgoing step starts forward and turns toward the nearest 90°, 135° or 180° sector. Its partner
+starts in the opposite sector relative to the new heading and lands forward. Sprint uses running
+side or back poses between the sprint strides. Both steps use the same support foot, chosen from a single
+world pin or the ankle match. The incoming speed comes from capsule travel when available. Blend the two
+root deltas in world space once, ease facing over the same intervals and land on the partner's gait phase.
+A further change over 35° drops the paired displacement immediately and fades the pose over 80 ms.
+Releasing during a turn brakes along its current velocity. Guard and attack input interrupt the turn.
+The other packs, camera-facing movement and the OSFT format are unchanged.
+
 When a second input interrupts a step, pick support from the outgoing body pose. The matcher's own
 history must stay separate because it continues evaluating the hidden gait. Blend the last step pose
 and both contact weights into the replacement over 150 ms, before the light attack and terrain passes.

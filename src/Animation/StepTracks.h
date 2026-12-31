@@ -22,6 +22,14 @@ namespace OSF::Locomotion::Animation
 		float contact[2]{};
 		float com[3]{};
 		float rotations[kDrivenLocomotionBones.size()][4]{};
+
+		static void Mix(const StepFrame& a, const StepFrame& b, float t, StepFrame& out) noexcept
+		{
+			for (unsigned axis = 0; axis < 3; ++axis) out.com[axis] = std::lerp(a.com[axis], b.com[axis], t);
+			for (unsigned foot = 0; foot < 2; ++foot) out.contact[foot] = std::lerp(a.contact[foot], b.contact[foot], t);
+			for (std::size_t j = 0; j < kDrivenLocomotionBones.size(); ++j)
+				Math::QuatSlerp(a.rotations[j], b.rotations[j], t, out.rotations[j]);
+		}
 	};
 	static_assert(sizeof(StepFrame) == 291 * sizeof(float));
 
@@ -247,6 +255,24 @@ namespace OSF::Locomotion::Animation
 			std::optional<std::array<float, 3>> midpoint;
 			Math::Vec2 capsule{};
 			float cameraYaw = 0.f;
+
+			[[nodiscard]] float AnkleError(const StepTracks::Clip& clip, bool useMidpoint) const noexcept
+			{
+				const auto* span = clip.ankleSpan;
+				const float dx = ankleSpan->x - span[0];
+				const float dy = ankleSpan->y - span[1];
+				const float dz = rightZ - leftZ - span[2];
+				float sum = dx * dx + dy * dy + dz * dz;
+				// Span alone is ambiguous when a trailing boot is
+				// crossing the other on its way to the ground.
+				if (useMidpoint && midpoint) {
+					for (unsigned axis = 0; axis < 3; ++axis) {
+						const float offset = (*midpoint)[axis] - clip.midpoint[axis];
+						sum += 4.f * offset * offset;
+					}
+				}
+				return sum;
+			}
 		};
 
 		[[nodiscard]] static unsigned State(const Input& in) noexcept
@@ -255,6 +281,15 @@ namespace OSF::Locomotion::Animation
 			const int sector = static_cast<int>(std::lround(in.stick.Heading() * (4.f / std::numbers::pi_v<float>)));
 			if (!in.walk && in.sprint && std::abs(sector) <= 1) return sector == -1 ? 19u : 17u + sector;
 			return (in.walk ? 1u : 9u) + (sector + 8) % 8;
+		}
+
+		// Replace any launch or brief stop with the pivot. Its receiving
+		// gait stays forward, so there is no second launch on exit.
+		void ResumeStride(const Input& in) noexcept
+		{
+			m_state = State(in);
+			m_clip = nullptr;
+			m_launch = false;
 		}
 
 		[[nodiscard]] StepSample Update(const Input& in) noexcept
@@ -290,31 +325,15 @@ namespace OSF::Locomotion::Animation
 				m_brake = {};
 				if (first + 1 < m_tracks->clips.size()) {
 					const bool phased = !partial && in.midpoint && m_tracks->HasPhases(m_state, next);
-					const auto error = [&](const StepTracks::Clip& clip) {
-						const auto* span = clip.ankleSpan;
-						const float dx = in.ankleSpan->x - span[0];
-						const float dy = in.ankleSpan->y - span[1];
-						const float dz = in.rightZ - in.leftZ - span[2];
-						float sum = dx * dx + dy * dy + dz * dz;
-						// Span alone is ambiguous when a trailing boot is
-						// crossing the other on its way to the ground.
-						if (phased) {
-							for (unsigned axis = 0; axis < 3; ++axis) {
-								const float offset = (*in.midpoint)[axis] - clip.midpoint[axis];
-								sum += 4.f * offset * offset;
-							}
-						}
-						return sum;
-					};
 					if (m_state && !m_launch && in.ankleSpan) {
-						const float diff = error(m_tracks->clips[first]) - error(m_tracks->clips[first + 1]);
+						const float diff = in.AnkleError(m_tracks->clips[first], phased) - in.AnkleError(m_tracks->clips[first + 1], phased);
 						if (std::abs(diff) > .0025f) right = diff > 0.f;
 					}
 					m_clip = &m_tracks->clips[first + right];
 					if (in.ankleSpan && phased) {
-						float best = error(*m_clip);
+						float best = in.AnkleError(*m_clip, true);
 						for (const auto& candidate : m_tracks->extra[first / 2]) {
-							const float score = error(candidate);
+							const float score = in.AnkleError(candidate, true);
 							if (score < best) {
 								best = score;
 								m_clip = &candidate;

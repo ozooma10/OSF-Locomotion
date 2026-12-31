@@ -1217,7 +1217,7 @@ namespace OSF::Locomotion::Animation
 			// interruption, choose support from the outgoing full-body pose.
 			const auto& feet = m_impl->stepFeet.valid ? m_impl->stepFeet : m_impl->poseHistory;
 			const float stepDt = authMotion.hasSimDt ? authMotion.simDt : clampedDt;
-			auto step = m_impl->stepPlayer.Update({
+			StepPlayer::Input stepInput{
 				.tracks = useSteps ? &motions->steps : nullptr,
 				.weapon = packState.weapon,
 				.stick = stepStick,
@@ -1236,8 +1236,19 @@ namespace OSF::Locomotion::Animation
 					(feet.lFoot.z + feet.rFoot.z) * .5f - feet.hips.z } } : std::nullopt,
 				.capsule = { ctx.capsulePos.x, ctx.capsulePos.y },
 				.cameraYaw = stepYaw,
-			});
-			const bool redirect = step.a && travelSteps &&
+			};
+			// A held attack can precede its graph marker. Yield immediately
+			// so a departing pivot never drives the opening of a cut.
+			TravelPivot::Output pivot{};
+			if (useSteps && travelSteps && motions->travelPivots && !armsBusy && !nativeAttack && !attack.clip) {
+				pivot = m_impl->travelPivot.Update(stepInput, ctx.headingRad,
+					{ authMotion.velX, authMotion.velY }, m_impl->footLock.SingleSupportRight());
+			} else {
+				m_impl->travelPivot.Reset();
+			}
+			auto step = pivot.step.a ? pivot.step : m_impl->stepPlayer.Update(stepInput);
+			if (pivot.heading && step.entering) m_impl->stepPlayer.ResumeStride(stepInput);
+			const bool redirect = !pivot.step.a && step.a && travelSteps &&
 				m_impl->meleeSteering.RedirectsLaunch(step.entering, rawHasMoveInput) && authMotion.hasVelocity;
 			if (redirect) step.velocity = Math::Turned({ authMotion.velX, authMotion.velY }, -stepYaw);
 			const bool supportRight = feet.valid && feet.rFoot.z < feet.lFoot.z;
@@ -1378,9 +1389,15 @@ namespace OSF::Locomotion::Animation
 								if (step.a && !step.settling && !redirect) {
 									// The strafe mover can still be braking the old heading when
 									// the pivot has already pushed off into the receiving stride.
-									const bool carryVelocity = strike.a && rawHasMoveInput &&
-										step.remainingSec <= std::max(.05f, clampedDt);
-									feedback.meleeStep = { true, step.velocity.x, step.velocity.y, stepYaw, carryVelocity };
+									const bool carryVelocity = pivot.heading || (strike.a && rawHasMoveInput &&
+										step.remainingSec <= std::max(.05f, clampedDt));
+									if (pivot.heading) {
+										feedback.meleeFacing.target = pivot.heading;
+										feedback.meleeFacing.pivot = true;
+									}
+									// The paired roots have already been turned into world space.
+									feedback.meleeStep = { true, step.velocity.x, step.velocity.y,
+										pivot.heading ? 0.f : stepInput.cameraYaw, carryVelocity };
 								}
 							}
 						}
@@ -1417,6 +1434,9 @@ namespace OSF::Locomotion::Animation
 				}
 			}
 			if (!m_impl->stepFeet.valid) m_impl->stepHandoff.Reset();
+			// Ordinary loops have no step overlay. Keep their movement
+			// history unless the selected pack failed to show a pivot.
+			if (pivot.step.a && !m_impl->stepFeet.valid) m_impl->travelPivot.Reset();
 			if (!directional || !m_impl->stepFeet.valid) m_impl->lightTravel.Reset();
 			if (committed && m_impl->StampAttack(modelNode, localBuf, ctx, attack, clampedDt)) {
 				status.meleePose = attack.ContactPose(packState.weapon);
