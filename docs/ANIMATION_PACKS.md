@@ -194,8 +194,10 @@ In v6 and v7 each light specifies its own entry window and which feet must be fr
 Release fades in from 0.10 to 0.50 m/s. Any turn into a spin is already in the samples. A second
 HitFrame shares the first hit's aim and recovery clock. It neither relaunches the attack nor
 generates an extra strike. The graph dispatches both hits. If 360 movement is off, the contact
-weights pick the supporting foot around each impact. The dedicated single-saber handoff timing
-remains confined to the earlier format.
+weights pick the supporting foot around each impact. A v7 single-hit finisher with a measured spin,
+frame 11 impact, zero entry start and no transfer mask can use the original single-saber
+handoff when its ready COM starts at the preceding B12 pose. The same adjusted
+frame drives the pose, grip, movement speed lookup and published attack phase.
 
 In v7 each cut also supplies one speed curve across the 17 tracks. While steering a grounded light,
 the mover multiplies the walk or jog velocity by the average pace over the upcoming simulation tick.

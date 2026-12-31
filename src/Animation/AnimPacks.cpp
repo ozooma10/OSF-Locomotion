@@ -247,7 +247,7 @@ namespace OSF::Locomotion::Animation
 			light.end = clip.free;
 			if (reader.version < 6) {
 				// Original packs have no timing record. Preserve their exact
-				// layout and the shared B12 to C0 spin only for those packs.
+				// layout and the original B12 to C0 spin.
 				constexpr unsigned kHits[] = { 12, 7, 11 };
 				constexpr unsigned kEnds[] = { 30, 24, 29 };
 				if (clip.hit != kHits[cut] || clip.free != kEnds[cut]) return false;
@@ -381,6 +381,18 @@ namespace OSF::Locomotion::Animation
 				++i;
 			}
 			if (next.timedLights) light.MeasureSpin(male->hit);
+			// A single-hit spin can start on the exact outgoing B12 stance.
+			// Only apply that timing to a matching splice. Independent twin
+			// contacts and ordinary transfers use their own entry windows.
+			if (reader.version >= 7 && cut == 2 && light.spinSign != 0.f && male->hit == 11 &&
+				!light.secondHit && !light.releaseMask && light.entryStart == 0.f) {
+				const auto& before = next.lights[1].tracks.front().frames;
+				const auto& start = light.tracks.front().frames.front();
+				constexpr auto join = DirectionalLight::kSpinJoinFrame;
+				if (before.size() > join && std::ranges::equal(before[join].com, start.com)) {
+					light.chainEntry = DirectionalLight::Entry::kChainSpin;
+				}
+			}
 		}
 		if (reader.version >= 4) {
 			next.guard.fps = StepTracks::kFps;

@@ -13,6 +13,7 @@ namespace OSF::Locomotion::Animation
 	struct DirectionalLight
 	{
 		static constexpr unsigned kTracks = 17;
+		static constexpr unsigned kSpinJoinFrame = 12;
 		enum class Entry { kNormal, kTransfer, kChainSpin, kDirectSpin };
 		enum class Support { kContact, kNone, kLeft, kRight };
 		unsigned end = 0;
@@ -114,8 +115,7 @@ namespace OSF::Locomotion::Animation
 		// Recover that small phase difference before C's hit on frame 11.
 		[[nodiscard]] static float SpinPhase(float frame, float outgoing) noexcept
 		{
-			constexpr float kJoin = 12.f;
-			const float offset = std::clamp(outgoing - kJoin - kMeleeLeadFrame, -kMeleeLeadFrame, kMeleeLeadFrame);
+			const float offset = std::clamp(outgoing - kSpinJoinFrame - kMeleeLeadFrame, -kMeleeLeadFrame, kMeleeLeadFrame);
 			return std::max(0.f, frame + offset * (1.f - Math::Smoothstep(kMeleeLeadFrame, 10.f, frame)));
 		}
 

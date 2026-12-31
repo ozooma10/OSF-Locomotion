@@ -1339,7 +1339,7 @@ namespace OSF::Locomotion::Animation
 #endif
 									if (rawHasMoveInput && !firstPersonPose && !effectiveSprint && !steering.sprinting &&
 										!step.matchedBrake && !step.settling && gate.allowCombatSmooth && !blocked) {
-										feedback.lightPace = directional->TravelPace(attack.frame, stepDt);
+										feedback.lightPace = directional->TravelPace(pass.light.frame, stepDt);
 									}
 								}
 								if (attack.entering && !pass.turnOnBall) m_impl->footLock.SoftReleasePins();
@@ -1387,7 +1387,8 @@ namespace OSF::Locomotion::Animation
 					}
 					pendingFootstep = m_impl->ApplyPoseWarpingAndIK(pass, query, *sampledClip, sampled);
 					if (pass.fullBodyLight && pass.light.clip && thirdPerson) {
-						status.meleePose = attack.ContactPose(packState.weapon);
+						// Publish the actual hand and grip phase, including spin entry.
+						status.meleePose = pass.light.ContactPose(packState.weapon);
 						status.enteringAttack = attack.entering;
 					}
 					if (!firstPersonPose) feedback.rootMotion = sampled.rootMotion;  // Starfield still owns first-person travel.
